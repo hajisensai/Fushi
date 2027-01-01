@@ -1,6 +1,6 @@
 # Fushi settings reference
 
-> Every setting of the Fushi app (version 3.4.2), generated from the app's own settings schema on each change. 1044 entries. Machine-readable copy: <https://fushi.moe/settings.json>.
+> Every setting of the Fushi app (version 3.5.0), generated from the app's own settings schema on each change. 1051 entries. Machine-readable copy: <https://fushi.moe/settings.json>.
 
 How to read this:
 
@@ -16,7 +16,7 @@ How to read this:
 | Key | Name | 名称 | Where | Type | Values | Default | Notes |
 |---|---|---|---|---|---|---|---|
 | `appearance.language` | Interface language | 界面语言 | Language | choice | `en-US`, `zh-CN`, `zh-HK`, `ja`, `ko`, `es`, `fr`, `de`, `pt-BR`, `ru`, `vi`, `th`, `id`, `ar`, `nl`, `it`, `tr` | `en-US` |  |
-| `appearance.content_language` | Default content language | 默认内容语言 | Language | text | `none`, `ja`, `zh-Hans`, `zh-Hant`, `ko`, `en` | `none` | Fallback language for content that does not declare one. Per-book, per-video, per-game and per-dictionary settings override this. Screen OCR (floating ball, camera lookup) also reads text in this language; Japanese when not set. · none / ja / zh-Hans / zh-Hant / ko / en（none = 未设置） |
+| `appearance.content_language` | Default content language | 默认内容语言 | Language | text | `none`, `ja`, `zh-Hans`, `zh-Hant`, `ko`, `en`, `hi` | `none` | Fallback language for content that does not declare one. Per-book, per-video, per-game and per-dictionary settings override this. Screen OCR (floating ball, camera lookup) also reads text in this language; Japanese when not set. · none / ja / zh-Hans / zh-Hant / ko / en / hi（none = 未设置） |
 | `library.content_language.cli.item` | Content language | 内容语言 | Language › Default content language | action |  |  | Decides which font renders this book's text. Automatic uses the language declared in the EPUB. |
 | `system.focus_navigation` | Keyboard & gamepad focus navigation | 键盘/手柄焦点导航 | Keyboard and gamepad | bool |  | `false` | Move focus with arrow keys or a gamepad and show a focus ring. |
 | `appearance.controller_lookup_style` | Controller lookup mode | 手柄查词模式 | Keyboard and gamepad | choice | `holdL1`, `selectToggle`, `off` | `holdL1` | Move a lookup cursor over text with the controller. Default: hold L1. |
@@ -271,7 +271,7 @@ How to read this:
 | `reading_vn.click_advance` | Blank tap advances | 点击空白处推进 | Visual novel | bool |  | `false` |  |
 | `reading_vn.merge_spoken_sentence` | Keep spoken sentence on one screen | 有声句保持在同一屏 | Visual novel | bool |  | `false` |  |
 | `listening.page_end_audio` | Audio at end of page | 页末时音频 | Visual novel | choice | `audio`, `text` | `audio` | While following audio. Pause: playback stops after the last sentence on the screen and continues when you turn the page. |
-| `reading_display.font_size` | Font size | 字体大小 | Typography | number | 8.0 – 128.0 | `20.0` |  |
+| `reading_display.font_size` | Font size | 字体大小 | Typography | number | 8.0 – 128.0 | `22.0` |  |
 | `reading_display.font_weight` | Font weight | 字体粗细 | Typography | number | 100.0 – 900.0 | `400.0` |  |
 | `reading_display.line_height` | Line height | 行高 | Typography | number | 1.0 – 3.0 | `1.65` |  |
 | `reading_display.text_indentation` | Paragraph indent | 段落缩进 | Typography | number | 0.0 – 10.0 | `0.0` |  |
@@ -306,6 +306,7 @@ How to read this:
 | `reading_controls.show_chars_per_hour` | Show characters per hour | 显示每小时字数 | Readouts and screen | bool |  | `false` |  |
 | `reading_controls.keep_screen_awake` | Keep screen awake | 阅读时防止息屏 | Readouts and screen | bool |  | `true` |  |
 | `reading_display.prioritize_reader_styles` | Prioritize book styles | 优先书籍样式 | Advanced | bool |  | `true` | On: the book's own font and line spacing win. Off: the book uses your font, and its line spacing follows your setting. Sizes set by the book always scale with your font size. |
+| `reading_display.vert_corner_quotes` | Corner brackets for quotes | 弯引号显示为直角引号 | Advanced | bool |  | `true` | In vertical Chinese books, show curly quotes as 「」, or as 『』 in books marked as Simplified Chinese. The book's text is not changed. |
 | `reading_display.vert_kerning` | Font kerning (vertical) | 竖排字符紧排（字偶间距） | Advanced | bool |  | `false` | Tighten the gaps between punctuation and kana in vertical text. |
 | `reading_display.font_vpal` | VPAL (vertical alt) | 竖排标点紧凑（VPAL） | Advanced | bool |  | `false` | Use the font's proportional vertical widths (OpenType vpal) for tighter punctuation. |
 | `reading_display.blur_images` | Blur images (spoiler guard) | 图片模糊（防剧透） | Advanced | bool |  | `false` | Blur illustrations by default and reveal them on tap. |
@@ -325,7 +326,7 @@ How to read this:
 | `listening.media_notification` | Show media notification | 显示媒体通知 | Playback | bool |  | `true` | When off, a minimal notification (title and play/pause only) stays during playback so the system doesn't stop audio in the background. |
 | `listening.volume_key_sentence_nav` | Volume key sentence navigation | 音量键句子导航 | Playback | bool |  | `true` | Use the volume keys to jump to the previous or next sentence. · *only on android* |
 | `listening.audiobook_jump_threshold` | Return-to-position jump distance | 返回原位置的跳转距离 | Playback | choice | `15`, `30`, `60`, `120`, `300`, `600`, `900`, `1800` | `120` | Audio jumps at least this far (dragging the progress bar, tapping a sentence, chapter jumps) offer a return-to-position pill |
-| `listening.relisten_normal_speed` | Normal speed when jumping back | 往回跳时用原速重听 | Playback | bool |  | `false` | When playing faster than 1×, jumping back a short way plays at 1× until you reach where you were, then your speed returns |
+| `listening.relisten_normal_speed` | Normal speed when jumping back | 往回跳时用原速重听 | Playback | bool |  | `false` | When playing faster than 1×, jumping back a short way plays the sentence you land on at 1×, then your speed returns. The speed button shows both speeds meanwhile |
 | `reading_controls.invert_audiobook_skip_direction` | Invert bottom-bar skip buttons | 反转底栏前进后退按钮 | Playback | bool |  | `false` | Swap the previous and next sentence buttons in the bottom bar. |
 | `listening.image_pause` | Pause on image | 图片暂停 | Playback | number | 0.0 – 60.0 | `0.0` | Auto-pause when an image appears during playback. |
 | `listening.page_split_follow` | Sentences split across pages | 跨页句子 | Playback | choice | `next_sentence`, `page_edge`, `line_advance` | `page_edge` | Applies when Follow audio is on. Decides how the page moves when the current sentence does not fit on it. Advance by lines keeps the page and shifts it by just the lines the sentence needs. |
@@ -446,7 +447,7 @@ How to read this:
 | `video.subtitle.position` | Vertical position | 垂直位置 | Picture and subtitles › Subtitles › Position | number | 0.0 – 400.0 | `75.0` |  |
 | `video.subtitle.position_secondary` | Secondary subtitle position | 副字幕垂直位置 | Picture and subtitles › Subtitles › Position | number | 0.0 – 400.0 | `75.0` |  |
 | `video.subtitle.drag_adjust` | Drag to adjust position | 拖拽调整位置 | Picture and subtitles › Subtitles › Position | action |  |  | Drag a subtitle up or down to reposition it |
-| `video.subtitle.preferred_languages` | Default subtitle languages | 主字幕默认语言 | Picture and subtitles › Subtitles › Track selection | text |  |  | With several subtitle tracks, pick the first one that matches, in order (comma-separated; & means all must match). Empty = first text track. |
+| `video.subtitle.preferred_languages` | Default subtitle languages | 主字幕默认语言 | Picture and subtitles › Subtitles › Track selection | text |  |  | With several subtitle tracks, pick the first one that matches, in order (comma-separated; & means all must match). Empty = follow the video's language. Local videos stay without subtitles when every track is in another language; a track marked default on your media server still shows. |
 | `video.subtitle.secondary_preferred_languages` | Default secondary subtitle languages | 副字幕默认语言 | Picture and subtitles › Subtitles › Track selection | text |  |  | Same format as above. Empty = no secondary subtitle by default. |
 | `video.subtitle.obscure` | Obscure subtitles | 字幕遮蔽 | Picture and subtitles › Subtitles › Listening practice | choice | `none`, `blur`, `hide` | `none` | Choose how subtitles are obscured for listening practice: off, blurred (hover or tap to reveal), or hidden. |
 | `video.subtitle.obscure_reveal` | Primary: reveal when paused or hovered | 主字幕暂停或悬停时显形 | Picture and subtitles › Subtitles › Listening practice | bool |  | `true` | While the primary subtitle is blurred or hidden, pausing, looking a word up, hovering (desktop) or tapping it reveals it temporarily. Turn this off to keep it obscured no matter what. |
@@ -532,6 +533,7 @@ How to read this:
 | `music.crossfade` | Crossfade | 交叉淡入 | Playback | number | 0.0 – 12.0 | `0.0` | Fade between tracks; no longer bit-perfect, and turned off automatically with exclusive output. |
 | `music.crossfade_continuous` | Crossfade gapless tracks too | 连续曲目也淡入 | Playback | bool |  | `false` |  |
 | `music.plugin_quality` | Online plugin quality | 在线插件默认音质 | Playback | choice | `standard`, `high`, `lossless`, `hires` | `lossless` | Can also be switched per track in the player |
+| `music.adopt_discovered` | Music found in video folders | 视频文件夹里发现音乐时 | Adding music | choice | `ask`, `always`, `never` | `ask` | CDs and soundtracks that come with anime releases. Music already in your library stays. |
 | `music.replaygain` | ReplayGain | ReplayGain 响度均衡 | Loudness | bool |  | `true` | Album gain when playing an album in order, track gain otherwise |
 | `music.replaygain_preamp` | ReplayGain pre-amp | ReplayGain 预放大 | Loudness | number | -15.0 – 15.0 | `0.0` | Raise or lower overall volume on top of ReplayGain |
 | `music.loudness_scan` | Measure loudness of untagged tracks | 为无 ReplayGain 标签的曲目测量响度 | Loudness | bool |  | `true` | EBU R128 scan in the background. Results are stored in the library; your files are not modified. |
@@ -613,6 +615,7 @@ How to read this:
 | `game.gal_hook_click_lookup` | Tap a word to look it up | 单击文字查词 | Caption overlay · interaction | bool |  | `true` | Off means clicks on the caption never trigger a lookup — useful with click-through on, when you would rather not hit a word by accident. · *only on windows* |
 | `game.gal_hook_lookup_trigger` | Lookup trigger | 查词触发方式 | Caption overlay · interaction | choice | `0`, `1`, `2` | `0` | Which mouse button looks up the word under the pointer. Independent of the switch above: you can turn tap-lookup off and still look up with a side button. · *only on windows* |
 | `game.gal_hook_passthrough_blocks_mouse` | Caption still catches clicks while clicking through | 穿透时台词仍拦截点击 | Caption overlay · interaction | bool |  | `true` | On: text lines still take clicks so you can tap a word. Off: the whole overlay is transparent to the mouse — you can click whatever is underneath, but tapping words no longer works. · *only on windows* |
+| `game.gal_hook_text_idle_mode` | Hide text when idle | 平时收起台词 | Caption overlay · interaction | choice | `0`, `1`, `2` | `0` | The floating game text comes back when you move the mouse over it. While hidden, a small handle marks where it is. · *only on windows* |
 | `game.gal_hook_toolbar_auto_hide` | Auto-hide the toolbar | 自动隐藏功能栏 | Caption overlay · interaction | bool |  | `true` | Hide the toolbar until the pointer reaches the caption box. · *only on windows* |
 | `game.gal_hook_toolbar_labels` | Show button labels | 工具条显示文字 | Caption overlay · interaction | bool |  | `true` | Show a short caption under each overlay toolbar button; falls back to icons with hover tips when the overlay is too narrow · *only on windows* |
 | `game.fold_progressive_lines` | Merge split dialogue lines | 合并分段吐出的台词 | Caption overlay · interaction | bool |  | `true` | Fold multiple snapshots of the same line into one. · *only on windows* |
@@ -673,7 +676,7 @@ How to read this:
 | `lookup.page_pull_to_clear` | Pull down at the top to clear the search | 结果顶部下拉清空查询 | Lookup page | bool |  | `true` | Pulling down past the top of the results clears the query and returns to search history |
 | `lookup.maximum_terms` | Maximum dictionary headwords in result | 结果中的词头数量上限 | Lookup page | number | 0 –  | `10` | Maximum headwords listed per lookup; lower is faster |
 | `lookup.scan_length` | Scan window length | 扫描窗口长度 | Lookup page | number | 8 – 32 | `16` | How many characters from the cursor lookup and word splitting try as the longest candidate (8–32, default 16, 32 for English). Larger values match longer phrases but make each lookup slower. |
-| `lookup.ime_language` | Lookup input language | 查词输入法语言 | Lookup page | text | `none`, `ja`, `zh-Hans`, `zh-Hant`, `ko`, `en` | `none` | Which language the keyboard switches to when typing in the lookup box. · none / ja / zh-Hans / zh-Hant / ko / en（none = 未设置） |
+| `lookup.ime_language` | Lookup input language | 查词输入法语言 | Lookup page | text | `none`, `ja`, `zh-Hans`, `zh-Hant`, `ko`, `en`, `hi` | `none` | Which language the keyboard switches to when typing in the lookup box. · none / ja / zh-Hans / zh-Hant / ko / en / hi（none = 未设置） |
 | `lookup.ime_language.cli.check` | Lookup input language · check | 查词输入法语言 · check | Lookup page › Lookup input language | action |  |  | 查询当前设定的输入法语言在系统里是否有可用输入法 |
 | `lookup.scan_non_japanese` | Scan non-Japanese text | 扫描非日文文本 | Selection and hover | bool |  | `true` | When off, selection stops at non-Japanese characters |
 | `lookup.hover_auto_lookup` | Look up on hover | 悬停即查词 | Selection and hover | bool |  | `false` | Look up words automatically when the mouse hovers over text, without clicking or holding a modifier key. · *only on windows, macos* |
@@ -819,6 +822,8 @@ How to read this:
 | `card_creation.anki.cli.tag_include_hibiki` | Add "fushi" tag | 添加「fushi」标签 | Anki › Default tags | bool |  | `true` | Mark every card mined by Fushi |
 | `card_creation.anki.cli.tag_include_category` | Add source category tag | 添加来源分类标签 | Anki › Default tags | bool |  | `true` | Books get "book", videos get "video", games get "game", music gets "music", manga gets "manga" |
 | `card_creation.anki.cli.tag_nest_title_under_category` | Nest title tags under the category tag | 作品名标签挂在分类标签下 | Anki › Default tags | bool |  | `false` | Book, show and game name tags become hierarchical tags such as video::<title>, so the Anki tag tree groups them under their category |
+| `card_creation.anki.cli.tag_speech_subtitle` | Tag cards from speech-recognized subtitles | 语音识别字幕制的卡加标签 | Anki › Default tags | bool |  | `false` | For cards made from subtitles or lyrics that Fushi generated with speech recognition, so you can find sentences it may have misheard |
+| `card_creation.anki.cli.speech_subtitle_tag` | Tag name for speech-recognized subtitles | 语音识别字幕的标签名 | Anki › Default tags | text |  | `AI_Subtitles` | Leave empty to use "AI_Subtitles" |
 | `card_creation.anki.cli.tag_book_name` | Auto-add work title to tags | 自动添加作品名到标签 | Anki › Default tags | bool |  | `true` |  |
 | `card_creation.anki.cli.lapis_font_scale` | Card font scale | 卡片字号缩放 | Anki › Lapis card style | choice | `80`, `90`, `100`, `110`, `125`, `150` | `100` | Scales every Lapis font size; takes effect via "Apply style to Anki". |
 | `card_creation.anki.cli.lapis_custom_css` | Visual editor · CSS | 可视化编辑 · CSS | Anki › Lapis card style | text |  |  | 自定义 CSS 文本（多行建议走 --stdin）；写入后用 lapis_apply 才会推到 Anki |
@@ -1023,7 +1028,7 @@ How to read this:
 | `sync.fushi_server_config` | sync.fushi_server_config | sync.fushi_server_config | Devices › Pairing & devices | action |  |  | *user only* |
 | `sync.lan_devices` | sync.lan_devices | sync.lan_devices | Devices › Pairing & devices | action |  |  |  |
 | `sync.server_mode` | sync.server_mode | sync.server_mode | Devices › Host service › Service | action |  |  | *user only* · *destructive* |
-| `interconnect.transcode_host` | Transcode video for peers | 为对端转码视频 | Devices › Host service › Paired devices can… | bool |  | `true` | When a paired device plays a video from this host over a slow network, re-encode it to a lower bitrate on the fly. Needs ffmpeg; costs CPU on this device. |
+| `interconnect.transcode_host` | Transcode video for peers | 为连接的设备转码视频 | Devices › Host service › Paired devices can… | bool |  | `true` | When a paired device plays a video from this host over a slow network, re-encode it to a lower bitrate on the fly. Needs ffmpeg; costs CPU on this device. |
 | `interconnect.ai_relay_host` | Use this device's AI providers | 使用本机的 AI 提供商 | Devices › Host service › Paired devices can… | bool |  | `true` | Paired devices can add this device as an AI provider. Requests run with the providers set up here; API keys never leave this device, and usage counts against them. |
 | `ai.agent_for_peers` | Use this device's AI assistant | 使用本机的 AI 助手 | Devices › Host service › Paired devices can… | bool |  | `false` | Can change this device's library and settings; every change can be undone in the AI action log. Off by default. · *user only* |
 | `interconnect.game_stream_remote_launch` | Launch games remotely | 远程启动游戏 | Devices › Host service › Paired devices can… | bool |  | `false` | Paired devices can start games from this PC's library and stream them |
@@ -1050,8 +1055,8 @@ How to read this:
 | `interconnect.source_share_sync` | Receive shared sources | 接收共享来源 | Use the host's capabilities | bool |  | `true` | Servers (OPDS, AList, Kavita, OpenSubsonic, Jellyfin, Plex) the host chose to share join this device automatically, sign-in included. Only from hosts that marked this device as one of their own. |
 | `interconnect.source_share_plugins` | Also receive plugins | 也接收插件 | Use the host's capabilities | bool |  | `false` | Lets the host install the plugins it shares on this device. Plugins are third-party code: only turn this on if the host is yours. |
 | `interconnect.leaderboard_follow_login` | Sign in with a paired device's account | 跟随已配对设备自动登录 | Use the host's capabilities | bool |  | `true` | When this device has no Fushi account, sign in with a paired device's account automatically. |
-| `interconnect.profile_upload` | Upload configuration to host | 上传配置到对端 | Use the host's capabilities | action |  |  |  |
-| `interconnect.profile_download` | Download configuration from host | 从对端下载配置 | Use the host's capabilities | action |  |  |  |
+| `interconnect.profile_upload` | Upload configuration to host | 上传配置到主机 | Use the host's capabilities | action |  |  |  |
+| `interconnect.profile_download` | Download configuration from host | 从主机下载配置 | Use the host's capabilities | action |  |  |  |
 | `interconnect.host_update` | Host version | 主机版本 | Use the host's capabilities | action |  |  |  |
 | `interconnect.remote_debug` | Remote debugging | 远程调试 | Remote debugging | action |  |  |  |
 | `interconnect.remote_debug_viewer.sources` | interconnect.remote_debug_viewer.sources | interconnect.remote_debug_viewer.sources | Remote debugging › Remote debug logs | action |  |  |  |
@@ -1143,10 +1148,10 @@ How to read this:
 
 | Key | Name | 名称 | Where | Type | Values | Default | Notes |
 |---|---|---|---|---|---|---|---|
-| `downloads.cli.execution_host` | Download on device | 下载执行设备 |  | text |  | `local` | local = 本机；或已配对 host 的地址（候选见 `config run downloads.cli.execution_host_candidates`） · *only on android, windows, macos* |
+| `downloads.cli.execution_host` | Download on device | 下载执行设备 |  | text |  | `local` | local = 本机；或已配对主机的地址（候选见 `config run downloads.cli.execution_host_candidates`） · *only on android, windows, macos* |
 | `downloads.cli.execution_host_candidates` | Download on device · candidates | 下载执行设备 · candidates |  | action |  |  | *only on android, windows, macos* |
 | `downloads.cli.backend` | Download settings | 下载设置 |  | choice | `embedded`, `qbittorrent`, `fushi_host` | `embedded` (android, windows, macos) · `qbittorrent` (ios) | *only on android, windows, macos* |
-| `downloads.cli.engine_host` | Download device | 下载设备 |  | text |  |  | 借哪台已配对设备的 BT 引擎（下载后端 = fushi_host 时生效）；填已配对 host 的地址，候选见 `config run downloads.cli.execution_host_candidates` |
+| `downloads.cli.engine_host` | Download device | 下载设备 |  | text |  |  | 借哪台已配对设备的 BT 引擎（下载后端 = fushi_host 时生效）；填已配对主机的地址，候选见 `config run downloads.cli.execution_host_candidates` |
 | `downloads.cli.save_root` | Download folder | 下载目录 |  | text |  |  | 下载目录绝对路径（只影响之后新增的任务）；恢复默认用 config run downloads.cli.save_root_reset · *only on android, windows, macos* |
 | `downloads.cli.save_root_reset` | Restore default | 恢复默认 |  | action |  |  | *only on android, windows, macos* |
 | `downloads.cli.save_root_issue` | The configured download folder is unavailable, so the default folder is being used. | 配置的下载目录当前不可用，已回退到默认目录。 |  | status |  |  | *only on android, windows, macos* |
@@ -1181,6 +1186,8 @@ How to read this:
 | `downloads.cli.ban_relative_cheat` | Ban relative progress cheat | 封禁相对进度作弊 | Engine and seeding | bool |  | `false` | *only on android, windows, macos* |
 | `downloads.cli.max_ip_ports` | Max ports per IP | 同 IP 最大端口数 | Engine and seeding | number | 0 –  | `0` | 0 = off · *only on android, windows, macos* |
 | `downloads.cli.ban_time_minutes` | Ban duration (min) | 封禁时长（分钟） | Engine and seeding | number | 0 –  | `0` | 0 = permanent · *only on android, windows, macos* |
+| `downloads.cli.ip_blocklist` | Don't upload to IPs on a shared blocklist | 不给共享名单里的 IP 上传 | Engine and seeding | bool |  | `true` | Updated every 4 hours from the PeerBanHelper community list (PBH-BTN, CC BY 4.0). You can still download from listed peers, and nothing is reported. |
+| `downloads.cli.ip_blocklist_url` | Blocklist URL | 名单地址 | Engine and seeding | text |  | `https://bcr.pbh-btn.com/combine/all.txt` |  |
 | `downloads.routing.cli.path_mappings` | qBittorrent path mappings | qBittorrent 路径映射 | Completed downloads | list |  |  | *only on android, windows, macos* |
 | `downloads.routing.cli.target_source` | Default folder | 默认文件夹 | Completed downloads | text |  | `none` | none = 不指定；或本机视频来源 id（候选见 `config run downloads.routing.cli.target_source_candidates`） · *only on android, windows, macos* |
 | `downloads.routing.cli.target_source_candidates` | Default folder · candidates | 默认文件夹 · candidates | Completed downloads | action |  |  | *only on android, windows, macos* |

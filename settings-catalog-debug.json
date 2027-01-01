@@ -1,7 +1,7 @@
 {
  "schema": 1,
  "app": "Fushi",
- "appVersion": "3.4.2",
+ "appVersion": "3.5.0",
  "source": "https://github.com/hajisensai/Fushi/blob/develop/fushi/test/settings/settings_catalog_export_test.dart",
  "locales": [
   "en",
@@ -13,7 +13,7 @@
   "windows",
   "macos"
  ],
- "count": 1044,
+ "count": 1051,
  "settings": [
   {
    "key": "appearance.language",
@@ -190,10 +190,14 @@
     {
      "value": "en",
      "label": {}
+    },
+    {
+     "value": "hi",
+     "label": {}
     }
    ],
    "default": "none",
-   "help": "none / ja / zh-Hans / zh-Hant / ko / en（none = 未设置）"
+   "help": "none / ja / zh-Hans / zh-Hant / ko / en / hi（none = 未设置）"
   },
   {
    "key": "library.content_language.cli.item",
@@ -220,7 +224,7 @@
     },
     {
      "name": "language",
-     "help": "ja / zh-Hans / zh-Hant / ko / en 或 auto（恢复自动）；省略 = 只查询",
+     "help": "ja / zh-Hans / zh-Hant / ko / en / hi 或 auto（恢复自动）；省略 = 只查询",
      "required": false
     }
    ]
@@ -7469,7 +7473,7 @@
    },
    "min": 8.0,
    "max": 128.0,
-   "default": 20.0
+   "default": 22.0
   },
   {
    "key": "reading_display.font_weight",
@@ -8141,6 +8145,24 @@
    "default": true
   },
   {
+   "key": "reading_display.vert_corner_quotes",
+   "kind": "value",
+   "type": "bool",
+   "title": {
+    "en": "Corner brackets for quotes",
+    "zh-CN": "弯引号显示为直角引号"
+   },
+   "path": {
+    "en": "Reading › Advanced",
+    "zh-CN": "阅读 › 高级"
+   },
+   "description": {
+    "en": "In vertical Chinese books, show curly quotes as 「」, or as 『』 in books marked as Simplified Chinese. The book's text is not changed.",
+    "zh-CN": "中文书竖排时，把弯引号显示为「」；标明是简体的书显示为『』。不改动书的内容"
+   },
+   "default": true
+  },
+  {
    "key": "reading_display.vert_kerning",
    "kind": "value",
    "type": "bool",
@@ -8521,8 +8543,8 @@
     "zh-CN": "听书 › 播放"
    },
    "description": {
-    "en": "When playing faster than 1×, jumping back a short way plays at 1× until you reach where you were, then your speed returns",
-    "zh-CN": "倍速高于 1× 时，往回跳一小段会先用 1× 播放，听回跳转前的位置后自动恢复倍速"
+    "en": "When playing faster than 1×, jumping back a short way plays the sentence you land on at 1×, then your speed returns. The speed button shows both speeds meanwhile",
+    "zh-CN": "倍速高于 1× 时，往回跳一小段，跳到的那一句用 1× 播放，念完自动恢复倍速；期间倍速按钮会同时显示两个速度"
    },
    "default": false
   },
@@ -11152,8 +11174,8 @@
     "zh-CN": "视频 › 画面与字幕 › 字幕 › 轨道选择"
    },
    "description": {
-    "en": "With several subtitle tracks, pick the first one that matches, in order (comma-separated; & means all must match). Empty = first text track.",
-    "zh-CN": "有多条字幕轨时按顺序挑第一条命中的（逗号分隔，& 表示同时满足）。留空 = 第一条文本轨。"
+    "en": "With several subtitle tracks, pick the first one that matches, in order (comma-separated; & means all must match). Empty = follow the video's language. Local videos stay without subtitles when every track is in another language; a track marked default on your media server still shows.",
+    "zh-CN": "有多条字幕轨时按顺序挑第一条命中的（逗号分隔，& 表示同时满足）。留空 = 跟随视频语言。本地视频里全是别的语言时不自动显示字幕；媒体服务器标为默认的字幕照样显示。"
    },
    "default": ""
   },
@@ -13082,6 +13104,47 @@
    "default": "lossless"
   },
   {
+   "key": "music.adopt_discovered",
+   "kind": "value",
+   "type": "choice",
+   "title": {
+    "en": "Music found in video folders",
+    "zh-CN": "视频文件夹里发现音乐时"
+   },
+   "path": {
+    "en": "Music › Adding music",
+    "zh-CN": "音乐 › 收进音乐库"
+   },
+   "description": {
+    "en": "CDs and soundtracks that come with anime releases. Music already in your library stays.",
+    "zh-CN": "动画等视频附带的 CD、原声带。已经在音乐库里的不受影响。"
+   },
+   "options": [
+    {
+     "value": "ask",
+     "label": {
+      "en": "Ask first",
+      "zh-CN": "先问我"
+     }
+    },
+    {
+     "value": "always",
+     "label": {
+      "en": "Add",
+      "zh-CN": "直接加入"
+     }
+    },
+    {
+     "value": "never",
+     "label": {
+      "en": "Don't add",
+      "zh-CN": "不加入"
+     }
+    }
+   ],
+   "default": "ask"
+  },
+  {
    "key": "music.replaygain",
    "kind": "value",
    "type": "bool",
@@ -14484,6 +14547,50 @@
    ]
   },
   {
+   "key": "game.gal_hook_text_idle_mode",
+   "kind": "value",
+   "type": "choice",
+   "title": {
+    "en": "Hide text when idle",
+    "zh-CN": "平时收起台词"
+   },
+   "path": {
+    "en": "Game › Caption overlay · interaction",
+    "zh-CN": "游戏 › 台词浮窗 · 交互"
+   },
+   "description": {
+    "en": "The floating game text comes back when you move the mouse over it. While hidden, a small handle marks where it is.",
+    "zh-CN": "鼠标移到台词框附近时完整显示，移开后再收起。隐藏时原位会留一个小把手。"
+   },
+   "options": [
+    {
+     "value": "0",
+     "label": {
+      "en": "Always show",
+      "zh-CN": "一直显示"
+     }
+    },
+    {
+     "value": "1",
+     "label": {
+      "en": "Dim",
+      "zh-CN": "变淡"
+     }
+    },
+    {
+     "value": "2",
+     "label": {
+      "en": "Hide",
+      "zh-CN": "隐藏"
+     }
+    }
+   ],
+   "default": "0",
+   "platforms": [
+    "windows"
+   ]
+  },
+  {
    "key": "game.gal_hook_toolbar_auto_hide",
    "kind": "value",
    "type": "bool",
@@ -15649,10 +15756,14 @@
     {
      "value": "en",
      "label": {}
+    },
+    {
+     "value": "hi",
+     "label": {}
     }
    ],
    "default": "none",
-   "help": "none / ja / zh-Hans / zh-Hant / ko / en（none = 未设置）"
+   "help": "none / ja / zh-Hans / zh-Hant / ko / en / hi（none = 未设置）"
   },
   {
    "key": "lookup.ime_language.cli.check",
@@ -17253,7 +17364,7 @@
     "en": "Card creation › Default tags",
     "zh-CN": "制卡 › 默认标签"
    },
-   "hint": "在命令行用 `config set card_creation.anki.cli.global_tags` / `tags` / `tag_include_hibiki` / `tag_include_category` / `tag_nest_title_under_category` / `tag_book_name`"
+   "hint": "在命令行用 `config set card_creation.anki.cli.global_tags` / `tags` / `tag_include_hibiki` / `tag_include_category` / `tag_nest_title_under_category` / `tag_book_name` / `tag_speech_subtitle` / `speech_subtitle_tag`"
   },
   {
    "key": "card_creation.anki.include_work_tags",
@@ -18418,7 +18529,7 @@
    "fields": [
     {
      "name": "label",
-     "help": "站点名称（add 可省略，省略时用 host）",
+     "help": "站点名称（add 可省略，省略时用域名）",
      "required": false
     },
     {
@@ -21648,7 +21759,7 @@
     },
     {
      "name": "token",
-     "help": "op=token 时的对端访问令牌；不给 = 清掉手动令牌",
+     "help": "op=token 时的主机访问令牌；不给 = 清掉手动令牌",
      "required": false,
      "secret": true
     }
@@ -21662,7 +21773,7 @@
    "fields": [
     {
      "name": "url",
-     "help": "http(s)://主机:端口（不写 scheme 时先探测对端讲 https 还是 http）",
+     "help": "http(s)://主机:端口（不写 scheme 时先探测主机讲 https 还是 http）",
      "required": false
     },
     {
@@ -21672,7 +21783,7 @@
     },
     {
      "name": "lookup",
-     "help": "true / false：用这台 host 的服务器词典查词（同一台 host 的地址一起改）",
+     "help": "true / false：用这台主机的服务器词典查词（同一台主机的地址一起改）",
      "required": false
     },
     {
@@ -21713,7 +21824,7 @@
     },
     {
      "name": "fingerprint",
-     "help": "op=connect 且对端是 https 时：核对过的对端证书指纹（不给时报回来供核对）",
+     "help": "op=connect 且主机是 https 时：核对过的主机证书指纹（不给时报回来供核对）",
      "required": false
     }
    ]
@@ -21741,12 +21852,12 @@
     },
     {
      "name": "port",
-     "help": "op=set：端口 1–65535（下次启动 host 时生效）",
+     "help": "op=set：端口 1–65535（下次启动主机时生效）",
      "required": false
     },
     {
      "name": "tls",
-     "help": "op=set：true / false（host 在跑时立即重启）",
+     "help": "op=set：true / false（主机在跑时立即重启）",
      "required": false
     },
     {
@@ -21782,7 +21893,7 @@
    "type": "bool",
    "title": {
     "en": "Transcode video for peers",
-    "zh-CN": "为对端转码视频"
+    "zh-CN": "为连接的设备转码视频"
    },
    "path": {
     "en": "Fushi Interconnect › Devices › Host service › Paired devices can…",
@@ -22063,11 +22174,11 @@
    },
    "path": {
     "en": "Fushi Interconnect › Upload to peer",
-    "zh-CN": "Fushi 互联 › 上传到对端"
+    "zh-CN": "Fushi 互联 › 上传到主机"
    },
    "description": {
     "en": "Sync this device's books and reading content up to the interconnect peer.",
-    "zh-CN": "把本设备的书籍/阅读内容上传同步到互联对端。"
+    "zh-CN": "把本设备的书籍/阅读内容上传同步到互联主机。"
    },
    "default": false
   },
@@ -22081,11 +22192,11 @@
    },
    "path": {
     "en": "Fushi Interconnect › Upload to peer",
-    "zh-CN": "Fushi 互联 › 上传到对端"
+    "zh-CN": "Fushi 互联 › 上传到主机"
    },
    "description": {
     "en": "Sync this device's manga up to the interconnect peer.",
-    "zh-CN": "把本设备的漫画上传同步到互联对端。"
+    "zh-CN": "把本设备的漫画上传同步到互联主机。"
    },
    "default": false
   },
@@ -22099,11 +22210,11 @@
    },
    "path": {
     "en": "Fushi Interconnect › Upload to peer",
-    "zh-CN": "Fushi 互联 › 上传到对端"
+    "zh-CN": "Fushi 互联 › 上传到主机"
    },
    "description": {
     "en": "Sync audiobook audio and subtitles with the interconnect peer both ways: send this device's new or changed audiobooks and download changes for books you already have (large). Turn it on on each device.",
-    "zh-CN": "与互联对端双向同步有声书音频和字幕：上传本设备新增或改动的有声书，并为本设备已有的书下载对端的改动（体积较大）。每台设备都要打开。"
+    "zh-CN": "与互联主机双向同步有声书音频和字幕：上传本设备新增或改动的有声书，并为本设备已有的书下载主机的改动（体积较大）。每台设备都要打开。"
    },
    "default": false
   },
@@ -22117,11 +22228,11 @@
    },
    "path": {
     "en": "Fushi Interconnect › Upload to peer",
-    "zh-CN": "Fushi 互联 › 上传到对端"
+    "zh-CN": "Fushi 互联 › 上传到主机"
    },
    "description": {
     "en": "Sync this device's local video files up to the interconnect peer (large).",
-    "zh-CN": "把本设备的本地视频文件上传同步到互联对端（体积较大）。"
+    "zh-CN": "把本设备的本地视频文件上传同步到互联主机（体积较大）。"
    },
    "default": false
   },
@@ -22135,7 +22246,7 @@
    },
    "path": {
     "en": "Fushi Interconnect › Upload to peer",
-    "zh-CN": "Fushi 互联 › 上传到对端"
+    "zh-CN": "Fushi 互联 › 上传到主机"
    },
    "runnable": true,
    "params": [
@@ -22161,7 +22272,7 @@
    },
    "path": {
     "en": "Fushi Interconnect › Upload to peer",
-    "zh-CN": "Fushi 互联 › 上传到对端"
+    "zh-CN": "Fushi 互联 › 上传到主机"
    },
    "runnable": true,
    "params": [
@@ -22187,7 +22298,7 @@
    },
    "path": {
     "en": "Fushi Interconnect › Upload to peer",
-    "zh-CN": "Fushi 互联 › 上传到对端"
+    "zh-CN": "Fushi 互联 › 上传到主机"
    },
    "runnable": true,
    "params": [
@@ -22295,7 +22406,7 @@
    "type": "action",
    "title": {
     "en": "Upload configuration to host",
-    "zh-CN": "上传配置到对端"
+    "zh-CN": "上传配置到主机"
    },
    "path": {
     "en": "Fushi Interconnect › Use the host's capabilities",
@@ -22309,7 +22420,7 @@
    "type": "action",
    "title": {
     "en": "Download configuration from host",
-    "zh-CN": "从对端下载配置"
+    "zh-CN": "从主机下载配置"
    },
    "path": {
     "en": "Fushi Interconnect › Use the host's capabilities",
@@ -24290,6 +24401,42 @@
    "default": false
   },
   {
+   "key": "card_creation.anki.cli.tag_speech_subtitle",
+   "kind": "value",
+   "type": "bool",
+   "title": {
+    "en": "Tag cards from speech-recognized subtitles",
+    "zh-CN": "语音识别字幕制的卡加标签"
+   },
+   "path": {
+    "en": "Card creation › Anki › Default tags",
+    "zh-CN": "制卡 › Anki › 默认标签"
+   },
+   "description": {
+    "en": "For cards made from subtitles or lyrics that Fushi generated with speech recognition, so you can find sentences it may have misheard",
+    "zh-CN": "字幕或歌词是 Fushi 语音识别出来的，制卡时加上标签，方便以后找出可能听错的句子"
+   },
+   "default": false
+  },
+  {
+   "key": "card_creation.anki.cli.speech_subtitle_tag",
+   "kind": "value",
+   "type": "text",
+   "title": {
+    "en": "Tag name for speech-recognized subtitles",
+    "zh-CN": "语音识别字幕的标签名"
+   },
+   "path": {
+    "en": "Card creation › Anki › Default tags",
+    "zh-CN": "制卡 › Anki › 默认标签"
+   },
+   "description": {
+    "en": "Leave empty to use \"AI_Subtitles\"",
+    "zh-CN": "留空则用「AI_Subtitles」"
+   },
+   "default": "AI_Subtitles"
+  },
+  {
    "key": "card_creation.anki.cli.tag_book_name",
    "kind": "value",
    "type": "bool",
@@ -24800,7 +24947,7 @@
     "windows",
     "macos"
    ],
-   "help": "local = 本机；或已配对 host 的地址（候选见 `config run downloads.cli.execution_host_candidates`）"
+   "help": "local = 本机；或已配对主机的地址（候选见 `config run downloads.cli.execution_host_candidates`）"
   },
   {
    "key": "downloads.cli.execution_host_candidates",
@@ -24881,7 +25028,7 @@
     "zh-CN": "下载"
    },
    "default": "",
-   "help": "借哪台已配对设备的 BT 引擎（下载后端 = fushi_host 时生效）；填已配对 host 的地址，候选见 `config run downloads.cli.execution_host_candidates`"
+   "help": "借哪台已配对设备的 BT 引擎（下载后端 = fushi_host 时生效）；填已配对主机的地址，候选见 `config run downloads.cli.execution_host_candidates`"
   },
   {
    "key": "downloads.cli.save_root",
@@ -25606,6 +25753,38 @@
     "windows",
     "macos"
    ]
+  },
+  {
+   "key": "downloads.cli.ip_blocklist",
+   "kind": "value",
+   "type": "bool",
+   "title": {
+    "en": "Don't upload to IPs on a shared blocklist",
+    "zh-CN": "不给共享名单里的 IP 上传"
+   },
+   "path": {
+    "en": "Downloads › Engine and seeding",
+    "zh-CN": "下载 › 引擎与做种"
+   },
+   "description": {
+    "en": "Updated every 4 hours from the PeerBanHelper community list (PBH-BTN, CC BY 4.0). You can still download from listed peers, and nothing is reported.",
+    "zh-CN": "每 4 小时更新，默认用 PeerBanHelper 社区名单（PBH-BTN，CC BY 4.0）。仍可从名单里的人下载，不会上报任何数据。"
+   },
+   "default": true
+  },
+  {
+   "key": "downloads.cli.ip_blocklist_url",
+   "kind": "value",
+   "type": "text",
+   "title": {
+    "en": "Blocklist URL",
+    "zh-CN": "名单地址"
+   },
+   "path": {
+    "en": "Downloads › Engine and seeding",
+    "zh-CN": "下载 › 引擎与做种"
+   },
+   "default": "https://bcr.pbh-btn.com/combine/all.txt"
   },
   {
    "key": "services.jimaku.cli.enabled",
