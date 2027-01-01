@@ -183,22 +183,18 @@ jobs:
   # 时秒发、不重新构建）。build job 只构建 + 签名 + 上传 run artifact；这里下载 artifact
   # 后才做 GitHub Release 创建 / 上传、滚动 debug 清理、更新清单、反馈回填、main 同步。
   #
-  # 审批门：workflow_dispatch 的 formal / beta 走环境 `release-publish`（必需审批人
-  # hajisensai、允许自审），job 停在「Waiting」直到批准；push 的滚动 debug 与手动发
-  # GitHub Release（`release` 事件，本身就是发布动作）走无保护规则的 `release-auto`，
-  # 不等人。不用「表达式算出空串 = 不挂环境」：官方文档没写这条语义，push 发布每天
-  # 跑十几次，赌错就是全停；两个具名环境的行为都有文档保证。
-  # build_only 时两个发布开关都是 false，job 级 if 直接跳过，不会弹审批。
-  # release-desktop.yml 的 publish / testflight 两个 job 挂同一个门（本 job 叫 publish-android：
-  # 两条 workflow 的 job 名按产出不相交，守卫 release_workflow_push_branches_guard_test），同 tag 两条
-  # dispatch 都停在门口，两条都批准才是完整的一次发版。流程见 docs/agent/release.md
-  # 「正式版预构建与审批发布」；守卫 fushi/test/build/release_publish_gate_guard_test.dart。
+  # 不等人批准（2027-01-01 用户：「为什么总要我审批，直接弄不就行了」，取代 2026-10-17 的审批门）：
+  # 三个通道都走无保护规则的环境 `release-auto`，挡在前面的只有发包门（tests 全绿）。
+  # build_only 时两个发布开关都是 false，job 级 if 直接跳过。
+  # 本 job 叫 publish-android：两条 workflow 的 job 名按产出不相交（守卫
+  # release_workflow_push_branches_guard_test）。流程见 docs/agent/release.md「手动发版」；
+  # 守卫 fushi/test/build/release_publish_gate_guard_test.dart。
   publish-android:
     # 发包前强制门（2026-12-30）：tests（主应用单测分片 + analyze / 包测试）不绿就不发，三个通道、
     # 手动与自动一样，没有跳过的开关。同一提交已有 release-gate 章时 tests 只跑 checks 一片。
     needs: [build, tests]
     if: ${{ !(vars.FUSHI_PAUSE_DEBUG_RELEASE == 'true' && (github.event_name == 'push' || github.event.inputs.channel == 'debug')) && !cancelled() && needs.build.result == 'success' && needs.tests.result == 'success' && (github.event_name == 'release' || needs.build.outputs.publish_managed_release == 'true' || needs.build.outputs.publish_manifest == 'true') && (github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v0') || startsWith(github.event.release.tag_name, 'v1') || startsWith(github.event.release.tag_name, 'v2') || startsWith(github.event.release.tag_name, 'v3') || startsWith(github.event.release.tag_name, 'v4') || startsWith(github.event.release.tag_name, 'v5') || startsWith(github.event.release.tag_name, 'v6') || startsWith(github.event.release.tag_name, 'v7') || startsWith(github.event.release.tag_name, 'v8') || startsWith(github.event.release.tag_name, 'v9')) }}
-    environment: ${{ (github.event_name == 'workflow_dispatch' && (github.event.inputs.channel == 'formal' || github.event.inputs.channel == 'beta')) && 'release-publish' || 'release-auto' }}
+    environment: release-auto
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:

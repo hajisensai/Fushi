@@ -1350,9 +1350,8 @@ jobs:
           name: fushi-${{ steps.channel.outputs.channel }}-apk-${{ github.sha }}
           path: fushi/build/release-artifacts/*.apk
           if-no-files-found: ignore
-          # 正式 / 测试版 dispatch 的 publish job 要等人工审批（环境 release-publish，
-          # 待审批 job 最长挂 30 天），publish job 从这份 artifact 取 APK：保留期必须
-          # 盖住整个审批窗口，否则过了 14 天再批就发不出去。
+          # publish job 从这份 artifact 取 APK。正式 / 测试版留 30 天：某个平台红了，
+          # 修好后重跑失败的 job（GitHub 允许 30 天内）时还取得到。
           retention-days: ${{ (github.event_name == 'workflow_dispatch' && (github.event.inputs.channel == 'formal' || github.event.inputs.channel == 'beta')) && 30 || 14 }}
 
       # 失败诊断：上面那步只在全绿时上传（发布 job 要下载它）；红了的 run 也留一份查原因，
