@@ -577,6 +577,47 @@ Widget _musicBarCloseButton(BuildContext context, MusicSession session) =>
       ),
     );
 
+/// 音量弹层里的一行：图标 + 滑杆，左右留一样的边距。滑杆的轨道画满自己的宽度
+/// （两套设计系统都不自带内距），边距由这里给。
+class MusicVolumePanel extends StatelessWidget {
+  const MusicVolumePanel({
+    required this.volume,
+    required this.onChanged,
+    required this.onChangeEnd,
+    super.key,
+  });
+
+  static const double width = 264;
+  static const double inset = 20;
+
+  final double volume;
+  final ValueChanged<double> onChanged;
+  final VoidCallback onChangeEnd;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: inset),
+    child: Row(
+      children: <Widget>[
+        FushiIcon(
+          volume <= 0 ? FushiIcons.volumeOff : FushiIcons.volumeUp,
+          size: 20,
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: adaptiveSlider(
+            context: context,
+            value: volume.clamp(0, 100),
+            max: 100,
+            onChanged: onChanged,
+            onChangeEnd: (_) => onChangeEnd(),
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
 /// 音量按钮：点开弹出音量滑杆（迷你条与播放页共用，读写 [AppModel.musicVolume]）。
 class MusicVolumeButton extends ConsumerStatefulWidget {
   const MusicVolumeButton({
@@ -627,29 +668,17 @@ class _MusicVolumeButtonState extends ConsumerState<MusicVolumeButton> {
           builder: (BuildContext context, StateSetter setInner) {
             final double v =
                 _dragging ?? MusicPreferences(appModel.prefsRepo).musicVolume;
+            // 最外层必须是带宽度的 [SizedBox]：自由内容弹层按它定宽。
             return SizedBox(
-              width: 240,
-              child: Row(
-                children: <Widget>[
-                  const SizedBox(width: 12),
-                  FushiIcon(
-                    v <= 0 ? FushiIcons.volumeOff : FushiIcons.volumeUp,
-                    size: 20,
-                  ),
-                  Expanded(
-                    child: adaptiveSlider(
-                      context: context,
-                      value: v.clamp(0, 100),
-                      max: 100,
-                      onChanged: (double next) {
-                        setInner(() => _dragging = next);
-                        setState(() {});
-                        unawaited(appModel.musicHost.setMusicVolume(next));
-                      },
-                      onChangeEnd: (_) => setState(() => _dragging = null),
-                    ),
-                  ),
-                ],
+              width: MusicVolumePanel.width,
+              child: MusicVolumePanel(
+                volume: v,
+                onChanged: (double next) {
+                  setInner(() => _dragging = next);
+                  setState(() {});
+                  unawaited(appModel.musicHost.setMusicVolume(next));
+                },
+                onChangeEnd: () => setState(() => _dragging = null),
               ),
             );
           },
