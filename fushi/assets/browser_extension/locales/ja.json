@@ -676,5 +676,11 @@
   "dialog_cancel": "キャンセル",
   "anki_note_open_failed": "Anki でカードを開けませんでした。",
   "anki_open_no_card": "この単語のカードが Anki に見つかりません。",
-  "anki_card_action_failed": "カード操作に失敗しました。もう一度お試しください。"
+  "anki_card_action_failed": "カード操作に失敗しました。もう一度お試しください。",
+  "popup_nav_dictionary_count": "辞書 {current}/{total}",
+  "popup_nav_entry_count": "見出し {current}/{total}",
+  "popup_nav_dictionary_filter": "辞書名で検索",
+  "popup_nav_choose_dictionary": "辞書を選ぶ",
+  "popup_nav_next_dictionary_named": "次の辞書：{name}",
+  "popup_nav_prev_dictionary_named": "前の辞書：{name}"
 }

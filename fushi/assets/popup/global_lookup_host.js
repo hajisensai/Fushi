@@ -1106,6 +1106,80 @@
     style.top = Math.max(area.top, Math.min(bottom, record.position.top)) + 'px';
   }
 
+  // ---------- 跳转条（popup.js 95-jump-bar.js）----------
+  // 画在最上面那张卡外侧、图层里；占的矩形与卡片一起并进窗口区域（shellRects），否则会被裁掉。只有桌面
+  // 覆盖窗知道可用区域（windowControls），其余（游戏内卡片、面板）画在卡片里。
+  var navRail = null; // { owner, rect }：正画着的那一根，图层坐标
+
+  function navApi(record) {
+    try {
+      var win = record.iframe.contentWindow;
+      return win && win.fushiNavOutside ? win : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  // 量内容高之前：画在卡片里时它自己占一行，先定下来。
+  function prepareNavRail(record) {
+    var win = navApi(record);
+    if (!win) return;
+    if (windowControls ? !record.navOutside : record.navOutside !== false) {
+      record.navOutside = !!windowControls;
+      if (!windowControls) win.fushiNavOutside.remove();
+      if (win.fushiNavSetPlacement(windowControls ? 'outside' : 'inline')) {
+        record.contentMeasureDirty = true;
+      }
+    }
+  }
+
+  // 卡片都摆好之后：返回要并进窗口的矩形（[left, top, width, height]），没画是 null。
+  function syncNavRail(route) {
+    navRail = null;
+    if (!windowControls) return null;
+    var top = null;
+    frames.forEach(function (record) {
+      if (sameRoute(record.route, route) && record.contentReady) top = record;
+    });
+    frames.forEach(function (record) {
+      var win = navApi(record);
+      if (!win) return;
+      var style = record.shell.style;
+      var rect = win.fushiNavOutside.sync({
+        parent: record.shell.parentNode,
+        fixed: false,
+        radius: '10px',
+        hidden: record !== top,
+        card: {
+          left: parseFloat(style.left) || 0,
+          top: parseFloat(style.top) || 0,
+          width: parseFloat(style.width) || 0,
+          height: parseFloat(style.height) || 0,
+        },
+        area: windowControls,
+        // 坐标原点就是取词处。
+        avoid: { left: -24, top: -16, width: 48, height: 32 },
+        onChange: function () { scheduleMeasure(record.route, true); },
+      });
+      if (rect) navRail = { owner: record, rect: rect };
+    });
+    return navRail ? [navRail.rect.left, navRail.rect.top, navRail.rect.width, navRail.rect.height] : null;
+  }
+
+  function removeNavRail(record) {
+    if (navRail && navRail.owner === record) navRail = null;
+    record.navOutside = undefined;
+    var win = navApi(record);
+    if (win) win.fushiNavOutside.remove();
+  }
+
+  function onNavRail(x, y) {
+    if (!navRail) return false;
+    var left = navRail.rect.left - layerOffsetLeft;
+    var top = navRail.rect.top - layerOffsetTop;
+    return x >= left && x <= left + navRail.rect.width && y >= top && y <= top + navRail.rect.height;
+  }
+
   function syncWindowControls(record) {
     var shell = record.shell;
     var iframe = record.iframe;
@@ -1489,6 +1563,7 @@
   }
 
   function stopRecordCallbacks(record) {
+    removeNavRail(record);
     if (!record) {
       return;
     }
@@ -3606,6 +3681,7 @@
           ? plannedFrame.height
           : (parseFloat(record.shell.style.height) || 0);
       var height = plannedHeight;
+      prepareNavRail(record);
       var measured = measureContentHeight(
           record, allowCachedMeasurements === true);
       if (measured > 0) {
@@ -3652,6 +3728,16 @@
     });
     if (!routedFrameCount) {
       return;
+    }
+    var rail = syncNavRail(route);
+    if (rail) {
+      shellRects.push(rail);
+      minLeftAll = Math.min(minLeftAll, rail[0]);
+      minTopAll = Math.min(minTopAll, rail[1]);
+      minLeft = Math.min(minLeft, rail[0]);
+      minTop = Math.min(minTop, rail[1]);
+      maxRight = Math.max(maxRight, rail[0] + rail[2]);
+      maxBottom = Math.max(maxBottom, rail[1] + rail[3]);
     }
     // No content-ready shell yet (bootstrap first reveal): follow all placed
     // shells so the reveal geometry is identical to the pre-fix behaviour.
@@ -4131,6 +4217,7 @@
       return;
     }
     dismissingRoot = true;
+    if (navRail) removeNavRail(navRail.owner);
     var posted = false;
     var post = function () {
       if (posted) {
@@ -4200,7 +4287,7 @@
     if (lookupPinned) return;
     var t = event && event.target;
     if (t && typeof t.closest === 'function' &&
-        t.closest('.global-lookup-frame-shell')) {
+        t.closest('.global-lookup-frame-shell, .fushi-nav-rail')) {
       // On a shell: let popup.js (inside the iframe) decide per-layer. The
       // close-X has its own stopPropagation handler, so it never reaches here.
       return;
@@ -4217,6 +4304,7 @@
   // Returns whether the click hit any shell (C++ uses it for logging).
   function handleGlobalClick(x, y) {
     if (lookupPinned) return true;
+    if (onNavRail(x, y)) return true;
     var frameId = frameIdAtPoint(x, y);
     if (frameId != null) {
       return true; // Card hit: popup.js owns the per-layer decision.

@@ -517,7 +517,7 @@ const fushiPopupDisplaySettings = [
     ["harmonicFrequency","--fushi-harmonic-frequency","bool",false],
     ["showExpressionTags","--fushi-expression-tags","bool",false],
     ["popupNavButtons","--fushi-popup-nav","bool",true],
-    ["popupNavAlwaysOpen","--fushi-popup-nav-open","bool",true],
+    ["popupNavTabs","--fushi-popup-nav-tabs","bool",true],
     ["popupNavLeft","--fushi-popup-nav-left","bool",true],
     ["popupNavPosition","--fushi-popup-nav-position","int",true],
     ["popupNavSize","--fushi-popup-nav-size","int",true],

@@ -143,6 +143,8 @@ final class OverlayPopupBridgeHost implements PopupBridgeHost {
     PopupBridge.updateEntry => true,
     // 裸窗口的已制卡面板由 popup.js 自绘，不走主窗的 minedCardAction。
     PopupBridge.minedCardAction ||
+    // 裸窗口的跳转条还由页面自己画。
+    PopupBridge.popupNavState ||
     // 撤销覆写目前只有浏览器扩展接了。
     PopupBridge.undoUpdateEntry ||
     // 词典翻阅只在 app 内（翻阅页 / 查词结果页）。

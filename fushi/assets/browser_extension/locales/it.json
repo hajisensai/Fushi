@@ -676,5 +676,11 @@
   "dialog_cancel": "ANNULLA",
   "anki_note_open_failed": "Impossibile aprire la carta in Anki.",
   "anki_open_no_card": "Nessuna carta trovata per questa parola in Anki.",
-  "anki_card_action_failed": "Azione carta fallita. Riprova."
+  "anki_card_action_failed": "Azione carta fallita. Riprova.",
+  "popup_nav_dictionary_count": "Dictionary {current}/{total}",
+  "popup_nav_entry_count": "Entry {current}/{total}",
+  "popup_nav_dictionary_filter": "Search dictionary names",
+  "popup_nav_choose_dictionary": "Choose dictionary",
+  "popup_nav_next_dictionary_named": "Next: {name}",
+  "popup_nav_prev_dictionary_named": "Previous: {name}"
 }

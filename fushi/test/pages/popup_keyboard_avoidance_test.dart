@@ -257,6 +257,18 @@ void main() {
       );
     });
 
+    test('独立查词窗的卡片一律经 _framedCard 落位', () {
+      final String body = methodBody(
+        read('lib/src/pages/implementations/popup_dictionary_page.dart'),
+        'Widget _buildPositionedCardFor(',
+      );
+      expect('_framedCard('.allMatches(body), hasLength(2));
+      expect(
+        RegExp(r'(?<![.\w])Positioned(\.fromRect)?\(').hasMatch(body),
+        isFalse,
+      );
+    });
+
     for (final (String path, String signature) in <(String, String)>[
       (
         'lib/src/pages/base_source_page.dart',
@@ -268,7 +280,7 @@ void main() {
       ),
       (
         'lib/src/pages/implementations/popup_dictionary_page.dart',
-        'Widget _buildPositionedCardFor(',
+        'Widget _framedCard(',
       ),
       (
         'lib/src/pages/implementations/popup_dictionary_loading_view.dart',

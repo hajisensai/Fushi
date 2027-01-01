@@ -42,9 +42,9 @@ const List<PopupSetting<Object>> kPopupDisplaySettings = <PopupSetting<Object>>[
     read: _popupNavButtons,
   ),
   PopupSetting<bool>(
-    jsGlobal: 'popupNavAlwaysOpen',
-    themeKey: '--fushi-popup-nav-open',
-    read: _popupNavAlwaysOpen,
+    jsGlobal: 'popupNavTabs',
+    themeKey: '--fushi-popup-nav-tabs',
+    read: _popupNavTabs,
   ),
   PopupSetting<bool>(
     jsGlobal: 'popupNavLeft',
@@ -109,10 +109,10 @@ const List<PopupSetting<Object>> kPopupDisplaySettings = <PopupSetting<Object>>[
   ),
 ];
 
-/// 改了只需重排、不用重建词条的几项：打开着的弹窗换这些值时不重渲染（拖跳转按钮不闪）。
+/// 改了只需重排、不用重建词条的几项：打开着的弹窗换这些值时不重渲染（拖跳转条不闪）。
 const Set<String> kPopupLayoutOnlyGlobals = <String>{
   'popupNavButtons',
-  'popupNavAlwaysOpen',
+  'popupNavTabs',
   'popupNavLeft',
   'popupNavPosition',
   'popupNavSize',
@@ -127,8 +127,8 @@ bool _showExpressionTags(PreferencesRepository p, List<Dictionary> _) =>
     p.showExpressionTags;
 bool _popupNavButtons(PreferencesRepository p, List<Dictionary> _) =>
     p.popupNavButtons;
-bool _popupNavAlwaysOpen(PreferencesRepository p, List<Dictionary> _) =>
-    p.popupNavDisplay == PopupNavDisplay.open;
+bool _popupNavTabs(PreferencesRepository p, List<Dictionary> _) =>
+    p.popupNavDisplay == PopupNavDisplay.tabs;
 bool _popupNavLeft(PreferencesRepository p, List<Dictionary> _) =>
     p.popupNavLeft;
 int _popupNavPosition(PreferencesRepository p, List<Dictionary> _) =>

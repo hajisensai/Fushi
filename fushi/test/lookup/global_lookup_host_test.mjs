@@ -3942,6 +3942,56 @@ function flushTimers() {
   assert.strictEqual(frame.style.height, '100%');
 }
 
+// 跳转条画在卡片外侧：只有最上面那张卡有；它占的矩形要并进窗口区域（否则被裁掉），点它不关窗；
+// 不知道可用区域的宿主（游戏内卡片）改画在卡片里。
+{
+  const { host, document } = freshHost();
+  const windowControls = { left: -200, top: -80, width: 1100, height: 800,
+    drag: 'Move', pin: 'Pin', unpin: 'Unpin' };
+  const payload = { popups: [descriptor('desktop', -1), descriptor('second', 0)], windowControls };
+  host.beginLookup('desktop', 'desktop', 4, 8);
+  host.renderStack(payload);
+  const shells = shellsOf(document);
+  const nav = shells.map((shell) => {
+    const log = { synced: [], placed: [], removed: 0 };
+    const win = shell.children.find((c) => c.tagName === 'IFRAME').contentWindow;
+    win.fushiNavSetPlacement = (p) => { log.placed.push(p); return true; };
+    win.fushiNavOutside = {
+      sync: (ctx) => {
+        log.synced.push(ctx);
+        return ctx.hidden ? null : { left: ctx.card.left + ctx.card.width + 8, top: ctx.card.top, width: 44, height: 200 };
+      },
+      remove: () => { log.removed++; },
+    };
+    return log;
+  });
+  for (const shell of shells) {
+    shell.children.find((c) => c.tagName === 'IFRAME').contentWindow.chrome.webview.postMessage({ handler: 'popupRendered', args: [300] });
+  }
+  host.measureAndReport();
+  const top = nav[1].synced.at(-1);
+  assert.strictEqual(nav[0].synced.at(-1).hidden, true, 'the covered card shows no bar');
+  assert.strictEqual(top.hidden, false);
+  assert.strictEqual(top.area.width, 1100);
+  assert.strictEqual(nav[1].placed[0], 'outside');
+  const rects = hostPostLog.filter((m) => m.handler === 'shellRects').at(-1).args[0].split(';');
+  const box = hostPostLog.filter((m) => m.handler === 'overlaySize').at(-1).args[1];
+  const bar = rects.at(-1).split(',').map(Number);
+  assert.strictEqual(rects.length, 3, 'two cards and one bar');
+  assert.deepStrictEqual(bar.slice(2), [44, 200]);
+  assert.ok(box.width >= bar[0] + bar[2], 'the window grows to hold the bar');
+  hostPostLog = [];
+  assert.strictEqual(host.handleGlobalClick(bar[0] + 5, bar[1] + 5), true, 'clicking the bar keeps the popup');
+  assert.strictEqual(hostPostLog.length, 0);
+  host.handleGlobalClick(bar[0] + 5, bar[1] + 400);
+  assert.strictEqual(hostPostLog.at(-1).handler, 'dismissPopupAt');
+  host.beginLookup('desktop', 'galCard', 5, 10);
+  host.renderStack(payload);
+  host.measureAndReport();
+  assert.strictEqual(nav[0].placed.at(-1), 'inline', 'no known work area: drawn inside the card');
+  assert.ok(nav[0].removed > 0);
+}
+
 // 嵌套卡上点了「+」马上查下一个词：那张卡的页面还在查重、取音，必须送完内容再拆。
 {
   const deliveringOf = (document) =>

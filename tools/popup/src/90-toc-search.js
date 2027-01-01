@@ -1321,10 +1321,15 @@ function __fushiTocHeadOffset() {
     return __fushiHeadHeight() / (__fushiPopupContentZoom() || 1);
 }
 
-// 词条头之下粘着的层的总高（layout px）：搜索条（开着时）+ 本词典的标题行。
-function __fushiTocStickyOffset(block) {
+// 词条头上面粘着的条的总高（layout px）：跳转条那一行（画在网页里时）+ 搜索条（开着时）。
+function __fushiTopBarsHeight() {
     const bar = __fushiFind && __fushiFind.bar;
-    const barH = bar && bar.isConnected ? (bar.offsetHeight || 0) : 0;
+    return __fushiNavRowHeight() + (bar && bar.isConnected ? (bar.offsetHeight || 0) : 0);
+}
+
+// 词条头之外粘着的层的总高（layout px）：上面那些条 + 本词典的标题行。
+function __fushiTocStickyOffset(block) {
+    const barH = __fushiTopBarsHeight();
     const head = block && block.summaryEl ? (block.summaryEl.offsetHeight || 0) : 0;
     return barH + head;
 }
@@ -1457,7 +1462,7 @@ function __fushiTocJump(block, node) {
     const target = node ? node.el : block.groupEl;
     __fushiTocEnsureVisible(target);
     const go = () => {
-        __fushiTocScrollTo(target, node ? __fushiTocStickyOffset(block) : (__fushiFind && __fushiFind.bar ? __fushiFind.bar.offsetHeight || 0 : 0));
+        __fushiTocScrollTo(target, node ? __fushiTocStickyOffset(block) : __fushiTopBarsHeight());
         __fushiTocFlash(node ? target : block.groupEl);
         const crumb = block.summaryEl.querySelector('.fushi-toc-crumb');
         if (crumb && node) __fushiTocSetCrumb(crumb, node);
@@ -1700,7 +1705,7 @@ function __fushiTocOpenMenu(anchor, spec) {
     __fushiAudioMenuMount().appendChild(menu);
     const onDocPointerDown = (e) => {
         const path = typeof e.composedPath === 'function' ? e.composedPath() : [];
-        if (path.includes(menu) || (anchor && path.includes(anchor)) || __fushiTocContains(menu, e.target)) return;
+        if (path.includes(menu) || (anchor && path.includes(anchor)) || (__fushiTocMenu && path.includes(__fushiTocMenu.owner)) || __fushiTocContains(menu, e.target)) return;
         __fushiTocCloseMenu();
     };
     document.addEventListener('pointerdown', onDocPointerDown, true);
@@ -2577,7 +2582,7 @@ function __fushiFindRun(opts) {
         // 从当前位置往下找第一处（视口里已经在看的那处优先），不总是跳回开头。
         const scroller = __fushiPopupScroller();
         const view = __fushiTocViewport(scroller);
-        const line = view.top + (find.bar ? find.bar.offsetHeight || 0 : 0);
+        const line = view.top + __fushiTopBarsHeight();
         // 收起的、整张都在线上方的词典一次跳过，不逐处量。
         const skip = new Map();
         for (const i of scoped) {
@@ -2762,19 +2767,33 @@ function __fushiFindBuildBar() {
     return { bar, input, countEl, prevBtn, nextBtn, scopeBtn, modeBtns };
 }
 
-function __fushiFindMount(bar) {
+// 粘在滚动容器顶上的一行（跳转条 / 搜索条）放到词条前面；跳转条恒在搜索条上面。
+function __fushiMountTopBar(bar) {
     const container = __fushiContainer();
     const scroller = __fushiPopupScroller();
     if (!container) return;
-    if (__fushiIsDocScroller(scroller) || scroller === container) {
-        if (scroller === container) container.insertBefore(bar, container.firstChild);
-        else container.parentNode.insertBefore(bar, container);
-    } else {
-        // 容器的某个祖先在滚：条放在滚动容器里、容器前面，才能粘在它顶上。
-        let child = container;
-        while (child.parentNode && child.parentNode !== scroller) child = child.parentNode;
-        scroller.insertBefore(bar, child);
+    let parent = container.parentNode;
+    let before = container;
+    if (scroller === container) {
+        parent = container;
+        before = container.firstChild;
+    } else if (!__fushiIsDocScroller(scroller)) {
+        // 容器的某个祖先在滚：条放在滚动容器里、容器前面，才能粘在它顶上。扩展里滚的是 shadow 宿主，
+        // 放在 shadow root 里即可。
+        while (parent && parent !== scroller && !parent.host && parent.parentNode) {
+            before = parent;
+            parent = parent.parentNode;
+        }
     }
+    const find = __fushiFind && __fushiFind.bar;
+    if (bar === __fushiNavBar) {
+        if (bar.parentNode === parent) return;
+        if (find && find.parentNode === parent) before = find;
+    } else if (__fushiNavBar && __fushiNavBar.parentNode === parent) {
+        before = __fushiNavBar.nextSibling;
+        bar.style.setProperty('--fushi-nav-row', __fushiNavBar.style.height);
+    }
+    parent.insertBefore(bar, before);
 }
 
 // scope：{kind:'all'} | {kind:'entry', entryIdx} | {kind:'dict', entryIdx, dictName}
@@ -2801,7 +2820,7 @@ function __fushiFindOpen(scope) {
         folds: [],
         flowGen: 1,
     });
-    __fushiFindMount(parts.bar);
+    __fushiMountTopBar(parts.bar);
     document.documentElement.classList.add('fushi-find-open');
     window.__fushiPopupModalDepth = (window.__fushiPopupModalDepth || 0) + 1;
     __fushiFindUpdateBar();

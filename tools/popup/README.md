@@ -17,7 +17,7 @@ tools/popup/src/*.js ──▶ fushi/assets/popup/popup.js ──▶ tools/brows
 | `src/85-mine-menu.js` | 长按 / 右键「＋」的菜单（牌组、制卡方案、高级制卡） |
 | `src/87-settings-panel.js` | 弹窗内整页的「弹窗设置」面板（应用外查词窗、浏览器扩展）与写设置的出口 |
 | `src/90-toc-search.js` | 目录 + 内容内搜索 |
-| `src/95-jump-bar.js` | 上 / 下一个词典、词条的跳转动作与侧边按钮排；文件末尾是目录 / 按钮排共用的调试出口 `__fushiTocDebug` |
+| `src/95-jump-bar.js` | 上 / 下一个词典、词条的跳转动作与弹窗外侧的跳转条（竖条 / 词典书签）；文件末尾是目录 / 跳转条共用的调试出口 `__fushiTocDebug` |
 
 ## 改 popup.js
 

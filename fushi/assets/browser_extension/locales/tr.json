@@ -676,5 +676,11 @@
   "dialog_cancel": "İPTAL",
   "anki_note_open_failed": "Kart Anki'de açılamadı.",
   "anki_open_no_card": "Bu kelime için Anki'de kart bulunamadı.",
-  "anki_card_action_failed": "Kart işlemi başarısız oldu. Lütfen tekrar deneyin."
+  "anki_card_action_failed": "Kart işlemi başarısız oldu. Lütfen tekrar deneyin.",
+  "popup_nav_dictionary_count": "Dictionary {current}/{total}",
+  "popup_nav_entry_count": "Entry {current}/{total}",
+  "popup_nav_dictionary_filter": "Search dictionary names",
+  "popup_nav_choose_dictionary": "Choose dictionary",
+  "popup_nav_next_dictionary_named": "Next: {name}",
+  "popup_nav_prev_dictionary_named": "Previous: {name}"
 }

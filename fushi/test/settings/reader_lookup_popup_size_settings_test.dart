@@ -109,11 +109,15 @@ Finder _switchRow(String title) => find.byWidgetPredicate(
 
 const LookupPopupPreviewLook _look = LookupPopupPreviewLook(
   columns: 3,
-  nav: PopupNavDisplay.folded,
+  nav: PopupNavDisplay.bar,
   navLeft: false,
   navPosition: 0.5,
   navSize: 1,
-  navGroups: 3,
+  navGroups: <PopupNavGroup>{
+    PopupNavGroup.dictionary,
+    PopupNavGroup.entry,
+    PopupNavGroup.end,
+  },
   pinned: 3,
   wrap: false,
 );

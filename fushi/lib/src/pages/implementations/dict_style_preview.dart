@@ -300,6 +300,7 @@ final class DictStylePreviewBridgeHost implements PopupBridgeHost {
     PopupBridge.mineFailureUnseen ||
     PopupBridge.miningDecks ||
     PopupBridge.popupSettings ||
+    PopupBridge.popupNavState ||
     PopupBridge.minedCardAction ||
     PopupBridge.queueOverwrite ||
     PopupBridge.mineSubmission ||

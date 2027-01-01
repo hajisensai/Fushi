@@ -210,21 +210,24 @@ void main() {
       expect(repo.popupMiningSchemeDetails, true);
     });
 
-    test('旧的「显示跳转按钮」开关：关着 = 不要，开着 = 收起；新档位写回同一个键', () async {
-      expect(repo.popupNavDisplay, PopupNavDisplay.folded);
+    test('旧的「显示跳转按钮」开关：关着 = 不要，开着 = 竖条；改版前的「一直展开」也是竖条', () async {
+      expect(repo.popupNavDisplay, PopupNavDisplay.bar);
       await repo.setPref('popup_nav_buttons', false);
       expect(repo.popupNavDisplay, PopupNavDisplay.off);
       await repo.setPref('popup_nav_buttons', true);
-      expect(repo.popupNavDisplay, PopupNavDisplay.folded);
+      expect(repo.popupNavDisplay, PopupNavDisplay.bar);
+      // 已经退役的键，老库里还在。
+      await repo.setPref('popup_nav_always_open', true);
+      expect(repo.popupNavDisplay, PopupNavDisplay.bar);
 
-      await repo.setPopupNavDisplay(PopupNavDisplay.open);
+      await repo.setPopupNavDisplay(PopupNavDisplay.tabs);
       expect(repo.popupNavButtons, true);
-      expect(repo.popupNavDisplay, PopupNavDisplay.open);
-      // 选过不要再打开，回到之前选的展开方式。
+      expect(repo.popupNavDisplay, PopupNavDisplay.tabs);
+      // 选过不要再打开，回到之前选的样式。
       await repo.setPopupNavDisplay(PopupNavDisplay.off);
       expect(repo.popupNavButtons, false);
       await repo.setPref('popup_nav_buttons', true);
-      expect(repo.popupNavDisplay, PopupNavDisplay.open);
+      expect(repo.popupNavDisplay, PopupNavDisplay.tabs);
     });
 
     test('跳转按钮的位置存相对比例，越界收回；三组默认都在', () async {
