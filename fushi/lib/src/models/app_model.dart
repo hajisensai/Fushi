@@ -6096,6 +6096,15 @@ class AppModel
           seekPlaying: (String progressKey, int positionMs) => audiobookHost
               .audiobookSession
               .followAudiobookPosition(progressKey, positionMs),
+          // 启动时那一轮可能比首帧还早，那时浮条没有地方画。
+          onNotice: (MediaServerBookSyncNotice notice) => unawaited(
+            WidgetsBinding.instance.waitUntilFirstFrameRasterized.then(
+              (_) => FushiToast.show(
+                msg: mediaServerBookSyncNoticeText(notice),
+                toastLength: Toast.LENGTH_LONG,
+              ),
+            ),
+          ),
         )..start(),
       );
   late final OwnedSlot<MediaServerBookSyncService> _mediaServerBookSyncSlot =

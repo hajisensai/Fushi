@@ -6,7 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { actionsQueue, checksOf, describe, IDLE_LIMIT_MS, isOurs, isTrusted, lookAtNotes, newOnDevelop, noteForWaiter, onRed, OWNERS, redNow, resolveTarget, schedHealth, sweepPlan, targetsOf, turnEnded, wanted, withHook } from './ci_red_watch.mjs';
+import { actionsQueue, checksOf, describe, IDLE_LIMIT_MS, isOurs, isTrusted, lookAtNotes, newOnDevelop, noteForWaiter, noteToWait, onRed, OWNERS, redNow, resolveTarget, schedHealth, sweepPlan, targetsOf, turnEnded, wanted, withHook } from './ci_red_watch.mjs';
 
 const CWD = path.resolve('/work');
 const pull = 'https://github.com/hajisensai/Fushi/pull/42';
@@ -22,6 +22,10 @@ test('recognizes what a command sent to GitHub', () => {
   assert.deepEqual(one('gh pr merge 42 --merge --admin'), [{ kind: 'merge', dir: CWD, pr: 42 }]);
   assert.deepEqual(one(`gh pr merge ${pull} --merge`), [{ kind: 'merge', dir: CWD, pr: 42 }]);
   assert.deepEqual(one('gh api -X PUT repos/hajisensai/Fushi/pulls/42/merge'), [{ kind: 'merge', dir: CWD, pr: 42 }]);
+  for (const unnamed of ['gh api -X PUT "repos/hajisensai/Fushi/pulls/$N/merge"', 'gh pr merge "$N" --merge']) {
+    assert.deepEqual(one(`for N in 1 2; do ${unnamed}; done`), [{ kind: 'develop', dir: CWD }], unnamed);
+  }
+  assert.deepEqual(one('if true; then git push origin x; fi'), [{ kind: 'push', dir: CWD, remote: 'origin', branch: 'x' }]);
   for (const other of [
     'git push --dry-run', 'git push origin --delete old', 'git log --grep push', 'echo "git push"', 'gh pr view 42',
     'git commit -m "gh pr merge 42"', "cat <<'E'\ngit push\nE",
@@ -252,6 +256,50 @@ test('cloud: what is sent is noted, the session is asked for one waiter, and tha
     writeFileSync(path.join(dir, 'watch', 'pr-7.json'), JSON.stringify({ kind: 'pr', dir, pr: 7, green: true, added: Date.now() }));
     assert.match((await lookAtNotes(api, dir, later)).reports.join(), said, sha);
   }
+  assert.deepEqual(notes(), []);
+});
+
+test('cloud: a merge is followed in develop until something has judged it', async (t) => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'ci-red-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const notes = () => readdirSync(path.join(dir, 'watch')).sort();
+  const merged = { number: 7, state: 'closed', merged: true, merge_commit_sha: 'M', base: { ref: 'develop' } };
+  const runs = { M: [run(1, null, { status: 'queued' })], T: [run(1, null)] };
+  const api = async (route) => {
+    if (route === 'pulls/7') return merged;
+    if (route === 'branches/develop') return { commit: { sha: 'T' } };
+    if (route.startsWith('commits/')) return { statuses: [] };
+    if (route.startsWith('actions/workflows/')) return { workflow_runs: [] };
+    if (route.endsWith('jobs?per_page=100')) return { jobs: runs.T[0].conclusion ? [job('unit', 'failure')] : [] };
+    return { workflow_runs: runs[/head_sha=(\w+)/.exec(route)[1]] };
+  };
+  const later = Date.now() + 3600_000;
+  const look = () => lookAtNotes(api, dir, later);
+
+  // Nothing was noted (no hook, merged by a script): develop itself, not "all done".
+  noteToWait([], dir);
+  assert.deepEqual(notes(), ['develop-tip.json']);
+  assert.deepEqual(await look(), { reports: [], left: 1 });
+  rmSync(path.join(dir, 'watch', 'develop-tip.json'));
+
+  // The note of the push outlives the merge; with the merge's own it is one thing.
+  noteForWaiter([{ kind: 'pr', dir, pr: 7 }], dir);
+  noteToWait([], dir);
+  assert.deepEqual(notes(), ['pr-7.json'], 'something is noted');
+  assert.deepEqual(await look(), { reports: [], left: 1 });
+  noteForWaiter([{ kind: 'merge', dir, pr: 7 }], dir);
+  assert.deepEqual(await look(), { reports: [], left: 1 });
+
+  // The next push to develop cancelled its runs: that one's say how it went.
+  runs.M = [run(1, 'cancelled')];
+  assert.deepEqual(await look(), { reports: [], left: 1 });
+  runs.T = [run(1, 'failure', { head_sha: 'T' })];
+  const red = await look();
+  assert.equal(red.reports.length, 1);
+  assert.match(red.reports[0], /^develop（T） CI 红：\n- w1：unit/);
+  assert.deepEqual(await look(), { reports: [], left: 1 }, 'said once');
+  runs.T = [run(1, 'success')];
+  assert.deepEqual(await look(), { reports: [], left: 0 });
   assert.deepEqual(notes(), []);
 });
 

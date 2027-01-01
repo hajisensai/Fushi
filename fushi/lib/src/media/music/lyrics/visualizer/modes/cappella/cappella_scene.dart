@@ -184,6 +184,9 @@ class CappellaSceneConfig {
   final Map<int, List<int>> agentMembers;
 }
 
+/// 正在查的词的底色：字色的不透明度倍数。
+const double kCappellaLookupMarkOpacity = 0.24;
+
 /// 点中的一个歌词字。
 @immutable
 class CappellaTextHit {
@@ -762,38 +765,12 @@ class CappellaScene {
   CappellaTextHit? textAt(Offset position) => _hit(position, (r, local, vp) {
     final CappellaMessage m = r.message;
     final LyricVisualizerLine? line = m.line?.source;
-    final CappellaBubbleStyle? style = r.style;
-    if (m.kind != CappellaMessageKind.lyric || line == null || style == null) {
-      return null;
-    }
+    if (m.kind != CappellaMessageKind.lyric || line == null) return null;
     final Rect box = _boxOf(r, vp);
     if (!box.contains(local)) return null;
     final String full = m.displayText;
-    String shown = full;
-    if (r.metrics case final CappellaBubbleMetrics metrics
-        when _config.motionEnabled) {
-      final int count = cappellaCharCountAt(
-        metrics.plan.revealMs,
-        _lastTick?.timeMs ?? 0,
-      );
-      shown = metrics.plan.characters.take(count).join();
-    }
-    if (shown.isEmpty) return null;
-    // 与画面同一次排版：断行只取决于已经出现的前缀。
-    if (_hitText != (shown, style, vp.maxTextWidth)) {
-      _hitText = (shown, style, vp.maxTextWidth);
-      _hitPainter
-        ..text = TextSpan(
-          text: shown,
-          style: cappellaBubbleTextStyle(
-            style.fontSize,
-            const Color(0xFF000000),
-            fontWeight: style.fontWeight,
-            font: style.font,
-          ),
-        )
-        ..layout(maxWidth: math.max(1, vp.maxTextWidth));
-    }
+    final String? shown = _layoutHitText(r, vp);
+    if (shown == null) return null;
     final Offset origin = _textOriginOf(box, r, _hitPainter);
     final GlyphInfo? glyph = _hitPainter.getClosestGlyphForOffset(
       local - origin,
@@ -815,6 +792,81 @@ class CappellaScene {
       ),
     );
   });
+
+  /// 把 [r] 此刻露出来的字排进 [_hitPainter]（与画面同一次排版：断行只取决于已经出现的前缀），
+  /// 返回排进去的文字；一个字都还没出现时为 null。
+  String? _layoutHitText(_Row r, CappellaViewport vp) {
+    final CappellaBubbleStyle? style = r.style;
+    if (style == null) return null;
+    String shown = r.message.displayText;
+    if (r.metrics case final CappellaBubbleMetrics metrics
+        when _config.motionEnabled) {
+      final int count = cappellaCharCountAt(
+        metrics.plan.revealMs,
+        _lastTick?.timeMs ?? 0,
+      );
+      shown = metrics.plan.characters.take(count).join();
+    }
+    if (shown.isEmpty) return null;
+    if (_hitText != (shown, style, vp.maxTextWidth)) {
+      _hitText = (shown, style, vp.maxTextWidth);
+      _hitPainter
+        ..text = TextSpan(
+          text: shown,
+          style: cappellaBubbleTextStyle(
+            style.fontSize,
+            const Color(0xFF000000),
+            fontWeight: style.fontWeight,
+            font: style.font,
+          ),
+        )
+        ..layout(maxWidth: math.max(1, vp.maxTextWidth));
+    }
+    return shown;
+  }
+
+  /// 正在查的词（画在它的气泡里）；null = 没有。
+  LyricVisualizerTextMark? lookupMark;
+
+  /// [lookupMark] 在 [r] 里占的各段（缩放前的画布坐标）；不在这一行或还没出现时为空。
+  List<Rect> _markRectsOf(_Row r, CappellaViewport vp) {
+    final LyricVisualizerTextMark? mark = lookupMark;
+    if (mark == null ||
+        r.message.kind != CappellaMessageKind.lyric ||
+        r.message.line?.source?.timelineIndex != mark.timelineIndex) {
+      return const <Rect>[];
+    }
+    final String? shown = _layoutHitText(r, vp);
+    if (shown == null || mark.start >= shown.length) return const <Rect>[];
+    final Offset origin = _textOriginOf(_boxOf(r, vp), r, _hitPainter);
+    return <Rect>[
+      for (final TextBox b in _hitPainter.getBoxesForSelection(
+        TextSelection(
+          baseOffset: mark.start,
+          extentOffset: math.min(mark.end, shown.length),
+        ),
+      ))
+        b.toRect().shift(origin),
+    ];
+  }
+
+  /// [lookupMark] 在画布上的外框（含当前行缩放）；不在画面上时为 null。
+  Rect? lookupMarkRect() {
+    final Size? size = _lastSize;
+    if (size == null) return null;
+    final CappellaViewport vp = _viewport(size);
+    for (final _Row r in _visibleRows.reversed) {
+      final List<Rect> rects = _markRectsOf(r, vp);
+      if (rects.isEmpty) continue;
+      final Rect all = rects.reduce((Rect a, Rect b) => a.expandToInclude(b));
+      final Offset o = _scaleOriginOf(r, vp);
+      return Rect.fromPoints(
+        o + (all.topLeft - o) * r.scale.x,
+        o + (all.bottomRight - o) * r.scale.x,
+      );
+    }
+    return null;
+  }
 
   RRect _bubbleShape(Rect box, bool right) {
     const Radius big = Radius.circular(kCappellaBubbleRadius);
@@ -950,6 +1002,16 @@ class CappellaScene {
     canvas.clipRRect(rr);
     if (active && c.motionEnabled) {
       _paintGlow(canvas, box, right, tick.elapsed, motion);
+    }
+    // 气泡底色各不相同，用字的颜色调淡：哪种底上都看得出，又不盖住字。
+    for (final Rect rect in _markRectsOf(r, vp)) {
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(rect, const Radius.circular(4)),
+        Paint()
+          ..color = colors.text.withValues(
+            alpha: colors.text.a * kCappellaLookupMarkOpacity,
+          ),
+      );
     }
     final CappellaBubbleStyle style = r.style!;
     if (r.metrics != null) {

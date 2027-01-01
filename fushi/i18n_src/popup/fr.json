@@ -281,6 +281,7 @@
   "popup_toc_source_anchors": "Structure intégrée",
   "popup_toc_source_layout": "Déduit de la mise en page",
   "popup_toc_source_tags": "Étiquettes du dictionnaire",
+  "popup_webview_unavailable": "Can't show this entry: the system couldn't create the web view. Update your graphics driver and Microsoft Edge WebView2 Runtime, then restart the app.",
   "popup_wheel_speed": "Vitesse de défilement du pop-up",
   "popup_wheel_speed_hint": "Vitesse de défilement à la molette pour le pop-up du dictionnaire (s'applique aussi à l'extension navigateur).",
   "popup_window_drag": "Drag to move this window",

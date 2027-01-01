@@ -6,6 +6,7 @@ import 'dart:convert';
 
 import 'package:fushi_cli/fushi_cli.dart'
     show AiCallContext, AiPendingLog, AiPendingShelf;
+import 'package:fushi_engine/foundation/work_cancel.dart';
 import 'package:fushi_engine/media/source_library/source_library_row.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_provider.dart';
@@ -444,20 +445,14 @@ class VideoSourceScrapeBatchContext {
       <String, VideoScrapeBatchWork>{};
 }
 
-class VideoSourceScrapeCancellationToken {
+class VideoSourceScrapeCancellationToken extends WorkCancelToken {
   VideoSourceScrapeCancellationToken({this.allowProtectedOverwrite = false});
-
-  bool _cancelled = false;
 
   /// 仅由本次用户确认授予；来源设置本身不能绕过逐批危险确认。
   final bool allowProtectedOverwrite;
 
-  bool get isCancelled => _cancelled;
-
-  void cancel() => _cancelled = true;
-
   void throwIfCancelled() {
-    if (_cancelled) throw const VideoSourceScrapeCancelled();
+    if (isCancelled) throw const VideoSourceScrapeCancelled();
   }
 }
 

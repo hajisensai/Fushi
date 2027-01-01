@@ -6,7 +6,11 @@
 ///   落地，阅读器按外部落地的规则跟过去，播放器跳过去；
 /// - 一本书刚记下归属：当场单本对一次（[refreshClaimed]）；
 /// - 启动、回到前台、登录 / 修改服务器：全部对一遍；
-/// - 上一轮有没推上去的：按 [_kRetryDelays] 逐次拉长再试，补传断网期间读到的位置。
+/// - 上一轮有没推上去的：按 [_kRetryDelays] 逐次拉长再试，补传断网期间读到的位置。登录失效的
+///   账号不在其列：停到重新登录。
+///
+/// 两种停下来、用户不做点什么就不会恢复的情况（登录失效、条目在服务器上找不到了）各提示
+/// 一次（[MediaServerBookSyncNotice]）。
 library;
 
 import 'dart:async';
@@ -15,7 +19,9 @@ import 'package:flutter/widgets.dart' show AppLifecycleListener;
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 
-import 'package:fushi/src/sync/jellyfin_video_client.dart' show JellyfinApi;
+import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/sync/jellyfin_video_client.dart'
+    show JellyfinApi, JellyfinServerConfig;
 import 'package:fushi/src/sync/media_server_books/jellyfin_account_apis.dart';
 import 'package:fushi/src/sync/media_server_books/jellyfin_book_gateway.dart';
 import 'package:fushi/src/sync/media_server_books/media_server_book_link.dart';
@@ -39,6 +45,36 @@ const List<Duration> _kRetryDelays = <Duration>[
   Duration(minutes: 15),
 ];
 
+/// 要让用户知道的同步状况。
+sealed class MediaServerBookSyncNotice {
+  const MediaServerBookSyncNotice();
+}
+
+/// [serverName] 那台服务器不认登录凭据了。
+final class MediaServerBookSignInExpired extends MediaServerBookSyncNotice {
+  const MediaServerBookSignInExpired(this.serverName);
+
+  final String serverName;
+}
+
+/// [titles] 这些书在服务器上找不到了，进度不再同步。
+final class MediaServerBooksGone extends MediaServerBookSyncNotice {
+  const MediaServerBooksGone(this.titles);
+
+  final List<String> titles;
+}
+
+/// 提示的文字。
+String mediaServerBookSyncNoticeText(MediaServerBookSyncNotice notice) =>
+    switch (notice) {
+      MediaServerBookSignInExpired(:final String serverName) =>
+        t.jellyfin_book_sync_sign_in_expired(server: serverName),
+      MediaServerBooksGone(titles: <String>[final String title]) =>
+        t.jellyfin_book_sync_gone_one(title: title),
+      MediaServerBooksGone(:final List<String> titles) =>
+        t.jellyfin_book_sync_gone_many(n: titles.length, title: titles.first),
+    };
+
 class MediaServerBookSyncService {
   MediaServerBookSyncService({
     required FushiDatabase db,
@@ -47,8 +83,10 @@ class MediaServerBookSyncService {
     required bool Function(String progressKey) isPlaying,
     required Future<bool> Function(String progressKey, int positionMs)
     seekPlaying,
+    required void Function(MediaServerBookSyncNotice notice) onNotice,
     MediaServerBookGateway? Function(MediaServerBookLink link)? gatewayFor,
   }) : _db = db,
+       _onNotice = onNotice,
        _prefs = prefs,
        _jellyfin = jellyfin {
     _sync = MediaServerBookProgressSync(
@@ -63,6 +101,7 @@ class MediaServerBookSyncService {
 
   final FushiDatabase _db;
   final PrefsCore _prefs;
+  final void Function(MediaServerBookSyncNotice notice) _onNotice;
   final JellyfinAccountApis _jellyfin;
   late final MediaServerBookProgressSync _sync;
 
@@ -171,6 +210,17 @@ class MediaServerBookSyncService {
       onlyKeys: onlyKeys,
     );
     if (_closed) return;
+    for (final String accountId in report.signInRejected) {
+      final JellyfinServerConfig? server = _jellyfin.configOf(accountId);
+      _onNotice(
+        MediaServerBookSignInExpired(
+          server?.serverName ?? server?.serverUrl ?? 'Jellyfin',
+        ),
+      );
+    }
+    if (report.goneTitles.isNotEmpty) {
+      _onNotice(MediaServerBooksGone(report.goneTitles));
+    }
     if (!report.pending) {
       // 只有整轮都没剩下的才算恢复；单本顺利不代表别的账号也通了。
       if (onlyKeys == null) _failures = 0;

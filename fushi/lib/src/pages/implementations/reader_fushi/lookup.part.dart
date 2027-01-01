@@ -74,10 +74,11 @@ extension _ReaderLookup on _ReaderFushiPageState {
     }
   }
 
-  /// 清除 WebView 内的选区高亮（[ReaderSelectionScripts.clearInvocation]）。
+  /// 清除查词高亮：歌词动画里画的那份，和 WebView 内的选区高亮（[ReaderSelectionScripts.clearInvocation]）。
   /// 半销毁 WebView 上 evaluateJavascript 抛 MissingPluginException，就地吞掉并
   /// 记日志：调用方会 await，但平台视图销毁竞态仍应 no-op，不能阻断焦点归还。
   Future<void> _clearSelectionJs() async {
+    _lyrics.visualizerLookup.markLookup(null);
     try {
       await _surfaceController?.evaluateJavascript(
         source: ReaderSelectionScripts.clearInvocation(),
@@ -93,8 +94,9 @@ extension _ReaderLookup on _ReaderFushiPageState {
 
   Future<void> _highlightAndShowPopup(
     int highlightCount,
-    Rect fallbackRect,
-  ) async {
+    Rect fallbackRect, {
+    ReaderVisualizerTap? visualizerTap,
+  }) async {
     // BUG-717 ②：把「显示弹窗」与「正文高亮 eval」解耦。旧实现先 `await` 高亮 eval（打在
     // 正在渲染 EPUB 的大 reader WebView 上，其忙于分页/滚动/渲染时每次 JS 往返 stall 到
     // 数十 ms），`finally` 才 `showDeferredPopup` —— 弹窗显示 + 弹窗 WebView 内容注入被
@@ -107,7 +109,20 @@ extension _ReaderLookup on _ReaderFushiPageState {
     // ~一跳」，与 app 外一致（app 外根本不在正文高亮）。
     final int generation = activeLookupGeneration;
     showDeferredPopup(selectionRect: fallbackRect);
-    // 全屏歌词动画里点的字不在任何 WebView 上，此时 [_surfaceController] 为 null，不高亮不重锚。
+    // 全屏歌词动画里点的字不在任何 WebView 上（此时 [_surfaceController] 为 null）：高亮画在
+    // 动画里，同样拿整个词的外框重锚。
+    if (visualizerTap != null) {
+      if (highlightCount <= 0) return;
+      final Rect? word = _lyrics.visualizerLookup.markLookup(
+        LyricVisualizerTextMark(
+          timelineIndex: visualizerTap.timelineIndex,
+          start: visualizerTap.start,
+          end: visualizerTap.start + highlightCount,
+        ),
+      );
+      if (word != null) reanchorTopPopup(_globalRectToPage(word), generation);
+      return;
+    }
     final InAppWebViewController? surface = _surfaceController;
     if (highlightCount <= 0 || surface == null) return;
     try {
@@ -193,11 +208,11 @@ extension _ReaderLookup on _ReaderFushiPageState {
   /// cuts the query and it gets the match length back in graphemes (0 when
   /// nothing matched; measured locally when the lookup went to the companion).
   ///
-  /// [visualizerTap]：全屏歌词动画里点的字——命中的 cue 与已换算到页面坐标的字矩形。
+  /// [visualizerTap]：全屏歌词动画里点的字。
   Future<void> _handleTextSelected(
     ReaderSelectionData data, {
     Object? controllerLookup,
-    ({AudioCue cue, Rect pageRect})? visualizerTap,
+    ReaderVisualizerTap? visualizerTap,
   }) async {
     final ReaderControllerLookupRequest? controller = _controllerLookupTarget
         ?._claim(controllerLookup);
@@ -376,6 +391,7 @@ extension _ReaderLookup on _ReaderFushiPageState {
             selectionRect,
             origin: _lookupOriginOf(data),
             rubySpans: query.rubySpans,
+            visualizerTap: visualizerTap,
           ),
         );
         _checkFavoriteStatus();

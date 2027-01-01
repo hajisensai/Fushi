@@ -21,20 +21,29 @@ void main() {
       expect(normalizeHref('/OEBPS/file.xhtml'), 'OEBPS/file.xhtml');
     });
 
-    test('strips fragment identifier', () {
-      expect(normalizeHref('ch1.xhtml#section2'), 'ch1.xhtml');
-    });
-
-    test('strips query string', () {
-      expect(normalizeHref('ch1.xhtml?foo=bar'), 'ch1.xhtml');
-    });
-
-    test('handles combined: backslash + leading slash + fragment', () {
-      expect(normalizeHref('/OEB\\ch.xhtml#frag'), 'OEB/ch.xhtml');
+    test('keeps # and ? : the path is already decoded (BUG-7055)', () {
+      expect(normalizeHref('/OEB\\a#b.xhtml'), 'OEB/a#b.xhtml');
+      expect(normalizeHref('a?b.xhtml'), 'a?b.xhtml');
     });
 
     test('empty string returns empty', () {
       expect(normalizeHref(''), '');
+    });
+  });
+
+  group('splitEpubReference', () {
+    test('cuts the separators before decoding', () {
+      expect(splitEpubReference(' c.xhtml?q=1#s%201 '), (
+        path: 'c.xhtml',
+        fragment: '#s%201',
+      ));
+      expect(splitEpubReference('a%23b%3Fc.xhtml#d'), (
+        path: 'a#b?c.xhtml',
+        fragment: '#d',
+      ));
+      expect(splitEpubReference('#only'), (path: '', fragment: '#only'));
+      // `%2523` is a file literally named `%23`: decoded once.
+      expect(splitEpubReference('a%2523.xhtml').path, 'a%23.xhtml');
     });
   });
 

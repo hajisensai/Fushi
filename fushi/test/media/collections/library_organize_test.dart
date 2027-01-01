@@ -1,6 +1,7 @@
 // AI 整理库引擎（spec docs/specs/2026-10-20-ai-library-organize-design.md §7 / §12）：
 // 真 Drift 内存库 + 假 AI。直接改库、可撤销；撤销新建 = 拒绝，之后不再建；用户合集
 // 只能往里加；置信度门槛按触发方式；没指派不发请求；自动整理有每日额度。
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:drift/drift.dart' show Value;
@@ -15,6 +16,7 @@ import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/ai/ai_settings.dart';
 import 'package:fushi_engine/ai/web_knowledge.dart';
 import 'package:fushi_engine/ai/web_search.dart';
+import 'package:fushi_engine/foundation/work_cancel.dart';
 import 'package:fushi_engine/media/collections/library_organize/library_organize_apply.dart';
 import 'package:fushi_engine/media/collections/library_organize/library_organize_plan.dart';
 import 'package:fushi_engine/media/collections/library_organize/library_organize_service.dart';
@@ -466,6 +468,43 @@ void main() {
       expect(ai.prompts.single, isNot(contains('"title":"old-0"')));
       // 合集本身照常带上（名字 + 样本），AI 能把新条目并进去。
       expect(ai.prompts.single, contains('"name":"Old"'));
+    });
+
+    test('请求还没应答时取消：立刻收场，结论是取消不是失败', () async {
+      for (final String t in haruhi) {
+        await book(t);
+      }
+      final WorkCancelToken cancel = WorkCancelToken();
+      int sent = 0;
+      final LibraryOrganizeService s = LibraryOrganizeService(
+        db: db,
+        settings: _Settings(assigned: true),
+        nameLanguage: 'ja',
+        videoTagPrefix: '系列:',
+        clientFactory: () => AiChatClient(
+          feature: AiFeature.libraryOrganize,
+          cancelled: currentWorkCancelled,
+          client: MockClient((http.Request request) {
+            sent++;
+            scheduleMicrotask(cancel.cancel);
+            return Completer<http.Response>().future;
+          }),
+        ),
+      );
+      final LibraryOrganizeResult r = await s
+          .run(
+            CollectionShelfDomain.books,
+            trigger: OrganizeTrigger.manual,
+            cancel: cancel,
+          )
+          .timeout(const Duration(seconds: 10));
+      expect(r.status, LibraryOrganizeStatus.cancelled);
+      expect(r.error, isNull);
+      expect(sent, 1);
+      final LibraryOrganizeRunRow row = (await (db.select(
+        db.libraryOrganizeRuns,
+      )..where((t) => t.id.equals(r.runId))).get()).single;
+      expect(row.status, 'cancelled');
     });
 
     test('自动整理中途请求失败 = failed，不推进水位', () async {

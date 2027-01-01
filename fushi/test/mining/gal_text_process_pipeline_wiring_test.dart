@@ -153,26 +153,38 @@ void main() {
     );
     final String poll = src.substring(pollAt);
 
-    final int processAt = poll.indexOf('_processSelectedThreadText(line.text)');
-    final int appendAt = poll.indexOf('_textService.appendLine(');
+    // 轮询与历史回捞共用 _appendSelectedThreadLine：管线与 appendLine 的先后在它里面，
+    // 线程判据的先后在调用处。
     final int acceptsAt = poll.indexOf('_acceptsLineFromSelectedThread(line)');
+    final int sharedAt = poll.indexOf('_appendSelectedThreadLine(');
+    expect(acceptsAt, greaterThanOrEqualTo(0));
+    expect(
+      acceptsAt,
+      lessThan(sharedAt),
+      reason: '管线只作用于已通过线程判据的行——线程目录/预览要看引擎原样吐出来的串',
+    );
 
+    final int helperAt = src.indexOf(
+      'TexthookerLineEntry? _appendSelectedThreadLine(',
+    );
+    expect(helperAt, greaterThanOrEqualTo(0));
+    final String helper = src.substring(
+      helperAt,
+      src.indexOf('bool _recoverHistoryLine(', helperAt),
+    );
+    final int processAt = helper.indexOf(
+      '_processSelectedThreadText(line.text)',
+    );
+    final int appendAt = helper.indexOf('_textService.appendLine(');
     expect(
       processAt,
       greaterThanOrEqualTo(0),
       reason: 'poll 路径必须对所选线程的行套用 _processSelectedThreadText',
     );
-    expect(appendAt, greaterThanOrEqualTo(0));
-    expect(acceptsAt, greaterThanOrEqualTo(0));
     expect(
       processAt,
       lessThan(appendAt),
       reason: '管线必须在 appendLine 之前跑，否则注音 span 的下标会错位',
-    );
-    expect(
-      acceptsAt,
-      lessThan(processAt),
-      reason: '管线只作用于已通过线程判据的行——线程目录/预览要看引擎原样吐出来的串',
     );
   });
 

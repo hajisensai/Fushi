@@ -329,3 +329,52 @@ fn tag_edit_bench() {
         after[2] - before[2]
     );
 }
+
+/// 一块彻底清除只收尾固定几次，与这一块有几条笔记无关（BUG-7077）：清除让别名的证据变少，每次收尾都要整表重算别名，
+/// 边认边写就是每条笔记各付一次全库的代价，库越大越慢。
+#[test]
+fn purging_many_notes_settles_as_often_as_purging_few() {
+    let m = library(60, 2, &|k, i| format!("v{k}-{i}"));
+    let settles = |at: i64, notes: std::ops::Range<usize>| {
+        let before = cost::get(&cost::DERIVED_SETTLES);
+        let ids: Vec<String> = notes.map(nid).collect();
+        let req = g4req("purge", T1 + at, json!({"kind": "note", "entities": ids}));
+        call(m.h, &req, Some(&[])).unwrap_or_else(|e| panic!("{e:?}"));
+        cost::get(&cost::DERIVED_SETTLES) - before
+    };
+    let few = settles(30, 0..2);
+    let many = settles(31, 2..50);
+    assert!(few > 0);
+    assert_eq!(many, few, "derived settles grow with the notes purged");
+}
+
+/// 耗时基准：库里 `PURGE_BENCH_NOTES` 条笔记，彻底清除其中 200 条（宿主的一块，srs_purge.dart `kSrsPurgeChunk`）。
+#[test]
+#[ignore = "benchmark: run with --ignored --nocapture"]
+fn purge_bench() {
+    const FIELDS: usize = 10;
+    let n: usize = std::env::var("PURGE_BENCH_NOTES")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(2000);
+    let t = Instant::now();
+    let m = library(n, FIELDS, &|k, i| {
+        if k == 2 {
+            glossary(i)
+        } else {
+            format!("v{k}-{i}")
+        }
+    });
+    eprintln!("[purge_bench] seeded {n} notes in {:.0} ms", ms(t));
+    for c in 0..2 {
+        let ids: Vec<String> = (c * 200..(c + 1) * 200).map(nid).collect();
+        let t = Instant::now();
+        let req = g4req(
+            "purge",
+            T1 + 30 + c as i64,
+            json!({"kind": "note", "entities": ids}),
+        );
+        call(m.h, &req, Some(&[])).unwrap_or_else(|e| panic!("{e:?}"));
+        eprintln!("[purge_bench] purge 200 of {n}: {:.0} ms", ms(t));
+    }
+}

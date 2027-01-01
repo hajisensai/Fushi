@@ -125,6 +125,18 @@ void main() {
       );
     });
 
+    test('全屏歌词动画里的气泡是横排，不跟竖排歌词页', () {
+      expect(
+        readerPopupVerticalWriting(
+          lyricsMode: true,
+          lyricsVerticalWriting: true,
+          writingMode: 'vertical-rl',
+          visualizerShown: true,
+        ),
+        isFalse,
+      );
+    });
+
     test('跨列的词（选区纵贯整屏）：竖排避让给出完整弹窗，横排只剩细缝', () {
       const Size screen = Size(1200, 800);
       // 词的前半在右列列底、后半在左邻列列顶：并集矩形几乎贯穿上下。

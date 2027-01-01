@@ -939,11 +939,10 @@ class EpubParser {
     // EPUB 2: <guide><reference type="cover" href="cover.xhtml"/>
     for (final XmlElement ref in _elements(opf, 'reference')) {
       if (ref.getAttribute('type')?.toLowerCase() != 'cover') continue;
-      final String href = (ref.getAttribute('href') ?? '')
-          .split('#')
-          .first
-          .trim();
-      if (href.isNotEmpty) addHref(decodeEpubHrefComponent(href));
+      final String href = splitEpubReference(
+        ref.getAttribute('href') ?? '',
+      ).path;
+      if (href.isNotEmpty) addHref(href);
     }
 
     final Set<String> tried = <String>{};
@@ -1002,11 +1001,9 @@ class EpubParser {
       if (ref.isEmpty || ref.startsWith('data:') || ref.contains('://')) {
         continue;
       }
-      final String base = ref.split('#').first.split('?').first;
+      final String base = splitEpubReference(ref).path;
       if (base.isEmpty) continue;
-      final String? target = root
-          .resolve(decodeEpubHrefComponent(base), from: pageDir)
-          ?.path;
+      final String? target = root.resolve(base, from: pageDir)?.path;
       if (target == null) continue;
       final String? image = _coverImageFrom(
         target,
@@ -1244,10 +1241,7 @@ class EpubParser {
       return null;
     }
 
-    final String fragment = cleaned.contains('#')
-        ? cleaned.substring(cleaned.indexOf('#'))
-        : '';
-    final String base = cleaned.split('#').first.split('?').first;
+    final (path: String base, :String fragment) = splitEpubReference(cleaned);
     if (base.isEmpty) {
       return fragment.isEmpty ? null : fragment;
     }
@@ -1255,7 +1249,7 @@ class EpubParser {
     // Manifest/chapter hrefs are percent-decoded (_parseManifest), but TOC
     // src/href were not — a TOC pointing at %E7%AC%AC1.xhtml then never matched
     // the decoded chapter key. Decode the path part here too (HBK-AUDIT-010).
-    final String absPath = p.join(baseDir, decodeEpubHrefComponent(base));
+    final String absPath = p.join(baseDir, base);
     final String relPath = p
         .relative(absPath, from: root.directory)
         .replaceAll('\\', '/');

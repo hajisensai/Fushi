@@ -15,6 +15,7 @@ import 'dart:typed_data';
 import 'package:meta/meta.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:http/http.dart' as http;
+import 'package:fushi_engine/foundation/work_cancel.dart';
 import 'package:fushi_engine/media/collections/collection_cover.dart'
     show applyScrapedCollectionCover;
 import 'package:fushi_engine/media/video/bluray/bluray_disc.dart'
@@ -71,7 +72,8 @@ import 'package:fushi_engine/media/video/video_cover_extractor.dart'
     show isPlaylistManifestPath;
 import 'package:fushi_engine/media/video/video_filename_parser.dart';
 import 'package:fushi_engine/ai/ai_agent_route.dart';
-import 'package:fushi_engine/ai/ai_chat_client.dart' show AiChatFailure;
+import 'package:fushi_engine/ai/ai_chat_client.dart'
+    show AiChatFailure, kAiCancelledCode;
 import 'package:fushi_engine/media/video/metadata/video_scrape_ai_identity.dart';
 import 'package:fushi_engine/media/video/metadata/video_scrape_batch_work.dart';
 import 'package:fushi_engine/media/video/metadata/video_scrape_episode_linker.dart';
@@ -770,7 +772,10 @@ class VideoSourceScrapeCoordinator
           cancellationToken.cancel,
         );
         try {
-          return await body();
+          return await runCancellableWork(
+            cancellationToken.whenCancelled,
+            body,
+          );
         } finally {
           unlink();
         }
@@ -6065,6 +6070,7 @@ class VideoSourceScrapeCoordinator
         ),
       );
     } catch (error) {
+      _throwIfAiCancelled(error);
       // 交给外部 AI 判断的已经随 `aiPending` 交出去，不是一次失败。
       if (!_handedToAgent(error)) {
         _recordAiFailure(localWork, warnings, error: error);
@@ -6122,6 +6128,13 @@ class VideoSourceScrapeCoordinator
 
   /// 问一次 AI。交给外部 AI 时随 `aiPending` 给出是哪部作品、答案写回哪里；它说「不用认」
   /// 的落成与 AI 没认出来相同的结论。
+  /// 刮削被取消时在途的 AI 请求以「已取消」收场：按取消停下，不记成这部作品 AI 失败。
+  static void _throwIfAiCancelled(Object error) {
+    if (error is AiChatFailure && error.message == kAiCancelledCode) {
+      throw const VideoSourceScrapeCancelled();
+    }
+  }
+
   Future<T> _askAi<T>(
     VideoSourceScrapeWork localWork,
     AiVideoIdentityQuery? query,
@@ -6283,6 +6296,7 @@ class VideoSourceScrapeCoordinator
       try {
         decision = await _askAi(localWork, query, () => advisor.decide(query));
       } catch (error) {
+        _throwIfAiCancelled(error);
         if (_handedToAgent(error)) return _AiPick.unavailable;
         _recordAiFailure(localWork, warnings, error: error);
         return _AiPick.failed;

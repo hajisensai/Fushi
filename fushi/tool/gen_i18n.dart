@@ -28,12 +28,16 @@
 // fushi/tool/baked_secrets.dart). That step is cheap and always runs, before
 // the stamp check.
 //
-// Slang supplies every signature and translation. Share literal getters before
-// formatting. A stamp in fushi/.dart_tool keyed by every
-// input (slang.yaml, the source json files and their domain paths, the
-// lockfile that pins slang, the Dart SDK that formats, this script and
-// i18n_source.dart) plus the output's own hash makes a repeat run a no-op; any
-// change to inputs, a missing output or a hand-edited output regenerates it.
+// Slang supplies every signature and translation; literal getters are then
+// shared. The output is not formatted: nobody reads or commits it, and
+// formatting 18 MB took a good part of every run. A stamp in fushi/.dart_tool
+// keyed by every input (slang.yaml, the source json files and their domain
+// paths, the lockfile that pins slang, the Dart SDK that runs it, this script
+// and i18n_source.dart) plus the output's own hash makes a repeat run a no-op;
+// any change to inputs, a missing output or a hand-edited output regenerates it.
+//
+// What a run generates is also kept once per machine under the same key
+// ([I18nOutputCache]): another worktree with the same sources copies it.
 import 'dart:convert';
 import 'dart:io';
 
@@ -133,6 +137,25 @@ Future<void> _generateIfStale(
     }
   }
 
+  void writeStamp() {
+    stamp.parent.createSync(recursive: true);
+    stamp.writeAsStringSync(
+      jsonEncode(<String, String>{
+        'inputs': inputs,
+        'output': _fileHash(output),
+      }),
+    );
+  }
+
+  final I18nOutputCache cache = I18nOutputCache(
+    Directory(defaultI18nOutputCache(Platform.environment)),
+  );
+  if (!force && cache.restore(inputs, output)) {
+    writeStamp();
+    stdout.writeln('gen_i18n: $_output copied from ${cache.dir.path}');
+    return;
+  }
+
   final Stopwatch watch = Stopwatch()..start();
   // slang reads the assembled monolithic tables (slang.yaml input_directory).
   try {
@@ -152,12 +175,88 @@ Future<void> _generateIfStale(
   output.writeAsStringSync(
     compactLocaleLiterals(output.readAsStringSync(), minSharedRatio: 0.9),
   );
-  await _run(dart, <String>['format', _output], app);
-  stamp.parent.createSync(recursive: true);
-  stamp.writeAsStringSync(
-    jsonEncode(<String, String>{'inputs': inputs, 'output': _fileHash(output)}),
-  );
+  writeStamp();
+  cache.store(inputs, output);
   stdout.writeln('gen_i18n: generated $_output in ${watch.elapsed.inSeconds}s');
+}
+
+/// Where this machine keeps generated outputs, next to the SDK entries.
+String defaultI18nOutputCache(Map<String, String> e) {
+  if ((e['FUSHI_I18N_OUTPUT_CACHE'] ?? '').isNotEmpty) {
+    return File(e['FUSHI_I18N_OUTPUT_CACHE']!).absolute.path;
+  }
+  if (Platform.isWindows && (e['LOCALAPPDATA'] ?? '').isNotEmpty) {
+    return '${e['LOCALAPPDATA']}\\fushi\\i18n-output';
+  }
+  return '${e['HOME'] ?? Directory.systemTemp.path}/.cache/fushi/i18n-output';
+}
+
+/// Generated outputs by the hash of their inputs, shared by the worktrees of
+/// one machine. A file's name also carries the hash of its bytes, so one cut
+/// short or edited is never used. Only a cache: whatever goes wrong with it
+/// means generating, never a failed run.
+class I18nOutputCache {
+  I18nOutputCache(this.dir, {this.keep = 8});
+
+  final Directory dir;
+
+  /// How many outputs stay, the last used first (about 18 MB each).
+  final int keep;
+
+  /// Writes the output of [inputs] to [output]; false when there is none.
+  bool restore(String inputs, File output) {
+    try {
+      for (final File f in _entries()) {
+        final List<String> name = _nameOf(f).split('.');
+        if (name.first != inputs) continue;
+        if (_fileHash(f) != name[1]) {
+          f.deleteSync();
+          continue;
+        }
+        output.parent.createSync(recursive: true);
+        final File part = f.copySync('${output.path}.$pid.part');
+        part.renameSync(output.path);
+        f.setLastModifiedSync(DateTime.now());
+        return true;
+      }
+    } on FileSystemException catch (e) {
+      stderr.writeln('gen_i18n: cache not read ($e)');
+    }
+    return false;
+  }
+
+  /// Keeps [output] as what [inputs] generates.
+  void store(String inputs, File output) {
+    try {
+      dir.createSync(recursive: true);
+      final File part = output.copySync('${dir.path}/$pid.part');
+      part.renameSync('${dir.path}/$inputs.${_fileHash(part)}.dart');
+      final List<File> byAge = _entries()
+        ..sort(
+          (File a, File b) =>
+              b.lastModifiedSync().compareTo(a.lastModifiedSync()),
+        );
+      for (final File old in byAge.skip(keep)) {
+        old.deleteSync();
+      }
+    } on FileSystemException catch (e) {
+      stderr.writeln('gen_i18n: cache not written ($e)');
+    }
+  }
+
+  static final RegExp _entryName = RegExp(
+    r'^[0-9a-f]{64}\.[0-9a-f]{64}\.dart$',
+  );
+
+  static String _nameOf(File f) => f.uri.pathSegments.last;
+
+  List<File> _entries() => !dir.existsSync()
+      ? <File>[]
+      : dir
+            .listSync()
+            .whereType<File>()
+            .where((File f) => _entryName.hasMatch(_nameOf(f)))
+            .toList();
 }
 
 // Match escapes first so '\${x}' stays text and '\\${x}' still

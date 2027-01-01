@@ -180,6 +180,164 @@ void main() {
     expect(texts, isNot(contains('劇情の台詞')));
   });
 
+  // ── 同一 hook 面的两个调用点同时送来同一句（BUG-7043）──────────────────────
+  //
+  // 描边一遍、正文一遍各调一次 GetGlyphOutlineA：addr / faceId 相同，只有 ctx（threadId）
+  // 不同。兄弟调用点仍须放行（BUG-1159），但同一句只能留一行。
+  const int kOutline = 0x8e21;
+  const int kBody = 0x6d4a;
+  GalHookedLine gdi(int seq, int atMs, String text, int threadId) =>
+      GalHookedLine(
+        seq: seq,
+        timestampMs: atMs,
+        text: text,
+        threadId: threadId,
+        faceId: kFace,
+        threadAddress: 0x7630b320,
+        sourceKind: 2,
+        hookName: 'GetGlyphOutlineA',
+        hookCode: 'HQN@0:gdi32.dll:GetGlyphOutlineA',
+      );
+  const String kFirst = 'どうにもやる気が起こらない。';
+  const String kSecond = '二つの姿の間に違和感が生じて、どうにも落ち着かなかった。';
+
+  // 先让轮询把 lines 消费掉再依次选 [select]，走的是换线程后的历史回捞路径。
+  Future<List<TexthookerLineEntry>> recovered(
+    List<GalHookedLine> lines,
+    List<int> select,
+  ) async {
+    final TexthookerService service = TexthookerService.test();
+    final ChangeNotifier endpoints = ChangeNotifier();
+    final GalHookSessionController controller = build(
+      service: service,
+      endpoints: endpoints,
+      engine: _LaneEngine(lines: lines),
+    );
+    await controller.startAttachedCapture(
+      const ExternalWindowInfo(hwnd: 26, pid: 560, title: 'gdi game'),
+    );
+    for (int i = 0; i < 20; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    for (final int thread in select) {
+      await controller.selectTextThread(
+        thread,
+        threadKey: 'luna:${thread.toRadixString(16)}',
+      );
+    }
+    final List<TexthookerLineEntry> entries = controller.workbenchLines;
+    expect(
+      controller.selectedSessionLines.map((TexthookerLineEntry e) => e.id),
+      entries.map((TexthookerLineEntry e) => e.id),
+      reason: '工作台与浮窗是同一份',
+    );
+    await controller.close();
+    endpoints.dispose();
+    return entries;
+  }
+
+  test('两个调用点同时送来同一句：无论谁先到、选的是谁，每句只留一行', () async {
+    for (final List<int> order in <List<int>>[
+      <int>[kBody, kOutline],
+      <int>[kOutline, kBody],
+    ]) {
+      final List<GalHookedLine> lines = <GalHookedLine>[
+        gdi(312, 1000, kFirst, order[0]),
+        gdi(313, 1016, kFirst, order[1]),
+        gdi(314, 3000, kSecond, order[0]),
+        gdi(315, 3016, kSecond, order[1]),
+      ];
+      expect(await run(lines: lines, selectThreadId: kBody), <String>[
+        kFirst,
+        kSecond,
+      ]);
+      final List<TexthookerLineEntry> entries = await recovered(lines, <int>[
+        kBody,
+      ]);
+      expect(entries.map((TexthookerLineEntry e) => e.text), <String>[
+        kFirst,
+        kSecond,
+      ]);
+      // 游戏内的语音配对只认选定线程的事件 seq，留下的必须是它的那一份身份。
+      expect(
+        entries.map((TexthookerLineEntry e) => e.nativeTextThreadId),
+        everyElement(kBody),
+      );
+      expect(
+        entries.map((TexthookerLineEntry e) => e.sourceSequence),
+        order.first == kBody ? <int>[312, 314] : <int>[313, 315],
+      );
+    }
+  });
+
+  test('在两个调用点之间来回换线程：历史行跟着换身份，不重复、不丢、不乱序', () async {
+    final List<GalHookedLine> lines = <GalHookedLine>[
+      gdi(312, 1000, kFirst, kBody),
+      gdi(313, 1016, kFirst, kOutline),
+      gdi(314, 3000, kSecond, kOutline),
+      gdi(315, 3016, kSecond, kBody),
+    ];
+    for (final List<int> select in <List<int>>[
+      <int>[kBody, kOutline],
+      <int>[kBody, kOutline, kBody],
+    ]) {
+      final List<TexthookerLineEntry> entries = await recovered(lines, select);
+      expect(entries.map((TexthookerLineEntry e) => e.text), <String>[
+        kFirst,
+        kSecond,
+      ]);
+      expect(
+        entries.map((TexthookerLineEntry e) => e.nativeTextThreadId),
+        everyElement(select.last),
+      );
+    }
+  });
+
+  test('换剧情分支后只剩另一个调用点送字：不断流（BUG-1159）', () async {
+    final List<GalHookedLine> lines = <GalHookedLine>[
+      gdi(1, 1000, kFirst, kBody),
+      gdi(2, 1010, kFirst, kOutline),
+      gdi(3, 3000, kSecond, 0x1234),
+    ];
+    expect(await run(lines: lines, selectThreadId: kBody), <String>[
+      kFirst,
+      kSecond,
+    ]);
+  });
+
+  test('真正重复的台词一遍都不少：隔得久的，以及快进时挨得很近的', () async {
+    final List<GalHookedLine> lines = <GalHookedLine>[
+      gdi(1, 1000, kFirst, kBody),
+      gdi(2, 1010, kFirst, kOutline),
+      // 玩家点了一下，游戏又说了同一句。
+      gdi(3, 4000, kFirst, kBody),
+      gdi(4, 4010, kFirst, kOutline),
+      // 快进：第三遍紧跟在窗口之内，两个调用点各自又送来一份。
+      gdi(5, 4100, kFirst, kBody),
+      gdi(6, 4110, kFirst, kOutline),
+      // 另一个调用点在窗口之外说的同一句，是新的一句。
+      gdi(7, 9000, kFirst, kOutline),
+    ];
+    expect(
+      await run(lines: lines, selectThreadId: kBody),
+      List<String>.filled(4, kFirst),
+    );
+  });
+
+  test('打字机逐段出字的两遍绘制：两个调用点先后次序颠倒也只成一行', () async {
+    final List<GalHookedLine> lines = <GalHookedLine>[
+      gdi(1, 1000, kFirst, kBody),
+      gdi(2, 3000, kSecond.substring(0, 12), kOutline),
+      gdi(3, 3010, kSecond.substring(0, 12), kBody),
+      gdi(4, 3300, kSecond, kOutline),
+      gdi(5, 3310, kSecond, kBody),
+    ];
+    expect(await run(lines: lines, selectThreadId: kBody), <String>[
+      kFirst,
+      kSecond,
+    ]);
+  });
+
   test('换线程后把它此前留在自己那条道里的历史行补回来（v13 分道的直接收益）', () async {
     final TexthookerService service = TexthookerService.test();
     final ChangeNotifier endpoints = ChangeNotifier();

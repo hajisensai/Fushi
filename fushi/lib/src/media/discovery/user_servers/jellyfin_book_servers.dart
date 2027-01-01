@@ -6,7 +6,7 @@
 ///
 /// 没有书籍库的不列；问不到（离线 / 登录失效）的照列——来源行会写明连不上并能重试，
 /// 不能让一台有书的服务器因为暂时连不上就从界面上消失。名单在偏好键变化（登录 / 登出 /
-/// 重新登录）、下次启动时重算；书 / 漫画页在场时回到前台也重问（[recheck]）：书籍库是在
+/// 重新登录）、下次启动时重算；书 / 漫画页在场时回到前台也重问（[recheckOnResume]）：书籍库是在
 /// 服务器那边建的，本机收不到通知。
 library;
 
@@ -18,18 +18,24 @@ import 'package:fushi/src/sync/jellyfin_video_client.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart' show PrefsCore;
 
+/// 回到前台重问的最短间隔：桌面端每次切回窗口都算回到前台。
+const Duration kJellyfinBookRecheckInterval = Duration(minutes: 1);
+
 class JellyfinBookServers {
   JellyfinBookServers({
     required PrefsCore prefs,
     required void Function() onChanged,
     http.Client Function()? clientFactory,
-  }) : _prefs = prefs,
+    DateTime Function()? now,
+  }) : _now = now ?? DateTime.now,
+       _prefs = prefs,
        _onChanged = onChanged,
        _clientFactory = clientFactory {
     _prefs.addKeyListener(SyncRepository.mediaServersPrefKey, _schedule);
     _schedule();
   }
 
+  final DateTime Function() _now;
   final PrefsCore _prefs;
   final void Function() _onChanged;
   final http.Client Function()? _clientFactory;
@@ -41,6 +47,9 @@ class JellyfinBookServers {
   List<JellyfinServerConfig> _servers = const <JellyfinServerConfig>[];
   List<JellyfinServerConfig> _configured = const <JellyfinServerConfig>[];
   Future<void>? _rechecking;
+
+  /// 上次把各台都问一遍的时刻。
+  DateTime? _askedAllAt;
   bool _closed = false;
 
   /// 可以列出来的服务器，按用户添加顺序。
@@ -54,8 +63,20 @@ class JellyfinBookServers {
     again: true,
   ).whenComplete(() => _rechecking = null);
 
+  /// 回到前台：离上次全部问过不到 [kJellyfinBookRecheckInterval] 就不问。
+  Future<void> recheckOnResume() async {
+    final DateTime? last = _askedAllAt;
+    if (last != null &&
+        _now().difference(last) < kJellyfinBookRecheckInterval) {
+      return;
+    }
+    await recheck();
+  }
+
   Future<void> _refresh({bool again = false}) async {
     if (_closed) return;
+    // 第一次刷新手上没有答案，同样是各台都问。
+    if (again || _askedAllAt == null) _askedAllAt = _now();
     final List<JellyfinServerConfig> configured =
         SyncRepository.decodeJellyfinServers(
           _prefs.rawOf(SyncRepository.mediaServersPrefKey),

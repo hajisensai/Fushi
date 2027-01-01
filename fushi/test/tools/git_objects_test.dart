@@ -479,7 +479,7 @@ void main() {
             'message',
             allOf(
               startsWith('looking for one of them here: not done after '),
-              contains('git rev-list took more than'),
+              contains('git hang took more than'),
             ),
           ),
         ),
@@ -550,7 +550,8 @@ void main() {
   });
 }
 
-/// 查对象的那一步到时限还没答。
+/// 查对象的那一步到时限还没答：换成一条自己不会结束的命令。时限给 0、仍跑真的 rev-list，
+/// 机器忙时它会先于定时器结束，就成了一次正常的回答。
 class _Hung extends CloudBox {
   _Hung({required super.repo, required super.remote, required super.scratch});
 
@@ -565,17 +566,23 @@ class _Hung extends CloudBox {
     Duration? within,
     Future<void>? stop,
     void Function()? heard,
-  }) => super.git(
-    args,
-    input: input,
-    index: index,
-    at: at,
-    objects: objects,
-    lent: lent,
-    within: args.first == 'rev-list' ? Duration.zero : within,
-    stop: stop,
-    heard: heard,
-  );
+  }) async {
+    final bool hangs = args.first == 'rev-list';
+    if (hangs) {
+      await super.git(<String>['config', 'alias.hang', '!sleep 600'], at: at);
+    }
+    return super.git(
+      hangs ? <String>['hang'] : args,
+      input: input,
+      index: index,
+      at: at,
+      objects: objects,
+      lent: lent,
+      within: hangs ? Duration.zero : within,
+      stop: stop,
+      heard: heard,
+    );
+  }
 }
 
 ({String exe, List<String> lead})? _python() {

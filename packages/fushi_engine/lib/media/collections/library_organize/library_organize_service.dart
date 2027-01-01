@@ -8,6 +8,7 @@ import 'package:fushi_engine/ai/ai_library_organize_assistant.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/ai/ai_settings.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
+import 'package:fushi_engine/foundation/work_cancel.dart';
 import 'package:fushi_engine/media/collections/library_organize/library_organize_apply.dart';
 import 'package:fushi_engine/media/collections/library_organize/library_organize_facts.dart';
 import 'package:fushi_engine/media/collections/library_organize/library_organize_plan.dart';
@@ -87,7 +88,10 @@ class LibraryOrganizeService {
     Set<String> Function()? allowedRejectedKeys,
   }) : _clientFactory =
            clientFactory ??
-           (() => AiChatClient(feature: AiFeature.libraryOrganize)),
+           (() => AiChatClient(
+             feature: AiFeature.libraryOrganize,
+             cancelled: currentWorkCancelled,
+           )),
        _clock = clock ?? DateTime.now,
        _allowed = allowedRejectedKeys ?? (() => const <String>{});
 
@@ -185,8 +189,27 @@ class LibraryOrganizeService {
     required OrganizeTrigger trigger,
     Set<String>? onlyEntryKeys,
     void Function(int done, int total)? onProgress,
-    bool Function()? isCancelled,
+    WorkCancelToken? cancel,
     bool rulesOnly = false,
+  }) => runCancellableWork(
+    cancel?.whenCancelled,
+    () => _run(
+      domain,
+      trigger: trigger,
+      onlyEntryKeys: onlyEntryKeys,
+      onProgress: onProgress,
+      cancel: cancel,
+      rulesOnly: rulesOnly,
+    ),
+  );
+
+  Future<LibraryOrganizeResult> _run(
+    CollectionShelfDomain domain, {
+    required OrganizeTrigger trigger,
+    required Set<String>? onlyEntryKeys,
+    required void Function(int done, int total)? onProgress,
+    required WorkCancelToken? cancel,
+    required bool rulesOnly,
   }) async {
     // [rulesOnly]：只跑不花钱的规则那一步（AI 库管家碰到单趟请求上限时用），结论
     // 与没指派提供商相同（[LibraryOrganizeStatus.noProvider]），错误短码 `rules_only`。
@@ -268,7 +291,7 @@ class LibraryOrganizeService {
         final AiChatClient client = _clientFactory();
         try {
           for (int i = 0; i < plan.length; i++) {
-            if (isCancelled?.call() == true) {
+            if (cancel?.isCancelled ?? false) {
               status = LibraryOrganizeStatus.cancelled;
               break;
             }
@@ -297,6 +320,12 @@ class LibraryOrganizeService {
                 continue;
               }
               requests++;
+              // 在途的请求随取消一起放弃：是取消，不是这一块失败。外层的工作（库管家
+              // 经操作目录跑这里）取消时没有 [cancel]，只看得到这个短码。
+              if (failure.message == kAiCancelledCode) {
+                status = LibraryOrganizeStatus.cancelled;
+                break;
+              }
               status = LibraryOrganizeStatus.failed;
               error = failure.message;
               break;

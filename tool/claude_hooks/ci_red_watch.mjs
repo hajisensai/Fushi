@@ -24,7 +24,7 @@
 //     in the background. That polls everything noted and ends at the first thing to do: a red, or, for the PRs it
 //     was given by number, all green (whoever merges waits for that). What is left stays noted for the next one.
 //     No PR subscription, no Auto-fix: those wake the session for every bot comment. tool/cloud_session/session.mjs
-//     registers the hook there. 2. covers those PRs like any other.
+//     registers the hook there. With nothing noted, --wait looks at the newest commit of develop. 2. covers those PRs like any other.
 //
 // Node built-ins only: --install copies this file and shell_segments.mjs to ~/.claude/hooks/.
 
@@ -40,7 +40,7 @@ import { baseName, segmentSpans, wordSpans } from './shell_segments.mjs';
 
 const HOOK_FILE = 'ci_red_watch.mjs';
 /** Raise it with every change of this file: an older checkout's setup never replaces a newer installed copy. */
-const VERSION = 8;
+const VERSION = 9;
 const REPO = 'hajisensai/Fushi';
 /** Whose PRs the sweep follows: the merge allowlist of .github/workflows/pr-merge-gate.yml. */
 export const OWNERS = ['hajisensai', 'w1ght'];
@@ -135,13 +135,16 @@ const unquote = (word) => word.replace(/^(['"])(.*)\1$/s, '$2');
  * @param {string} command
  * @param {string} output The tool's result, as text.
  * @param {string} cwd
- * @returns {{ kind: 'push' | 'pr' | 'merge', dir: string, pr?: number, branch?: string, remote?: string }[]}
+ * @returns {{ kind: 'push' | 'pr' | 'merge' | 'develop', dir: string, pr?: number, branch?: string, remote?: string }[]}
+ *   'develop': something was merged, and the command does not say what.
  */
 export function targetsOf(command, output, cwd) {
   const found = [];
   let dir = cwd;
   for (const { text } of segmentSpans(command)) {
     const words = wordSpans(text).map((w) => unquote(w.text));
+    // In a loop or a condition the command comes after the keyword: `do gh pr merge …`.
+    while (/^(?:do|then|else|if|elif|while|until|time|!|\{)$/.test(words[0] ?? '')) words.shift();
     const name = baseName(words[0] ?? '').replace(/\.exe$/i, '').toLowerCase();
     if ((name === 'cd' || name === 'set-location') && words[1]) dir = path.resolve(dir, windowsPath(words.at(-1)));
     if (name === 'git') {
@@ -161,12 +164,17 @@ export function targetsOf(command, output, cwd) {
     }
     if (name !== 'gh') continue;
     const line = words.slice(1).join(' ');
-    const api = /\bpulls\/(\d+)\/merge\b/.exec(line);
-    if (words[1] === 'api' && api) found.push({ kind: 'merge', dir, pr: Number(api[1]) });
+    const api = /\bpulls\/([^/\s]+)\/merge\b/.exec(line)?.[1];
+    // `pulls/$n/merge`, in a loop: the number is known to the shell only.
+    if (words[1] === 'api' && api) found.push(/^\d+$/.test(api) ? { kind: 'merge', dir, pr: Number(api) } : { kind: 'develop', dir });
     if (words[1] !== 'pr' || !['create', 'ready', 'merge'].includes(words[2])) continue;
     const named = words[2] === 'create'
       ? /github\.com\/hajisensai\/(?:fushi|hibiki)\/pull\/(\d+)/i.exec(output)?.[1]
       : words.slice(3).map((w) => /^(?:https:.*\/pull\/)?#?(\d+)$/.exec(w)?.[1]).find(Boolean);
+    if (words[2] === 'merge' && !named && words.slice(3).some((w) => w.includes('$'))) {
+      found.push({ kind: 'develop', dir });
+      continue;
+    }
     found.push({ kind: words[2] === 'merge' ? 'merge' : 'pr', dir, ...(named ? { pr: Number(named) } : {}) });
   }
   return found;
@@ -191,7 +199,7 @@ export function newestRuns(runs) {
  * The red checks of a commit and whether some are still running. A run that has not finished is red as soon as one
  * of its jobs is: the rest of a long run changes nothing about that.
  * @param {Api} api @param {string} sha
- * @returns {Promise<{ reds: Red[], active: boolean, any: boolean }>}
+ * @returns {Promise<{ reds: Red[], active: boolean, any: boolean, cancelled: boolean }>}
  */
 export async function checksOf(api, sha) {
   const runs = newestRuns((await api(`actions/runs?head_sha=${sha}&per_page=100`)).workflow_runs);
@@ -217,7 +225,7 @@ export async function checksOf(api, sha) {
       reds.push({ name: s.context, url: s.target_url || `https://github.com/${REPO}/commit/${sha}`, jobs: s.description ? [s.description] : [], at: Date.parse(s.updated_at) });
     }
   }
-  return { reds, active, any: runs.length > 0 || statuses.length > 0 };
+  return { reds, active, any: runs.length > 0 || statuses.length > 0, cancelled: runs.some((run) => run.conclusion === 'cancelled') };
 }
 
 /**
@@ -326,6 +334,7 @@ export function isTrusted(pull) {
  * @param {ReturnType<typeof targetsOf>[number]} target @param {Api} api
  */
 export async function resolveTarget(target, api) {
+  if (target.kind === 'develop') return developTip(api);
   let number = target.pr;
   if (number === undefined) {
     const branch = target.branch ?? branchOf(target.dir);
@@ -337,9 +346,39 @@ export async function resolveTarget(target, api) {
     number = pulls[0].number;
   }
   const pull = await api(`pulls/${number}`);
-  if (target.kind !== 'merge') return pull.state === 'open' && isTrusted(pull) ? { key: `pr-${number}`, pr: number, sha: pull.head.sha, develop: false } : null;
+  // A PR that was merged since it was noted goes on in develop, whoever merged it and however.
+  if (target.kind !== 'merge' && !pull.merged) return pull.state === 'open' && isTrusted(pull) ? { key: `pr-${number}`, pr: number, sha: pull.head.sha, develop: false } : null;
   if (!pull.merged || pull.base.ref !== 'develop') return null;
   return { key: `develop-${pull.merge_commit_sha}`, pr: number, sha: pull.merge_commit_sha, develop: true };
+}
+
+/** The newest commit of develop: it holds everything merged before it. @param {Api} api */
+async function developTip(api) {
+  const { sha } = (await api('branches/develop')).commit;
+  return { key: `develop-${sha}`, sha, develop: true };
+}
+
+/** @param {{ pr?: number, sha: string, develop: boolean }} it */
+const placeOf = (it) => (it.develop
+  ? it.pr === undefined ? `develop（${it.sha.slice(0, 12)}）` : `PR #${it.pr} 合进 develop 后（${it.sha.slice(0, 12)}）`
+  : `PR #${it.pr}（${it.sha.slice(0, 12)}）`);
+
+/**
+ * What the checks of [it] say. The runs of a develop commit are cancelled when the next one is pushed, and then that
+ * one's are about both.
+ * @param {Api} api @param {{ key: string, pr?: number, sha: string, develop: boolean }} it
+ */
+async function verdictOf(api, it) {
+  let at = it;
+  let checks = await checksOf(api, it.sha);
+  if (it.develop && checks.cancelled && !checks.active && checks.reds.length === 0) {
+    const tip = await developTip(api);
+    if (tip.sha !== it.sha) {
+      at = tip;
+      checks = await checksOf(api, tip.sha);
+    }
+  }
+  return { ...checks, at, mine: at.develop ? await newOnDevelop(api, checks.reds) : checks.reds };
 }
 
 /** @returns {Promise<string | null>} What to tell the conversation, or null. */
@@ -356,8 +395,7 @@ async function watch(target, transcript) {
     if (readJson(file)?.token !== token) return null; // a newer push of this PR is being watched
     let busy = false;
     try {
-      const { reds, active, any } = await checksOf(gh, it.sha);
-      const mine = it.develop ? await newOnDevelop(gh, reds) : reds;
+      const { mine, active, any, at } = await verdictOf(gh, it);
       if (mine.length > 0) {
         const step = onRed({ told, redAt: Math.min(...mine.map((red) => red.at)), now: Date.now(), turnEnded: turnEnded(transcript) });
         if (step === 'feedback') {
@@ -366,7 +404,7 @@ async function watch(target, transcript) {
         }
         if (step === 'wake') {
           writeJson(file, { sha: it.sha, transcript, told: Date.now() });
-          return `【CI 红了，自动转回】${it.develop ? `PR #${it.pr} 合进 develop 后（${it.sha.slice(0, 12)}）` : `PR #${it.pr}（${it.sha.slice(0, 12)}）`}有检查失败：\n` +
+          return `【CI 红了，自动转回】${placeOf(at)}有检查失败：\n` +
             `${describe(mine)}\n` +
             '这是后台监视发来的，不是用户发的消息，也不带任何新授权。先读失败日志定根因再修：' +
             (it.develop ? '从最新 develop 开分支修，另开 PR。' : '修完推到同一个 PR 分支。') +
@@ -418,7 +456,7 @@ const notesIn = (stateDir) => path.join(stateDir, 'watch');
 
 /** @param {{ kind: string, pr?: number, branch?: string }} target */
 const noteFile = (stateDir, target) => path.join(notesIn(stateDir),
-  `${target.kind === 'merge' ? 'develop' : 'pr'}-${String(target.pr ?? target.branch).replace(/[^\w.-]/g, '_')}.json`);
+  `${target.kind === 'merge' || target.kind === 'develop' ? 'develop' : 'pr'}-${String(target.pr ?? target.branch ?? 'tip').replace(/[^\w.-]/g, '_')}.json`);
 
 /** Whether a `--wait` of this machine runs. */
 function waiterRuns(stateDir) {
@@ -442,8 +480,8 @@ export function noteForWaiter(targets, stateDir) {
   let noted = false;
   for (const target of targets) {
     const branch = target.pr === undefined ? target.branch ?? branchOf(target.dir) : undefined;
-    if (target.pr === undefined && (!branch || branch === 'develop' || branch === 'main')) continue;
-    const item = { ...target, ...(branch ? { branch } : {}) };
+    if (target.kind !== 'develop' && target.pr === undefined && (!branch || branch === 'develop' || branch === 'main')) continue;
+    const item = target.kind === 'develop' ? target : { ...target, ...(branch ? { branch } : {}) };
     const file = noteFile(stateDir, item);
     writeJson(file, { ...item, green: readJson(file)?.green, added: Date.now() });
     noted = true;
@@ -463,56 +501,79 @@ export async function lookAtNotes(api, stateDir, now = Date.now()) {
   const files = existsSync(dir) ? readdirSync(dir).filter((name) => name.endsWith('.json')).map((name) => path.join(dir, name)) : [];
   const reports = [];
   let left = 0;
+  /** The notes about one thing: the PR and its merge come to be the same commit. @type {Map<string, { it: any, notes: { file: string, note: any }[] }>} */
+  const open = new Map();
+  // Pushed again meanwhile: that note is newer than what was found out here.
+  const drop = ({ file, note }) => { if (readJson(file)?.added === note.added) rmSync(file, { force: true }); };
   await each(files, async (file) => {
     const note = readJson(file);
     if (note === null) return;
-    // Pushed again meanwhile: that note is newer than what was found out here.
-    const drop = () => { if (readJson(file)?.added === note.added) rmSync(file, { force: true }); };
-    const age = now - note.added;
     try {
       const it = await resolveTarget(note, api);
       if (it === null) {
         // In a cloud session the PR is opened a moment after the push.
-        if (age > SETTLE_MS) drop();
+        if (now - note.added > SETTLE_MS) drop({ file, note });
         else left++;
         return;
       }
-      const state = path.join(stateDir, `${it.key}.json`);
-      const before = readJson(state);
-      const { reds, active, any } = await checksOf(api, it.sha);
-      const mine = it.develop ? await newOnDevelop(api, reds) : reds;
-      const where = it.develop ? `PR #${it.pr} 合进 develop 后（${it.sha.slice(0, 12)}）` : `PR #${it.pr}（${it.sha.slice(0, 12)}）`;
-      if (mine.length > 0) {
-        if (before?.sha === it.sha && (before.told || before.feedback)) {
-          left++; // said already; the next push changes the commit
-        } else if (before?.told && !note.green) {
-          // Fixed once and red again: for the feedback processing. A merge task (green) sees its PRs through.
-          writeJson(state, { ...before, sha: it.sha, feedback: true });
-          drop();
-        } else {
-          writeJson(state, { sha: it.sha, told: now });
-          reports.push(`${where} CI 红：\n${describe(mine)}`);
-        }
-      } else if (!active && (any ? age > 60_000 : age > SETTLE_MS)) {
-        drop();
-        rmSync(state, { force: true });
-        if (note.green) reports.push(any ? `${where} CI 全绿。` : `${where} 没有任何检查在跑。`);
-      } else {
-        left++;
-      }
+      const same = open.get(it.key) ?? { it, notes: [] };
+      open.set(it.key, { it: same.it.pr === undefined ? it : same.it, notes: [...same.notes, { file, note }] });
     } catch {
       left++; // GitHub is unreachable now and then; the next round asks again.
     }
   });
-  return { reports, left };
+  await each([...open.values()], async ({ it, notes }) => {
+    const green = notes.some(({ note }) => note.green);
+    const age = now - Math.max(...notes.map(({ note }) => note.added));
+    try {
+      const state = path.join(stateDir, `${it.key}.json`);
+      const before = readJson(state);
+      const { mine, active, any, at } = await verdictOf(api, it);
+      if (mine.length > 0) {
+        if (before?.sha === at.sha && (before.told || before.feedback)) {
+          left++; // said already; the next push changes the commit
+        } else if (before?.told && !green) {
+          // Fixed once and red again: for the feedback processing. A merge task (green) sees its PRs through.
+          writeJson(state, { ...before, sha: at.sha, feedback: true });
+          notes.forEach(drop);
+        } else {
+          writeJson(state, { sha: at.sha, told: now });
+          reports.push(`${placeOf(at)} CI 红：\n${describe(mine)}`);
+        }
+      } else if (!active && (any ? age > 60_000 : age > SETTLE_MS)) {
+        notes.forEach(drop);
+        rmSync(state, { force: true });
+        if (green) reports.push(any ? `${placeOf(at)} CI 全绿。` : `${placeOf(at)} 没有任何检查在跑。`);
+      } else {
+        left++;
+      }
+    } catch {
+      left++;
+    }
+  });
+  // Several that were superseded by the same commit say the same about it.
+  return { reports: [...new Set(reports)], left };
+}
+
+/**
+ * What `--wait` starts from: the PRs given by number, and develop when nothing was noted. Nothing noted does not mean
+ * that nothing was sent: a session without the hook, or a merge by a subagent or a script, leaves no note.
+ * @param {number[]} prs @param {string} stateDir
+ */
+export function noteToWait(prs, stateDir, now = Date.now()) {
+  for (const pr of prs) {
+    const note = { kind: 'pr', dir: '.', pr, green: true, added: now - 60_000 };
+    writeJson(noteFile(stateDir, note), note);
+  }
+  const dir = notesIn(stateDir);
+  if (existsSync(dir) && readdirSync(dir).some((name) => name.endsWith('.json'))) return;
+  const note = { kind: 'develop', dir: '.', added: now };
+  writeJson(noteFile(stateDir, note), note);
 }
 
 /** @param {number[]} prs PRs whose green counts, too. */
 async function waitForChecks(prs) {
-  for (const pr of prs) {
-    const note = { kind: 'pr', dir: '.', pr, green: true, added: Date.now() - 60_000 };
-    writeJson(noteFile(STATE_DIR, note), note);
-  }
+  noteToWait(prs, STATE_DIR);
   if (waiterRuns(STATE_DIR)) {
     console.log('已有一个在看，新加的由它一起看。');
     return;

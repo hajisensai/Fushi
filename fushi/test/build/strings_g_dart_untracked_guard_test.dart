@@ -11,7 +11,7 @@ import '../helpers/workflow_yaml.dart'
 /// 守卫：`fushi/lib/i18n/strings.g.dart` 不入库，凡是要编 app 的地方都先生成它。
 ///
 /// 这份 Slang 生成文件 37 MB、两千多个版本（历史约 676 MB），2026-11 起不再入库，
-/// 由 `fushi/tool/gen_i18n.dart`（slang + dart format，带戳记）从 17 份 i18n json 生成。
+/// 由 `fushi/tool/gen_i18n.dart`（slang，带戳记）从 17 份 i18n json 生成。
 /// 文件没了以后，漏接生成的那条路径会在 analyze / test / build 时成片报
 /// `strings.g.dart` 找不到——而且只在那条路径（某个 CI job、dist worker、新 worktree）上红。
 /// 这里钉死：文件不被跟踪且被忽略；本地 bootstrap（ps1 / sh / melos 钩子）、dist worker
@@ -60,10 +60,10 @@ void main() {
     );
   });
 
-  test('生成入口跑 slang + dart format，带戳记', () {
+  test('生成入口跑 slang、带戳记，不给没人读的产物排版', () {
     final String gen = read(genScript);
     expect(gen, contains("<String>['run', 'slang']"));
-    expect(gen, contains("<String>['format', _output]"));
+    expect(gen, isNot(contains("'format'")));
     expect(gen, contains("'lib/i18n/strings.g.dart'"));
     final String action = read('.github/actions/gen-i18n/action.yml');
     expect(stripComments(action), contains(genScript));

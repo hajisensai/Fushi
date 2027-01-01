@@ -14,6 +14,7 @@ import 'package:flutter/services.dart'
         KeyRepeatEvent,
         PointerHoverEvent;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi/src/lookup/lookup_popup_pop_scope.dart';
 import 'package:fushi/src/anki/mined_card_undo.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
     show shellRedesignActive;
@@ -858,10 +859,13 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
 
   /// 本页的查词会话此刻在屏上有可见弹窗：栈归本页、本页可见、且有可见层。共用宿主
   /// 时栈可能是查词 tab 的会话——那时本页的快捷键不能去碰别人的弹窗。
-  bool get _ownsVisiblePopup =>
+  bool get _ownsVisiblePopup => _ownsPopupOnScreen && _popup.hasVisiblePopup;
+
+  /// 同上，连搜索期占位也算（返回键先撤它，[LookupPopupPopScope]）。
+  bool get _ownsPopupOnScreen =>
       _popupHost.isRenderOwner(this) &&
       !_popupHost.overlayInert &&
-      _popup.hasVisiblePopup;
+      (_popup.hasVisiblePopup || _popup.isSearchingUi);
 
   /// 测试可见：弹窗热键（[_handlePopupHardwareKey]）此刻是否会作用到弹窗。
   @visibleForTesting
@@ -2042,7 +2046,12 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
     // BUG-3685：探针挂在本页路由里，路由被压住 / 回到栈顶时刷新根 Overlay 浮层。
     return LookupOwnerRouteProbe(
       onChanged: _onLookupOwnerRouteChanged,
-      child: _buildPage(context),
+      child: LookupPopupPopScope(
+        popup: _popup,
+        isOpen: () => _ownsPopupOnScreen,
+        closeTop: _dismissTopNestedPopup,
+        child: _buildPage(context),
+      ),
     );
   }
 

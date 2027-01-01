@@ -19,6 +19,7 @@ import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/ai/ai_reply_json.dart';
 import 'package:fushi_engine/ai/ai_settings.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
+import 'package:fushi_engine/foundation/work_cancel.dart';
 import 'package:fushi_engine/media/video/organize/video_placement_ai.dart';
 
 export 'package:fushi_engine/media/video/organize/video_placement_ai.dart';
@@ -181,7 +182,10 @@ class PreferencesAiVideoPlacementAdvisor {
     }
     final AiChatClient client =
         _clientFactory?.call() ??
-        AiChatClient(feature: AiFeature.videoIdentify);
+        AiChatClient(
+          feature: AiFeature.videoIdentify,
+          cancelled: currentWorkCancelled,
+        );
     try {
       return await requestAiVideoPlacement(
         client: client,

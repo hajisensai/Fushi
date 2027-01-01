@@ -14,6 +14,7 @@ import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/ai/ai_reply_json.dart';
 import 'package:fushi_engine/ai/web_knowledge.dart';
 import 'package:fushi_engine/ai/ai_settings.dart';
+import 'package:fushi_engine/foundation/work_cancel.dart';
 import 'package:fushi_engine/media/video/metadata/video_scrape_ai_identity.dart';
 
 export 'package:fushi_engine/ai/ai_identity_core.dart';
@@ -216,7 +217,10 @@ class PreferencesAiVideoIdentityAdvisor implements AiVideoIdentityAdvisor {
       logSubject: query.localTitles.join(' / '),
       clientFactory:
           _clientFactory ??
-          (() => AiChatClient(feature: AiFeature.videoIdentify)),
+          (() => AiChatClient(
+            feature: AiFeature.videoIdentify,
+            cancelled: currentWorkCancelled,
+          )),
       webFactory: () =>
           _webFactory?.call() ??
           WebKnowledgeClient(sites: _prefs.aiWebKnowledgeSites),
