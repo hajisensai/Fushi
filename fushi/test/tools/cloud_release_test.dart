@@ -21,6 +21,8 @@ class _GitHub {
     this.movesOn = false,
     this.refuses,
     this.silent = false,
+    this.paused = false,
+    this.noTag = false,
   });
   final List<String> tags;
   final List<String> notes;
@@ -28,6 +30,17 @@ class _GitHub {
   final bool movesOn;
   final String? refuses;
   final bool silent;
+  bool paused;
+
+  /// GitHub does not create the tag of a release.
+  final bool noTag;
+
+  /// The value of the pause switch each time a build was started.
+  final List<bool> pausedAtStart = <bool>[];
+
+  /// What the pause switch was set to, in order, and its value at the tag.
+  final List<bool> switched = <bool>[];
+  bool? pausedAtTag;
   final List<String> done = <String>[];
 
   /// Other answers of the API, by path.
@@ -50,6 +63,7 @@ class _GitHub {
     if (args.first == 'workflow') {
       final String w = args[2];
       if (w == refuses) throw StateError('HTTP 403');
+      pausedAtStart.add(paused);
       done.add(args.join(' '));
       if (!silent) {
         (runs[w] ??= <Map<String, Object?>>[]).insert(
@@ -63,11 +77,19 @@ class _GitHub {
       }
       return '';
     }
+    if (args.first == 'variable') {
+      expect(args[2], kPauseDebugVariable);
+      paused = args[3] == '--body=true';
+      switched.add(paused);
+      return '';
+    }
     if (args.first == 'run') {
       done.add(args.take(3).join(' '));
       return '';
     }
     if (args.contains('-X')) {
+      pausedAtTag = paused;
+      if (noTag) throw StateError('HTTP 422');
       done.add(args.skip(1).join(' '));
       return '';
     }
@@ -76,9 +98,11 @@ class _GitHub {
     if (path == 'commits/develop') {
       return jsonEncode(<String, String>{'sha': _tip});
     }
-    if (path == 'contents/fushi/pubspec.yaml?ref=$tip') {
+    // Every commit here is of one version.
+    if (path.startsWith('contents/fushi/pubspec.yaml?ref=')) {
       return 'name: fushi\nversion: 3.5.0+1372\n';
     }
+    if (path == 'git/matching-refs/tags/v') return '[]';
     if (path == 'git/matching-refs/tags/v3.5.0') {
       return jsonEncode(<Object?>[
         for (final String t in tags) <String, String>{'ref': 'refs/tags/$t'},
@@ -88,6 +112,14 @@ class _GitHub {
       return jsonEncode(<Object?>[
         for (final String n in notes) <String, String>{'name': n},
       ]);
+    }
+    if (path == 'actions/variables?per_page=30') {
+      return jsonEncode(<String, Object?>{
+        'variables': <Object?>[
+          if (paused)
+            <String, String>{'name': kPauseDebugVariable, 'value': 'true'},
+        ],
+      });
     }
     final String w = path.split('/')[2];
     return jsonEncode(<String, Object?>{
@@ -130,6 +162,137 @@ void main() {
       expect(o.note, contains('https://github.com/run/102'));
     });
   }
+
+  test('测试版先暂停调试版再开始；正式版不碰开关；恢复只关开关', () async {
+    final _GitHub github = _GitHub();
+    expect((await github.ask('beta')).note, contains('resume-debug'));
+    expect(github.pausedAtStart, <bool>[true, true]);
+    github.runs.clear();
+    await github.ask('formal');
+    expect(github.paused, isTrue, reason: '正式版还没确认没问题');
+    github.done.clear();
+    expect((await github.ask(kCloudReleaseResumeDebug)).state, 'done');
+    expect(github.paused, isFalse);
+    expect(github.done, isEmpty);
+
+    final _GitHub formal = _GitHub();
+    await formal.ask('formal');
+    expect(formal.pausedAtStart, <bool>[false, false]);
+  });
+
+  test('测试版没发成：暂停跟着撤；本来就暂停的、撤不干净的照旧暂停', () async {
+    final _GitHub moved = _GitHub(movesOn: true);
+    await moved.ask('beta');
+    expect(moved.paused, isFalse);
+    final _GitHub was = _GitHub(movesOn: true, paused: true);
+    await was.ask('beta');
+    expect(was.paused, isTrue);
+    final _GitHub unseen = _GitHub(silent: true);
+    expect((await unseen.ask('beta')).note, contains('stay paused'));
+    expect(unseen.paused, isTrue);
+    final _GitHub refused = _GitHub(busy: true);
+    await refused.ask('beta');
+    expect(refused.paused, isFalse, reason: '没开始就没暂停');
+  });
+
+  test('点名的测试版：没选出提交不暂停；标签打不成，暂停跟着撤', () async {
+    final Map<String, Object?> facts = <String, Object?>{
+      'pulls/3': <String, Object?>{'merged': true, 'merge_commit_sha': _c(3)},
+      'pulls/9': <String, Object?>{'merged': false},
+      'git/matching-refs/tags/ship-': const <Object?>[],
+    };
+    final _Develop develop = _Develop(const <int, CloudReleaseState>{});
+    final _GitHub refused = _GitHub()..facts.addAll(facts);
+    expect(
+      (await refused.ask('beta', needs: <String>['9'], develop: develop)).state,
+      'refused',
+    );
+    expect(refused.switched, isEmpty);
+
+    final _GitHub github = _GitHub()
+      ..facts.addAll(facts)
+      ..tip = _c(3);
+    await github.ask('beta', needs: <String>['3'], develop: develop);
+    expect(github.pausedAtTag, isTrue);
+    expect(github.pausedAtStart, <bool>[true, true]);
+
+    final _GitHub untagged = _GitHub(noTag: true)
+      ..facts.addAll(facts)
+      ..tip = _c(3);
+    final ({String state, String note}) o = await untagged.ask(
+      'beta',
+      needs: <String>['3'],
+      develop: develop,
+    );
+    expect(o.state, 'failed');
+    expect(o.note, contains('HTTP 422'));
+    expect(untagged.switched, <bool>[true, false]);
+    expect(untagged.done, isEmpty);
+  });
+
+  group('不点名的正式版：发试用过的那个测试版的提交', () {
+    _GitHub after(List<Object?> tags, {int chosen = 4}) => _GitHub()
+      ..tip = _c(chosen)
+      ..facts.addAll(<String, Object?>{
+        'git/matching-refs/tags/v': tags,
+        'git/matching-refs/tags/ship-': const <Object?>[],
+      });
+
+    test('取最新的测试版，不取 develop 顶端；之后合的列出来', () async {
+      final _GitHub github = after(<Object?>[
+        _tag('v3.4.2', 1),
+        _tag('v3.5.0-beta.90', 3),
+        _tag('v3.5.0-beta.100', 4),
+      ]);
+      final ({String state, String note}) o = await github.ask(
+        'formal',
+        develop: _Develop(<int, CloudReleaseState>{
+          4: (gate: 'passed', packages: ''),
+        }, tip: 7),
+      );
+      expect(o.state, 'done', reason: o.note);
+      expect(
+        github.done.last,
+        'workflow run release-desktop.yml --repo=$_repo '
+        '--ref=ship-${_c(4).substring(0, 12)} -f channel=formal',
+      );
+      expect(o.note, contains('the commit of v3.5.0-beta.100'));
+      expect(o.note, contains('nothing is compiled again'));
+      expect(o.note, contains('not in it: 3'));
+      expect(o.note, allOf(contains('merge 5'), isNot(contains('merge 4'))));
+      expect(github.switched, isEmpty);
+    });
+
+    test('那个测试版已经转成正式版，或有更新的正式版：照旧发顶端', () async {
+      for (final String formal in <String>['v3.5.0', 'v3.5.1', 'v4.0.0']) {
+        final _GitHub github = after(<Object?>[
+          _tag('v3.5.0-beta.100', 4),
+          _tag(formal, 5),
+        ])..tip = _tip;
+        expect((await github.ask('formal')).state, 'done');
+        expect(github.done.first, contains('--ref=develop'));
+      }
+    });
+
+    test('develop 已经换了版本号，或测试版不在 develop 上：不猜', () async {
+      final _GitHub raised = after(<Object?>[_tag('v3.4.9-beta.100', 4)]);
+      final ({String state, String note}) o = await raised.ask(
+        'formal',
+        develop: _Develop(const <int, CloudReleaseState>{}),
+      );
+      expect(o.state, 'refused');
+      expect(o.note, contains('develop is at 3.5.0'));
+      final _GitHub away = after(<Object?>[_tag('v3.5.0-beta.100', 30)]);
+      expect(
+        (await away.ask(
+          'formal',
+          develop: _Develop(const <int, CloudReleaseState>{}),
+        )).state,
+        'refused',
+      );
+      expect(<String>[...raised.done, ...away.done], isEmpty);
+    });
+  });
 
   test('正式版：已发过的版本、没写公告的版本不开始；测试版不看这两样', () async {
     for (final _GitHub github in <_GitHub>[

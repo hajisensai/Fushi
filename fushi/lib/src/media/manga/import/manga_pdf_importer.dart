@@ -1,4 +1,5 @@
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/epub/book_import_landing.dart';
 import 'package:fushi_engine/epub/book_title_conflict.dart';
 import 'package:fushi/src/media/manga/book_format_convert.dart';
 import 'package:fushi/src/media/manga/book_format_rebuild.dart';
@@ -7,6 +8,7 @@ import 'package:fushi_engine/media/source_library/source_dismissals.dart'
     show recordBookImportSource;
 import 'package:fushi_engine/pdf/pdf_importer.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:meta/meta.dart';
 
 /// 「一份 PDF 直接进漫画库」的落地路径。
 ///
@@ -23,7 +25,8 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 ///
 /// 失败即回滚：PDF 那一步自带回滚，但它成功、转化那一步失败时，书架上会凭空多出
 /// 一本「PDF 书」而调用方却收到了一个异常——用户看到的是「导入失败」加一本没要过的
-/// 书。这一段本来就是本函数在这一次操作里创建的东西，删干净才是诚实的结局。
+/// 书。本次新建的行删干净才是诚实的结局；PDF 那一步若是把内容换进了用户原来那本同名书
+/// （就地恢复），那一行不是本次建的，留着（BUG-7041，[BookImportLanding.rollBack]）。
 Future<String> importMangaFromPdf({
   required FushiDatabase db,
   required String pdfPath,
@@ -33,7 +36,7 @@ Future<String> importMangaFromPdf({
   void Function(int done, int total)? onProgress,
   int? sourceId,
 }) async {
-  final String bookKey = await PdfImporter.importFromPath(
+  final BookImportLanding landing = await PdfImporter.landFromPath(
     db: db,
     filePath: pdfPath,
     fileName: fileName,
@@ -41,7 +44,25 @@ Future<String> importMangaFromPdf({
     policy: policy,
     sourceId: sourceId,
   );
+  await convertLandedPdfToManga(
+    db: db,
+    landing: landing,
+    onProgress: onProgress,
+  );
+  // PDF 那一步记的是「书籍来源里的这个文件」；转成漫画后再记一次漫画来源里的。
+  return recordBookImportSource(db, path: pdfPath, bookKey: landing.bookKey);
+}
 
+/// [importMangaFromPdf] 的第二步：把刚落库的 PDF 书 [landing] 转成漫画，失败撤掉本次新建的行。
+///
+/// 公开只为测试（第一步要 PDFium，`flutter test` 里起不来）。
+@visibleForTesting
+Future<void> convertLandedPdfToManga({
+  required FushiDatabase db,
+  required BookImportLanding landing,
+  void Function(int done, int total)? onProgress,
+}) async {
+  final String bookKey = landing.bookKey;
   try {
     final EpubBookRow? row = await db.getEpubBook(bookKey);
     if (row == null) {
@@ -54,22 +75,20 @@ Future<String> importMangaFromPdf({
       onProgress: onProgress,
     );
   } catch (_) {
-    await _rollbackBook(db, bookKey);
+    await _rollBack(db, landing);
     rethrow;
   }
 
   // 这条路不经 MangaImporter 的拷图插行（PDF 行就地翻成漫画），自己发入库事件。
   MangaImportEvents.notifyImported(MangaImportedEvent(bookKey: bookKey));
-  // PDF 那一步记的是「书籍来源里的这个文件」；转成漫画后再记一次漫画来源里的。
-  return recordBookImportSource(db, path: pdfPath, bookKey: bookKey);
 }
 
-/// 删掉本次操作刚建出来的书。只删行：书目录是这一行的受管文件，删行后账本把它交给回收器
+/// 撤掉本次操作刚建出来的书。只删行：书目录是这一行的受管文件，删行后账本把它交给回收器
 /// （受管区域只有回收器删，BUG-5825），这里不再直接删目录。回滚自身失败只记日志，不掩盖
 /// 原始异常。
-Future<void> _rollbackBook(FushiDatabase db, String bookKey) async {
+Future<void> _rollBack(FushiDatabase db, BookImportLanding landing) async {
   try {
-    await db.deleteEpubBook(bookKey);
+    await landing.rollBack(db);
   } catch (e, stack) {
     ErrorLogService.instance.log('importMangaFromPdf.rollbackDelete', e, stack);
   }

@@ -10,6 +10,7 @@ import 'package:fushi_engine/epub/epub_book.dart';
 import 'package:fushi_engine/epub/epub_extract_root.dart';
 import 'package:fushi_engine/epub/epub_image_index_cache.dart';
 import 'package:fushi_engine/epub/epub_parser.dart';
+import 'package:fushi_engine/epub/epub_toc_json.dart';
 import 'package:fushi_engine/storage/long_path_tree.dart';
 
 /// 一本已导入书是从哪条路打开的（[OpenedEpubBook.source]）。
@@ -370,28 +371,11 @@ final class OpenedEpubBook {
       );
     }
 
-    final List<EpubTocItem> toc = <EpubTocItem>[];
-    final String? tocJson = row.tocJson;
-    final Object? rawToc = tocJson == null ? null : _decodeJson(tocJson);
-    if (rawToc is List) {
-      for (final Object? item in rawToc) {
-        if (item is! Map) continue;
-        final Object? title = item['title'];
-        final Object? href = item['href'];
-        toc.add(
-          EpubTocItem(
-            label: title is String ? title : '',
-            href: href is String ? href : null,
-          ),
-        );
-      }
-    }
-
     return EpubBook(
       title: row.title,
       author: row.author,
       chapters: chapters,
-      toc: toc,
+      toc: decodeEpubTocJson(row.tocJson),
       // TODO-1299：主解析路径会设 coverHref，制卡才能带书籍封面；回退路径同样带上
       // 书行的 coverPath（导入时落库的相对封面路径）。
       coverHref: row.coverPath,

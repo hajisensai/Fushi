@@ -62,6 +62,7 @@
   "discovery_column_seeders": "做种",
   "discovery_column_size": "大小",
   "discovery_content_hint_manga": "疑似漫画",
+  "discovery_download_as_book": "改当书导入",
   "discovery_download_challenge_hint": "正在完成站点验证，通过后自动开始下载。",
   "discovery_download_challenge_open_browser": "在浏览器中打开",
   "discovery_download_challenge_required": "站点要求人机验证",
@@ -82,7 +83,7 @@
   "discovery_jellyfin_download_forbidden": "这个 Jellyfin 账号没有下载权限，请服务器管理员允许下载媒体",
   "discovery_jellyfin_folder_as_book": "把这个文件夹里的音频当成一本有声书",
   "discovery_jellyfin_has_lyrics": "带 LRC 字幕",
-  "discovery_jellyfin_manga_hint": "这里列出 CBZ、CBR、CB7；EPUB 和 PDF 在「书」里",
+  "discovery_jellyfin_manga_hint": "这里列出 CBZ、CBR、CB7；EPUB 和 PDF 在「书」里，是漫画的话，下载时选「按漫画导入」",
   "discovery_jellyfin_session_expired": "Jellyfin 登录已失效，请到设置里重新登录",
   "discovery_kind_all": "全部",
   "discovery_kind_audiobook": "有声书",
@@ -153,5 +154,7 @@
   "discovery_source_query_required": "该来源只支持关键词搜索",
   "discovery_sources_failed": "${n} 个来源都连不上",
   "discovery_sources_failed_hint": "多半是网络或代理的问题，检查后再试。",
-  "discovery_sources_unavailable": "全部来源都不可用"
+  "discovery_sources_unavailable": "全部来源都不可用",
+  "discovery_stream_no_audio": "服务器还没有这一条的可播放音频，等它扫描完媒体库再试。",
+  "discovery_stream_play": "在线播放"
 }

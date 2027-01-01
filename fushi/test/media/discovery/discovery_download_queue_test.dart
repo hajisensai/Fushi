@@ -6,6 +6,7 @@ import 'package:test/test.dart';
 
 import 'package:fushi_engine/media/discovery/discovery_download_queue.dart';
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
+import 'package:fushi_engine/media/discovery/import/discovery_import_plan.dart';
 import 'package:fushi_engine/utils/misc/resumable_downloader.dart';
 import '../../helpers/real_until.dart';
 
@@ -82,6 +83,89 @@ void main() {
     expect(importedFiles.single, task.filePath);
     expect(task.importOutcome?.summary, 'ok');
     expect(queue.importedCount, 1);
+  });
+
+  test('当漫画导入失败：重试保留选择；改当书导入就地复活、不重下', () async {
+    int opened = 0;
+    final List<(DiscoveryMediaKind, DiscoveryMangaOption)> seen =
+        <(DiscoveryMediaKind, DiscoveryMangaOption)>[];
+    final DiscoveryDownloadQueue queue = DiscoveryDownloadQueue(
+      resolvePayload: _defaultResolver,
+      importer: (DiscoveryDownloadTask task, File file) async {
+        seen.add((task.item.kind, task.item.mangaOption));
+        if (task.item.mangaOption == DiscoveryMangaOption.chosen) {
+          throw const DiscoveryImportBlockedException(
+            DiscoveryImportBlocker.notManga,
+          );
+        }
+        return const DiscoveryImportOutcome(importedCount: 1);
+      },
+      openOverride: (Uri uri, Map<String, String> headers) async {
+        opened++;
+        return okBytes(utf8.encode('epub'));
+      },
+    );
+    addTearDown(queue.dispose);
+
+    queue.enqueue(
+      DiscoveryResourceItem(
+        sourceId: 'src',
+        title: 't',
+        id: 'x',
+        kind: DiscoveryMediaKind.novel,
+        payloadKind: DiscoveryPayloadKind.httpFile,
+        payload: const DiscoveryHttpPayload(
+          url: 'https://example.com/book.epub',
+        ),
+        mangaOption: DiscoveryMangaOption.offered,
+      ).asManga(),
+      destinationDir: tempDir.path,
+    );
+    final DiscoveryDownloadTask task = queue.tasks.single;
+    await _waitFor(() => task.isFinished);
+    expect(task.status, DiscoveryDownloadStatus.failed);
+    expect(task.importBlocker, DiscoveryImportBlocker.notManga);
+    expect(task.canRetryAsBook, isTrue);
+
+    queue.retry(task);
+    expect(task.importBlocker, isNull);
+    await _waitFor(() => task.isFinished);
+    expect(task.status, DiscoveryDownloadStatus.failed);
+
+    queue.retryAsBook(task);
+    await _waitFor(() => task.isFinished);
+    expect(task.status, DiscoveryDownloadStatus.done);
+    expect(task.canRetryAsBook, isFalse);
+    expect(seen, <(DiscoveryMediaKind, DiscoveryMangaOption)>[
+      (DiscoveryMediaKind.manga, DiscoveryMangaOption.chosen),
+      (DiscoveryMediaKind.manga, DiscoveryMangaOption.chosen),
+      (DiscoveryMediaKind.novel, DiscoveryMangaOption.offered),
+    ]);
+    expect(opened, 1, reason: '文件已经下完，重试直接重导');
+    expect(queue.tasks, hasLength(1));
+  });
+
+  test('当漫画下载时网络失败：不给改当书（文件还没到手）', () async {
+    final DiscoveryDownloadQueue queue = DiscoveryDownloadQueue(
+      resolvePayload: (DiscoveryResourceItem item) async =>
+          throw StateError('boom'),
+      importer: (DiscoveryDownloadTask task, File file) async =>
+          const DiscoveryImportOutcome(),
+    );
+    addTearDown(queue.dispose);
+    queue.enqueue(
+      DiscoveryResourceItem(
+        sourceId: 'src',
+        title: 't',
+        id: 'x',
+        kind: DiscoveryMediaKind.novel,
+        payloadKind: DiscoveryPayloadKind.httpFile,
+        mangaOption: DiscoveryMangaOption.offered,
+      ).asManga(),
+      destinationDir: tempDir.path,
+    );
+    await _waitFor(() => queue.tasks.single.isFinished);
+    expect(queue.tasks.single.canRetryAsBook, isFalse);
   });
 
   test('随附文件（字幕 / EPUB）与主文件一起落盘并记入任务；下不下来的跳过', () async {

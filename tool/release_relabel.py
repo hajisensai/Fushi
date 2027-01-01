@@ -1,10 +1,11 @@
 """Gives a finished package of this app another version name, without compiling.
 
-A beta or a formal release is the develop build of the same commit under another name
+A beta or a formal release is an earlier build of the same commit under another name
 (docs/agent/release.md). Where a package carries its version name:
 
   * flutter_assets/assets/release/label.json: what the running code calls itself
-    (fushi/lib/src/utils/misc/build_version.dart). Names the build it was written for;
+    (fushi/lib/src/utils/misc/build_version.dart). Names the build it was written for, which
+    stays the one that was compiled however often its package is renamed;
   * flutter_assets/version.json (Windows, Linux), the VERSIONINFO strings of fushi.exe,
     Info.plist of the macOS app, versionName / versionCode of AndroidManifest.xml.
 
@@ -29,8 +30,13 @@ class RelabelError(Exception):
     """This package is not the one expected; nothing may be published from it."""
 
 
-def label_json(old: str, new: str) -> bytes:
-    return json.dumps({"built": old, "released": new}).encode("utf-8")
+def label_json(data: bytes, old: str, new: str) -> bytes:
+    label = json.loads(data)
+    # Empty as compiled: then [old] is what the code calls itself.
+    built = label.get("built") if label else old
+    if label and label.get("released") != old or not isinstance(built, str) or not built:
+        raise RelabelError(f"the release label says {label!r}, expected {old!r}")
+    return json.dumps({"built": built, "released": new}).encode("utf-8")
 
 
 def version_json(data: bytes, old: str, new: str) -> bytes:
@@ -50,7 +56,7 @@ def flutter_asset(name: str) -> Optional[str]:
 def _asset_edit(name: str, old: str, new: str) -> Optional[Callable[[bytes], bytes]]:
     asset = flutter_asset("/" + name)
     if asset == LABEL:
-        return lambda _: label_json(old, new)
+        return lambda data: label_json(data, old, new)
     if asset == "version.json":
         return lambda data: version_json(data, old, new)
     return None

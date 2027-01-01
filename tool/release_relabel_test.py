@@ -185,6 +185,14 @@ class PackageTest(unittest.TestCase):
                 self.assertEqual(z.getinfo(info.filename).create_system, 3)
             self.expect_label(z.read("Payload/Runner.app/Frameworks/App.framework/" + LABEL))
 
+    def test_a_label_keeps_the_name_that_was_compiled(self):
+        beta = r.label_json(b"{}", OLD, BETA)
+        self.assertEqual(json.loads(r.label_json(beta, BETA, NEW)), {"built": OLD, "released": NEW})
+        # Of another package, or damaged.
+        for label in (beta, b'{"released": "%s"}' % OLD.encode(), b'{"built": "", "released": "%s"}' % OLD.encode()):
+            with self.assertRaises(r.RelabelError):
+                r.label_json(label, OLD, NEW)
+
     def test_package_without_a_label_is_refused(self):
         source = self.tmp / "a.ipa"
         with zipfile.ZipFile(source, "w") as z:

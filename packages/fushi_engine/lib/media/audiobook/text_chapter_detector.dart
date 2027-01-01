@@ -13,6 +13,8 @@
 /// 自动认错的书由用户在导入时改选写法或自己写正则（[TextChapterRule]）。
 library;
 
+import 'dart:convert';
+
 import 'package:fushi_compute/fushi_compute.dart'
     show fullwidthAsciiToHalfwidth;
 
@@ -35,7 +37,7 @@ const int _kWeakMinMedianBody = 300;
 /// 连续多少个「章」之间没有任何正文，就算书里自带的目录页。
 const int _kContentsMinRun = 3;
 
-/// 用户能选的标题写法。
+/// 用户能选的标题写法。[name] 随书落库（[TextChapterRule.encode]），不改名。
 enum TextChapterFormat {
   /// 自动识别（默认，所有不给用户选的入口都用它）。
   automatic,
@@ -76,6 +78,39 @@ class TextChapterRule {
   /// [TextChapterFormat.custom] 的正则：去掉首尾空白的一行里能匹配到就是标题。
   final String pattern;
 
+  /// 随书保存的形状：OPF 的 [kTextChapterRuleMetaName] 与 `epub_books.text_chapter_rule`
+  /// 存同一串。
+  String encode() => jsonEncode(<String, String>{
+    'format': format.name,
+    if (format == TextChapterFormat.custom) 'pattern': pattern,
+  });
+
+  /// [encode] 的逆；没存过、读不懂（更新的版本加的写法、坏数据、编译不过的正则）为
+  /// null。存的串会从外来书包的 OPF 进库，不能当它一定是导入框验过的。
+  static TextChapterRule? tryDecode(String? stored) {
+    if (stored == null) return null;
+    final Object? value;
+    try {
+      value = jsonDecode(stored);
+    } on FormatException {
+      return null;
+    }
+    if (value is! Map<String, Object?>) return null;
+    final TextChapterFormat? format = TextChapterFormat.values
+        .asNameMap()[value['format']];
+    if (format != TextChapterFormat.custom) {
+      return format == null ? null : TextChapterRule(format);
+    }
+    final Object? pattern = value['pattern'];
+    if (pattern is! String || pattern.isEmpty) return null;
+    try {
+      RegExp(pattern);
+    } on FormatException {
+      return null;
+    }
+    return TextChapterRule.custom(pattern);
+  }
+
   @override
   bool operator ==(Object other) =>
       other is TextChapterRule &&
@@ -85,6 +120,10 @@ class TextChapterRule {
   @override
   int get hashCode => Object.hash(format, pattern);
 }
+
+/// 生成的 EPUB 在 OPF 里用 `<meta name=… content=…>` 带着自己的分章写法：导入时进库，
+/// 互联 / 云同步 / 服务端传的就是这份包，不用另外传。写进用户文件，不改名。
+const String kTextChapterRuleMetaName = 'fushi:text-chapter-rule';
 
 /// 用户正则认的标题最多多少个字符：比自动识别宽，但不让 `.*` 把整段正文当章名。
 const int kMaxCustomHeadingChars = 100;
@@ -154,6 +193,10 @@ List<TextHeading> _customHeadings(List<String> lines, RegExp pattern) {
   }
   return headings;
 }
+
+/// 一条目录标题 [title] 自己写明了是卷（`第一卷 …`、`卷五`、`Part 2`）。
+bool isVolumeTitle(String title) =>
+    _strongHit(0, title.trim())?.kind == _Kind.volume;
 
 // ── 写法 ─────────────────────────────────────────────────────────────────────
 

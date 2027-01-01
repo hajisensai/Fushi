@@ -62,14 +62,19 @@ function getJson(url, tries = 24) {
 }
 
 /**
- * Hang guard for a single CDP command. CDP replies are the readiness signal;
- * this only fires when Chrome stops answering. It is sized against the
- * enclosing 90 s Dart budget rather than a guessed "normal" latency: on a
- * CPU-starved runner a healthy Chrome can take well over 10 s to answer the
- * first Page.navigate (it spawns the first renderer process), which the former
- * 10 s default reported as a failure.
+ * How long a harness process may take when its owner does not say
+ * ([HARNESS_BUDGET_VARIABLE], `budgetMs`): less than the 90 s most tests have.
+ *
+ * It is the only time limit here. How long one command takes says nothing about
+ * whether Chrome hangs: a `Runtime.evaluate` runs for as long as the harness's
+ * own code in the page does, and longer with other tests on the cores. A limit
+ * of 30 s of its own failed lookup_offset_index there with more than half of the
+ * process's time left (release run 53103587807). What
+ * does say that no answer will come fails at once instead: Chrome gone, its
+ * connection closed, the page's renderer crashed.
  */
-const CDP_COMMAND_HANG_GUARD_MS = 30000;
+const HARNESS_BUDGET_MS = 75000;
+const HARNESS_BUDGET_VARIABLE = 'FUSHI_HARNESS_BUDGET_MS';
 
 /** Tiny WebSocket client (text frames only) speaking just enough for CDP. */
 class CdpSocket {
@@ -80,6 +85,7 @@ class CdpSocket {
     this.events = [];
     this.waiters = [];
     this.buf = Buffer.alloc(0);
+    this.lost = null;
   }
 
   async connect(retries = 12) {
@@ -134,7 +140,27 @@ class CdpSocket {
         }
       });
       sock.on('error', reject);
+      sock.on('close', () => {
+        if (handshakeDone) this.fail(new Error('Chrome closed the DevTools connection'));
+      });
     });
+  }
+
+  /** No answer or event comes any more: everything waiting for one fails. */
+  fail(error) {
+    if (this.lost) return;
+    this.lost = error;
+    const waiting = [...this.pending.values(), ...this.waiters];
+    this.pending.clear();
+    this.waiters = [];
+    for (const { what, reject } of waiting) {
+      reject(new Error(`${error.message} (waiting for ${what()})`));
+    }
+  }
+
+  /** What is waited for, for a message. */
+  waitingFor() {
+    return [...this.pending.values(), ...this.waiters].map((w) => w.what());
   }
 
   _drain() {
@@ -177,6 +203,9 @@ class CdpSocket {
           } else if (msg.method) {
             this.events.push(msg);
             this._wake(msg);
+            if (msg.method === 'Inspector.targetCrashed') {
+              this.fail(new Error('the renderer of the page crashed'));
+            }
           }
         } catch (_) {
           // ignore non-JSON
@@ -216,81 +245,52 @@ class CdpSocket {
     });
   }
 
+  /** `name` and how long it has been waited for. */
+  _since(name, describe = () => '') {
+    const from = Date.now();
+    return () => `${name} for ${Date.now() - from} ms${describe()}`;
+  }
+
   /**
    * Resolves with the first event named `method` received since `events` was
-   * last cleared (at once if it already arrived). The event is the signal;
-   * `timeoutMs` only fires when Chrome never sends it.
+   * last cleared (at once if it already arrived).
    */
-  waitForEvent(method, timeoutMs, describe = () => '') {
+  waitForEvent(method, describe) {
     const seen = this.events.find((e) => e.method === method);
     if (seen) return Promise.resolve(seen);
+    if (this.lost) return Promise.reject(this.lost);
     return new Promise((resolve, reject) => {
-      const waiter = {
-        method,
-        resolve: (msg) => {
-          clearTimeout(timer);
-          resolve(msg);
-        },
-      };
-      const timer = setTimeout(() => {
-        this.waiters = this.waiters.filter((w) => w !== waiter);
-        reject(new Error(`${method} did not arrive within ${timeoutMs} ms${describe()}`));
-      }, timeoutMs);
-      this.waiters.push(waiter);
+      this.waiters.push({ method, resolve, reject, what: this._since(method, describe) });
     });
   }
 
-  send(method, params = {}, timeoutMs = CDP_COMMAND_HANG_GUARD_MS) {
+  send(method, params = {}) {
+    if (this.lost) return Promise.reject(this.lost);
     const id = this.nextId++;
     const msg = JSON.stringify({ id, method, params });
     return new Promise((resolve, reject) => {
-      // Per-command deadline. A CDP response frame can be lost or arbitrarily
-      // delayed on a loaded/slow runner; without this the Promise would never
-      // settle and the whole node process would hang past the Dart isolate's
-      // 30s test timeout (surfacing as TimeoutException, not a harness skip).
-      const timer = setTimeout(() => {
-        if (this.pending.has(id)) {
-          this.pending.delete(id);
-          reject(new Error('CDP command timed out: ' + method));
-        }
-      }, timeoutMs);
-      this.pending.set(id, {
-        resolve: (v) => {
-          clearTimeout(timer);
-          resolve(v);
-        },
-        reject: (e) => {
-          clearTimeout(timer);
-          reject(e);
-        },
-      });
+      this.pending.set(id, { resolve, reject, what: this._since(method) });
       this._sendFrame(msg);
     });
   }
 
   close() {
+    // By the harness: what it still waits for, it does not want any more.
+    this.lost = new Error('the driver is closed');
+    this.pending.clear();
+    this.waiters = [];
     try {
       this.sock.end();
     } catch (_) {}
   }
 }
 
-/**
- * One hang guard for the whole cold-start sequence (spawn -> DevTools
- * listening -> page target -> Page.enable / Runtime.enable). It is not a
- * readiness wait: every step waits on Chrome's own signal (the
- * `DevTools listening on ws://...` stderr line that puppeteer also waits on,
- * which Chrome prints from the same ServerStarted callback that writes
- * DevToolsActivePort; then the CDP replies), and a spawn error or early exit
- * (by code or by signal) rejects at once with Chrome's stderr. The bound only
- * fires when Chrome is alive but never becomes ready. It is sized to the
- * enclosing budget (the Dart guards give the whole harness 90 s), not to a
- * guessed "normal" startup time: on a 4-core CI runner executing ~30k tests
- * with --coverage a cold Chrome start is CPU-starved, and the former stacked
- * per-step guesses (8 s port poll, then 10 s per enable command) each fired
- * while Chrome was merely slow.
- */
-const CHROME_ATTACH_HANG_GUARD_MS = 60000;
+// Cold start (spawn -> DevTools listening -> page target -> Page.enable /
+// Runtime.enable) waits on Chrome's own signals alone: the
+// `DevTools listening on ws://...` stderr line that puppeteer also waits on,
+// which Chrome prints from the same ServerStarted callback that writes
+// DevToolsActivePort; then the CDP replies. A spawn error or early exit (by code
+// or by signal) rejects at once with Chrome's stderr.
 const STDERR_TAIL_CHARS = 16384;
 
 /**
@@ -315,7 +315,7 @@ function captureStderr(proc) {
  * concurrent processes never collide). Rejects immediately if Chrome fails to
  * spawn or exits before becoming ready.
  */
-function waitForDevToolsPort(proc, stderrLog, timeoutMs) {
+function waitForDevToolsPort(proc, stderrLog) {
   const startedAt = Date.now();
   return new Promise((resolve, reject) => {
     let settled = false;
@@ -327,7 +327,6 @@ function waitForDevToolsPort(proc, stderrLog, timeoutMs) {
     const finish = (err, port) => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
       proc.stderr.off('data', onData);
       proc.off('exit', onExit);
       proc.off('error', onError);
@@ -346,10 +345,6 @@ function waitForDevToolsPort(proc, stderrLog, timeoutMs) {
     const onError = (e) => {
       finish(new Error('chrome failed to spawn: ' + e.message));
     };
-    const timer = setTimeout(() => {
-      finish(new Error('chrome alive but DevTools not listening after ' +
-        timeoutMs + 'ms' + describe()));
-    }, timeoutMs);
     proc.stderr.on('data', onData);
     proc.once('exit', onExit);
     proc.once('error', onError);
@@ -444,8 +439,16 @@ async function startPageServer() {
  * [startPageServer]), waits for load, then evaluates `expr` (a JS expression
  * string returning a JSON value; `undefined` reads back as null) and returns it.
  * `args` are extra Chrome switches (e.g. an autoplay policy).
+ *
+ * `budgetMs` is how long this process may run, from its start: whoever starts
+ * the harness says so ([HARNESS_BUDGET_VARIABLE]), or the harness does. At its
+ * end, unless the driver is closed by then, the process says what it waited for,
+ * takes Chrome down and exits with 1, before its owner kills it without a word.
  */
-export async function launchChromeDriver({ args = [] } = {}) {
+export async function launchChromeDriver({
+  args = [],
+  budgetMs = Number(process.env[HARNESS_BUDGET_VARIABLE] || HARNESS_BUDGET_MS),
+} = {}) {
   const chromePath = resolveChrome();
   if (!chromePath) throw new Error('NO_CHROME');
   const pageServer = await startPageServer();
@@ -495,47 +498,48 @@ export async function launchChromeDriver({ args = [] } = {}) {
     { stdio: ['ignore', 'ignore', 'pipe'] }
   );
   const stderrLog = captureStderr(proc);
-  const attachDeadline = Date.now() + CHROME_ATTACH_HANG_GUARD_MS;
-  const attachRemaining = () => Math.max(1, attachDeadline - Date.now());
 
   let sock;
+  const budget = setTimeout(() => {
+    const waiting = sock ? sock.waitingFor() : ['Chrome to listen'];
+    fs.writeSync(2, `HARNESS TIMEOUT: not done ${budgetMs} ms after its start, waiting for ` +
+      `${waiting.join(', ') || 'nothing of Chrome'}\n` +
+      `--- chrome stderr (tail) ---\n${stderrLog.text().trim()}\n`);
+    close();
+    process.exit(1);
+  }, Math.max(1, budgetMs - process.uptime() * 1000));
+  // A harness that ends on an error it does not catch leaves no Chrome behind.
+  const killChrome = () => proc.kill('SIGKILL');
+  process.once('exit', killChrome);
+  // By its exit, or when the connection closes first.
+  proc.once('exit', (code, signal) => sock && sock.fail(
+    new Error(`chrome exited (code ${code}, signal ${signal})\n${stderrLog.text().trim()}`)));
   try {
-    const port = await waitForDevToolsPort(proc, stderrLog, attachRemaining());
+    const port = await waitForDevToolsPort(proc, stderrLog);
     const targets = await getJson(`http://127.0.0.1:${port}/json`);
     const page = targets.find((t) => t.type === 'page');
     if (!page) throw new Error('no page target');
     sock = new CdpSocket(page.webSocketDebuggerUrl);
     await sock.connect();
     // Still part of cold start: these wait for the renderer to come up.
-    await sock.send('Page.enable', {}, attachRemaining());
-    await sock.send('Runtime.enable', {}, attachRemaining());
+    await sock.send('Page.enable');
+    await sock.send('Runtime.enable');
+    // For Inspector.targetCrashed: Chrome stays, and answers nothing more.
+    await sock.send('Inspector.enable');
   } catch (e) {
-    try {
-      sock && sock.close();
-    } catch (_) {}
-    try {
-      proc.kill();
-    } catch (_) {}
-    try {
-      proc.stderr.destroy();
-    } catch (_) {}
-    try {
-      fs.rmSync(userDir, { recursive: true, force: true });
-    } catch (_) {}
-    pageServer.close();
+    close();
     throw e;
   }
 
   // Navigate to `url` and wait for its load event. The load event is the
-  // readiness signal; the bound is the same hang guard as a CDP command. A page
-  // that never finishes loading fails here, naming why -- it used to be
-  // evaluated anyway after 8 s, so a slow load surfaced later as an unrelated
-  // "X is not defined" / "reading 'length' of undefined" from the harness.
+  // readiness signal. A page that never finishes loading is what the process
+  // says it waited for, with its URL and size -- it used to be evaluated anyway
+  // after 8 s, so a slow load surfaced later as an unrelated "X is not defined" /
+  // "reading 'length' of undefined" from the harness.
   async function navigate(url, describe = () => '') {
     sock.events.length = 0;
     await sock.send('Page.navigate', { url });
-    await sock.waitForEvent('Page.loadEventFired', CDP_COMMAND_HANG_GUARD_MS,
-      () => ` (${url}${describe()})`);
+    await sock.waitForEvent('Page.loadEventFired', () => ` (${url}${describe()})`);
   }
 
   // Load `html` from the private page server (see [startPageServer]).
@@ -607,6 +611,8 @@ export async function launchChromeDriver({ args = [] } = {}) {
   }
 
   function close() {
+    clearTimeout(budget);
+    process.off('exit', killChrome);
     try {
       sock && sock.close();
     } catch (_) {}

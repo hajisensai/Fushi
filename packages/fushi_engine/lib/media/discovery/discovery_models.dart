@@ -19,6 +19,19 @@ enum DiscoveryMediaKind { novel, audiobook, game, manga }
 /// `DiscoveryDownloadQueue`——不需要先 resolve 再分流。
 enum DiscoveryPayloadKind { torrent, httpFile }
 
+/// 一份 EPUB / PDF 资源要不要「当漫画导入」。这两种格式装文字书还是扫图页，文件名看不出来，
+/// 默认一律归书；是漫画只有用户知道，所以做成下载时的选择，而不是来源替他猜。
+enum DiscoveryMangaOption {
+  /// 不是这类文件，没有可选的。
+  unavailable,
+
+  /// 可以选；没选就照 [DiscoveryResourceItem.kind] 入库。
+  offered,
+
+  /// 当漫画导入：用户选了（[DiscoveryResourceItem.asManga]），或它就是在漫画页里列出来的。
+  chosen,
+}
+
 /// 可执行的下载 payload。列表阶段能给就随条目带上（[DiscoveryResourceItem.payload]）；
 /// 直链带临期签名的源（AList `/api/fs/get`）列表阶段给 null，下载时经
 /// `MediaDiscoverySource.resolvePayload` 延迟物化。
@@ -154,7 +167,46 @@ final class DiscoveryResourceItem extends DiscoveryEntry {
     this.trusted = false,
     this.remake = false,
     this.contentHint = DiscoveryContentHint.none,
+    this.mangaOption = DiscoveryMangaOption.unavailable,
   });
+
+  /// 同一份资源，下完当漫画导入。只对给得出这个选择的条目有意义。
+  DiscoveryResourceItem asManga() =>
+      _importedAs(DiscoveryMediaKind.manga, DiscoveryMangaOption.chosen);
+
+  /// 撤回「当漫画导入」：同一份 EPUB / PDF 当书导入。漫画页里列出的条目也一样归书——
+  /// 它本来就不是漫画。
+  DiscoveryResourceItem asBook() =>
+      _importedAs(DiscoveryMediaKind.novel, DiscoveryMangaOption.offered);
+
+  DiscoveryResourceItem _importedAs(
+    DiscoveryMediaKind kind,
+    DiscoveryMangaOption mangaOption,
+  ) {
+    assert(this.mangaOption != DiscoveryMangaOption.unavailable);
+    return DiscoveryResourceItem(
+      sourceId: sourceId,
+      title: title,
+      id: id,
+      kind: kind,
+      payloadKind: payloadKind,
+      payload: payload,
+      sizeBytes: sizeBytes,
+      dateText: dateText,
+      seeders: seeders,
+      leechers: leechers,
+      coverUrl: coverUrl,
+      coverHeaders: coverHeaders,
+      detailUrl: detailUrl,
+      note: note,
+      isDownloadable: isDownloadable,
+      category: category,
+      trusted: trusted,
+      remake: remake,
+      contentHint: contentHint,
+      mangaOption: mangaOption,
+    );
+  }
 
   /// 源内稳定 id（去重/防重复入队的身份键；语义源自定义：文件路径、种子页 URL 等）。
   final String id;
@@ -209,6 +261,9 @@ final class DiscoveryResourceItem extends DiscoveryEntry {
   /// 标题/体积推断出的内容形态，见 [DiscoveryContentHint]。默认 [DiscoveryContentHint.none]
   /// = 源没跑分类器（非 nyaa 小说域、OPDS、直链源）。
   final DiscoveryContentHint contentHint;
+
+  /// 能不能 / 要不要当漫画导入。直链来源用 `discoveryMangaOptionFor(文件名)` 填。
+  final DiscoveryMangaOption mangaOption;
 }
 
 /// 资源条目的内容形态提示：Nyaa Literature（`3_x`）里轻小说与扫图漫画、同人志

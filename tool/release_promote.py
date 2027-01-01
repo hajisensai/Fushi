@@ -1,34 +1,49 @@
 #!/usr/bin/env python3
-"""Turns the finished develop packages of this commit into a beta or a formal release.
+"""Turns finished packages of this commit into a beta or a formal release.
 
-Every push to develop already compiles all platforms. A release of the same commit differs
-in its version name only, so the build job of a platform first asks this script for those
-packages and compiles only when it gets none:
+A release differs from another build of its commit in the version name only, so the build job
+of a platform first asks this script for such a build and compiles only when it gets none:
 
-    release_promote.py <windows|macos|ios|linux|android> --version <name> --sequence <n>
+    release_promote.py <windows|macos|ios|linux|android[-<abi>]> --version <name> --sequence <n>
 
 Writes hit=true / hit=false to $GITHUB_OUTPUT. With hit=true the files are where the compile
 steps would have left them, renamed (tool/release_relabel.py) and not signed yet: signing,
 notarization, packaging and their checks are the same steps as after a compile.
 
-What is accepted: artifacts of a run of this repository's own workflow file, started by a push
-to develop (never a pull request or a fork), of exactly this commit, whose job for the
-platform succeeded, with the digest GitHub recorded. Anything else, any error included, is
-hit=false: the release is compiled as before. Whether the commit may be published at all
-is not decided here but by the release gate (tool/release_gate.py), which both ways pass.
+Whose packages, in this order:
+
+  * for a formal release, the beta of this commit: what people tried out is what goes out, and
+    while a beta is tried out pushes to develop build nothing (FUSHI_PAUSE_DEBUG_RELEASE);
+  * the debug build that the push of this commit to develop made.
+
+What is accepted: artifacts of a run of this repository's own workflow file (never a pull
+request or a fork), of exactly this commit, whose job for the platform succeeded, with the digest
+GitHub recorded. A beta run has to be over, green and published as well. That it is one is read
+from its title: GitHub makes that of the `run-name` in the workflow file of the commit itself, and
+only who may start workflows here can make a run of a `workflow_dispatch`. It is dispatched on
+develop or on the ship- tag of the commit (fushi/tool/cloud_release.dart); another ref has caches
+of its own, which its builds may have used. Anything else, any error included, is hit=false: the
+release is compiled as before. Whether the commit may be published at all is not decided here but
+by the release gate (tool/release_gate.py), which both ways pass.
 
 The symbols of those packages come along and are put where a compile leaves them, so that the
 release stores them for as long as its own; packages without them are not taken.
 
-    release_promote.py ready <sha>
+App Store Connect takes one build number once, and the number is the commit's. For ios the
+script writes testflight=true when a run of this commit uploaded it: a release does not upload
+again, compiled or not. Until then there is a build to upload, which a promoted package is not.
+
+    release_promote.py ready <sha> --channel <beta|formal>
 
 Prints what fushi/tool/cloud_release.dart chooses a commit by, as JSON: "gate" is passed, red
 (no release.yml run of it can pass any more) or open; "packages" says why it would have to be
-compiled, empty when every platform can be promoted.
+compiled, empty when every platform can be promoted. The two Android ABIs that only releases
+have do not count: a beta compiles them in any case.
 
 Environment: GITHUB_REPOSITORY, GITHUB_SHA, GH_TOKEN (gh), RUNNER_TEMP. Tests: tool/release_promote_test.py.
 """
 import argparse
+import functools
 import hashlib
 import json
 import os
@@ -41,7 +56,7 @@ import sys
 import tarfile
 import tempfile
 import zipfile
-from typing import Any, Callable, Dict, List, NamedTuple, Sequence
+from typing import Any, Callable, Dict, List, NamedTuple, Sequence, Set
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import release_gate
@@ -54,51 +69,103 @@ Api = Callable[[str], Any]
 
 class Source(NamedTuple):
     workflow: str
-    jobs: Sequence[str]
+    job: str
     # Formatted with sha and sequence. The package, then its symbols.
     artifacts: Sequence[str]
 
 
 DESKTOP = "release-desktop.yml"
-SOURCES: Dict[str, Source] = {
-    "windows": Source(DESKTOP, ("windows / windows",),
+# A develop build is arm64 only; a release has an APK for each of these, of a job of its own.
+# What Flutter adds to the version code of the APK of a --split-per-abi build.
+ABI_OFFSET = {"armeabi-v7a": 1, "arm64-v8a": 2, "x86_64": 3}
+EVERYWHERE: Dict[str, Source] = {
+    "windows": Source(DESKTOP, "windows / windows",
                       ("desktop-artifacts-windows", "windows-dart-symbols-{sequence}")),
-    "macos": Source(DESKTOP, ("macos / macos",), ("desktop-artifacts-macos",)),
-    "linux": Source(DESKTOP, ("linux / linux",), ("desktop-artifacts-linux",)),
-    # `testflight`: App Store Connect takes one build number once, and the number is the
-    # commit's. A promoted release uploads nothing there, so the develop run has to have.
-    "ios": Source(DESKTOP, ("ios / ios", "testflight"), ("desktop-artifacts-ios",)),
-    # A develop build is arm64 only; release.yml compiles the other ABIs for a release.
-    "android": Source("release.yml", ("build (combined) / build",),
+    "macos": Source(DESKTOP, "macos / macos", ("desktop-artifacts-macos",)),
+    "linux": Source(DESKTOP, "linux / linux", ("desktop-artifacts-linux",)),
+    "ios": Source(DESKTOP, "ios / ios", ("desktop-artifacts-ios",)),
+}
+PUSH: Dict[str, Source] = {
+    **EVERYWHERE,
+    "android": Source("release.yml", "build (combined) / build",
                       ("fushi-debug-apk-{sha}", "android-dart-symbols-{sequence}")),
 }
+BETA: Dict[str, Source] = {
+    **EVERYWHERE,
+    "android": Source("release.yml", "build (combined) / build",
+                      ("fushi-beta-apk-{sha}", "android-dart-symbols-{sequence}")),
+    "android-armeabi-v7a": Source("release.yml", "build (armeabi-v7a) / build",
+                                  ("fushi-beta-apk-{sha}-armeabi-v7a", "android-dart-symbols-{sequence}-armeabi-v7a")),
+    "android-x86_64": Source("release.yml", "build (x86_64) / build",
+                             ("fushi-beta-apk-{sha}-x86_64", "android-dart-symbols-{sequence}-x86_64")),
+}
+# What publishes, in each workflow.
+PUBLISH = {"release.yml": "publish-android", DESKTOP: "publish"}
+TESTFLIGHT = "testflight"
 SYMBOLS = {"windows": "fushi/build/windows-dart-symbols", "android": "fushi/build/android-dart-symbols"}
-# What Flutter adds to the version code of the arm64 APK of a --split-per-abi build. The
-# develop package is built without a split (offset 0).
-ARM64_OFFSET = 2
 
 
 class NotPromotable(Exception):
     """Why this release has to be compiled."""
 
 
-def find_artifacts(api: Api, repo: str, sha: str, sequence: int, source: Source) -> List[Dict[str, Any]]:
+def runs_of(api: Api, repo: str, sha: str, workflow: str, query: str) -> List[Dict[str, Any]]:
+    """The runs of this repository's own [workflow] for exactly this commit, newest first."""
+    runs = api(f"repos/{repo}/actions/workflows/{workflow}/runs?{query}head_sha={sha}&per_page=100")["workflow_runs"]
+    # The query is a filter, this is the check.
+    return [run for run in runs
+            if run["head_sha"] == sha and run["path"] == f".github/workflows/{workflow}"
+            and run["repository"]["full_name"] == repo
+            and run["head_repository"]["id"] == run["repository"]["id"]]
+
+
+def green_jobs(api: Api, repo: str, run: Dict[str, Any]) -> Set[str]:
+    jobs = api(f"repos/{repo}/actions/runs/{run['id']}/jobs?per_page=100")["jobs"]
+    return {j["name"] for j in jobs if j["conclusion"] == "success"}
+
+
+def push_runs(api: Api, repo: str, sha: str, workflow: str) -> List[Dict[str, Any]]:
+    return [run for run in runs_of(api, repo, sha, workflow, "event=push&branch=develop&")
+            if run["event"] == "push" and run["head_branch"] == "develop"]
+
+
+def beta_runs(api: Api, repo: str, sha: str, workflow: str) -> List[Dict[str, Any]]:
+    """Those that published the beta of this commit."""
+    return [run for run in runs_of(api, repo, sha, workflow, "event=workflow_dispatch&")
+            if run["event"] == "workflow_dispatch" and run["display_title"] == "Release beta"
+            and run["head_branch"] in ("develop", f"ship-{sha[:12]}")
+            and run["status"] == "completed" and run["conclusion"] == "success"
+            and PUBLISH[workflow] in green_jobs(api, repo, run)]
+
+
+class Origin(NamedTuple):
+    """Where finished packages of a commit come from."""
+    channel: str
+    runs: Callable[[Api, str, str, str], List[Dict[str, Any]]]
+    sources: Dict[str, Source]
+
+
+ORIGINS = (Origin("beta", beta_runs, BETA), Origin("debug", push_runs, PUSH))
+
+
+def origins(formal: bool) -> Sequence[Origin]:
+    return ORIGINS if formal else ORIGINS[1:]
+
+
+def on_testflight(api: Api, repo: str, sha: str) -> bool:
+    """App Store Connect has the build of this commit, of whatever run."""
+    return any(TESTFLIGHT in green_jobs(api, repo, run) for run in runs_of(api, repo, sha, DESKTOP, ""))
+
+
+def find_artifacts(api: Api, repo: str, sha: str, sequence: int, platform: str, origin: Origin) -> List[Dict[str, Any]]:
     """The artifacts of the one trusted run, or NotPromotable."""
-    runs = api(f"repos/{repo}/actions/workflows/{source.workflow}/runs"
-               f"?event=push&branch=develop&head_sha={sha}&per_page=100")["workflow_runs"]
-    why = "no develop run of this commit"
-    for run in runs:
-        # The query is a filter, this is the check.
-        if not (run["event"] == "push" and run["head_branch"] == "develop" and run["head_sha"] == sha
-                and run["path"] == f".github/workflows/{source.workflow}"
-                and run["repository"]["full_name"] == repo
-                and run["head_repository"]["id"] == run["repository"]["id"]):
-            continue
-        jobs = api(f"repos/{repo}/actions/runs/{run['id']}/jobs?per_page=100")["jobs"]
-        green = {j["name"] for j in jobs if j["conclusion"] == "success"}
-        missing = [name for name in source.jobs if name not in green]
-        if missing:
-            why = f"run {run['id']}: not green: {', '.join(missing)}"
+    source = origin.sources.get(platform)
+    if source is None:
+        raise NotPromotable(f"a {origin.channel} build does not have it")
+    why = f"no {origin.channel} run of this commit"
+    for run in origin.runs(api, repo, sha, source.workflow):
+        if source.job not in green_jobs(api, repo, run):
+            why = f"run {run['id']}: not green: {source.job}"
             continue
         listed = api(f"repos/{repo}/actions/runs/{run['id']}/artifacts?per_page=100")["artifacts"]
         found = []
@@ -140,7 +207,7 @@ def unpack(archive: Path, artifact: Dict[str, Any], target: Path) -> None:
 def one(folder: Path, name: str) -> Path:
     path = folder / name
     if not path.is_file():
-        raise NotPromotable(f"{name} is not in the develop artifact: {sorted(p.name for p in folder.iterdir())}")
+        raise NotPromotable(f"{name} is not in the artifact: {sorted(p.name for p in folder.iterdir())}")
     return path
 
 
@@ -244,51 +311,72 @@ def align_and_check(apk: Path, target: Path, name: str, code: int) -> None:
         raise NotPromotable(f"{target.name} calls itself {badging.splitlines()[0]}")
 
 
-def promote_android(r: Release, got: Path, out: Path) -> None:
-    debug = [p for p in got.glob("fushi-*-debug.apk") if p.name.startswith(f"fushi-{r.old}-")]
-    if len(debug) != 1:
-        raise NotPromotable(f"{len(debug)} debug APKs of {r.old}")
-    with zipfile.ZipFile(debug[0]) as apk:
+def promote_android(r: Release, got: Path, out: Path, abi: str = "arm64-v8a") -> None:
+    # The debug build is not split by ABI: no offset, and the commit in its name.
+    split = "-debug." not in r.old
+    found = [p for p in got.glob("*.apk") if p.name.startswith(f"fushi-{r.old}-")
+             and (p.name == f"fushi-{r.old}-{abi}.apk" if split else p.name.endswith("-debug.apk"))]
+    if len(found) != 1:
+        raise NotPromotable(f"{len(found)} {abi} APKs of {r.old}")
+    with zipfile.ZipFile(found[0]) as apk:
         abis = {n.split("/")[1] for n in apk.namelist() if n.startswith("lib/")}
-    if abis != {"arm64-v8a"}:
-        raise NotPromotable(f"{debug[0].name} carries {sorted(abis)}, expected arm64-v8a")
+    if abis != {abi}:
+        raise NotPromotable(f"{found[0].name} carries {sorted(abis)}, expected {abi}")
     apks = got / "apks"
     apks.mkdir()
-    code = android_version_code(r.sequence, ARM64_OFFSET)
+    code = android_version_code(r.sequence, ABI_OFFSET[abi])
     loose = got / "loose.apk"
-    relabel.relabel_apk(debug[0], loose, r.old, r.new, android_version_code(r.sequence, 0), code)
-    align_and_check(loose, apks / "app-arm64-v8a-release.apk", r.new, code)
+    relabel.relabel_apk(found[0], loose, r.old, r.new, code if split else android_version_code(r.sequence, 0), code)
+    align_and_check(loose, apks / f"app-{abi}-release.apk", r.new, code)
     _replace(apks, out / "fushi/build/app/outputs/flutter-apk")
 
 
 PROMOTE = {"windows": promote_windows, "macos": promote_macos, "ios": promote_ios,
-           "linux": promote_linux, "android": promote_android}
+           "linux": promote_linux, "android": promote_android,
+           **{f"android-{abi}": functools.partial(promote_android, abi=abi) for abi in ("armeabi-v7a", "x86_64")}}
 
 
-def released_as(version: str, sequence: int) -> Release:
+def base_version(version: str, sequence: int) -> str:
+    """The version number without the channel; [version] is the beta or formal name of this commit."""
     pubspec = (ROOT / "fushi/pubspec.yaml").read_text(encoding="utf-8")
     base = re.search(r"^version:\s*([0-9.]+)", pubspec, re.M)
     if base is None or version not in (base[1], f"{base[1]}-beta.{sequence}"):
-        # A tag of its own: the numeric version fields are not those of the develop build.
+        # A tag of its own: the numeric version fields are not those of the earlier build.
         raise NotPromotable(f"{version} is not the beta or formal name of this commit")
-    return Release(f"{base[1]}-debug.{sequence}", version, sequence)
+    return base[1]
 
 
 def promote(platform: str, version: str, sequence: int, repo: str, sha: str, api: Api,
-            download: Callable[[str, Dict[str, Any], Path], None], out: Path, temp: Path) -> None:
-    release = released_as(version, sequence)
-    artifacts = find_artifacts(api, repo, sha, sequence, SOURCES[platform])
+            download: Callable[[str, Dict[str, Any], Path], None], out: Path, temp: Path) -> str:
+    """Returns the channel whose packages were taken."""
+    base = base_version(version, sequence)
+    if platform == "ios" and not on_testflight(api, repo, sha):
+        raise NotPromotable("TestFlight does not have the build of this commit yet")
+    reasons = []
+    for origin in origins(formal=version == base):
+        release = Release(f"{base}-{origin.channel}.{sequence}", version, sequence)
+        try:
+            artifacts = find_artifacts(api, repo, sha, sequence, platform, origin)
+            take(platform, release, artifacts, repo, download, out, temp)
+            return origin.channel
+        except (NotPromotable, RelabelError) as why:
+            reasons.append(f"{origin.channel}: {why}")
+    raise NotPromotable("; ".join(reasons))
+
+
+def take(platform: str, release: Release, artifacts: List[Dict[str, Any]], repo: str,
+         download: Callable[[str, Dict[str, Any], Path], None], out: Path, temp: Path) -> None:
     work = Path(tempfile.mkdtemp(prefix="promote-", dir=temp))
     try:
         folders = []
         for artifact in artifacts:
-            print(f"develop artifact {artifact['name']} of run {artifact['workflow_run']['id']}")
+            print(f"artifact {artifact['name']} of run {artifact['workflow_run']['id']}")
             download(repo, artifact, work / "artifact.zip")
             folders.append(work / artifact["name"])
             unpack(work / "artifact.zip", artifact, folders[-1])
         PROMOTE[platform](release, folders[0], out)
-        if platform in SYMBOLS:
-            _replace(folders[1], out / SYMBOLS[platform])
+        if len(folders) > 1:
+            _replace(folders[1], out / SYMBOLS[platform.split("-")[0]])
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
@@ -307,13 +395,20 @@ def gate_of(api: Api, repo: str, sha: str) -> str:
     return "red" if red else "open"
 
 
-def ready(api: Api, repo: str, sha: str, sequence: int) -> Dict[str, str]:
-    missing = ""
-    for platform, source in SOURCES.items():
-        try:
-            find_artifacts(api, repo, sha, sequence, source)
-        except NotPromotable as why:
-            missing = f"{platform}: {why}"
+def ready(api: Api, repo: str, sha: str, sequence: int, formal: bool) -> Dict[str, str]:
+    # Every platform asks for the same few lists.
+    api = functools.lru_cache(maxsize=None)(api)
+    missing = "" if on_testflight(api, repo, sha) else "ios: TestFlight does not have the build of this commit yet"
+    for platform in PUSH:
+        reasons = []
+        for origin in origins(formal):
+            try:
+                find_artifacts(api, repo, sha, sequence, platform, origin)
+                break
+            except NotPromotable as why:
+                reasons.append(f"{origin.channel}: {why}")
+        else:
+            missing = f"{platform}: {'; '.join(reasons)}"
             break
     return {"gate": gate_of(api, repo, sha), "packages": missing}
 
@@ -330,29 +425,42 @@ def main() -> int:
     parser.add_argument("sha", nargs="?")
     parser.add_argument("--version")
     parser.add_argument("--sequence", type=int)
+    parser.add_argument("--channel", choices=("beta", "formal"))
     args = parser.parse_args()
     repo = os.environ["GITHUB_REPOSITORY"]
     if args.platform == "ready":
+        if args.sha is None or args.channel is None:
+            parser.error("ready takes a commit and --channel")
         shallow = subprocess.run(["git", "rev-parse", "--is-shallow-repository"], check=True,
                                  capture_output=True, text=True, cwd=ROOT).stdout.strip()
         if shallow != "false":
             raise SystemExit("this is a shallow clone: the release sequence counts all commits")
-        print(json.dumps(ready(release_gate.gh_api, repo, args.sha, sequence_of(args.sha))))
+        print(json.dumps(ready(release_gate.gh_api, repo, args.sha, sequence_of(args.sha), args.channel == "formal")))
         return 0
-    hit = False
+    sha = os.environ["GITHUB_SHA"]
+    # The finished packages are a shortcut. (NotImplementedError, of an odd zip, is a RuntimeError.)
+    # Whatever is wrong with them, compiling is right.
+    trouble = (subprocess.SubprocessError, OSError, ValueError, LookupError, TypeError, RuntimeError, struct.error,
+               tarfile.TarError, zipfile.BadZipFile)
+    said = {"hit": False}
+    if args.platform == "ios":
+        try:
+            said["testflight"] = on_testflight(release_gate.gh_api, repo, sha)
+        except trouble as error:
+            # Then it is uploaded: App Store Connect refuses a number that it has.
+            said["testflight"] = False
+            print(f"::warning title=TestFlight::cannot tell whether it has this build: {error!r}")
     try:
-        promote(args.platform, args.version, args.sequence, repo, os.environ["GITHUB_SHA"],
-                release_gate.gh_api, gh_download, ROOT, Path(os.environ["RUNNER_TEMP"]))
-        hit = True
-        print(f"::notice title=Promoted::{args.platform}: {args.version} is the develop build of this commit")
-    except (NotPromotable, RelabelError) as why:
+        channel = promote(args.platform, args.version, args.sequence, repo, sha,
+                          release_gate.gh_api, gh_download, ROOT, Path(os.environ["RUNNER_TEMP"]))
+        said["hit"] = True
+        print(f"::notice title=Promoted::{args.platform}: {args.version} is the {channel} build of this commit")
+    except NotPromotable as why:
         print(f"::notice title=Compiling::{args.platform}: {why}")
-    except (subprocess.SubprocessError, OSError, ValueError, LookupError, TypeError, RuntimeError, struct.error,
-            tarfile.TarError, zipfile.BadZipFile) as error:
-        # The develop packages are a shortcut. (NotImplementedError, of an odd zip, is a RuntimeError.) Whatever is wrong with them, compiling is right.
-        print(f"::warning title=Compiling::{args.platform}: cannot use the develop packages: {error!r}")
+    except trouble as error:
+        print(f"::warning title=Compiling::{args.platform}: cannot use the finished packages: {error!r}")
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-        output.write(f"hit={'true' if hit else 'false'}\n")
+        output.writelines(f"{key}={'true' if value else 'false'}\n" for key, value in said.items())
     return 0
 
 

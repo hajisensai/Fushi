@@ -1,9 +1,6 @@
 @Tags(<String>['chrome'])
 library;
 
-import 'dart:convert';
-import 'dart:io';
-
 import 'package:drift/drift.dart' show DatabaseConnection;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -13,6 +10,7 @@ import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+import '../helpers/node_runtime.dart';
 import '../helpers/reader_engine_sources.dart';
 
 /// 路线图 m1 实测（桌面 headless Chrome，10 万字单章）：
@@ -31,7 +29,7 @@ void main() {
     'paged offsets use the shared text index and caret line moves only measure '
     'glyphs of on-page text nodes, with unchanged results in real Chrome',
     () async {
-      final String? nodeExe = _resolveNode();
+      final String? nodeExe = resolveNodeExecutable();
       if (nodeExe == null) {
         markTestSkipped('node not found on PATH; skipping JS execution');
         return;
@@ -48,28 +46,28 @@ void main() {
         await settings.setWritingMode(mode);
         css[mode] = ReaderContentStyles.css(settings: settings);
       }
-      final ({int exitCode, String stdout, String stderr}) result =
-          await _runNodeHarness(
-            nodeExe,
-            'test/reader/paged_text_index_caret_harness.mjs',
-            <String, Object?>{
-              'engine': readerEngineShellScript(ReaderViewMode.paginated),
-              'caret': ReaderCaretScripts.source(),
-              'css': css,
-              'config': <String, Object?>{
-                'viewMode': ReaderViewMode.paginated.storedName,
-                'perfTraceEnabled': false,
-                'chromeTopInset': 0,
-                'chromeBottomInset': 0,
-                'dartPageWidth': 1000,
-                'dartPageHeight': 800,
-                'initialFragment': null,
-                'initialCharOffset': -1,
-                'initialProgress': 0,
-                'sentenceAudioCues': null,
-              },
-            },
-          );
+      final NodeHarnessResult result = await runNodeHarness(
+        nodeExe,
+        'test/reader/paged_text_index_caret_harness.mjs',
+        <String, Object?>{
+          'engine': readerEngineShellScript(ReaderViewMode.paginated),
+          'caret': ReaderCaretScripts.source(),
+          'css': css,
+          'config': <String, Object?>{
+            'viewMode': ReaderViewMode.paginated.storedName,
+            'perfTraceEnabled': false,
+            'chromeTopInset': 0,
+            'chromeBottomInset': 0,
+            'dartPageWidth': 1000,
+            'dartPageHeight': 800,
+            'initialFragment': null,
+            'initialCharOffset': -1,
+            'initialProgress': 0,
+            'sentenceAudioCues': null,
+          },
+        },
+        timeout: const Duration(seconds: 130),
+      );
       if (result.exitCode == 77) {
         markTestSkipped('Chrome unavailable: ${result.stdout}');
         return;
@@ -79,36 +77,4 @@ void main() {
     },
     timeout: const Timeout(Duration(seconds: 150)),
   );
-}
-
-Future<({int exitCode, String stdout, String stderr})> _runNodeHarness(
-  String nodeExe,
-  String harness,
-  Map<String, Object?> payload,
-) async {
-  final Process process = await Process.start(nodeExe, <String>[harness]);
-  final Future<String> stdout = process.stdout.transform(utf8.decoder).join();
-  final Future<String> stderr = process.stderr.transform(utf8.decoder).join();
-  process.stdin.add(utf8.encode(jsonEncode(payload)));
-  await process.stdin.close();
-  return (
-    exitCode: await process.exitCode,
-    stdout: await stdout,
-    stderr: await stderr,
-  );
-}
-
-String? _resolveNode() {
-  final List<String> candidates = Platform.isWindows
-      ? <String>['node.exe', 'node']
-      : <String>['node'];
-  for (final String name in candidates) {
-    try {
-      final ProcessResult probe = Process.runSync(name, <String>['--version']);
-      if (probe.exitCode == 0) return name;
-    } on ProcessException {
-      // Try the next executable name.
-    }
-  }
-  return null;
 }

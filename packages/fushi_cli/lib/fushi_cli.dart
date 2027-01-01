@@ -55,6 +55,7 @@ export 'src/ops/specs/audiobook_export_ops.dart';
 export 'src/ops/specs/ai_route_ops.dart';
 export 'src/ops/specs/audiobook_package_ops.dart';
 export 'src/ops/specs/dictionary_ops.dart';
+export 'src/ops/specs/discovery_stream_ops.dart';
 export 'src/ops/specs/download_job_ops.dart';
 export 'src/ops/specs/download_ops.dart';
 export 'src/ops/specs/game_ocr_ops.dart';

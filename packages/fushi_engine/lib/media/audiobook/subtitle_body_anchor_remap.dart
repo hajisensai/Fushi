@@ -11,7 +11,7 @@
 ///    （只改了分章 / 重新下载）；否则按文本相同、起点时间最近找（换了字幕，编号整体挪动）；
 ///    都找不到（这句被删 / 改写）落到**最近的前一句**并记日志。
 /// 3. 每张锚点表各有一个「按句子迁移」的处理器（[SubtitleBodyAnchorTable]，`switch` 穷尽）；
-///    库里新增带书内锚点（`section_index` 列）的表没在这里登记——要么给处理器、要么写进
+///    库里新增带书内锚点（`section_index` / `section` 列）的表没在这里登记——要么给处理器、要么写进
 ///    [kSubtitleBodyAnchorTablesNotRemapped] 说明为什么不迁——守卫
 ///    `subtitle_body_anchor_table_registry_test.dart` 就红。
 ///
@@ -38,6 +38,8 @@ final class BodyCue {
     required this.section,
     required this.studyStart,
     required this.studyEnd,
+    required this.matchStart,
+    required this.matchEnd,
   });
 
   /// `data-cue-id`。
@@ -58,6 +60,26 @@ final class BodyCue {
   final int studyEnd;
 
   int get studyLength => studyEnd - studyStart;
+
+  /// 同一句的章内可匹配字符区间（TTS 断点的口径）；定位不到的句同样是空区间。
+  final int matchStart;
+  final int matchEnd;
+}
+
+/// 句子区间取哪套章内坐标。
+enum _BodyAxis {
+  study,
+  matchable;
+
+  int startOf(BodyCue cue) => switch (this) {
+    study => cue.studyStart,
+    matchable => cue.matchStart,
+  };
+
+  int lengthOf(BodyCue cue) => switch (this) {
+    study => cue.studyLength,
+    matchable => cue.matchEnd - cue.matchStart,
+  };
 }
 
 /// 一章：学习单位总数（阅读位置 / 书签的 0..10000 章内分数的分母）与本章的句子（文档序）。
@@ -98,6 +120,7 @@ final class GeneratedBodyLayout {
         final String needle = norms[i];
         int start = lastEnd;
         int end = lastEnd;
+        int matchStart = cursor;
         if (map != null && needle.isNotEmpty) {
           final int at = map.matchableText.indexOf(needle, cursor);
           if (at >= 0) {
@@ -109,6 +132,7 @@ final class GeneratedBodyLayout {
               start = span.offset.value;
               end = start + span.length;
             }
+            matchStart = at;
             cursor = at + needle.length;
           }
         }
@@ -121,6 +145,8 @@ final class GeneratedBodyLayout {
             section: section,
             studyStart: start,
             studyEnd: end,
+            matchStart: matchStart,
+            matchEnd: cursor,
           ),
         );
       }
@@ -169,15 +195,53 @@ final class RemappedBodyOffset {
   /// 新正文里的章。
   final int section;
 
-  /// 新章内学习单位偏移。
+  /// 新章内偏移，口径同传入的偏移（学习单位或可匹配字符）。
   final int offset;
 
   /// 锚点所在的那句在新正文里找到了（false = 那句没了，落在最近的前一句 / 书首）。
   final bool sameSentence;
 }
 
+/// 旧正文坐标 → 新正文坐标。怎么认「同一处」由子类定：字幕书按句子身份
+/// （[SubtitleBodyAnchorRemapper]），TXT 书换分章写法按全书第几个字（`TextSplitRemapper`）。
+abstract base class BodyAnchorRemapper {
+  const BodyAnchorRemapper();
+
+  /// 旧章 / 新章的学习单位总数（越界 = 0）。
+  int studyUnitCountBefore(int section);
+  int studyUnitCountAfter(int section);
+
+  /// 旧正文 [section] 章内学习单位偏移 [offset] 迁到新正文；无从迁移时返回 null（调用方
+  /// 保留原值）。
+  RemappedBodyOffset? remap(int section, int offset);
+
+  /// 同 [remap]，但偏移（进、出）是章内可匹配字符。
+  RemappedBodyOffset? remapMatchable(int section, int offset);
+
+  /// 区间 `[offset, offset + length)` 迁到新正文：起点照 [remap]；首尾两句都还在、落在同一
+  /// 新章时长度按新坐标重算，否则保留原长度。
+  ({RemappedBodyOffset start, int? length})? remapSpan(
+    int section,
+    int offset,
+    int? length,
+  ) {
+    final RemappedBodyOffset? start = remap(section, offset);
+    if (start == null) return null;
+    if (length == null || length <= 0) return (start: start, length: length);
+    final RemappedBodyOffset? last = remap(section, offset + length - 1);
+    if (last != null &&
+        start.sameSentence &&
+        last.sameSentence &&
+        last.section == start.section &&
+        last.offset >= start.offset) {
+      return (start: start, length: last.offset + 1 - start.offset);
+    }
+    return (start: start, length: length);
+  }
+}
+
 /// 旧正文坐标 → 新正文坐标，按句子身份（纯计算，不碰库）。
-final class SubtitleBodyAnchorRemapper {
+final class SubtitleBodyAnchorRemapper extends BodyAnchorRemapper {
   SubtitleBodyAnchorRemapper(this.before, this.after) {
     final Map<int, BodyCue> byId = <int, BodyCue>{};
     final Map<String, List<BodyCue>> byNorm = <String, List<BodyCue>>{};
@@ -235,12 +299,14 @@ final class SubtitleBodyAnchorRemapper {
   }
 
   /// 新章的学习单位总数（越界 = 0）。
+  @override
   int studyUnitCountAfter(int section) =>
       section >= 0 && section < after.chapters.length
       ? after.chapters[section].studyUnitCount
       : 0;
 
   /// 旧章的学习单位总数（越界 = 0）。
+  @override
   int studyUnitCountBefore(int section) =>
       section >= 0 && section < before.chapters.length
       ? before.chapters[section].studyUnitCount
@@ -248,20 +314,30 @@ final class SubtitleBodyAnchorRemapper {
 
   /// 旧正文 [section] 章内学习单位偏移 [offset] 迁到新正文。旧正文里没有这一章、或两份
   /// 正文都没有句子时返回 null（无从迁移，调用方保留原值）。
-  RemappedBodyOffset? remap(int section, int offset) {
+  @override
+  RemappedBodyOffset? remap(int section, int offset) =>
+      _remapOn(_BodyAxis.study, section, offset);
+
+  @override
+  RemappedBodyOffset? remapMatchable(int section, int offset) =>
+      _remapOn(_BodyAxis.matchable, section, offset);
+
+  RemappedBodyOffset? _remapOn(_BodyAxis axis, int section, int offset) {
     if (section < 0 || section >= before.chapters.length) return null;
     if (!after.hasCues) return null;
     final List<BodyCue> cues = before.chapters[section].cues;
     // 章内没有句子（空章）：当作下一句之前，落到它的新位置。
     if (cues.isEmpty) {
       final BodyCue? next = _firstCueFrom(section + 1);
-      return next == null ? _bookStart() : _sentenceStart(next);
+      return next == null ? _bookStart() : _sentenceStart(axis, next);
     }
     // 偏移在第一句之前（章标题）：落到这一句的新位置的句首（新章章首时取 0，标题也在）。
-    if (offset < cues.first.studyStart) return _sentenceStart(cues.first);
+    if (offset < axis.startOf(cues.first)) {
+      return _sentenceStart(axis, cues.first);
+    }
     BodyCue anchor = cues.first;
     for (final BodyCue cue in cues) {
-      if (cue.studyStart > offset) break;
+      if (axis.startOf(cue) > offset) break;
       anchor = cue;
     }
     final ({BodyCue? cue, bool same}) target = _target[anchor]!;
@@ -270,42 +346,20 @@ final class SubtitleBodyAnchorRemapper {
     if (!target.same) {
       return RemappedBodyOffset(
         section: moved.section,
-        offset: moved.studyStart,
+        offset: axis.startOf(moved),
         sameSentence: false,
       );
     }
-    final int delta = offset - anchor.studyStart;
+    final int delta = offset - axis.startOf(anchor);
+    final int length = axis.lengthOf(moved);
     return RemappedBodyOffset(
       section: moved.section,
-      offset:
-          moved.studyStart +
-          (delta < moved.studyLength ? delta : moved.studyLength),
+      offset: axis.startOf(moved) + (delta < length ? delta : length),
       sameSentence: true,
     );
   }
 
-  /// 区间 `[offset, offset + length)` 迁到新正文：起点照 [remap]；首尾两句都还在、落在同一
-  /// 新章时长度按新坐标重算，否则保留原长度。
-  ({RemappedBodyOffset start, int? length})? remapSpan(
-    int section,
-    int offset,
-    int? length,
-  ) {
-    final RemappedBodyOffset? start = remap(section, offset);
-    if (start == null) return null;
-    if (length == null || length <= 0) return (start: start, length: length);
-    final RemappedBodyOffset? last = remap(section, offset + length - 1);
-    if (last != null &&
-        start.sameSentence &&
-        last.sameSentence &&
-        last.section == start.section &&
-        last.offset >= start.offset) {
-      return (start: start, length: last.offset + 1 - start.offset);
-    }
-    return (start: start, length: length);
-  }
-
-  RemappedBodyOffset _sentenceStart(BodyCue old) {
+  RemappedBodyOffset _sentenceStart(_BodyAxis axis, BodyCue old) {
     final ({BodyCue? cue, bool same}) target = _target[old]!;
     final BodyCue? moved = target.cue;
     if (moved == null) return _bookStart();
@@ -315,7 +369,7 @@ final class SubtitleBodyAnchorRemapper {
     );
     return RemappedBodyOffset(
       section: moved.section,
-      offset: firstInChapter ? 0 : moved.studyStart,
+      offset: firstInChapter ? 0 : axis.startOf(moved),
       sameSentence: target.same,
     );
   }
@@ -377,13 +431,16 @@ int _fractionOf(int offset, int count) {
 int _offsetOfFraction(int fraction, int count) =>
     (fraction.clamp(0, 10000) * count / 10000).floor();
 
-/// 把正文 [bookUid] / [bookKey] 的全部书内锚点按 [remapper] 迁到新正文。每张登记的表
-/// 各自迁移、各自记日志；一张表失败不挡其余的表。
-Future<SubtitleBodyAnchorRemapReport> remapSubtitleBodyAnchors({
+/// 把正文 [bookUid] / [bookKey] 的全部书内锚点按 [remapper] 迁到新正文。
+///
+/// [allOrNothing] 为 false（新正文已经落盘、没有回头路的调用方）：一张表失败记日志，不挡
+/// 其余的表。为 true（调用方在自己的事务里、失败整体回滚）：失败原样抛出。
+Future<SubtitleBodyAnchorRemapReport> remapBookBodyAnchors({
   required FushiDatabase db,
   required String bookUid,
   required String bookKey,
-  required SubtitleBodyAnchorRemapper remapper,
+  required BodyAnchorRemapper remapper,
+  bool allOrNothing = false,
 }) async {
   final SubtitleBodyAnchorRemapReport report = SubtitleBodyAnchorRemapReport();
   void logFallback(
@@ -393,7 +450,7 @@ Future<SubtitleBodyAnchorRemapReport> remapSubtitleBodyAnchors({
   ) {
     if (to.sameSentence) return;
     fushiDebugPrint(
-      '[fushi-import] subtitle body anchor fell back to previous sentence '
+      '[fushi-import] body anchor fell back to previous sentence '
       'table=${table.sqlName} id=$id book=$bookKey '
       '-> section=${to.section} offset=${to.offset}',
     );
@@ -599,9 +656,37 @@ Future<SubtitleBodyAnchorRemapReport> remapSubtitleBodyAnchors({
               logFallback(table, row.id, to.start);
             }
           }
+        case SubtitleBodyAnchorTable.ttsResumePoints:
+          if (bookKey.isEmpty) break;
+          final TtsResumePointRow? row = await db.getTtsResumePoint(bookKey);
+          if (row == null) break;
+          final RemappedBodyOffset? to = remapper.remapMatchable(
+            row.section,
+            row.matchStart,
+          );
+          if (to == null) break;
+          // 更新时刻不动：迁移不是又听了一次，同步按它比新旧。
+          final int n =
+              await (db.update(db.ttsResumePoints)..where(
+                    (t) =>
+                        t.bookKey.equals(bookKey) &
+                        t.section.equals(row.section) &
+                        t.matchStart.equals(row.matchStart),
+                  ))
+                  .write(
+                    TtsResumePointsCompanion(
+                      section: Value<int>(to.section),
+                      matchStart: Value<int>(to.offset),
+                    ),
+                  );
+          if (n > 0) {
+            report._count(table, to);
+            logFallback(table, bookKey, to);
+          }
       }
     } on Exception catch (e, stack) {
-      engineLog.log('remapSubtitleBodyAnchors.${table.sqlName}', e, stack);
+      if (allOrNothing) rethrow;
+      engineLog.log('remapBookBodyAnchors.${table.sqlName}', e, stack);
     }
   }
   return report;

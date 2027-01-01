@@ -123,6 +123,7 @@
   "book_import_no_book_subtitle_hint": "يمكنك الاستيراد بالصوت وحده: اختر له ملف ترجمة، وسيُولَّد كتاب من الترجمات عند الاستيراد.",
   "book_import_no_book_transcribe_action": "التفريغ وتوليد كتاب",
   "book_import_no_book_transcribe_hint": "يمكنك الاستيراد بالصوت وحده: فرّغه على الجهاز، وسيُولَّد كتاب من التفريغ عند الاستيراد.",
+  "book_import_positions_uncertain": "The chapters changed, so your reading position and bookmarks may be off.",
   "book_import_subtitle_row_hint": "اختر ملفًا، أو فرّغه من الصوت",
   "book_import_subtitle_row_hint_plain": "يزامن النص مع الصوت للقراءة المصاحبة",
   "book_language_action": "لغة المحتوى",

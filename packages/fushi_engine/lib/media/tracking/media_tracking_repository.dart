@@ -2,6 +2,10 @@ import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:drift/drift.dart';
+import 'package:fushi_engine/epub/epub_book.dart' show EpubTocItem;
+import 'package:fushi_engine/epub/epub_toc_json.dart';
+import 'package:fushi_engine/media/audiobook/text_chapter_detector.dart'
+    show isVolumeTitle;
 import 'package:fushi_engine/media/collections/collection_season_groups.dart'
     show isMultiSeasonGrouped;
 import 'package:fushi_engine/media/collections/collection_section_loader.dart';
@@ -423,57 +427,53 @@ int estimateCompletedBookChapters({
   required bool bookCompleted,
   required int fallbackProgress,
 }) {
-  if (tocJson == null || tocJson.trim().isEmpty) {
-    return math.max(0, fallbackProgress);
-  }
+  final List<EpubTocItem> toc = decodeEpubTocJson(tocJson);
+  if (toc.isEmpty) return math.max(0, fallbackProgress);
+  final Object? chapters;
   try {
-    final dynamic chaptersValue = jsonDecode(chaptersJson);
-    final dynamic tocValue = jsonDecode(tocJson);
-    if (chaptersValue is! List || tocValue is! List) {
-      return math.max(0, fallbackProgress);
-    }
-    final Map<String, int> chapterIndexes = <String, int>{};
-    for (int index = 0; index < chaptersValue.length; index++) {
-      final dynamic item = chaptersValue[index];
-      if (item is! Map) continue;
-      final String href = '${item['href'] ?? ''}'.trim();
-      if (href.isEmpty) continue;
-      chapterIndexes.putIfAbsent(_normalizeBookHref(href), () => index);
-    }
-    final List<int> tocIndexes = <int>[];
-    final Set<String> seen = <String>{};
-
-    void collect(dynamic value) {
-      if (value is! List) return;
-      for (final dynamic item in value) {
-        if (item is! Map) continue;
-        final String label = '${item['title'] ?? item['label'] ?? ''}'.trim();
-        final String href = '${item['href'] ?? ''}'.trim();
-        final String normalizedHref = _normalizeBookHref(href);
-        final int? index = chapterIndexes[normalizedHref];
-        final String identity = '$normalizedHref\u0000$label';
-        if (index != null &&
-            !_ignoredBookTocLabel.hasMatch(label) &&
-            seen.add(identity)) {
-          tocIndexes.add(index);
-        }
-        collect(item['children']);
-      }
-    }
-
-    collect(tocValue);
-    if (tocIndexes.isEmpty) return math.max(0, fallbackProgress);
-    if (bookCompleted) return tocIndexes.length;
-    return tocIndexes
-        .where(
-          (int index) =>
-              index < sectionIndex ||
-              (sectionCompleted && index == sectionIndex),
-        )
-        .length;
+    chapters = jsonDecode(chaptersJson);
   } on FormatException {
     return math.max(0, fallbackProgress);
   }
+  if (chapters is! List) return math.max(0, fallbackProgress);
+  final Map<String, int> chapterIndexes = <String, int>{};
+  for (int index = 0; index < chapters.length; index++) {
+    final Object? item = chapters[index];
+    if (item is! Map) continue;
+    final String href = '${item['href'] ?? ''}'.trim();
+    if (href.isEmpty) continue;
+    chapterIndexes.putIfAbsent(_normalizeBookHref(href), () => index);
+  }
+  final List<int> tocIndexes = <int>[];
+  final Set<String> seen = <String>{};
+
+  void collect(List<EpubTocItem> items) {
+    for (final EpubTocItem item in items) {
+      final String label = item.label.trim();
+      // 卷不是一话，数它下面的章；章下面的小节也不是一话，只数章。
+      if (item.children.isNotEmpty && isVolumeTitle(label)) {
+        collect(item.children);
+        continue;
+      }
+      final String href = _normalizeBookHref((item.href ?? '').trim());
+      final int? index = chapterIndexes[href];
+      if (index != null &&
+          !_ignoredBookTocLabel.hasMatch(label) &&
+          seen.add('$href\u0000$label')) {
+        tocIndexes.add(index);
+      }
+    }
+  }
+
+  collect(toc);
+  if (tocIndexes.isEmpty) return math.max(0, fallbackProgress);
+  if (bookCompleted) return tocIndexes.length;
+  return tocIndexes
+      .where(
+        (int index) =>
+            index < sectionIndex || (sectionCompleted && index == sectionIndex),
+      )
+      .length;
 }
 
 /// The do-not-track list at one moment (see `MediaTrackingIgnored`): which

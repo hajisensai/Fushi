@@ -135,6 +135,8 @@ extension _ReaderNavigation on _ReaderFushiPageState {
       case RestoreSurface.spread:
         _onSpreadReady();
     }
+    // 恢复期间到达的外部落地此刻裁决：位置还是恢复目标，没有被新一轮取样挪动过。
+    _session.progress?.deliverDeferred();
   }
 
   /// 图片双页（spread）文档就绪：spread 路径只发 `spreadReady`、从不发
@@ -1572,14 +1574,18 @@ extension _ReaderNavigation on _ReaderFushiPageState {
 
   /// 别的写者（互联 / 云同步 / Kavita）落到本书的位置。按进度仓的同一条裁决：本页
   /// 还停在会话最后看见的位置（用户没动过）就跟过去；动过就保持，下一次落库按同一
-  /// 规则胜出。此刻位置不归视口管（有声书跟读 / 歌词模式、临时浏览、恢复在飞、正文
-  /// 没就绪）时不跳，基线也不动——没动过的位置照样不会在关书时盖掉外部落地。
+  /// 规则胜出。恢复在飞 / 正文没就绪时位置还没定，交会话留着，恢复落定时再
+  /// 裁决（[_onRestoreSucceeded]）。位置不归视口管（有声书跟读 / 歌词模式、临时浏览）
+  /// 时不跳，基线也不动——没动过的位置照样不会在关书时盖掉外部落地。
   void _onExternalLanding(ReaderPosition landed) {
     final ReaderProgressSession? session = _session.progress;
     final EpubBook? book = _session.book;
     if (session == null || book == null || !mounted) return;
     final ReadingAnchor? here = _position.state.committed;
-    if (here == null) return;
+    if (here == null || _restoreInFlight || !_readerContentReady) {
+      session.defer(landed);
+      return;
+    }
     final ({int normCharOffset, int? charOffset}) at = readerPositionSaveArgs(
       progress: here.progress,
       charOffset: here.charOffset,
@@ -1595,9 +1601,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
         landed.sectionIndex >= book.chapters.length ||
         _suppressPositionPersist ||
         _lyrics.mode ||
-        _cueOwnsReadingPosition ||
-        _position.state.restoreInFlight ||
-        !_readerContentReady) {
+        _cueOwnsReadingPosition) {
       return;
     }
     session.follow(landed);

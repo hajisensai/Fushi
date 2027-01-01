@@ -5,7 +5,8 @@
 ///
 /// 浏览：根（`path == null`）列出书籍库 → 库 / 文件夹（`item:<id>`）列下一层。搜索在每个
 /// 书籍库里递归查文件名对应的条目与文件夹。同一种库里混着三个域：`AudioBook` 是有声书，
-/// `Book` 按文件格式分——图片包归漫画，其余归书（EPUB / PDF 恒归书，与 OPDS 同一口径）。
+/// `Book` 按文件格式分——图片包归漫画，其余归书。EPUB / PDF 默认归书，
+/// 下载时可选当漫画导入（[discoveryMangaOptionFor]，与 OPDS / AList 同一口径）。
 ///
 /// ## 服务器给得到什么（2026-12 按 Jellyfin 10.8～13.0 源码核过）
 ///
@@ -27,13 +28,16 @@ import 'package:fushi/src/media/discovery/media_discovery_source.dart';
 import 'package:fushi/src/media/discovery/user_servers/audiobookshelf_discovery_source.dart'
     show formatAudiobookshelfDuration;
 import 'package:fushi/src/sync/jellyfin_video_client.dart';
+import 'package:fushi/src/sync/media_server_books/jellyfin_book_items.dart';
+import 'package:fushi/src/sync/media_server_books/media_server_book_position.dart'
+    show kServerComicExtensions;
 import 'package:fushi_dictionary/fushi_dictionary.dart'
     show kLearningLanguageCode;
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
 import 'package:fushi_engine/media/discovery/import/discovery_import_plan.dart';
 import 'package:fushi_engine/media/external_provider.dart';
 import 'package:fushi_engine/media/music/server/jellyfin_music_parse.dart'
-    show jellyfinItemsOf, jellyfinTicksToMs, parseJellyfinLyrics;
+    show jellyfinTicksToMs, parseJellyfinLyrics;
 import 'package:fushi_engine/media/music/server/music_server.dart'
     show MusicServerLyrics;
 
@@ -52,8 +56,11 @@ const String _kFolderPath = 'item:';
 /// 「把这个文件夹当一本有声书」的资源 id 前缀；其余资源 id 就是服务器条目 id。
 const String _kFolderBookId = 'folder:';
 
-/// 图片包格式：归漫画。`.cbt` 目前导不进来，照列但不给下载。
-const Set<String> _kComicExtensions = <String>{'.cbz', '.cbr', '.cb7', '.cbt'};
+/// 资源对应的服务器条目 id（「整个文件夹当一本」是文件夹 id）。
+String jellyfinBookItemIdOf(DiscoveryResourceItem item) =>
+    item.id.startsWith(_kFolderBookId)
+    ? item.id.substring(_kFolderBookId.length)
+    : item.id;
 
 /// 用户自己能照着改的失败：下载队列把 [toString] 原样写在任务行上。
 class JellyfinBookActionRequired implements Exception {
@@ -71,10 +78,13 @@ class JellyfinBookDiscoverySource extends MediaDiscoverySource {
     this.priority = 30,
     http.Client? client,
   }) : id = jellyfinBookSourceIdFor(config),
-       _api = config.buildClient(httpClient: client).api;
+       _api = config.buildClient(httpClient: client).api {
+    _library = JellyfinBookItems(_api, config.userId);
+  }
 
   final JellyfinServerConfig config;
   final JellyfinApi _api;
+  late final JellyfinBookItems _library;
 
   @override
   final String id;
@@ -132,7 +142,7 @@ class JellyfinBookDiscoverySource extends MediaDiscoverySource {
     final String parentId = path.substring(
       atLibraryRoot ? _kLibraryPath.length : _kFolderPath.length,
     );
-    final _ItemsPage page = await _items(
+    final JellyfinBookItemsPage page = await _library.page(
       parentId: parentId,
       startIndex: (request.page - 1) * request.pageSize,
       limit: request.pageSize,
@@ -148,15 +158,16 @@ class JellyfinBookDiscoverySource extends MediaDiscoverySource {
         !atLibraryRoot &&
         request.page <= 1 &&
         tracks.length > 1) {
-      final String? file = _str(tracks.first['Path']);
+      final String? file = jellyfinText(tracks.first['Path']);
       entries.insert(
         0,
         DiscoveryResourceItem(
           sourceId: id,
           id: '$_kFolderBookId$parentId',
           title: file == null
-              ? _str(tracks.first['Album']) ?? displayName
-              : _segments(file).reversed.elementAtOrNull(1) ?? displayName,
+              ? jellyfinText(tracks.first['Album']) ?? displayName
+              : jellyfinPathSegments(file).reversed.elementAtOrNull(1) ??
+                    displayName,
           kind: DiscoveryMediaKind.audiobook,
           payloadKind: DiscoveryPayloadKind.httpFile,
           note: t.discovery_jellyfin_folder_as_book,
@@ -185,7 +196,7 @@ class JellyfinBookDiscoverySource extends MediaDiscoverySource {
         else
           'Book',
       ]) {
-        final _ItemsPage page = await _items(
+        final JellyfinBookItemsPage page = await _library.page(
           parentId: library.id,
           includeItemType: type,
           searchTerm: request.query!.trim(),
@@ -203,11 +214,16 @@ class JellyfinBookDiscoverySource extends MediaDiscoverySource {
     );
   });
 
+  /// 有声书都能直接在线播放：不要下载权限，只要能播放。
+  @override
+  bool canStream(DiscoveryResourceItem item) =>
+      item.kind == DiscoveryMediaKind.audiobook;
+
   @override
   Future<DiscoveryPayload> resolvePayload(DiscoveryResourceItem item) async {
     try {
       return item.id.startsWith(_kFolderBookId)
-          ? await _folderBookPayload(item.id.substring(_kFolderBookId.length))
+          ? await _folderBookPayload(jellyfinBookItemIdOf(item))
           : await _filePayload(item);
     } on JellyfinApiException catch (e) {
       throw switch (e.statusCode) {
@@ -221,10 +237,10 @@ class JellyfinBookDiscoverySource extends MediaDiscoverySource {
   }
 
   Future<DiscoveryPayload> _filePayload(DiscoveryResourceItem item) async {
-    final Map<String, Object?> detail = await _item(item.id);
+    final Map<String, Object?> detail = await _library.item(item.id);
     _requireDownloadable(detail);
     final List<String> folders = await _foldersAbove(item.id);
-    final String fileName = _qualified(_fileNameOf(detail), folders);
+    final String fileName = _qualified(jellyfinBookFileName(detail), folders);
     final MusicServerLyrics? lyrics = detail['HasLyrics'] == true
         ? parseJellyfinLyrics(
             await _api.getDecodedJson(
@@ -236,7 +252,7 @@ class JellyfinBookDiscoverySource extends MediaDiscoverySource {
       url: _downloadUrl(item.id),
       headers: _api.downloadHeaders,
       fileName: fileName,
-      sizeBytes: _sizeOf(detail),
+      sizeBytes: jellyfinFileSize(detail),
       subdirectory: folders.isEmpty ? null : folders.reversed.join(' - '),
       companions: <DiscoveryCompanionFile>[
         // 没有时间的歌词（`.txt`）当不了字幕：不附，照旧去转录。
@@ -252,39 +268,29 @@ class JellyfinBookDiscoverySource extends MediaDiscoverySource {
   /// 整个文件夹当一本：直属的全部音频，缺一个都不入库。各文件的歌词不附——分轨字幕
   /// 没法当整本书的一条时间轴（导入规则同样不收）。
   Future<DiscoveryPayload> _folderBookPayload(String folderId) async {
-    final List<Map<String, Object?>> tracks = <Map<String, Object?>>[];
-    bool hasMore = true;
-    while (hasMore) {
-      final _ItemsPage page = await _items(
-        parentId: folderId,
-        includeItemType: 'AudioBook',
-        recursive: false,
-        startIndex: tracks.length,
-        limit: 200,
-      );
-      tracks.addAll(page.items);
-      hasMore = page.hasMore && page.items.isNotEmpty;
-    }
+    final List<Map<String, Object?>> tracks = await _library.folderAudio(
+      folderId,
+    );
     if (tracks.isEmpty) {
       throw _failureOf('download', const JellyfinApiException(404, '/Items'));
     }
     tracks.forEach(_requireDownloadable);
     final List<String> folders = <String>[
-      ?_str((await _item(folderId))['Name']),
+      ?jellyfinText((await _library.item(folderId))['Name']),
       ...await _foldersAbove(folderId),
     ];
     final Map<String, String> headers = _api.downloadHeaders;
     return DiscoveryHttpPayload(
-      url: _downloadUrl(_str(tracks.first['Id'])!),
+      url: _downloadUrl(jellyfinText(tracks.first['Id'])!),
       headers: headers,
-      fileName: _fileNameOf(tracks.first),
+      fileName: jellyfinBookFileName(tracks.first),
       subdirectory: folders.reversed.join(' - '),
       companions: <DiscoveryCompanionFile>[
         for (final Map<String, Object?> track in tracks.skip(1))
           DiscoveryCompanionFile(
-            url: _downloadUrl(_str(track['Id'])!),
+            url: _downloadUrl(jellyfinText(track['Id'])!),
             headers: headers,
-            fileName: _fileNameOf(track),
+            fileName: jellyfinBookFileName(track),
             required: true,
           ),
       ],
@@ -318,7 +324,9 @@ class JellyfinBookDiscoverySource extends MediaDiscoverySource {
           ancestor['Type'] == 'AggregateFolder') {
         break;
       }
-      if (_str(ancestor['Name']) case final String name) folders.add(name);
+      if (jellyfinText(ancestor['Name']) case final String name) {
+        folders.add(name);
+      }
     }
     return folders;
   }
@@ -331,42 +339,16 @@ class JellyfinBookDiscoverySource extends MediaDiscoverySource {
       ? fileName
       : '${folders.first} - $fileName';
 
-  static String _fileNameOf(Map<String, Object?> item) {
-    if (_str(item['Path']) case final String path) return _segments(path).last;
-    // 兼容层不给路径时：有声书还有容器格式可用。
-    final String title = _str(item['Name']) ?? _str(item['Id']) ?? '';
-    final String? container = _str(item['Container'])?.split(',').first;
-    return container == null ? title : '$title.$container';
-  }
-
-  static int? _sizeOf(Map<String, Object?> item) {
-    if (item['MediaSources'] case <Object?>[
-      final Map<String, Object?> source,
-      ...,
-    ]) {
-      final Object? size = source['Size'];
-      if (size is int && size > 0) return size;
-    }
-    return null;
-  }
-
-  /// 服务器可能是 Windows：路径两种分隔符都要认。
-  static List<String> _segments(String path) =>
-      path.split(RegExp(r'[\\/]')).where((String s) => s.isNotEmpty).toList();
-
-  static String? _str(Object? value) =>
-      value is String && value.trim().isNotEmpty ? value.trim() : null;
-
   List<DiscoveryEntry> _entriesOf(
     List<Map<String, Object?>> items,
     DiscoveryMediaKind wanted,
   ) => <DiscoveryEntry>[
     for (final Map<String, Object?> item in items)
       if (item['IsFolder'] == true)
-        if (_str(item['Id']) case final String folderId)
+        if (jellyfinText(item['Id']) case final String folderId)
           DiscoveryFolder(
             sourceId: id,
-            title: _str(item['Name']) ?? folderId,
+            title: jellyfinText(item['Name']) ?? folderId,
             path: '$_kFolderPath$folderId',
           )
         else
@@ -378,19 +360,19 @@ class JellyfinBookDiscoverySource extends MediaDiscoverySource {
 
   /// 一个文件条目 → 资源；不是书 / 有声书（库里混进的图片等）时为 null。
   DiscoveryResourceItem? _resourceOf(Map<String, Object?> item) {
-    final String? itemId = _str(item['Id']);
-    final String? type = _str(item['Type']);
+    final String? itemId = jellyfinText(item['Id']);
+    final String? type = jellyfinText(item['Type']);
     if (itemId == null || (type != 'Book' && type != 'AudioBook')) return null;
-    final String fileName = _fileNameOf(item);
+    final String fileName = jellyfinBookFileName(item);
     final String extension = p.extension(fileName).toLowerCase();
     final DiscoveryMediaKind kind = type == 'AudioBook'
         ? DiscoveryMediaKind.audiobook
-        : _kComicExtensions.contains(extension)
+        : kServerComicExtensions.contains(extension)
         ? DiscoveryMediaKind.manga
         : DiscoveryMediaKind.novel;
     final int? durationMs = jellyfinTicksToMs(item['RunTimeTicks']);
     final List<String> notes = <String>[
-      ?_str(item['AlbumArtist']) ?? _str(item['SeriesName']),
+      ?jellyfinText(item['AlbumArtist']) ?? jellyfinText(item['SeriesName']),
       if (durationMs != null && durationMs > 0)
         formatAudiobookshelfDuration(durationMs / 1000),
       if (kind != DiscoveryMediaKind.audiobook && extension.length > 1)
@@ -400,7 +382,7 @@ class JellyfinBookDiscoverySource extends MediaDiscoverySource {
     return DiscoveryResourceItem(
       sourceId: id,
       id: itemId,
-      title: _str(item['Name']) ?? fileName,
+      title: jellyfinText(item['Name']) ?? fileName,
       kind: kind,
       payloadKind: DiscoveryPayloadKind.httpFile,
       // payload 留空：下载前现问权限、现取当前线路的地址（[resolvePayload]）。
@@ -424,6 +406,7 @@ class JellyfinBookDiscoverySource extends MediaDiscoverySource {
                 subtitleLangCode: kLearningLanguageCode,
               )
               is! UnsupportedPlan,
+      mangaOption: discoveryMangaOptionFor(fileName),
     );
   }
 
@@ -431,46 +414,6 @@ class JellyfinBookDiscoverySource extends MediaDiscoverySource {
     for (final JellyfinLibraryView view in await _api.views(config.userId))
       if (view.isBooks) view,
   ];
-
-  Future<Map<String, Object?>> _item(String itemId) async {
-    final Object? json = await _api.getDecodedJson(
-      '/Users/${config.userId}/Items/${Uri.encodeComponent(itemId)}',
-      const <String, String>{'Fields': 'Path,CanDownload,MediaSources'},
-    );
-    return json is Map<String, Object?>
-        ? json
-        : throw const FormatException('not a Jellyfin item');
-  }
-
-  Future<_ItemsPage> _items({
-    required String parentId,
-    required int startIndex,
-    required int limit,
-    String? includeItemType,
-    String? searchTerm,
-    bool? recursive,
-  }) async {
-    final Object? json = await _api
-        .getDecodedJson('/Users/${config.userId}/Items', <String, String>{
-          'ParentId': parentId,
-          if (recursive ?? searchTerm != null) 'Recursive': 'true',
-          if (includeItemType != null) 'IncludeItemTypes': includeItemType,
-          if (searchTerm != null) 'SearchTerm': searchTerm,
-          'StartIndex': '$startIndex',
-          'Limit': '$limit',
-          'Fields': 'Path,CanDownload,ProductionYear',
-          'SortBy': 'SortName',
-          'SortOrder': 'Ascending',
-        });
-    final List<Map<String, Object?>> items = jellyfinItemsOf(json);
-    final Object? total = json is Map<String, Object?>
-        ? json['TotalRecordCount']
-        : null;
-    return _ItemsPage(
-      items,
-      hasMore: total is int && total > startIndex + items.length,
-    );
-  }
 
   Future<ProviderBatchResult<DiscoveryResultPage>> _guard(
     String operation,
@@ -507,12 +450,4 @@ class JellyfinBookDiscoverySource extends MediaDiscoverySource {
 
   @override
   void close() => _api.close();
-}
-
-/// 一页条目的原始 JSON。
-class _ItemsPage {
-  const _ItemsPage(this.items, {required this.hasMore});
-
-  final List<Map<String, Object?>> items;
-  final bool hasMore;
 }

@@ -123,6 +123,7 @@
   "book_import_no_book_subtitle_hint": "Du kannst auch nur mit Audio importieren: Wähle eine Untertiteldatei dafür, und beim Import wird aus den Untertiteln ein Buch erzeugt.",
   "book_import_no_book_transcribe_action": "Transkribieren und Buch erzeugen",
   "book_import_no_book_transcribe_hint": "Du kannst auch nur mit Audio importieren: Transkribiere es auf dem Gerät, und beim Import wird aus dem Transkript ein Buch erzeugt.",
+  "book_import_positions_uncertain": "The chapters changed, so your reading position and bookmarks may be off.",
   "book_import_subtitle_row_hint": "Datei wählen oder aus dem Audio transkribieren",
   "book_import_subtitle_row_hint_plain": "Synchronisiert den Text mit dem Audio zum Mitlesen",
   "book_language_action": "Inhaltssprache",

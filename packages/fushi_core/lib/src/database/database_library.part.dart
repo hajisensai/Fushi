@@ -4655,8 +4655,94 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
     await (delete(
       remoteAudioBindings,
     )..where((t) => t.srtBookUid.equals(uid))).go();
+    await deleteMediaServerBookLinksOf(hostKind: 'srt', uids: <String>[uid]);
     return (delete(srtBooks)..where((t) => t.uid.equals(uid))).go();
   });
+
+  // ── media server book links（v195，设备本地）───────────────────────
+  /// 归属或任一侧的阅读 / 收听位置变了：书类进度同步据此重新对账。
+  Stream<void> mediaServerBookProgressChanges() => tableUpdates(
+    TableUpdateQuery.onAllTables([
+      readerPositions,
+      mangaChapterStates,
+      audiobookProgressRecords,
+      mediaServerBookLinks,
+    ]),
+  );
+
+  Future<List<MediaServerBookLinkRow>> getAllMediaServerBookLinks() =>
+      select(mediaServerBookLinks).get();
+
+  Future<MediaServerBookLinkRow?> getMediaServerBookLink(
+    String hostKind,
+    String hostUid,
+  ) =>
+      (select(mediaServerBookLinks)..where(
+            (t) => t.hostKind.equals(hostKind) & t.hostUid.equals(hostUid),
+          ))
+          .getSingleOrNull();
+
+  /// 按主键插入或整行覆盖。
+  Future<void> upsertMediaServerBookLink(MediaServerBookLinksCompanion row) =>
+      into(mediaServerBookLinks).insertOnConflictUpdate(row);
+
+  /// 只改 [row] 里给出的列，而且只在这行还指着 [accountId] 的 [itemId] 时改：网络请求期间
+  /// 归属换了 / 书删了，旧请求的结果不得写进新归属。
+  Future<void> updateMediaServerBookLink(
+    MediaServerBookLinksCompanion row, {
+    required String accountId,
+    required String itemId,
+  }) async {
+    await (update(mediaServerBookLinks)..where(
+          (t) =>
+              t.hostKind.equals(row.hostKind.value) &
+              t.hostUid.equals(row.hostUid.value) &
+              t.accountId.equals(accountId) &
+              t.itemId.equals(itemId),
+        ))
+        .write(row);
+  }
+
+  /// 删除书 / 有声书时同事务清归属（逻辑外键）。
+  Future<void> deleteMediaServerBookLinksOf({
+    required String hostKind,
+    required Iterable<String> uids,
+  }) async {
+    if (uids.isEmpty) return;
+    await (delete(
+          mediaServerBookLinks,
+        )..where((t) => t.hostKind.equals(hostKind) & t.hostUid.isInKeys(uids)))
+        .go();
+  }
+
+  /// 字幕书 uid → 播放状态的命名空间（身份的 `progress_key`；没有身份的老行是 uid 本身）。
+  /// 与 `SrtBookRepository.stateKeyOf` 同口径的批读。
+  Future<Map<String, String>> srtBookProgressKeysOf(
+    Iterable<String> uids,
+  ) async {
+    if (uids.isEmpty) return const <String, String>{};
+    final List<TypedResult> rows =
+        await (selectOnly(srtBooks).join(<Join>[
+                leftOuterJoin(
+                  audiobookIdentities,
+                  audiobookIdentities.audiobookId.equalsExp(
+                    srtBooks.audiobookId,
+                  ),
+                ),
+              ])
+              ..addColumns(<Expression<Object>>[
+                srtBooks.uid,
+                audiobookIdentities.progressKey,
+              ])
+              ..where(srtBooks.uid.isInKeys(uids)))
+            .get();
+    return <String, String>{
+      for (final TypedResult row in rows)
+        row.read(srtBooks.uid)!:
+            row.read(audiobookIdentities.progressKey) ??
+            row.read(srtBooks.uid)!,
+    };
+  }
 
   // ── remote audio bindings（v137，设备本地）─────────────────────────
   Future<RemoteAudioBindingRow?> getRemoteAudioBinding(String srtBookUid) =>

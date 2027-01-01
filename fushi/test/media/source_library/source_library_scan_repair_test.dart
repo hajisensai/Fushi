@@ -524,14 +524,14 @@ void main() {
       File(pdf).writeAsStringSync('%PDF-1.4 fake');
       late String firstKey;
       await tester.runAsync(() async {
-        firstKey = await PdfImporter.persistRendered(
+        firstKey = (await PdfImporter.persistRendered(
           db: db,
           filePath: pdf,
           title: 'PdfBook',
           policy: const DuplicatePolicy.skip(),
           pageCount: 5,
           coverPng: null,
-        );
+        )).bookKey;
       });
       final EpubBookRow before = (await db.getEpubBook(firstKey))!;
       Directory(
@@ -546,14 +546,14 @@ void main() {
           format: BookFormat.pdf.dbValue,
           policy: const DuplicatePolicy.skip(),
         );
-        againKey = await PdfImporter.persistRendered(
+        againKey = (await PdfImporter.persistRendered(
           db: db,
           filePath: pdf,
           title: 'PdfBook',
           policy: const DuplicatePolicy.skip(),
           pageCount: 7,
           coverPng: null,
-        );
+        )).bookKey;
       });
 
       expect(againKey, firstKey);

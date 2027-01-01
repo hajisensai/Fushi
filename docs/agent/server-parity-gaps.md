@@ -402,6 +402,7 @@ missing `headwords.index` files follows the shared `kDictBrowseFeatureEnabled` s
 | `audiobook.package.cancel` | 未接 | 有声书包的打包 / 导入在 app 侧（选角、系列与头像的存取都在 app），服务端没有实现 |
 | `url.probe` | 未接 | 服务端没有网址导入（下载只收 magnet / .torrent） |
 | `url.import` | 未接 | 服务端没有网址导入（下载只收 magnet / .torrent） |
+| `online.discovery.stream` | 未接 | 服务端没有 Jellyfin 书籍库的发现源 |
 | `video.discovery.search` | 未接 | 服务端有引擎的发现服务（`fushi_server discover search`、`/api/assistant` 的获取会话），没有操作 |
 | `video.discovery.resources` | 未接 | 服务端有引擎的发现服务（`fushi_server discover search`、`/api/assistant` 的获取会话），没有操作 |
 | `video.discovery.acquire` | 未接 | 服务端有引擎的发现服务（`fushi_server discover search`、`/api/assistant` 的获取会话），没有操作 |

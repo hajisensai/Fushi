@@ -238,6 +238,9 @@ final class MangaProgressRecorder {
   void restoreSaved({int? page, double? fraction}) {
     _lastSavedPage = page ?? -1;
     _lastSavedFraction = fraction ?? -1;
+    // 正文装好之前到达的外部落地此刻裁决；调用方正在 setState 里换载荷，跳页等它收尾。
+    final ReaderProgressSession? session = _volumeSession;
+    if (session != null) scheduleMicrotask(session.deliverDeferred);
   }
 
   /// 卡片来源回看转正常阅读：作废回看期间的 debounce，下一次 flush 必写。
@@ -442,6 +445,10 @@ final class MangaProgressRecorder {
   void _onVolumeLanding(ReaderPosition landed) {
     final ReaderProgressSession? session = _volumeSession;
     if (session == null || !_host.progressAlive || _host.progressSuspended) {
+      return;
+    }
+    if (!_host.progressHasContent) {
+      session.defer(landed);
       return;
     }
     final (int page, double fraction) = _host.progressCurrentPosition;

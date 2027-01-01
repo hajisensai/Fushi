@@ -168,8 +168,8 @@ jobs:
     # app 全量单测门，与发包无关，暂停期间照跑。恢复 = 删变量或改成别的值。
     # 守卫 fushi/test/build/release_debug_pause_guard_test.dart；说明见 docs/agent/release.md「暂停调试版自动发布」。
     if: ${{ !(vars.FUSHI_PAUSE_DEBUG_RELEASE == 'true' && (github.event_name == 'push' || github.event.inputs.channel == 'debug')) && (github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v0') || startsWith(github.event.release.tag_name, 'v1') || startsWith(github.event.release.tag_name, 'v2') || startsWith(github.event.release.tag_name, 'v3') || startsWith(github.event.release.tag_name, 'v4') || startsWith(github.event.release.tag_name, 'v5') || startsWith(github.event.release.tag_name, 'v6') || startsWith(github.event.release.tag_name, 'v7') || startsWith(github.event.release.tag_name, 'v8') || startsWith(github.event.release.tag_name, 'v9')) }}
-    # 一台编一个 ABI。调试版只发 arm64（combined）；正式 / 测试版把 combined 转正（或现编），另外两种
-    # ABI 平时不编、这一刻才编，三台同时跑。同在 build 这个 job 里：少一个 ABI 就不发安卓，也拿不到
+    # 一台一个 ABI。调试版只发 arm64（combined）；测试版把 combined 转正（或现编），另外两种 ABI 平时不编、
+    # 这一刻才编，三台同时跑；正式版三个都拿同一提交的测试版转正。同在 build 这个 job 里：少一个 ABI 就不发安卓，也拿不到
     # 发包门的章。守卫：fushi/test/build/release_promote_wiring_guard_test.dart。
     strategy:
       fail-fast: false
@@ -1086,6 +1086,7 @@ jobs:
           -f "description=release.yml tests all green; packages of this commit may be published" \
           -f "target_url=$RUN_URL"
     # 过了门的提交这时才编桌面包（push 时它的 release-desktop.yml 只建了个空的 run），红的提交不占机器。
+    # 调试版暂停时走不到这里（build 跳过，本 job 也跳过）；正好卡在暂停前后的，那条 run 再空跑几秒，无害。
     # 门已经写好：下面两步红了只表示桌面包没开始编，不影响它；重跑本 job 就是再开一次。
     - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       if: ${{ success() && github.event_name == 'push' }}

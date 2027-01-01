@@ -12,8 +12,9 @@
 //   fushi-handoff release <beta|formal> [<PR or commit>...]
 //                                      builds and publishes that release of
 //                                      develop; of its earliest good commit
-//                                      with all that is named
-//                                      (cloud_release.dart)
+//                                      with all that is named; a beta pauses
+//                                      debug builds (cloud_release.dart)
+//   fushi-handoff release resume-debug ends that pause
 //   fushi-handoff feedback <bug|suggestion|other> <title> <file>
 //   fushi-handoff status               what came of them
 //   fushi-handoff result <id>          all that one of them printed
@@ -263,11 +264,14 @@ String? handoffRefusal(String op, List<String> args) {
     return args.length >= 2 &&
             args.length <= 2 + 30 &&
             args[0] == kCloudUnitsRepo &&
-            kCloudReleaseChannels.contains(args[1]) &&
-            args.skip(2).every(kCloudReleaseNeed.hasMatch)
+            (args[1] == kCloudReleaseResumeDebug
+                ? args.length == 2
+                : kCloudReleaseChannels.contains(args[1]) &&
+                      args.skip(2).every(kCloudReleaseNeed.hasMatch))
         ? null
         : 'release takes one of ${kCloudReleaseChannels.join(', ')}, of '
-              '$kCloudUnitsRepo, and the pull requests or commits it must have';
+              '$kCloudUnitsRepo, and the pull requests or commits it must '
+              'have; or only $kCloudReleaseResumeDebug';
   }
   if (op == 'gate' || op == 'delete-branch') {
     if (args.length != 2 || !kHandoffRepos.containsKey(args[0])) {
@@ -967,7 +971,12 @@ Future<HandoffOutcome> _act(
         stateOf: (String sha) async {
           final ProcessResult r = await handoffProcess(
             Platform.isWindows ? 'python' : 'python3',
-            <String>['tool/release_promote.py', 'ready', sha],
+            <String>[
+              'tool/release_promote.py',
+              'ready',
+              sha,
+              '--channel=${ask.args[1]}',
+            ],
             cwd: root,
             env: <String, String>{'GITHUB_REPOSITORY': repo},
             within: kHandoffCommandMost,
@@ -1164,6 +1173,7 @@ Never _usage(String why) {
     'itest <PR> <integration_test/..._test.dart...> | '
     'delete-branch <claude/...> | '
     'release <beta|formal> [<PR or commit it must have>...] | '
+    'release resume-debug | '
     'feedback <bug|suggestion|other> <title> <file> | status | result <id> | '
     'serve\n'
     'or one of these, a text given as a file:\n'

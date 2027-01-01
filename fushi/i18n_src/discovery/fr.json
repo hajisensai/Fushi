@@ -62,6 +62,7 @@
   "discovery_column_seeders": "Seeders",
   "discovery_column_size": "Taille",
   "discovery_content_hint_manga": "Manga présumé",
+  "discovery_download_as_book": "Import as a book instead",
   "discovery_download_challenge_hint": "Vérification du site en cours. Le téléchargement démarre automatiquement une fois validée.",
   "discovery_download_challenge_open_browser": "Ouvrir dans le navigateur",
   "discovery_download_challenge_required": "Le site exige une vérification humaine",
@@ -82,7 +83,7 @@
   "discovery_jellyfin_download_forbidden": "Ce compte Jellyfin n'est pas autorisé à télécharger. Demandez à l'administrateur du serveur d'autoriser les téléchargements",
   "discovery_jellyfin_folder_as_book": "Tous les fichiers audio de ce dossier, en un seul livre audio",
   "discovery_jellyfin_has_lyrics": "Sous-titres LRC",
-  "discovery_jellyfin_manga_hint": "Les CBZ, CBR et CB7 sont listés ici. Les EPUB et PDF sont dans Livres",
+  "discovery_jellyfin_manga_hint": "Les CBZ, CBR et CB7 sont listés ici. Les EPUB et PDF sont dans Livres. Si c’est un manga, choisissez « Importer comme manga » au téléchargement",
   "discovery_jellyfin_session_expired": "La connexion à Jellyfin a expiré. Reconnectez-vous dans les réglages",
   "discovery_kind_all": "Tous",
   "discovery_kind_audiobook": "Livres audio",
@@ -153,5 +154,7 @@
   "discovery_source_query_required": "Cette source ne prend en charge que la recherche par mot-clé",
   "discovery_sources_failed": "Aucune des ${n} sources n'est joignable",
   "discovery_sources_failed_hint": "Il s'agit souvent d'un problème de réseau ou de proxy. Vérifiez puis réessayez.",
-  "discovery_sources_unavailable": "Toutes les sources sont indisponibles"
+  "discovery_sources_unavailable": "Toutes les sources sont indisponibles",
+  "discovery_stream_no_audio": "Le serveur n'a pas encore d'audio lisible pour cet élément. Attendez la fin de l'analyse de la médiathèque, puis réessayez.",
+  "discovery_stream_play": "Écouter en ligne"
 }

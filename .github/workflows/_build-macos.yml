@@ -68,9 +68,9 @@ jobs:
           FUSHI_CI_EFFECT: none
         uses: ./.github/actions/resolve-desktop-channel
 
-      # 发正式 / 测试版：这个提交进 develop 时已经编过一遍，换个版本名就是要发的包。取到了就跳过
+      # 发正式 / 测试版：同一提交已经编好的包（正式版先用发过的测试版，再是 develop push 的），换个版本名就是要发的。取到了就跳过
       # 下面所有编译步骤，从签名开始照常走；取不到（没编好、过期、自定标签……）hit=false，照旧现编。
-      # 只认本仓库 develop push 的同一提交，判据见 tool/release_promote.py；发包门在发布 job，两条路都过。
+      # 只认本仓库同一提交的这两种 run，判据见 tool/release_promote.py；发包门在发布 job，两条路都过。
       - name: Take the develop packages of this commit
         id: promote
         if: ${{ !cancelled() && steps.channel.outcome == 'success' && inputs.mode == 'release' && github.event_name != 'push' }}

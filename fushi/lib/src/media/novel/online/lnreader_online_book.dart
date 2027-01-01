@@ -260,6 +260,7 @@ class LnReaderOnlineLibrary {
         chaptersJson: rebuilt.chaptersJson,
         // 整棵解压树换了：目录 href 跟着新树走。
         tocJson: Value(rebuilt.tocJson),
+        textChapterRule: Value(rebuilt.textChapterRule),
       );
     } finally {
       try {

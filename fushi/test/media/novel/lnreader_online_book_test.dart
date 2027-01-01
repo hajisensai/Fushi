@@ -63,6 +63,7 @@ Future<RebuiltEpubTree> _rebuildInBackground(
     chaptersJson: '[]',
     coverPath: null,
     tocJson: null,
+    textChapterRule: null,
   );
 });
 
@@ -348,6 +349,7 @@ void main() {
               chaptersJson: chaptersJson(count),
               coverPath: null,
               tocJson: null,
+              textChapterRule: null,
             );
           },
     );

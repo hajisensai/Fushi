@@ -287,6 +287,7 @@
     "GET /api/admin/discovery/sources",
     "GET /api/admin/discovery/search",
     "POST /api/admin/discovery/acquire",
+    "POST /api/admin/discovery/stream",
     "GET /api/admin/playback",
     "POST /api/admin/playback/control",
     "POST /api/admin/playback/seek",
@@ -14198,6 +14199,11 @@
             "type": "string",
             "description": "Result id from online.discovery.search.",
             "required": true
+          },
+          {
+            "name": "asManga",
+            "type": "boolean",
+            "description": "Import this EPUB / PDF as manga instead of a book (only results with canImportAsManga)."
           }
         ]
       },
@@ -14207,6 +14213,10 @@
           "id": {
             "type": "string",
             "description": "Result id from online.discovery.search."
+          },
+          "asManga": {
+            "type": "boolean",
+            "description": "Import this EPUB / PDF as manga instead of a book (only results with canImportAsManga)."
           }
         },
         "required": [
@@ -14311,6 +14321,37 @@
           }
         },
         "required": []
+      },
+      "needsConfirmation": false
+    },
+    "online.discovery.stream": {
+      "describe": {
+        "id": "online.discovery.stream",
+        "summary": "Put an audiobook of the user's own media server (Jellyfin) on the shelf without downloading it: the audio stays on the server and is streamed when the book is opened. Only for discovery results with canStream = true. Returns the book key to open; an item already on this device returns the existing book (created = false). Undo removes the book it added unless it was played or changed.",
+        "method": "POST",
+        "path": "/api/admin/discovery/stream",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "id",
+            "type": "string",
+            "description": "Result id from the discovery search (canStream = true).",
+            "required": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Result id from the discovery search (canStream = true)."
+          }
+        },
+        "required": [
+          "id"
+        ]
       },
       "needsConfirmation": false
     },

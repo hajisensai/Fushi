@@ -445,6 +445,12 @@ List<OpDescription> describeOnlineOps(OpDescribeKit kit) {
           description: 'Result id from online.discovery.search.',
           required: true,
         ),
+        OpParam.boolean(
+          'asManga',
+          description:
+              'Import this EPUB / PDF as manga instead of a book (only results '
+              'with canImportAsManga).',
+        ),
       ],
     ),
   ];

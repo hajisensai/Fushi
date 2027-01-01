@@ -299,6 +299,10 @@ kUnscopedListings = <String, UnscopedListing>{
     sites: 1,
     reason: '在临时目录里建的 git 仓库上跑 ls-files（fixture），不是本仓库',
   ),
+  'fushi/test/tools/flutter_test_shared_kernel_test.dart': (
+    sites: 1,
+    reason: _fixture,
+  ),
   'fushi/test/tools/git_hooks_install_atomic_test.dart': (
     sites: 1,
     reason: '列的是临时目录里 git init 的 fixture 仓库的钩子目录（安装器报出的路径），不是本仓库',
@@ -419,10 +423,16 @@ kUnscopedListings = <String, UnscopedListing>{
   ),
   'fushi/tool/test_flow/dist_snapshot.dart': (sites: 2, reason: _toolRuntime),
   'fushi/tool/test_flow/git_changed_paths.dart': (
-    sites: 1,
+    sites: 2,
     reason:
-        'gitUntrackedPaths 列调用方检出里未跟踪的文件（运行时给的检出根，判断那份检出的改动以什么为主），'
+        'gitUntrackedPaths 与它的异步版列调用方检出里未跟踪的文件（运行时给的检出根，判断那份检出的改动以什么为主），'
         '不是读仓库树的内容',
+  ),
+  'fushi/tool/test_flow/heavy_scope.dart': (
+    sites: 2,
+    reason:
+        '数调用方那次运行点名的目录里有多少测试 / Dart 文件（运行时给的检出根），'
+        '被测时是测试自己建的 fixture 仓库',
   ),
   'fushi/tool/test_flow/heavy_project_consent.dart': (
     sites: 1,

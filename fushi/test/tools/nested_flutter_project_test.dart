@@ -1,3 +1,4 @@
+// tests-for-changes: fushi/test/**
 @Timeout(Duration(minutes: 8))
 library;
 

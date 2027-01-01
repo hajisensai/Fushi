@@ -1,11 +1,15 @@
 import 'dart:async' show unawaited;
+import 'dart:math' show max;
 
 import 'package:collection/collection.dart' show mergeSort;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi_engine/media/audiobook/standalone_subtitle_book.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
+import 'package:fushi/src/media/audiobook/remote/jellyfin_audiobook_stream_service.dart'
+    show JellyfinNoAudioTracks;
 import 'package:fushi/src/media/discovery/discovery_download_inline_status.dart'
     show latestDiscoveryDownloadTask;
 import 'package:fushi/src/media/discovery/discovery_download_tasks_section.dart'
@@ -16,8 +20,14 @@ import 'package:fushi/src/media/discovery/download_gateway_challenge_page.dart'
     show openDownloadGatewayChallengeInBrowser;
 import 'package:fushi/src/media/discovery/media_discovery_service.dart';
 import 'package:fushi/src/media/discovery/media_discovery_source.dart';
+import 'package:fushi/src/media/audiobook/remote/jellyfin_remote_playback.dart'
+    show JellyfinSignedOutException;
 import 'package:fushi/src/media/download_tasks/download_source_method.dart';
 import 'package:fushi/src/media/download_tasks/download_start_result.dart';
+import 'package:fushi/src/media/media_item.dart';
+import 'package:fushi/src/media/media_source.dart' show MediaItemAppLookup;
+import 'package:fushi/src/media/sources/reader_fushi_source.dart'
+    show ReaderFushiSource;
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/discovery_host.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
@@ -28,12 +38,18 @@ import 'package:fushi/src/pages/implementations/discovery/discovery_shelf_snapsh
 import 'package:fushi/src/pages/implementations/discovery/discovery_source_rail.dart';
 import 'package:fushi/src/pages/implementations/discovery/discovery_widgets.dart';
 import 'package:fushi/src/pages/implementations/download_actions.dart';
+import 'package:fushi/src/sync/jellyfin_video_client.dart'
+    show JellyfinApiException;
+import 'package:fushi/src/sync/sync_error_messages.dart'
+    show friendlySyncErrorDetail;
 import 'package:fushi/src/utils/components/browse_rail.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_floating_chrome.dart'
     show FushiFloatingChromeInsetSpacer, FushiFloatingChromeOverlay;
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_load_more_footer.dart';
+import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart'
+    show FushiProgressDialogHandle, showFushiProgressDialog;
 import 'package:fushi/src/utils/components/fushi_m3e_feedback.dart'
     show FushiRefreshIndicator;
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
@@ -51,10 +67,12 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/engine_listenable.dart';
+import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/net/app_http_image.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
-import 'package:fushi_audio/fushi_audio.dart' show AudiobookStorage;
+import 'package:fushi_audio/fushi_audio.dart' show AudiobookStorage, SrtBook;
 import 'package:fushi_engine/media/discovery/discovery_download_queue.dart';
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
 import 'package:fushi_engine/media/external_provider.dart';
@@ -845,6 +863,53 @@ class _MediaDiscoveryPageState extends ConsumerState<MediaDiscoveryPage>
     }
   }
 
+  bool _streaming = false;
+
+  /// 在线播放：书架上没有就先建一本（音频留在服务器上），然后打开。
+  Future<void> _stream(DiscoveryResourceItem item) async {
+    if (_streaming) return;
+    _streaming = true;
+    final FushiProgressDialogHandle progress = showFushiProgressDialog(
+      context: context,
+      title: t.audiobookshelf_stream_preparing,
+    );
+    MediaItem? book;
+    String? failure;
+    try {
+      final ({SrtBook book, StandaloneSubtitleBookImport? created}) opened =
+          await _host.streamAudiobook(item);
+      book = await ReaderFushiSource.instance.mediaItemForBookKey(
+        opened.book.bookKey,
+      );
+      if (book == null) failure = t.srt_epub_not_ready;
+    } on Exception catch (e, stack) {
+      ErrorLogService.instance.log('MediaDiscoveryPage.stream', e, stack);
+      failure = t.audiobookshelf_stream_failed(
+        reason: switch (e) {
+          JellyfinNoAudioTracks() => t.discovery_stream_no_audio,
+          JellyfinSignedOutException() ||
+          JellyfinApiException(
+            statusCode: 401,
+          ) => t.discovery_jellyfin_session_expired,
+          _ => friendlySyncErrorDetail(e),
+        },
+      );
+    } finally {
+      _streaming = false;
+      progress.close();
+    }
+    if (!mounted) return;
+    if (failure != null) {
+      FushiToast.show(msg: failure, severity: ToastSeverity.error);
+      return;
+    }
+    await _appModel.openMedia(
+      ref: ref,
+      mediaSource: book!.getMediaSource(appModel: _appModel),
+      item: book,
+    );
+  }
+
   String _sourceDisplayName(String sourceId) =>
       _host.mediaDiscoveryService.sourceById(sourceId)?.displayName ?? sourceId;
 
@@ -1370,10 +1435,20 @@ class _MediaDiscoveryPageState extends ConsumerState<MediaDiscoveryPage>
       n: visible.entries.length,
     );
     final EdgeInsets inset = EdgeInsets.symmetric(horizontal: page);
-    final DiscoveryResourceColumns columns = DiscoveryResourceColumns(
-      size: items.any((DiscoveryResourceItem e) => e.sizeBytes != null),
-      seeders: items.any((DiscoveryResourceItem e) => e.seeders != null),
-      date: items.any((DiscoveryResourceItem e) => e.dateText != null),
+    final bool hasSize = items.any(
+      (DiscoveryResourceItem e) => e.sizeBytes != null,
+    );
+    final bool hasSeeders = items.any(
+      (DiscoveryResourceItem e) => e.seeders != null,
+    );
+    final bool hasDate = items.any(
+      (DiscoveryResourceItem e) => e.dateText != null,
+    );
+    DiscoveryResourceColumns columns() => DiscoveryResourceColumns(
+      size: hasSize,
+      seeders: hasSeeders,
+      date: hasDate,
+      actionSlots: _actionSlotsFor(items),
     );
     return <Widget>[
       _filterSlot(context, wide: wide, summary: summary),
@@ -1411,7 +1486,11 @@ class _MediaDiscoveryPageState extends ConsumerState<MediaDiscoveryPage>
         SliverToBoxAdapter(
           child: Padding(
             padding: inset.copyWith(top: folders.isEmpty ? 4 : 16),
-            child: DiscoveryResourceTableHeader(columns: columns),
+            child: AnimatedBuilder(
+              animation: EngineListenable(_host.discoveryDownloadQueue),
+              builder: (BuildContext context, Widget? _) =>
+                  DiscoveryResourceTableHeader(columns: columns()),
+            ),
           ),
         ),
       SliverPadding(
@@ -1607,7 +1686,7 @@ class _MediaDiscoveryPageState extends ConsumerState<MediaDiscoveryPage>
   Widget _buildResultsList(
     List<DiscoveryResourceItem> entries, {
     required bool wide,
-    required DiscoveryResourceColumns columns,
+    required DiscoveryResourceColumns Function() columns,
   }) {
     final DiscoveryDownloadQueue queue = _host.discoveryDownloadQueue;
     final Map<DiscoveryEntry, int> order = Map<DiscoveryEntry, int>.identity();
@@ -1618,30 +1697,52 @@ class _MediaDiscoveryPageState extends ConsumerState<MediaDiscoveryPage>
     }
     return AnimatedBuilder(
       animation: EngineListenable(queue),
-      builder: (BuildContext context, Widget? _) => SliverList.builder(
-        itemCount: entries.length,
-        itemBuilder: (BuildContext context, int index) {
-          final DiscoveryResourceItem entry = entries[index];
-          // 窗口判定在行**挂载**那一刻做（[_DiscoveryResultEntrance] 只读一次）：
-          // 懒列表滚动时才建出来的行要看「此刻」是否仍在窗口内，不能用整页 build
-          // 时算好的布尔（那样页面不重建时滚出来的行全会补播进场）。
-          return _DiscoveryResultEntrance(
-            key: ObjectKey(entry),
-            batchAt: _appendedEntries.contains(entry)
-                ? _appendedAt
-                : _firstBatchAt,
-            index: order[entry] ?? index,
-            child: _buildItem(
-              context,
-              entry,
-              queue,
-              wide: wide,
-              columns: columns,
-            ),
-          );
-        },
-      ),
+      builder: (BuildContext context, Widget? _) {
+        final DiscoveryResourceColumns rowColumns = columns();
+        return SliverList.builder(
+          itemCount: entries.length,
+          itemBuilder: (BuildContext context, int index) {
+            final DiscoveryResourceItem entry = entries[index];
+            // 窗口判定在行**挂载**那一刻做（[_DiscoveryResultEntrance] 只读一次）：
+            // 懒列表滚动时才建出来的行要看「此刻」是否仍在窗口内，不能用整页 build
+            // 时算好的布尔（那样页面不重建时滚出来的行全会补播进场）。
+            return _DiscoveryResultEntrance(
+              key: ObjectKey(entry),
+              batchAt: _appendedEntries.contains(entry)
+                  ? _appendedAt
+                  : _firstBatchAt,
+              index: order[entry] ?? index,
+              child: _buildItem(
+                context,
+                entry,
+                queue,
+                wide: wide,
+                columns: rowColumns,
+              ),
+            );
+          },
+        );
+      },
     );
+  }
+
+  /// 行尾要留几格（取本表里最多的那一行）：EPUB / PDF 的行有「下载」+「按漫画导入」，
+  /// 要人机验证的失败行有「在浏览器中打开」+「重试」，能在线播放的行再加一格
+  /// （见 [_buildItemActions]）。
+  int _actionSlotsFor(List<DiscoveryResourceItem> items) {
+    final Set<(String, String)> challenged = <(String, String)>{
+      for (final DiscoveryDownloadTask task
+          in _host.discoveryDownloadQueue.tasks)
+        if (task.challengeUrl != null) (task.item.sourceId, task.item.id),
+    };
+    int slots = 1;
+    for (final DiscoveryResourceItem item in items) {
+      final bool two =
+          item.mangaOption != DiscoveryMangaOption.unavailable ||
+          challenged.contains((item.sourceId, item.id));
+      slots = max(slots, (two ? 2 : 1) + (_canStream(item) ? 1 : 0));
+    }
+    return slots;
   }
 
   /// 标题下的小标签：语义标签（信任 / 转载、疑似漫画、有声书）在前，下载方式
@@ -1755,7 +1856,7 @@ class _MediaDiscoveryPageState extends ConsumerState<MediaDiscoveryPage>
       progress: task == null ? null : discoveryDownloadProgress(task),
       // 未隐藏时无人做种的灰显：死种能看到，但一眼分得出。
       dimmed: item.seeders == 0,
-      trailing: _buildItemAction(
+      actions: _buildItemActions(
         context,
         item,
         queue,
@@ -1767,9 +1868,40 @@ class _MediaDiscoveryPageState extends ConsumerState<MediaDiscoveryPage>
     );
   }
 
-  /// 行尾动作：解析种子中转圈 / 下载中取消 / 失败重试 / 下载完成 / 已在书架 / 下载。
+  bool _canStream(DiscoveryResourceItem item) =>
+      _host.mediaDiscoveryService.sourceById(item.sourceId)?.canStream(item) ??
+      false;
+
+  /// 行尾动作：来源支持在线播放时最前面放「在线播放」（正在下载 / 已在书架也照给，
+  /// 点了就是打开），后面跟下载动作。
+  List<Widget> _buildItemActions(
+    BuildContext context,
+    DiscoveryResourceItem item,
+    DiscoveryDownloadQueue queue, {
+    required DiscoveryDownloadTask? task,
+    required bool onShelf,
+    required bool canDownload,
+  }) => <Widget>[
+    if (_canStream(item))
+      FushiIconButton(
+        key: const ValueKey<String>('discovery-stream'),
+        icon: FushiIcons.play,
+        tooltip: t.discovery_stream_play,
+        onTap: () => unawaited(_stream(item)),
+      ),
+    ..._buildDownloadActions(
+      context,
+      item,
+      queue,
+      task: task,
+      onShelf: onShelf,
+      canDownload: canDownload,
+    ),
+  ];
+
+  /// 下载动作：解析种子中转圈 / 下载中取消 / 失败重试 / 下载完成 / 已在书架 / 下载。
   /// 已在书架的行点一下仍可再下一份。
-  Widget? _buildItemAction(
+  List<Widget> _buildDownloadActions(
     BuildContext context,
     DiscoveryResourceItem item,
     DiscoveryDownloadQueue queue, {
@@ -1778,64 +1910,89 @@ class _MediaDiscoveryPageState extends ConsumerState<MediaDiscoveryPage>
     required bool canDownload,
   }) {
     if (_resolvingTorrentIds.contains('${item.sourceId}\u0000${item.id}')) {
-      return const SizedBox.square(
-        dimension: 20,
-        child: FushiCircularProgressIndicator(strokeWidth: 2),
-      );
+      return const <Widget>[
+        SizedBox.square(
+          dimension: 20,
+          child: FushiCircularProgressIndicator(strokeWidth: 2),
+        ),
+      ];
     }
     if (task != null && !task.isFinished) {
-      return FushiIconButton(
-        key: const ValueKey<String>('discovery-inline-status-cancel'),
-        icon: FushiIcons.close,
-        tooltip: t.manga_chapter_download_cancel_action,
-        onTap: () => queue.cancel(task),
-      );
+      return <Widget>[
+        FushiIconButton(
+          key: const ValueKey<String>('discovery-inline-status-cancel'),
+          icon: FushiIcons.close,
+          tooltip: t.manga_chapter_download_cancel_action,
+          onTap: () => queue.cancel(task),
+        ),
+      ];
     }
     if (task != null && task.status == DiscoveryDownloadStatus.failed) {
       final Uri? challenge = task.challengeUrl;
-      return Row(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          if (challenge != null)
-            FushiIconButton(
-              key: const ValueKey<String>(
-                'discovery-inline-status-challenge-browser',
-              ),
-              icon: FushiIcons.openInNew,
-              tooltip: t.discovery_download_challenge_open_browser,
-              onTap: () =>
-                  unawaited(openDownloadGatewayChallengeInBrowser(challenge)),
-            ),
+      return <Widget>[
+        if (challenge != null)
           FushiIconButton(
-            key: const ValueKey<String>('discovery-inline-status-retry'),
-            icon: FushiIcons.refresh,
-            tooltip: t.retry,
-            onTap: () => queue.retry(task),
+            key: const ValueKey<String>(
+              'discovery-inline-status-challenge-browser',
+            ),
+            icon: FushiIcons.openInNew,
+            tooltip: t.discovery_download_challenge_open_browser,
+            onTap: () =>
+                unawaited(openDownloadGatewayChallengeInBrowser(challenge)),
           ),
-        ],
-      );
+        FushiIconButton(
+          key: const ValueKey<String>('discovery-inline-status-retry'),
+          icon: FushiIcons.refresh,
+          tooltip: t.retry,
+          onTap: () => queue.retry(task),
+        ),
+        // 当漫画导不进去，重试还是同一个结果：给出改当书导入。
+        if (task.canRetryAsBook)
+          FushiIconButton(
+            key: const ValueKey<String>('discovery-inline-status-as-book'),
+            icon: FushiIcons.books,
+            tooltip: t.discovery_download_as_book,
+            onTap: () => queue.retryAsBook(task),
+          ),
+      ];
     }
     if (task != null || onShelf) {
-      return FushiTooltip(
-        message: onShelf
-            ? t.discovery_on_shelf
-            : t.download_task_status_completed,
-        child: Padding(
-          padding: const EdgeInsets.all(12),
-          child: FushiIcon(
-            FushiIcons.success,
-            size: 22,
-            color: Theme.of(context).colorScheme.primary,
+      return <Widget>[
+        FushiTooltip(
+          message: onShelf
+              ? t.discovery_on_shelf
+              : task?.importOutcome?.alreadyInLibrary ?? false
+              ? t.download_task_already_in_library
+              : t.download_task_status_completed,
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: FushiIcon(
+              FushiIcons.success,
+              size: 22,
+              color: Theme.of(context).colorScheme.primary,
+            ),
           ),
         ),
-      );
+      ];
     }
-    if (!canDownload) return null;
-    return FushiIconButton(
+    if (!canDownload) return const <Widget>[];
+    final Widget download = FushiIconButton(
       icon: FushiIcons.download,
       tooltip: t.anime_download_generic_download,
       onTap: () => unawaited(_download(item)),
     );
+    if (item.mangaOption != DiscoveryMangaOption.offered) {
+      return <Widget>[download];
+    }
+    return <Widget>[
+      FushiIconButton(
+        key: const ValueKey<String>('discovery-download-as-manga'),
+        icon: FushiIcons.manga,
+        tooltip: t.manga_import_detected_confirm,
+        onTap: () => unawaited(_download(item.asManga())),
+      ),
+      download,
+    ];
   }
 
   @override

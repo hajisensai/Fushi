@@ -62,6 +62,7 @@
   "discovery_column_seeders": "ผู้ปล่อย",
   "discovery_column_size": "ขนาด",
   "discovery_content_hint_manga": "สงสัยว่าเป็นมังงะ",
+  "discovery_download_as_book": "Import as a book instead",
   "discovery_download_challenge_hint": "กำลังผ่านการยืนยันของไซต์ การดาวน์โหลดจะเริ่มอัตโนมัติเมื่อผ่านแล้ว",
   "discovery_download_challenge_open_browser": "เปิดในเบราว์เซอร์",
   "discovery_download_challenge_required": "ไซต์ต้องการการยืนยันว่าเป็นมนุษย์",
@@ -82,7 +83,7 @@
   "discovery_jellyfin_download_forbidden": "บัญชี Jellyfin นี้ไม่มีสิทธิ์ดาวน์โหลดไฟล์ โปรดขอให้ผู้ดูแลเซิร์ฟเวอร์อนุญาตการดาวน์โหลด",
   "discovery_jellyfin_folder_as_book": "รวมเสียงทั้งหมดในโฟลเดอร์นี้เป็นหนังสือเสียงเล่มเดียว",
   "discovery_jellyfin_has_lyrics": "คำบรรยาย LRC",
-  "discovery_jellyfin_manga_hint": "ที่นี่แสดง CBZ, CBR และ CB7 ส่วน EPUB และ PDF อยู่ในหมวดหนังสือ",
+  "discovery_jellyfin_manga_hint": "ที่นี่แสดง CBZ, CBR และ CB7 ส่วน EPUB และ PDF อยู่ในหมวดหนังสือ ถ้าเป็นมังงะ ให้เลือก “นำเข้าเป็นมังงะ” ตอนดาวน์โหลด",
   "discovery_jellyfin_session_expired": "การลงชื่อเข้าใช้ Jellyfin หมดอายุแล้ว ลงชื่อเข้าใช้อีกครั้งในการตั้งค่า",
   "discovery_kind_all": "ทั้งหมด",
   "discovery_kind_audiobook": "หนังสือเสียง",
@@ -153,5 +154,7 @@
   "discovery_source_query_required": "แหล่งนี้รองรับเฉพาะการค้นหาด้วยคำค้นหาเท่านั้น",
   "discovery_sources_failed": "เชื่อมต่อไม่ได้เลยทั้ง ${n} แหล่ง",
   "discovery_sources_failed_hint": "ส่วนใหญ่เป็นปัญหาเครือข่ายหรือพร็อกซี ตรวจสอบแล้วลองอีกครั้ง",
-  "discovery_sources_unavailable": "แหล่งทั้งหมดไม่พร้อมใช้งาน"
+  "discovery_sources_unavailable": "แหล่งทั้งหมดไม่พร้อมใช้งาน",
+  "discovery_stream_no_audio": "เซิร์ฟเวอร์ยังไม่มีเสียงที่เล่นได้สำหรับรายการนี้ รอให้สแกนคลังเสร็จแล้วลองอีกครั้ง",
+  "discovery_stream_play": "เล่นออนไลน์"
 }

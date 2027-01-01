@@ -12,6 +12,11 @@ Nothing is started when no change since the last commit whose packages went out 
 them: only tests, say. Not since the last push, nor since the last commit that was built: a
 change whose own commit published nothing still has to get into some package. Any doubt builds.
 
+While debug builds are paused (FUSHI_PAUSE_DEBUG_RELEASE) release.yml does not get here. A run
+started just as the pause begins skips its jobs once more, which is green and harmless. Runs of
+that time published nothing, so the first commit after the pause is compared with the last debug
+packages before it.
+
 Exit code 1 when the builds were wanted and not started. The gate is written by then, so this
 only turns the job red: run it again.
 

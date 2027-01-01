@@ -107,6 +107,7 @@ import 'test_flow/flutter_test_failure_filter.dart';
 import 'test_flow/heavy_budget.dart';
 import 'test_flow/heavy_exit_codes.dart';
 import 'test_flow/heavy_history.dart';
+import 'test_flow/heavy_scope.dart';
 import 'test_flow/heavy_job.dart';
 import 'test_flow/heavy_sdk_check.dart' show readPinnedFlutterVersion;
 import 'test_flow/heavy_urgent.dart';
@@ -619,6 +620,41 @@ Future<void> main(List<String> args) async {
       ];
       stdout.writeln('  $t  [${why.join(',')}]');
     }
+    return;
+  }
+
+  // A change in progress does not analyze the app, nor run what CI runs anyway
+  // (test_flow/heavy_scope.dart).
+  for (final HeavyScopeKind kind in <HeavyScopeKind>[
+    if (!skipAnalyze) HeavyScopeKind.analyze,
+    HeavyScopeKind.test,
+  ]) {
+    if (kind == HeavyScopeKind.test && appTests.isEmpty) continue;
+    String? refused;
+    try {
+      // The root of the run, as the other entries find it.
+      final String? checkout = locateCheckoutRoot();
+      if (checkout == null) break;
+      refused = await heavyScopeCheck(
+        root: checkout,
+        cwd: checkout,
+        kind: kind,
+        targets: kind == HeavyScopeKind.test
+            ? appTests
+            : const <String>['fushi'],
+        broad: heavyBroadReason(args, Platform.environment),
+        environment: Platform.environment,
+        stateDir: heavyStateDir(),
+      );
+    } on FormatException catch (e) {
+      refused = e.message;
+    }
+    if (refused == null) continue;
+    stderr.writeln('pre_push_check: $refused');
+    if (kind == HeavyScopeKind.analyze) {
+      stderr.writeln('pre_push_check: --skip-analyze leaves the analyze out');
+    }
+    exitCode = kHeavyUsageExit;
     return;
   }
 

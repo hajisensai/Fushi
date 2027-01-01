@@ -62,6 +62,7 @@
   "discovery_column_seeders": "シード",
   "discovery_column_size": "サイズ",
   "discovery_content_hint_manga": "マンガの疑い",
+  "discovery_download_as_book": "本としてインポート",
   "discovery_download_challenge_hint": "サイトの確認を実行中です。通過すると自動でダウンロードを開始します。",
   "discovery_download_challenge_open_browser": "ブラウザで開く",
   "discovery_download_challenge_required": "サイトが人間確認を要求しています",
@@ -82,7 +83,7 @@
   "discovery_jellyfin_download_forbidden": "この Jellyfin アカウントにはダウンロード権限がありません。サーバー管理者にメディアのダウンロードを許可してもらってください",
   "discovery_jellyfin_folder_as_book": "このフォルダーの音声を 1 冊のオーディオブックとして扱う",
   "discovery_jellyfin_has_lyrics": "LRC 字幕あり",
-  "discovery_jellyfin_manga_hint": "ここには CBZ、CBR、CB7 が並びます。EPUB と PDF は「本」にあります",
+  "discovery_jellyfin_manga_hint": "ここには CBZ、CBR、CB7 が並びます。EPUB と PDF は「本」にあります。マンガなら、ダウンロード時に「マンガとしてインポート」を選んでください",
   "discovery_jellyfin_session_expired": "Jellyfin のサインインの有効期限が切れました。設定でもう一度サインインしてください",
   "discovery_kind_all": "すべて",
   "discovery_kind_audiobook": "オーディオブック",
@@ -153,5 +154,7 @@
   "discovery_source_query_required": "このソースはキーワード検索のみ対応しています",
   "discovery_sources_failed": "${n} 件のソースすべてに接続できません",
   "discovery_sources_failed_hint": "多くはネットワークかプロキシの問題です。確認してからもう一度お試しください。",
-  "discovery_sources_unavailable": "すべてのソースが利用できません"
+  "discovery_sources_unavailable": "すべてのソースが利用できません",
+  "discovery_stream_no_audio": "サーバーにはまだ再生できる音声がありません。ライブラリのスキャンが終わってからもう一度お試しください。",
+  "discovery_stream_play": "オンライン再生"
 }

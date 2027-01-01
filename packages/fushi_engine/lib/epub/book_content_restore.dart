@@ -127,10 +127,12 @@ Future<void> precheckSkippedDuplicate({
 
 /// 就地恢复（新导入换进原条目 / 来源扫描按原件重建）之后回写原行的**唯一**口径：
 /// 章节元数据必须与盘上的新树一致（阅读器按它定位章节文件 / 页图），所以照写；EPUB
-/// 的目录（[tocJson]，href 指向解压树里的文件）同理，换了树就必须一起换；PDF / 漫画
+/// 的目录（[tocJson]，href 指向解压树里的文件）与分章写法（[textChapterRule]）同理，换了
+/// 树就必须一起换；PDF / 漫画
 /// 没有解压树目录，传 absent 不动；
 /// 封面列只在它为空、或指着书目录里已经不存在的文件时才换成新树的封面——用户换过 /
 /// 刮削过的封面不被原件的封面盖掉。bookKey / uid / 进度 / 统计 / 合集一概不动。
+/// 新树还没换进书目录时（换目录放在同一事务的末尾）用 [newTree] 指出它现在在哪。
 /// 索引占位行的占位标记在这里撤掉：正文已经在了，它从此是普通漫画行。
 Future<void> writeRestoredBookMetadata({
   required FushiDatabase db,
@@ -139,6 +141,8 @@ Future<void> writeRestoredBookMetadata({
   required String chaptersJson,
   required String? coverPath,
   Value<String?> tocJson = const Value.absent(),
+  Value<String?> textChapterRule = const Value.absent(),
+  String? newTree,
 }) async {
   await db.transaction(() async {
     await db.updateEpubBookChapters(
@@ -146,6 +150,7 @@ Future<void> writeRestoredBookMetadata({
       chapterCount: chapterCount,
       chaptersJson: chaptersJson,
       tocJson: tocJson,
+      textChapterRule: textChapterRule,
     );
     await db.clearMangaIndexPlaceholder(existing.bookKey);
   });
@@ -154,7 +159,10 @@ Future<void> writeRestoredBookMetadata({
       cover == null ||
       (!p.isAbsolute(cover) &&
           !File(
-            p.join(rootRegistry.localPathOrEmpty(existing.extractDir), cover),
+            p.join(
+              newTree ?? rootRegistry.localPathOrEmpty(existing.extractDir),
+              cover,
+            ),
           ).existsSync());
   if (coverGone && coverPath != null) {
     await db.updateEpubBookContentPaths(existing.bookKey, coverPath: coverPath);

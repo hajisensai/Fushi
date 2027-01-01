@@ -5280,14 +5280,15 @@ class SourceEntryRow extends DataClass implements Insertable<SourceEntryRow> {
   /// 相对来源根，`/` 分隔；整根是一卷时为 `.`。
   final String relPath;
 
-  /// `primary` / `sidecar` / `rejected` / `dismissed`（用户从库里移除了，扫描跳过；各列在
-  /// 这种行上的用法见 `database_source_dismissals.part.dart`）。
+  /// `primary` / `sidecar` / `rejected` / `duplicate`（就是库里的某一条、但本来源没有认领权）/
+  /// `dismissed`（用户从库里移除了，扫描跳过；各列在这种行上的用法见
+  /// `database_source_dismissals.part.dart`）。
   final String entryRole;
 
   /// `book` / `manga` / `audiobook` / `video` / `music` / `game`。
   final String mediaType;
 
-  /// `primary` / `sidecar` 必填：条目的库身份（文本形态）。
+  /// `primary` / `sidecar` / `duplicate` 必填：条目的库身份（文本形态）。
   final String? mediaUid;
 
   /// 只在 `primary` 上：归组单元全部成员 `(rel, size, mtime)` 的签名。
@@ -22237,6 +22238,17 @@ class $EpubBooksTable extends EpubBooks
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _textChapterRuleMeta = const VerificationMeta(
+    'textChapterRule',
+  );
+  @override
+  late final GeneratedColumn<String> textChapterRule = GeneratedColumn<String>(
+    'text_chapter_rule',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
   static const VerificationMeta _sourceMetadataMeta = const VerificationMeta(
     'sourceMetadata',
   );
@@ -22360,6 +22372,7 @@ class $EpubBooksTable extends EpubBooks
     chapterCount,
     chaptersJson,
     tocJson,
+    textChapterRule,
     sourceMetadata,
     importedAt,
     localAddedAt,
@@ -22451,6 +22464,15 @@ class $EpubBooksTable extends EpubBooks
       context.handle(
         _tocJsonMeta,
         tocJson.isAcceptableOrUnknown(data['toc_json']!, _tocJsonMeta),
+      );
+    }
+    if (data.containsKey('text_chapter_rule')) {
+      context.handle(
+        _textChapterRuleMeta,
+        textChapterRule.isAcceptableOrUnknown(
+          data['text_chapter_rule']!,
+          _textChapterRuleMeta,
+        ),
       );
     }
     if (data.containsKey('source_metadata')) {
@@ -22581,6 +22603,10 @@ class $EpubBooksTable extends EpubBooks
         DriftSqlType.string,
         data['${effectivePrefix}toc_json'],
       ),
+      textChapterRule: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}text_chapter_rule'],
+      ),
       sourceMetadata: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}source_metadata'],
@@ -22654,7 +22680,15 @@ class EpubBookRow extends DataClass implements Insertable<EpubBookRow> {
   final StoredPath? extractDir;
   final int chapterCount;
   final String chaptersJson;
+
+  /// 目录：`[{title, href, children?}]`，卷下的章在 `children` 里（叶子不写这个键）。
+  /// 编解码只在引擎 `epub_toc_json.dart`；更早导入的书只有顶层。
   final String? tocJson;
+
+  /// v194：这本书由 TXT 转来时用的章节写法（JSON，编解码见引擎 `TextChapterRule.encode`
+  /// / `tryDecode`）。正文丢了、拿原 TXT 再导入恢复时按它重新分章，章号与阅读位置才
+  /// 不变。NULL = 不是 TXT 转的，或 v194 之前导入。
+  final String? textChapterRule;
   final String? sourceMetadata;
 
   /// 条目的**原始入库时刻**（毫秒）：跨设备保留、用户可见——书架「导入时间」排序、
@@ -22737,6 +22771,7 @@ class EpubBookRow extends DataClass implements Insertable<EpubBookRow> {
     required this.chapterCount,
     required this.chaptersJson,
     this.tocJson,
+    this.textChapterRule,
     this.sourceMetadata,
     required this.importedAt,
     this.localAddedAt,
@@ -22770,6 +22805,9 @@ class EpubBookRow extends DataClass implements Insertable<EpubBookRow> {
     map['chapters_json'] = Variable<String>(chaptersJson);
     if (!nullToAbsent || tocJson != null) {
       map['toc_json'] = Variable<String>(tocJson);
+    }
+    if (!nullToAbsent || textChapterRule != null) {
+      map['text_chapter_rule'] = Variable<String>(textChapterRule);
     }
     if (!nullToAbsent || sourceMetadata != null) {
       map['source_metadata'] = Variable<String>(sourceMetadata);
@@ -22818,6 +22856,9 @@ class EpubBookRow extends DataClass implements Insertable<EpubBookRow> {
       tocJson: tocJson == null && nullToAbsent
           ? const Value.absent()
           : Value(tocJson),
+      textChapterRule: textChapterRule == null && nullToAbsent
+          ? const Value.absent()
+          : Value(textChapterRule),
       sourceMetadata: sourceMetadata == null && nullToAbsent
           ? const Value.absent()
           : Value(sourceMetadata),
@@ -22859,6 +22900,7 @@ class EpubBookRow extends DataClass implements Insertable<EpubBookRow> {
       chapterCount: serializer.fromJson<int>(json['chapterCount']),
       chaptersJson: serializer.fromJson<String>(json['chaptersJson']),
       tocJson: serializer.fromJson<String?>(json['tocJson']),
+      textChapterRule: serializer.fromJson<String?>(json['textChapterRule']),
       sourceMetadata: serializer.fromJson<String?>(json['sourceMetadata']),
       importedAt: serializer.fromJson<int>(json['importedAt']),
       localAddedAt: serializer.fromJson<int?>(json['localAddedAt']),
@@ -22885,6 +22927,7 @@ class EpubBookRow extends DataClass implements Insertable<EpubBookRow> {
       'chapterCount': serializer.toJson<int>(chapterCount),
       'chaptersJson': serializer.toJson<String>(chaptersJson),
       'tocJson': serializer.toJson<String?>(tocJson),
+      'textChapterRule': serializer.toJson<String?>(textChapterRule),
       'sourceMetadata': serializer.toJson<String?>(sourceMetadata),
       'importedAt': serializer.toJson<int>(importedAt),
       'localAddedAt': serializer.toJson<int?>(localAddedAt),
@@ -22909,6 +22952,7 @@ class EpubBookRow extends DataClass implements Insertable<EpubBookRow> {
     int? chapterCount,
     String? chaptersJson,
     Value<String?> tocJson = const Value.absent(),
+    Value<String?> textChapterRule = const Value.absent(),
     Value<String?> sourceMetadata = const Value.absent(),
     int? importedAt,
     Value<int?> localAddedAt = const Value.absent(),
@@ -22930,6 +22974,9 @@ class EpubBookRow extends DataClass implements Insertable<EpubBookRow> {
     chapterCount: chapterCount ?? this.chapterCount,
     chaptersJson: chaptersJson ?? this.chaptersJson,
     tocJson: tocJson.present ? tocJson.value : this.tocJson,
+    textChapterRule: textChapterRule.present
+        ? textChapterRule.value
+        : this.textChapterRule,
     sourceMetadata: sourceMetadata.present
         ? sourceMetadata.value
         : this.sourceMetadata,
@@ -22963,6 +23010,9 @@ class EpubBookRow extends DataClass implements Insertable<EpubBookRow> {
           ? data.chaptersJson.value
           : this.chaptersJson,
       tocJson: data.tocJson.present ? data.tocJson.value : this.tocJson,
+      textChapterRule: data.textChapterRule.present
+          ? data.textChapterRule.value
+          : this.textChapterRule,
       sourceMetadata: data.sourceMetadata.present
           ? data.sourceMetadata.value
           : this.sourceMetadata,
@@ -23001,6 +23051,7 @@ class EpubBookRow extends DataClass implements Insertable<EpubBookRow> {
           ..write('chapterCount: $chapterCount, ')
           ..write('chaptersJson: $chaptersJson, ')
           ..write('tocJson: $tocJson, ')
+          ..write('textChapterRule: $textChapterRule, ')
           ..write('sourceMetadata: $sourceMetadata, ')
           ..write('importedAt: $importedAt, ')
           ..write('localAddedAt: $localAddedAt, ')
@@ -23016,7 +23067,7 @@ class EpubBookRow extends DataClass implements Insertable<EpubBookRow> {
   }
 
   @override
-  int get hashCode => Object.hash(
+  int get hashCode => Object.hashAll([
     bookKey,
     uid,
     title,
@@ -23027,6 +23078,7 @@ class EpubBookRow extends DataClass implements Insertable<EpubBookRow> {
     chapterCount,
     chaptersJson,
     tocJson,
+    textChapterRule,
     sourceMetadata,
     importedAt,
     localAddedAt,
@@ -23037,7 +23089,7 @@ class EpubBookRow extends DataClass implements Insertable<EpubBookRow> {
     completedStampAt,
     sourceId,
     isbn,
-  );
+  ]);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -23052,6 +23104,7 @@ class EpubBookRow extends DataClass implements Insertable<EpubBookRow> {
           other.chapterCount == this.chapterCount &&
           other.chaptersJson == this.chaptersJson &&
           other.tocJson == this.tocJson &&
+          other.textChapterRule == this.textChapterRule &&
           other.sourceMetadata == this.sourceMetadata &&
           other.importedAt == this.importedAt &&
           other.localAddedAt == this.localAddedAt &&
@@ -23075,6 +23128,7 @@ class EpubBooksCompanion extends UpdateCompanion<EpubBookRow> {
   final Value<int> chapterCount;
   final Value<String> chaptersJson;
   final Value<String?> tocJson;
+  final Value<String?> textChapterRule;
   final Value<String?> sourceMetadata;
   final Value<int> importedAt;
   final Value<int?> localAddedAt;
@@ -23097,6 +23151,7 @@ class EpubBooksCompanion extends UpdateCompanion<EpubBookRow> {
     this.chapterCount = const Value.absent(),
     this.chaptersJson = const Value.absent(),
     this.tocJson = const Value.absent(),
+    this.textChapterRule = const Value.absent(),
     this.sourceMetadata = const Value.absent(),
     this.importedAt = const Value.absent(),
     this.localAddedAt = const Value.absent(),
@@ -23120,6 +23175,7 @@ class EpubBooksCompanion extends UpdateCompanion<EpubBookRow> {
     required int chapterCount,
     required String chaptersJson,
     this.tocJson = const Value.absent(),
+    this.textChapterRule = const Value.absent(),
     this.sourceMetadata = const Value.absent(),
     required int importedAt,
     this.localAddedAt = const Value.absent(),
@@ -23149,6 +23205,7 @@ class EpubBooksCompanion extends UpdateCompanion<EpubBookRow> {
     Expression<int>? chapterCount,
     Expression<String>? chaptersJson,
     Expression<String>? tocJson,
+    Expression<String>? textChapterRule,
     Expression<String>? sourceMetadata,
     Expression<int>? importedAt,
     Expression<int>? localAddedAt,
@@ -23172,6 +23229,7 @@ class EpubBooksCompanion extends UpdateCompanion<EpubBookRow> {
       if (chapterCount != null) 'chapter_count': chapterCount,
       if (chaptersJson != null) 'chapters_json': chaptersJson,
       if (tocJson != null) 'toc_json': tocJson,
+      if (textChapterRule != null) 'text_chapter_rule': textChapterRule,
       if (sourceMetadata != null) 'source_metadata': sourceMetadata,
       if (importedAt != null) 'imported_at': importedAt,
       if (localAddedAt != null) 'local_added_at': localAddedAt,
@@ -23197,6 +23255,7 @@ class EpubBooksCompanion extends UpdateCompanion<EpubBookRow> {
     Value<int>? chapterCount,
     Value<String>? chaptersJson,
     Value<String?>? tocJson,
+    Value<String?>? textChapterRule,
     Value<String?>? sourceMetadata,
     Value<int>? importedAt,
     Value<int?>? localAddedAt,
@@ -23220,6 +23279,7 @@ class EpubBooksCompanion extends UpdateCompanion<EpubBookRow> {
       chapterCount: chapterCount ?? this.chapterCount,
       chaptersJson: chaptersJson ?? this.chaptersJson,
       tocJson: tocJson ?? this.tocJson,
+      textChapterRule: textChapterRule ?? this.textChapterRule,
       sourceMetadata: sourceMetadata ?? this.sourceMetadata,
       importedAt: importedAt ?? this.importedAt,
       localAddedAt: localAddedAt ?? this.localAddedAt,
@@ -23268,6 +23328,9 @@ class EpubBooksCompanion extends UpdateCompanion<EpubBookRow> {
     }
     if (tocJson.present) {
       map['toc_json'] = Variable<String>(tocJson.value);
+    }
+    if (textChapterRule.present) {
+      map['text_chapter_rule'] = Variable<String>(textChapterRule.value);
     }
     if (sourceMetadata.present) {
       map['source_metadata'] = Variable<String>(sourceMetadata.value);
@@ -23318,6 +23381,7 @@ class EpubBooksCompanion extends UpdateCompanion<EpubBookRow> {
           ..write('chapterCount: $chapterCount, ')
           ..write('chaptersJson: $chaptersJson, ')
           ..write('tocJson: $tocJson, ')
+          ..write('textChapterRule: $textChapterRule, ')
           ..write('sourceMetadata: $sourceMetadata, ')
           ..write('importedAt: $importedAt, ')
           ..write('localAddedAt: $localAddedAt, ')
@@ -84463,10 +84527,10 @@ class RemoteAudioBindingRow extends DataClass
   /// 绑定的 [SrtBooks.uid]；一本字幕书至多一条绑定。
   final String srtBookUid;
 
-  /// 远端协议：目前恒为 `audiobookshelf`。
+  /// 远端协议：`audiobookshelf` / `jellyfin`。
   final String provider;
 
-  /// 本机设置里的服务器配置 id。
+  /// 本机设置里的服务器配置 id（Audiobookshelf）/ 账号 id（Jellyfin）。
   final String serverConfigId;
 
   /// 服务器上的条目 id。
@@ -84895,6 +84959,663 @@ class RemoteAudioBindingsCompanion
           ..write('localProgressAt: $localProgressAt, ')
           ..write('serverProgressAt: $serverProgressAt, ')
           ..write('progressSyncedAt: $progressSyncedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $MediaServerBookLinksTable extends MediaServerBookLinks
+    with TableInfo<$MediaServerBookLinksTable, MediaServerBookLinkRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $MediaServerBookLinksTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _hostKindMeta = const VerificationMeta(
+    'hostKind',
+  );
+  @override
+  late final GeneratedColumn<String> hostKind = GeneratedColumn<String>(
+    'host_kind',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _hostUidMeta = const VerificationMeta(
+    'hostUid',
+  );
+  @override
+  late final GeneratedColumn<String> hostUid = GeneratedColumn<String>(
+    'host_uid',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _providerMeta = const VerificationMeta(
+    'provider',
+  );
+  @override
+  late final GeneratedColumn<String> provider = GeneratedColumn<String>(
+    'provider',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _accountIdMeta = const VerificationMeta(
+    'accountId',
+  );
+  @override
+  late final GeneratedColumn<String> accountId = GeneratedColumn<String>(
+    'account_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _itemIdMeta = const VerificationMeta('itemId');
+  @override
+  late final GeneratedColumn<String> itemId = GeneratedColumn<String>(
+    'item_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _positionUnitMeta = const VerificationMeta(
+    'positionUnit',
+  );
+  @override
+  late final GeneratedColumn<String> positionUnit = GeneratedColumn<String>(
+    'position_unit',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _tracksJsonMeta = const VerificationMeta(
+    'tracksJson',
+  );
+  @override
+  late final GeneratedColumn<String> tracksJson = GeneratedColumn<String>(
+    'tracks_json',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _syncedLocalAtMeta = const VerificationMeta(
+    'syncedLocalAt',
+  );
+  @override
+  late final GeneratedColumn<int> syncedLocalAt = GeneratedColumn<int>(
+    'synced_local_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _syncedServerMarkMeta = const VerificationMeta(
+    'syncedServerMark',
+  );
+  @override
+  late final GeneratedColumn<String> syncedServerMark = GeneratedColumn<String>(
+    'synced_server_mark',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _createdAtMeta = const VerificationMeta(
+    'createdAt',
+  );
+  @override
+  late final GeneratedColumn<int> createdAt = GeneratedColumn<int>(
+    'created_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    hostKind,
+    hostUid,
+    provider,
+    accountId,
+    itemId,
+    positionUnit,
+    tracksJson,
+    syncedLocalAt,
+    syncedServerMark,
+    createdAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'media_server_book_links';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<MediaServerBookLinkRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('host_kind')) {
+      context.handle(
+        _hostKindMeta,
+        hostKind.isAcceptableOrUnknown(data['host_kind']!, _hostKindMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_hostKindMeta);
+    }
+    if (data.containsKey('host_uid')) {
+      context.handle(
+        _hostUidMeta,
+        hostUid.isAcceptableOrUnknown(data['host_uid']!, _hostUidMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_hostUidMeta);
+    }
+    if (data.containsKey('provider')) {
+      context.handle(
+        _providerMeta,
+        provider.isAcceptableOrUnknown(data['provider']!, _providerMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_providerMeta);
+    }
+    if (data.containsKey('account_id')) {
+      context.handle(
+        _accountIdMeta,
+        accountId.isAcceptableOrUnknown(data['account_id']!, _accountIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_accountIdMeta);
+    }
+    if (data.containsKey('item_id')) {
+      context.handle(
+        _itemIdMeta,
+        itemId.isAcceptableOrUnknown(data['item_id']!, _itemIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_itemIdMeta);
+    }
+    if (data.containsKey('position_unit')) {
+      context.handle(
+        _positionUnitMeta,
+        positionUnit.isAcceptableOrUnknown(
+          data['position_unit']!,
+          _positionUnitMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_positionUnitMeta);
+    }
+    if (data.containsKey('tracks_json')) {
+      context.handle(
+        _tracksJsonMeta,
+        tracksJson.isAcceptableOrUnknown(data['tracks_json']!, _tracksJsonMeta),
+      );
+    }
+    if (data.containsKey('synced_local_at')) {
+      context.handle(
+        _syncedLocalAtMeta,
+        syncedLocalAt.isAcceptableOrUnknown(
+          data['synced_local_at']!,
+          _syncedLocalAtMeta,
+        ),
+      );
+    }
+    if (data.containsKey('synced_server_mark')) {
+      context.handle(
+        _syncedServerMarkMeta,
+        syncedServerMark.isAcceptableOrUnknown(
+          data['synced_server_mark']!,
+          _syncedServerMarkMeta,
+        ),
+      );
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(
+        _createdAtMeta,
+        createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_createdAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {hostKind, hostUid};
+  @override
+  MediaServerBookLinkRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return MediaServerBookLinkRow(
+      hostKind: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}host_kind'],
+      )!,
+      hostUid: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}host_uid'],
+      )!,
+      provider: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}provider'],
+      )!,
+      accountId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}account_id'],
+      )!,
+      itemId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}item_id'],
+      )!,
+      positionUnit: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}position_unit'],
+      )!,
+      tracksJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}tracks_json'],
+      ),
+      syncedLocalAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}synced_local_at'],
+      ),
+      syncedServerMark: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}synced_server_mark'],
+      ),
+      createdAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}created_at'],
+      )!,
+    );
+  }
+
+  @override
+  $MediaServerBookLinksTable createAlias(String alias) {
+    return $MediaServerBookLinksTable(attachedDatabase, alias);
+  }
+}
+
+class MediaServerBookLinkRow extends DataClass
+    implements Insertable<MediaServerBookLinkRow> {
+  /// 归属挂在哪一侧：`epub`（[EpubBooks.uid]，含漫画 / PDF）/ `srt`（[SrtBooks.uid]）。
+  final String hostKind;
+  final String hostUid;
+
+  /// 服务器种类：目前恒为 `jellyfin`。
+  final String provider;
+
+  /// 账号 id（Jellyfin 的用户 GUID，每个服务器数据库随机生成）。不是凭据。
+  final String accountId;
+
+  /// 服务器条目 id；「整个文件夹当一本」的有声书是文件夹 id。
+  final String itemId;
+
+  /// 服务器给这个条目记位置的单位：`fraction`（全书比例）/ `page` / `audio`（毫秒）。由
+  /// 服务器上的文件格式决定，与它在本机被导入成什么无关。
+  final String positionUnit;
+
+  /// 有声书的音轨表 JSON（形状同 [RemoteAudioBindings.tracksJson]，`ino` = 条目 id）；
+  /// null = 还没问过服务器 / 不是有声书。
+  final String? tracksJson;
+
+  /// 上次两边一致时本机位置的戳（毫秒）；null = 从没对齐过。
+  final int? syncedLocalAt;
+
+  /// 上次两边一致时服务器那条记录的样子（条目 + 位置 + 已读 + 时刻的拼串，只做相等比较）；
+  /// null = 从没对齐过。
+  final String? syncedServerMark;
+
+  /// 毫秒。
+  final int createdAt;
+  const MediaServerBookLinkRow({
+    required this.hostKind,
+    required this.hostUid,
+    required this.provider,
+    required this.accountId,
+    required this.itemId,
+    required this.positionUnit,
+    this.tracksJson,
+    this.syncedLocalAt,
+    this.syncedServerMark,
+    required this.createdAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['host_kind'] = Variable<String>(hostKind);
+    map['host_uid'] = Variable<String>(hostUid);
+    map['provider'] = Variable<String>(provider);
+    map['account_id'] = Variable<String>(accountId);
+    map['item_id'] = Variable<String>(itemId);
+    map['position_unit'] = Variable<String>(positionUnit);
+    if (!nullToAbsent || tracksJson != null) {
+      map['tracks_json'] = Variable<String>(tracksJson);
+    }
+    if (!nullToAbsent || syncedLocalAt != null) {
+      map['synced_local_at'] = Variable<int>(syncedLocalAt);
+    }
+    if (!nullToAbsent || syncedServerMark != null) {
+      map['synced_server_mark'] = Variable<String>(syncedServerMark);
+    }
+    map['created_at'] = Variable<int>(createdAt);
+    return map;
+  }
+
+  MediaServerBookLinksCompanion toCompanion(bool nullToAbsent) {
+    return MediaServerBookLinksCompanion(
+      hostKind: Value(hostKind),
+      hostUid: Value(hostUid),
+      provider: Value(provider),
+      accountId: Value(accountId),
+      itemId: Value(itemId),
+      positionUnit: Value(positionUnit),
+      tracksJson: tracksJson == null && nullToAbsent
+          ? const Value.absent()
+          : Value(tracksJson),
+      syncedLocalAt: syncedLocalAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(syncedLocalAt),
+      syncedServerMark: syncedServerMark == null && nullToAbsent
+          ? const Value.absent()
+          : Value(syncedServerMark),
+      createdAt: Value(createdAt),
+    );
+  }
+
+  factory MediaServerBookLinkRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return MediaServerBookLinkRow(
+      hostKind: serializer.fromJson<String>(json['hostKind']),
+      hostUid: serializer.fromJson<String>(json['hostUid']),
+      provider: serializer.fromJson<String>(json['provider']),
+      accountId: serializer.fromJson<String>(json['accountId']),
+      itemId: serializer.fromJson<String>(json['itemId']),
+      positionUnit: serializer.fromJson<String>(json['positionUnit']),
+      tracksJson: serializer.fromJson<String?>(json['tracksJson']),
+      syncedLocalAt: serializer.fromJson<int?>(json['syncedLocalAt']),
+      syncedServerMark: serializer.fromJson<String?>(json['syncedServerMark']),
+      createdAt: serializer.fromJson<int>(json['createdAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'hostKind': serializer.toJson<String>(hostKind),
+      'hostUid': serializer.toJson<String>(hostUid),
+      'provider': serializer.toJson<String>(provider),
+      'accountId': serializer.toJson<String>(accountId),
+      'itemId': serializer.toJson<String>(itemId),
+      'positionUnit': serializer.toJson<String>(positionUnit),
+      'tracksJson': serializer.toJson<String?>(tracksJson),
+      'syncedLocalAt': serializer.toJson<int?>(syncedLocalAt),
+      'syncedServerMark': serializer.toJson<String?>(syncedServerMark),
+      'createdAt': serializer.toJson<int>(createdAt),
+    };
+  }
+
+  MediaServerBookLinkRow copyWith({
+    String? hostKind,
+    String? hostUid,
+    String? provider,
+    String? accountId,
+    String? itemId,
+    String? positionUnit,
+    Value<String?> tracksJson = const Value.absent(),
+    Value<int?> syncedLocalAt = const Value.absent(),
+    Value<String?> syncedServerMark = const Value.absent(),
+    int? createdAt,
+  }) => MediaServerBookLinkRow(
+    hostKind: hostKind ?? this.hostKind,
+    hostUid: hostUid ?? this.hostUid,
+    provider: provider ?? this.provider,
+    accountId: accountId ?? this.accountId,
+    itemId: itemId ?? this.itemId,
+    positionUnit: positionUnit ?? this.positionUnit,
+    tracksJson: tracksJson.present ? tracksJson.value : this.tracksJson,
+    syncedLocalAt: syncedLocalAt.present
+        ? syncedLocalAt.value
+        : this.syncedLocalAt,
+    syncedServerMark: syncedServerMark.present
+        ? syncedServerMark.value
+        : this.syncedServerMark,
+    createdAt: createdAt ?? this.createdAt,
+  );
+  MediaServerBookLinkRow copyWithCompanion(MediaServerBookLinksCompanion data) {
+    return MediaServerBookLinkRow(
+      hostKind: data.hostKind.present ? data.hostKind.value : this.hostKind,
+      hostUid: data.hostUid.present ? data.hostUid.value : this.hostUid,
+      provider: data.provider.present ? data.provider.value : this.provider,
+      accountId: data.accountId.present ? data.accountId.value : this.accountId,
+      itemId: data.itemId.present ? data.itemId.value : this.itemId,
+      positionUnit: data.positionUnit.present
+          ? data.positionUnit.value
+          : this.positionUnit,
+      tracksJson: data.tracksJson.present
+          ? data.tracksJson.value
+          : this.tracksJson,
+      syncedLocalAt: data.syncedLocalAt.present
+          ? data.syncedLocalAt.value
+          : this.syncedLocalAt,
+      syncedServerMark: data.syncedServerMark.present
+          ? data.syncedServerMark.value
+          : this.syncedServerMark,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('MediaServerBookLinkRow(')
+          ..write('hostKind: $hostKind, ')
+          ..write('hostUid: $hostUid, ')
+          ..write('provider: $provider, ')
+          ..write('accountId: $accountId, ')
+          ..write('itemId: $itemId, ')
+          ..write('positionUnit: $positionUnit, ')
+          ..write('tracksJson: $tracksJson, ')
+          ..write('syncedLocalAt: $syncedLocalAt, ')
+          ..write('syncedServerMark: $syncedServerMark, ')
+          ..write('createdAt: $createdAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    hostKind,
+    hostUid,
+    provider,
+    accountId,
+    itemId,
+    positionUnit,
+    tracksJson,
+    syncedLocalAt,
+    syncedServerMark,
+    createdAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is MediaServerBookLinkRow &&
+          other.hostKind == this.hostKind &&
+          other.hostUid == this.hostUid &&
+          other.provider == this.provider &&
+          other.accountId == this.accountId &&
+          other.itemId == this.itemId &&
+          other.positionUnit == this.positionUnit &&
+          other.tracksJson == this.tracksJson &&
+          other.syncedLocalAt == this.syncedLocalAt &&
+          other.syncedServerMark == this.syncedServerMark &&
+          other.createdAt == this.createdAt);
+}
+
+class MediaServerBookLinksCompanion
+    extends UpdateCompanion<MediaServerBookLinkRow> {
+  final Value<String> hostKind;
+  final Value<String> hostUid;
+  final Value<String> provider;
+  final Value<String> accountId;
+  final Value<String> itemId;
+  final Value<String> positionUnit;
+  final Value<String?> tracksJson;
+  final Value<int?> syncedLocalAt;
+  final Value<String?> syncedServerMark;
+  final Value<int> createdAt;
+  final Value<int> rowid;
+  const MediaServerBookLinksCompanion({
+    this.hostKind = const Value.absent(),
+    this.hostUid = const Value.absent(),
+    this.provider = const Value.absent(),
+    this.accountId = const Value.absent(),
+    this.itemId = const Value.absent(),
+    this.positionUnit = const Value.absent(),
+    this.tracksJson = const Value.absent(),
+    this.syncedLocalAt = const Value.absent(),
+    this.syncedServerMark = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  MediaServerBookLinksCompanion.insert({
+    required String hostKind,
+    required String hostUid,
+    required String provider,
+    required String accountId,
+    required String itemId,
+    required String positionUnit,
+    this.tracksJson = const Value.absent(),
+    this.syncedLocalAt = const Value.absent(),
+    this.syncedServerMark = const Value.absent(),
+    required int createdAt,
+    this.rowid = const Value.absent(),
+  }) : hostKind = Value(hostKind),
+       hostUid = Value(hostUid),
+       provider = Value(provider),
+       accountId = Value(accountId),
+       itemId = Value(itemId),
+       positionUnit = Value(positionUnit),
+       createdAt = Value(createdAt);
+  static Insertable<MediaServerBookLinkRow> custom({
+    Expression<String>? hostKind,
+    Expression<String>? hostUid,
+    Expression<String>? provider,
+    Expression<String>? accountId,
+    Expression<String>? itemId,
+    Expression<String>? positionUnit,
+    Expression<String>? tracksJson,
+    Expression<int>? syncedLocalAt,
+    Expression<String>? syncedServerMark,
+    Expression<int>? createdAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (hostKind != null) 'host_kind': hostKind,
+      if (hostUid != null) 'host_uid': hostUid,
+      if (provider != null) 'provider': provider,
+      if (accountId != null) 'account_id': accountId,
+      if (itemId != null) 'item_id': itemId,
+      if (positionUnit != null) 'position_unit': positionUnit,
+      if (tracksJson != null) 'tracks_json': tracksJson,
+      if (syncedLocalAt != null) 'synced_local_at': syncedLocalAt,
+      if (syncedServerMark != null) 'synced_server_mark': syncedServerMark,
+      if (createdAt != null) 'created_at': createdAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  MediaServerBookLinksCompanion copyWith({
+    Value<String>? hostKind,
+    Value<String>? hostUid,
+    Value<String>? provider,
+    Value<String>? accountId,
+    Value<String>? itemId,
+    Value<String>? positionUnit,
+    Value<String?>? tracksJson,
+    Value<int?>? syncedLocalAt,
+    Value<String?>? syncedServerMark,
+    Value<int>? createdAt,
+    Value<int>? rowid,
+  }) {
+    return MediaServerBookLinksCompanion(
+      hostKind: hostKind ?? this.hostKind,
+      hostUid: hostUid ?? this.hostUid,
+      provider: provider ?? this.provider,
+      accountId: accountId ?? this.accountId,
+      itemId: itemId ?? this.itemId,
+      positionUnit: positionUnit ?? this.positionUnit,
+      tracksJson: tracksJson ?? this.tracksJson,
+      syncedLocalAt: syncedLocalAt ?? this.syncedLocalAt,
+      syncedServerMark: syncedServerMark ?? this.syncedServerMark,
+      createdAt: createdAt ?? this.createdAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (hostKind.present) {
+      map['host_kind'] = Variable<String>(hostKind.value);
+    }
+    if (hostUid.present) {
+      map['host_uid'] = Variable<String>(hostUid.value);
+    }
+    if (provider.present) {
+      map['provider'] = Variable<String>(provider.value);
+    }
+    if (accountId.present) {
+      map['account_id'] = Variable<String>(accountId.value);
+    }
+    if (itemId.present) {
+      map['item_id'] = Variable<String>(itemId.value);
+    }
+    if (positionUnit.present) {
+      map['position_unit'] = Variable<String>(positionUnit.value);
+    }
+    if (tracksJson.present) {
+      map['tracks_json'] = Variable<String>(tracksJson.value);
+    }
+    if (syncedLocalAt.present) {
+      map['synced_local_at'] = Variable<int>(syncedLocalAt.value);
+    }
+    if (syncedServerMark.present) {
+      map['synced_server_mark'] = Variable<String>(syncedServerMark.value);
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<int>(createdAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('MediaServerBookLinksCompanion(')
+          ..write('hostKind: $hostKind, ')
+          ..write('hostUid: $hostUid, ')
+          ..write('provider: $provider, ')
+          ..write('accountId: $accountId, ')
+          ..write('itemId: $itemId, ')
+          ..write('positionUnit: $positionUnit, ')
+          ..write('tracksJson: $tracksJson, ')
+          ..write('syncedLocalAt: $syncedLocalAt, ')
+          ..write('syncedServerMark: $syncedServerMark, ')
+          ..write('createdAt: $createdAt, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -105203,6 +105924,8 @@ abstract class _$FushiDatabase extends GeneratedDatabase {
   late final $AiAgentActionsTable aiAgentActions = $AiAgentActionsTable(this);
   late final $RemoteAudioBindingsTable remoteAudioBindings =
       $RemoteAudioBindingsTable(this);
+  late final $MediaServerBookLinksTable mediaServerBookLinks =
+      $MediaServerBookLinksTable(this);
   late final $ProgressOnlyBooksTable progressOnlyBooks =
       $ProgressOnlyBooksTable(this);
   late final $ProgressOnlyPositionsTable progressOnlyPositions =
@@ -105668,6 +106391,7 @@ abstract class _$FushiDatabase extends GeneratedDatabase {
     aiAgentSessions,
     aiAgentActions,
     remoteAudioBindings,
+    mediaServerBookLinks,
     progressOnlyBooks,
     progressOnlyPositions,
     progressOnlyMangaSeries,
@@ -120009,6 +120733,7 @@ typedef $$EpubBooksTableCreateCompanionBuilder =
       required int chapterCount,
       required String chaptersJson,
       Value<String?> tocJson,
+      Value<String?> textChapterRule,
       Value<String?> sourceMetadata,
       required int importedAt,
       Value<int?> localAddedAt,
@@ -120033,6 +120758,7 @@ typedef $$EpubBooksTableUpdateCompanionBuilder =
       Value<int> chapterCount,
       Value<String> chaptersJson,
       Value<String?> tocJson,
+      Value<String?> textChapterRule,
       Value<String?> sourceMetadata,
       Value<int> importedAt,
       Value<int?> localAddedAt,
@@ -120125,6 +120851,11 @@ class $$EpubBooksTableFilterComposer
 
   ColumnFilters<String> get tocJson => $composableBuilder(
     column: $table.tocJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get textChapterRule => $composableBuilder(
+    column: $table.textChapterRule,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -120256,6 +120987,11 @@ class $$EpubBooksTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get textChapterRule => $composableBuilder(
+    column: $table.textChapterRule,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get sourceMetadata => $composableBuilder(
     column: $table.sourceMetadata,
     builder: (column) => ColumnOrderings(column),
@@ -120371,6 +121107,11 @@ class $$EpubBooksTableAnnotationComposer
   GeneratedColumn<String> get tocJson =>
       $composableBuilder(column: $table.tocJson, builder: (column) => column);
 
+  GeneratedColumn<String> get textChapterRule => $composableBuilder(
+    column: $table.textChapterRule,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<String> get sourceMetadata => $composableBuilder(
     column: $table.sourceMetadata,
     builder: (column) => column,
@@ -120472,6 +121213,7 @@ class $$EpubBooksTableTableManager
                 Value<int> chapterCount = const Value.absent(),
                 Value<String> chaptersJson = const Value.absent(),
                 Value<String?> tocJson = const Value.absent(),
+                Value<String?> textChapterRule = const Value.absent(),
                 Value<String?> sourceMetadata = const Value.absent(),
                 Value<int> importedAt = const Value.absent(),
                 Value<int?> localAddedAt = const Value.absent(),
@@ -120494,6 +121236,7 @@ class $$EpubBooksTableTableManager
                 chapterCount: chapterCount,
                 chaptersJson: chaptersJson,
                 tocJson: tocJson,
+                textChapterRule: textChapterRule,
                 sourceMetadata: sourceMetadata,
                 importedAt: importedAt,
                 localAddedAt: localAddedAt,
@@ -120518,6 +121261,7 @@ class $$EpubBooksTableTableManager
                 required int chapterCount,
                 required String chaptersJson,
                 Value<String?> tocJson = const Value.absent(),
+                Value<String?> textChapterRule = const Value.absent(),
                 Value<String?> sourceMetadata = const Value.absent(),
                 required int importedAt,
                 Value<int?> localAddedAt = const Value.absent(),
@@ -120540,6 +121284,7 @@ class $$EpubBooksTableTableManager
                 chapterCount: chapterCount,
                 chaptersJson: chaptersJson,
                 tocJson: tocJson,
+                textChapterRule: textChapterRule,
                 sourceMetadata: sourceMetadata,
                 importedAt: importedAt,
                 localAddedAt: localAddedAt,
@@ -162248,6 +162993,325 @@ typedef $$RemoteAudioBindingsTableProcessedTableManager =
       RemoteAudioBindingRow,
       PrefetchHooks Function()
     >;
+typedef $$MediaServerBookLinksTableCreateCompanionBuilder =
+    MediaServerBookLinksCompanion Function({
+      required String hostKind,
+      required String hostUid,
+      required String provider,
+      required String accountId,
+      required String itemId,
+      required String positionUnit,
+      Value<String?> tracksJson,
+      Value<int?> syncedLocalAt,
+      Value<String?> syncedServerMark,
+      required int createdAt,
+      Value<int> rowid,
+    });
+typedef $$MediaServerBookLinksTableUpdateCompanionBuilder =
+    MediaServerBookLinksCompanion Function({
+      Value<String> hostKind,
+      Value<String> hostUid,
+      Value<String> provider,
+      Value<String> accountId,
+      Value<String> itemId,
+      Value<String> positionUnit,
+      Value<String?> tracksJson,
+      Value<int?> syncedLocalAt,
+      Value<String?> syncedServerMark,
+      Value<int> createdAt,
+      Value<int> rowid,
+    });
+
+class $$MediaServerBookLinksTableFilterComposer
+    extends Composer<_$FushiDatabase, $MediaServerBookLinksTable> {
+  $$MediaServerBookLinksTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get hostKind => $composableBuilder(
+    column: $table.hostKind,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get hostUid => $composableBuilder(
+    column: $table.hostUid,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get provider => $composableBuilder(
+    column: $table.provider,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get accountId => $composableBuilder(
+    column: $table.accountId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get itemId => $composableBuilder(
+    column: $table.itemId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get positionUnit => $composableBuilder(
+    column: $table.positionUnit,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get tracksJson => $composableBuilder(
+    column: $table.tracksJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get syncedLocalAt => $composableBuilder(
+    column: $table.syncedLocalAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get syncedServerMark => $composableBuilder(
+    column: $table.syncedServerMark,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$MediaServerBookLinksTableOrderingComposer
+    extends Composer<_$FushiDatabase, $MediaServerBookLinksTable> {
+  $$MediaServerBookLinksTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get hostKind => $composableBuilder(
+    column: $table.hostKind,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get hostUid => $composableBuilder(
+    column: $table.hostUid,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get provider => $composableBuilder(
+    column: $table.provider,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get accountId => $composableBuilder(
+    column: $table.accountId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get itemId => $composableBuilder(
+    column: $table.itemId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get positionUnit => $composableBuilder(
+    column: $table.positionUnit,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get tracksJson => $composableBuilder(
+    column: $table.tracksJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get syncedLocalAt => $composableBuilder(
+    column: $table.syncedLocalAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get syncedServerMark => $composableBuilder(
+    column: $table.syncedServerMark,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$MediaServerBookLinksTableAnnotationComposer
+    extends Composer<_$FushiDatabase, $MediaServerBookLinksTable> {
+  $$MediaServerBookLinksTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get hostKind =>
+      $composableBuilder(column: $table.hostKind, builder: (column) => column);
+
+  GeneratedColumn<String> get hostUid =>
+      $composableBuilder(column: $table.hostUid, builder: (column) => column);
+
+  GeneratedColumn<String> get provider =>
+      $composableBuilder(column: $table.provider, builder: (column) => column);
+
+  GeneratedColumn<String> get accountId =>
+      $composableBuilder(column: $table.accountId, builder: (column) => column);
+
+  GeneratedColumn<String> get itemId =>
+      $composableBuilder(column: $table.itemId, builder: (column) => column);
+
+  GeneratedColumn<String> get positionUnit => $composableBuilder(
+    column: $table.positionUnit,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get tracksJson => $composableBuilder(
+    column: $table.tracksJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get syncedLocalAt => $composableBuilder(
+    column: $table.syncedLocalAt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get syncedServerMark => $composableBuilder(
+    column: $table.syncedServerMark,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
+}
+
+class $$MediaServerBookLinksTableTableManager
+    extends
+        RootTableManager<
+          _$FushiDatabase,
+          $MediaServerBookLinksTable,
+          MediaServerBookLinkRow,
+          $$MediaServerBookLinksTableFilterComposer,
+          $$MediaServerBookLinksTableOrderingComposer,
+          $$MediaServerBookLinksTableAnnotationComposer,
+          $$MediaServerBookLinksTableCreateCompanionBuilder,
+          $$MediaServerBookLinksTableUpdateCompanionBuilder,
+          (
+            MediaServerBookLinkRow,
+            BaseReferences<
+              _$FushiDatabase,
+              $MediaServerBookLinksTable,
+              MediaServerBookLinkRow
+            >,
+          ),
+          MediaServerBookLinkRow,
+          PrefetchHooks Function()
+        > {
+  $$MediaServerBookLinksTableTableManager(
+    _$FushiDatabase db,
+    $MediaServerBookLinksTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$MediaServerBookLinksTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$MediaServerBookLinksTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$MediaServerBookLinksTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> hostKind = const Value.absent(),
+                Value<String> hostUid = const Value.absent(),
+                Value<String> provider = const Value.absent(),
+                Value<String> accountId = const Value.absent(),
+                Value<String> itemId = const Value.absent(),
+                Value<String> positionUnit = const Value.absent(),
+                Value<String?> tracksJson = const Value.absent(),
+                Value<int?> syncedLocalAt = const Value.absent(),
+                Value<String?> syncedServerMark = const Value.absent(),
+                Value<int> createdAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => MediaServerBookLinksCompanion(
+                hostKind: hostKind,
+                hostUid: hostUid,
+                provider: provider,
+                accountId: accountId,
+                itemId: itemId,
+                positionUnit: positionUnit,
+                tracksJson: tracksJson,
+                syncedLocalAt: syncedLocalAt,
+                syncedServerMark: syncedServerMark,
+                createdAt: createdAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String hostKind,
+                required String hostUid,
+                required String provider,
+                required String accountId,
+                required String itemId,
+                required String positionUnit,
+                Value<String?> tracksJson = const Value.absent(),
+                Value<int?> syncedLocalAt = const Value.absent(),
+                Value<String?> syncedServerMark = const Value.absent(),
+                required int createdAt,
+                Value<int> rowid = const Value.absent(),
+              }) => MediaServerBookLinksCompanion.insert(
+                hostKind: hostKind,
+                hostUid: hostUid,
+                provider: provider,
+                accountId: accountId,
+                itemId: itemId,
+                positionUnit: positionUnit,
+                tracksJson: tracksJson,
+                syncedLocalAt: syncedLocalAt,
+                syncedServerMark: syncedServerMark,
+                createdAt: createdAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$MediaServerBookLinksTableProcessedTableManager =
+    ProcessedTableManager<
+      _$FushiDatabase,
+      $MediaServerBookLinksTable,
+      MediaServerBookLinkRow,
+      $$MediaServerBookLinksTableFilterComposer,
+      $$MediaServerBookLinksTableOrderingComposer,
+      $$MediaServerBookLinksTableAnnotationComposer,
+      $$MediaServerBookLinksTableCreateCompanionBuilder,
+      $$MediaServerBookLinksTableUpdateCompanionBuilder,
+      (
+        MediaServerBookLinkRow,
+        BaseReferences<
+          _$FushiDatabase,
+          $MediaServerBookLinksTable,
+          MediaServerBookLinkRow
+        >,
+      ),
+      MediaServerBookLinkRow,
+      PrefetchHooks Function()
+    >;
 typedef $$ProgressOnlyBooksTableCreateCompanionBuilder =
     ProgressOnlyBooksCompanion Function({
       required String bookKey,
@@ -173572,6 +174636,8 @@ class $FushiDatabaseManager {
       $$AiAgentActionsTableTableManager(_db, _db.aiAgentActions);
   $$RemoteAudioBindingsTableTableManager get remoteAudioBindings =>
       $$RemoteAudioBindingsTableTableManager(_db, _db.remoteAudioBindings);
+  $$MediaServerBookLinksTableTableManager get mediaServerBookLinks =>
+      $$MediaServerBookLinksTableTableManager(_db, _db.mediaServerBookLinks);
   $$ProgressOnlyBooksTableTableManager get progressOnlyBooks =>
       $$ProgressOnlyBooksTableTableManager(_db, _db.progressOnlyBooks);
   $$ProgressOnlyPositionsTableTableManager get progressOnlyPositions =>

@@ -1,22 +1,36 @@
 --- a/packages/flutter_tools/lib/src/test/runner.dart
 +++ b/packages/flutter_tools/lib/src/test/runner.dart
-@@ -34,6 +34,23 @@
+@@ -2,6 +2,8 @@
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
+ 
++import 'dart:math' as math;
++
+ import 'package:package_config/package_config.dart';
+ import 'package:process/process.dart';
+ 
+@@ -34,6 +36,28 @@
  import 'watcher.dart';
  import 'web_test_compiler.dart';
  
 +/// The environment variable that splits an `--experimental-faster-testing` run
 +/// over several flutter_tester processes: the path of a JSON file
-+/// `{"testers": 2, "groups": [["test/a_test.dart", ...], ...]}`, every test
-+/// file of the run in exactly one group (Fushi SDK patch,
++/// `{"testers": 2, "groups": [["test/a_test.dart", ...], ...], "cores": [1, ...]}`,
++/// every test file of the run in exactly one group (Fushi SDK patch,
 +/// ci/patches/flutter-sdk 0007).
 +///
 +/// All groups share the one kernel this run compiles. Each group runs in a
-+/// flutter_tester of its own, `testers` of them at a time, in order. Engines of
-+/// one process share its UI thread, so only more processes use more cores. A
++/// flutter_tester of its own, `testers` of them at a time. Engines of one process
++/// share its UI thread, so only more processes use more cores. A group whose tests
++/// keep several cores busy with processes of their own takes the place of `cores`
++/// testers (1 when not given); the next group is the first that fits. A
 +/// line of a group's output is printed as `[[group <i>]] <line>`, and its end
 +/// as `[[group <i> exit <code>]]`. The first exit code that is not 0 is that of
 +/// the run.
 +const kTestGroupsVariable = 'FUSHI_FLUTTER_TEST_GROUPS';
++
++/// What [kTestGroupsVariable] asks for.
++typedef _TestGroups = ({int testers, List<List<Uri>> groups, List<int> cores});
 +
 +/// Tells a flutter_tester process which group of [kTestGroupsVariable] it runs.
 +const kTestGroupVariable = 'FUSHI_FLUTTER_TEST_GROUP';
@@ -24,7 +38,7 @@
  /// Launching the `flutter_tester` process from the test runner.
  interface class FlutterTestRunner {
    const FlutterTestRunner({required this._toolContext});
-@@ -413,12 +430,13 @@
+@@ -413,12 +437,13 @@
      required File childTestIsolateSpawnerSourceFile,
      required Platform platform,
      required File rootTestIsolateSpawnerSourceFile,
@@ -39,7 +53,7 @@
  import 'dart:isolate';
  import 'dart:ui';
  
-@@ -437,6 +455,11 @@
+@@ -437,6 +462,11 @@
  late final List<String> packageTestArgs;
  late final List<String> testPaths;
  
@@ -51,7 +65,7 @@
  /// Runs on the main isolate.
  Future<void> registerPluginAndRun() {
    final SpawnPlugin platform = SpawnPlugin();
-@@ -478,7 +501,8 @@
+@@ -478,7 +508,8 @@
  
        commandPort = sendPort;
        packageTestArgs = args;
@@ -61,7 +75,7 @@
        readyToRun = true;
        readyToRunSignal.complete();
      });
-@@ -596,6 +620,9 @@
+@@ -596,6 +627,9 @@
        nativeAssetsYaml: nativeAssetsYaml,
      );
      residentCompiler.accept();
@@ -71,12 +85,12 @@
  
      logger.printTrace(
        'Compiling ${sourceFile.absolute.uri} took ${compilerTime.elapsedMilliseconds}ms',
-@@ -603,6 +630,38 @@
+@@ -603,6 +637,43 @@
      testTimeRecorder?.stop(TestTimePhases.Compile, testTimeRecorderStopwatch!);
    }
  
 +  /// What [kTestGroupsVariable] asks for; null when it is not set.
-+  ({int testers, List<List<Uri>> groups})? _readTestGroups(List<Uri> testFiles) {
++  _TestGroups? _readTestGroups(List<Uri> testFiles) {
 +    final ToolContext(:FileSystem fs, :Platform platform) = _toolContext;
 +    final String? path = platform.environment[kTestGroupsVariable];
 +    if (path == null) {
@@ -104,17 +118,22 @@
 +    if (testers < 1 || groups.any((List<Uri> group) => group.isEmpty)) {
 +      throwToolExit('$path: needs a tester, and a test file in every group');
 +    }
-+    return (testers: testers, groups: groups);
++    final List<int> cores =
++        (spec['cores'] as List<Object?>?)?.cast<int>() ?? List<int>.filled(groups.length, 1);
++    if (cores.length != groups.length || cores.any((int n) => n < 1)) {
++      throwToolExit('$path: needs the cores of every group');
++    }
++    return (testers: testers, groups: groups, cores: cores);
 +  }
 +
    /// Runs tests using the experimental strategy of spawning each test in a
    /// separate lightweight Engine.
    Future<int> runTestsBySpawningLightweightEngines(
-@@ -642,14 +701,25 @@
+@@ -642,14 +713,25 @@
      ) = _toolContext;
  
      assert(testFiles.length > 1);
-+    final ({int testers, List<List<Uri>> groups})? split = _readTestGroups(testFiles);
++    final _TestGroups? split = _readTestGroups(testFiles);
  
      final Directory buildDirectory = fs.directory(
        fs.path.join(flutterProject!.directory.path, getBuildDirectory()),
@@ -139,7 +158,7 @@
  
      final File isolateSpawningTesterPackageConfigFile = isolateSpawningTesterDirectory
          .childDirectory('.dart_tool')
-@@ -712,6 +782,7 @@
+@@ -712,6 +794,7 @@
        childTestIsolateSpawnerDillFile: childTestIsolateSpawnerDillFile,
        rootTestIsolateSpawnerSourceFile: rootTestIsolateSpawnerSourceFile,
        platform: platform,
@@ -147,7 +166,7 @@
      );
  
      final BuildInfo buildInfo = debuggingOptions.buildInfo.copyWith(
-@@ -774,6 +845,12 @@
+@@ -774,6 +857,12 @@
        'Starting flutter_tester process with command=$command, environment=$environment',
      );
      final Stopwatch? testTimeRecorderStopwatch = testTimeRecorder?.start(TestTimePhases.Run);
@@ -160,7 +179,7 @@
      final Process process = await processManager.start(command, environment: environment);
      logger.printTrace('Started flutter_tester process at pid ${process.pid}');
  
-@@ -783,9 +860,54 @@
+@@ -783,9 +872,73 @@
      }
  
      return process.exitCode.then((int exitCode) {
@@ -181,37 +200,56 @@
 +
 +  /// See [kTestGroupsVariable].
 +  Future<int> _runTestGroups(
-+    ({int testers, List<List<Uri>> groups}) split, {
++    _TestGroups split, {
 +    required List<String> command,
 +    required Map<String, String> environment,
 +  }) async {
 +    final ToolContext(:Logger logger, :ProcessManager processManager, :Stdio stdio) = _toolContext;
-+    var next = 0;
++    final waiting = <int>[for (var i = 0; i < split.groups.length; i++) i];
++    var free = split.testers;
 +    var firstFailure = 0;
-+    Future<void> runGroups() async {
-+      while (next < split.groups.length) {
-+        final int group = next++;
-+        final Process process = await processManager.start(
-+          command,
-+          environment: <String, String>{...environment, kTestGroupVariable: '$group'},
-+        );
-+        logger.printTrace('Started flutter_tester of group $group at pid ${process.pid}');
-+        await Future.wait(<Future<void>>[
-+          for (final stream in <Stream<List<int>>>[process.stderr, process.stdout])
-+            stream
-+                .transform<String>(utf8AllowMalformed.decoder)
-+                .transform<String>(const LineSplitter())
-+                .forEach((String line) => stdio.stdoutWrite('[[group $group]] $line\n')),
-+        ]);
-+        final int exitCode = await process.exitCode;
-+        stdio.stdoutWrite('[[group $group exit $exitCode]]\n');
-+        if (firstFailure == 0) {
-+          firstFailure = exitCode;
-+        }
++    Future<void> runGroup(int group) async {
++      final Process process = await processManager.start(
++        command,
++        environment: <String, String>{...environment, kTestGroupVariable: '$group'},
++      );
++      logger.printTrace('Started flutter_tester of group $group at pid ${process.pid}');
++      await Future.wait(<Future<void>>[
++        for (final stream in <Stream<List<int>>>[process.stderr, process.stdout])
++          stream
++              .transform<String>(utf8AllowMalformed.decoder)
++              .transform<String>(const LineSplitter())
++              .forEach((String line) => stdio.stdoutWrite('[[group $group]] $line\n')),
++      ]);
++      final int exitCode = await process.exitCode;
++      stdio.stdoutWrite('[[group $group exit $exitCode]]\n');
++      if (firstFailure == 0) {
++        firstFailure = exitCode;
 +      }
 +    }
 +
-+    await Future.wait(<Future<void>>[for (var i = 0; i < split.testers; i++) runGroups()]);
++    // One that takes more than there are testers runs alone.
++    int coresOf(int group) => math.min(split.cores[group], split.testers);
++    Future<void> runWaiting() async {
++      final started = <Future<void>>[];
++      for (final int group in waiting.toList()) {
++        final int cores = coresOf(group);
++        if (cores > free) {
++          continue;
++        }
++        free -= cores;
++        waiting.remove(group);
++        started.add(
++          runGroup(group).then((_) {
++            free += cores;
++            return runWaiting();
++          }),
++        );
++      }
++      await Future.wait(started);
++    }
++
++    await runWaiting();
 +    return firstFailure;
 +  }
  }

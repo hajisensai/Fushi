@@ -3373,6 +3373,9 @@ List<String> mergeSkippedDeviceLocalTableNames() =>
       // v137：字幕书与远端音频的绑定。服务器配置 id 只在本机设置里有意义，合并进来
       // 只会造出指向不存在服务器的绑定。
       'remote_audio_bindings',
+      // v195：书架条目与媒体服务器条目的归属。账号只在本机登录着，对齐基线也只描述本机
+      // 这份位置；位置本身另有自己的合并规则。
+      'media_server_book_links',
       // v187：互联 host 的 progress-only 记录——client 重建，合并进来会给本机种下别处
       // host 替别的 client 记的进度。
       'progress_only_books',

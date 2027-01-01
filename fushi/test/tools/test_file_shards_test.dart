@@ -5,7 +5,7 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 import '../../tool/test_flow/dist_plan.dart'
-    show distSuiteExcludedWhole, distSuiteStartsProcess;
+    show SuiteLoad, distSuiteExcludedWhole, distSuiteStartsProcess;
 import '../../tool/test_flow/suite_timings.dart';
 import '../../tool/test_flow/test_file_shards.dart';
 import '../../tool/test_flow/unit_status.dart' show kUnitExcludeTags;
@@ -166,13 +166,16 @@ void main() {
         };
         for (int boundary = 0; boundary <= n; boundary++) {
           final Set<String> launches = files.take(boundary).toSet();
-          final List<List<String>> batches = planShardBatches(
+          SuiteLoad loadOf(String path) =>
+              launches.contains(path) ? SuiteLoad.processes : SuiteLoad.tester;
+          List<List<String>> plan(List<String> files) => planShardBatches(
             files,
             weights,
             4,
             sharedLinuxVm: true,
-            startsProcess: launches.contains,
-          );
+            loadOf: loadOf,
+          ).map((ShardBatch b) => b.files).toList();
+          final List<List<String>> batches = plan(files);
           expect(batches.expand((List<String> b) => b), unorderedEquals(files));
           for (final List<String> b in batches) {
             expect(b.length, inInclusiveRange(1, 4));
@@ -180,16 +183,7 @@ void main() {
               expect(b.map(launches.contains).toSet(), hasLength(1));
             }
           }
-          expect(
-            planShardBatches(
-              files.reversed.toList(),
-              weights,
-              4,
-              sharedLinuxVm: true,
-              startsProcess: launches.contains,
-            ),
-            batches,
-          );
+          expect(plan(files.reversed.toList()), batches);
         }
       }
     });
@@ -207,9 +201,9 @@ void main() {
               weights,
               cap,
               sharedLinuxVm: shared,
-              startsProcess: (String path) => fail('unexpected read of $path'),
-            ),
-            splitIntoBatches(files, weights, cap),
+              loadOf: (String path) => fail('unexpected read of $path'),
+            ).map((ShardBatch b) => b.files),
+            unorderedEquals(splitIntoBatches(files, weights, cap)),
           );
         }
       },
@@ -229,9 +223,10 @@ void main() {
         weights,
         150,
         sharedLinuxVm: true,
-        startsProcess: (String p) => p.startsWith('p'),
+        loadOf: (String p) =>
+            p.startsWith('p') ? SuiteLoad.processes : SuiteLoad.tester,
         testers: testers,
-      );
+      ).map((ShardBatch b) => b.files).toList();
       int longest(List<List<String>> batches) => batches
           .where((List<String> b) => b.length > 1)
           .map(
@@ -243,6 +238,63 @@ void main() {
       expect(plan(4).expand((List<String> b) => b), unorderedEquals(files));
       // A tenth more: batches differ by a suite.
       expect(longest(plan(4)), lessThanOrEqualTo(total ~/ 8 * 11 ~/ 10));
+    });
+
+    test('browser suites beside other batches: in batches of their own, with '
+        'the places of several testers, first', () {
+      final Map<String, int> weights = <String, int>{
+        for (int i = 0; i < 5; i++) 'b$i': 100 + i,
+        for (int i = 0; i < 9; i++) 'p$i': 300,
+        for (int i = 0; i < 40; i++) 'o$i': 200,
+      };
+      SuiteLoad loadOf(String p) => switch (p[0]) {
+        'b' => SuiteLoad.browser,
+        'p' => SuiteLoad.processes,
+        _ => SuiteLoad.tester,
+      };
+      for (final bool shared in <bool>[true, false]) {
+        // Few enough files for one batch too.
+        for (final int most in <int>[20, 100]) {
+          final List<ShardBatch> batches = planShardBatches(
+            weights.keys.toList(),
+            weights,
+            most,
+            sharedLinuxVm: shared,
+            loadOf: loadOf,
+            testers: 4,
+          );
+          expect(
+            batches.expand((ShardBatch b) => b.files),
+            unorderedEquals(weights.keys),
+          );
+          expect(batches.first.load, SuiteLoad.browser);
+          expect(batches.first.load.testers, greaterThan(1));
+          for (final ShardBatch b in batches) {
+            expect(
+              b.files.any((String f) => f.startsWith('b')),
+              b.load == SuiteLoad.browser,
+            );
+            if (b.load == SuiteLoad.browser) {
+              expect(b.files, everyElement(startsWith('b')));
+            }
+          }
+          final List<int> places = batches
+              .map((ShardBatch b) => b.load.testers)
+              .toList();
+          expect(places, places.toList()..sort((int a, int b) => b - a));
+        }
+      }
+      // One batch at a time: a browser beside nothing, no start of its own.
+      expect(
+        planShardBatches(
+          weights.keys.toList(),
+          weights,
+          60,
+          sharedLinuxVm: true,
+          loadOf: loadOf,
+        ),
+        hasLength(1),
+      );
     });
   });
 

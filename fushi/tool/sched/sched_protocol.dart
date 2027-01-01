@@ -782,7 +782,30 @@ const int kSchedProtocol = 1;
 ///
 /// 116: a time of a red run, or of one cut off, gives way to the first green
 /// one. Message fields unchanged.
-const int kSchedGeneration = 116;
+///
+/// 117: a checkout that develop has left behind is served by the shared
+/// scheduler like any other (sched_launch.dart schedFormerlyReleased), and one
+/// that still has a private one is told what to do ([schedBehindNote]). Message
+/// fields unchanged.
+///
+/// 118: what a suite keeps busy beside its tester is told from its source
+/// (dist_plan.dart distSuiteLoad); placement is the same. Message fields
+/// unchanged.
+///
+/// 119: a client asks test_flow/heavy_scope.dart whether its run is about its
+/// change; the daemon asks for the older ones (heavy_scope_rule.dart). Message
+/// fields unchanged.
+const int kSchedGeneration = 119;
+
+/// What the shared scheduler tells a checkout of an older [generation] that
+/// hands it jobs from a private scheduler: before 117 the tools there take
+/// every checkout that develop has left behind for one with a scheduler of its
+/// own, and its small jobs then wait for this machine's one slot.
+String schedBehindNote(int generation) =>
+    'THIS CHECKOUT IS BEHIND: its scheduler is generation $generation, the '
+    'machine\'s is $kSchedGeneration. Its small jobs and everything that has to '
+    'run here go through a private scheduler, last in line for this machine. '
+    'To fix it: git fetch origin develop && git merge origin/develop';
 
 /// Where a step of granted work asks for its compiler threads
 /// (tool/compile_slot.py), in the environment of everything granted here:

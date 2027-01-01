@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/epub_book.dart';
+import 'package:fushi_engine/epub/epub_toc_json.dart';
 import 'package:fushi_engine/media/collections/book_series_key.dart';
 import 'package:fushi_engine/media/collections/shelf_sort.dart'
     show readingRestartsOnOpen;
@@ -62,13 +63,21 @@ class BookTocEntry {
     required this.sectionIndex,
     required this.characters,
     required this.state,
+    this.depth = 0,
   });
 
   final String title;
 
+  /// 层级（0 = 顶层）；后面紧跟着更深的行就是它的子项。
+  final int depth;
+
   /// 点这一行跳到的 spine 章下标。
   final int sectionIndex;
+
+  /// 含子项。
   final int characters;
+
+  /// 卷与它下面的章都可能是「读到这里」。
   final BookTocState state;
 }
 
@@ -228,7 +237,7 @@ Future<BookDetailExtras> loadBookDetailExtras(
   final bool markedRead = row.completedAt != null;
   final List<int> chars = paged
       ? const <int>[]
-      : _sectionCharacters(row.chaptersJson);
+      : bookSectionCharacters(row.chaptersJson);
   final int total = chars.fold(0, (int a, int b) => a + b);
   final int section = position?.sectionIndex ?? 0;
   int done = 0;
@@ -276,7 +285,7 @@ Future<BookDetailExtras> loadBookDetailExtras(
     currentPage: paged && position != null ? done : null,
     currentSectionTitle: toc
         .where((BookTocEntry e) => e.state == BookTocState.current)
-        .firstOrNull
+        .lastOrNull
         ?.title,
     completedAt: row.completedAt,
     toc: toc,
@@ -315,7 +324,7 @@ class _Pace {
 
 /// 每章字数，与 `chaptersJson` 数组同序；读不出的章记 0（与书架
 /// `EpubBookShelfRow.sectionChars` 同口径）。
-List<int> _sectionCharacters(String chaptersJson) => <int>[
+List<int> bookSectionCharacters(String chaptersJson) => <int>[
   for (final Object? c in _decodeList(chaptersJson))
     switch (c) {
       {'characters': final int n} => n,
@@ -333,9 +342,10 @@ List<Object?> _decodeList(String? raw) {
   }
 }
 
-/// 目录行：`tocJson` 的每一项按 href 落到 spine 章，字数算到下一个目录项为止。指不到
-/// 正文的项、与上一项落在同一章的小节不出行。
-@visibleForTesting
+/// 目录行（先序，层级在 [BookTocEntry.depth]）：`tocJson` 的每一项按 href 落到 spine 章，
+/// 字数算到下一个同级或更浅的目录项为止。指不到正文的项不出行，子项提到它的层级；与上
+/// 一项落在同一章的小节不出行——卷与它的第一章同在一个文件里时两行都留。伴屏的章节表也
+/// 用它。
 List<BookTocEntry> bookTocEntries({
   required String chaptersJson,
   required String? tocJson,
@@ -360,33 +370,58 @@ List<BookTocEntry> bookTocEntries({
         ),
     ],
   );
-  final List<(String, int)> starts = <(String, int)>[];
-  for (final Object? item in _decodeList(tocJson)) {
-    if (item case {
-      'title': final String title,
-      'href': final String href,
-    } when title.trim().isNotEmpty) {
-      final int index = book.chapterIndexForHref(href);
-      if (index < 0 || (starts.isNotEmpty && index <= starts.last.$2)) {
-        continue;
-      }
-      starts.add((title.trim(), index));
+  final List<({String title, int start, int depth})> rows =
+      <({String title, int start, int depth})>[];
+  void collect(List<EpubTocItem> items, int depth, {int? parentStart}) {
+    // 子项不全在父项那一个文件里：父项是卷，第一章与它同一个文件也是单独一章。
+    final bool spansFiles =
+        parentStart != null &&
+        items.any(
+          (EpubTocItem e) => book.chapterIndexForHref(e.href) > parentStart,
+        );
+    for (final (int i, EpubTocItem item) in items.indexed) {
+      final String title = item.label.trim();
+      final int start = book.chapterIndexForHref(item.href);
+      final bool listed =
+          title.isNotEmpty &&
+          start >= 0 &&
+          (rows.isEmpty ||
+              start > rows.last.start ||
+              (i == 0 && spansFiles && start == parentStart));
+      if (listed) rows.add((title: title, start: start, depth: depth));
+      collect(
+        item.children,
+        listed ? depth + 1 : depth,
+        parentStart: listed ? start : null,
+      );
     }
   }
+
+  collect(decodeEpubTocJson(tocJson), 0);
   return <BookTocEntry>[
-    for (final (int i, (String title, int start)) in starts.indexed)
+    for (final (int i, ({String title, int start, int depth}) row)
+        in rows.indexed)
       () {
-        final int end = i + 1 < starts.length
-            ? starts[i + 1].$2
-            : math.max(start + 1, characters.length);
+        final int start = row.start;
+        final int end =
+            rows
+                .skip(i + 1)
+                .where(
+                  (({String title, int start, int depth}) r) =>
+                      r.depth <= row.depth,
+                )
+                .firstOrNull
+                ?.start ??
+            math.max(start + 1, characters.length);
         int chars = 0;
         for (int s = start; s < end && s < characters.length; s++) {
           chars += characters[s];
         }
         return BookTocEntry(
-          title: title,
+          title: row.title,
           sectionIndex: start,
           characters: chars,
+          depth: row.depth,
           state: completed || (currentSection != null && end <= currentSection)
               ? BookTocState.read
               : currentSection != null && start <= currentSection

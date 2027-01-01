@@ -77,6 +77,7 @@ import '../test_flow/dist_fault_ledger.dart';
 import '../test_flow/heavy_budget.dart';
 import '../test_flow/heavy_commands.dart' show heavyProjectId;
 import '../test_flow/heavy_project_consent.dart' show heavyProjectMayUpload;
+import '../test_flow/heavy_scope_rule.dart';
 import '../test_flow/session_machine.dart' show isSessionMachine;
 import '../test_flow/heavy_history.dart'
     show heavyPadMb, heavyTypicalRuns, kHeavyTypicalWindow, readHeavyHistory;
@@ -2707,6 +2708,40 @@ class SchedDaemon {
     return false;
   }
 
+  /// Ends [j] when it is more than its checkout's change is about and its client
+  /// is too old to have said so itself (heavy_scope_rule.dart). Nothing of a
+  /// merge gate, of CI's work or of another machine's checkout.
+  Future<void> _refuseOldScope(_Session s, _Job j, SchedSubmitWire r) async {
+    final String? root = r.worktreeRoot;
+    if (s.generation >= kSchedScopeGeneration ||
+        root == null ||
+        r.priority == SchedPriority.gate ||
+        s.purpose.startsWith(kSchedAssistPurpose)) {
+      return;
+    }
+    final SchedWork work = r.work;
+    final String? why = await heavyOldClientRefusal(
+      root,
+      suites: work is SchedTestWork && r.kind == SchedJobKind.test
+          ? <String>[
+              for (final SchedUnit u in r.units) '${work.package}/${u.path}',
+            ]
+          : const <String>[],
+      wholeAnalyze: work is SchedAnalyzeWork && _analyzesApp(work),
+    );
+    if (why == null || j.ended) return;
+    _log('${j.key} $why');
+    _end(j, kSchedEndFailed, why: why);
+  }
+
+  static bool _analyzesApp(SchedAnalyzeWork w) {
+    if (w.dir != 'fushi') return false;
+    return w.paths.isEmpty ||
+        w.paths.any(
+          const <String>{'.', 'lib', 'lib/', 'test', 'test/'}.contains,
+        );
+  }
+
   void _onSubmit(_Session s, SchedSubmitWire r) {
     if (_retiring) {
       s.wire.send(
@@ -2770,7 +2805,13 @@ class SchedDaemon {
       compile: _compileOf(r.kind, r.work),
     );
     if (j.projectRoot != null) _mayUploadGuest(j);
+    if (s.delegated && s.generation < kSchedGeneration) {
+      _send(j, 'note', <String, Object?>{
+        'text': schedBehindNote(s.generation),
+      });
+    }
     _admit(s, j);
+    unawaited(_refuseOldScope(s, j, r));
     _expectNodes();
     final SchedSnapshot? snap = j.snapshot;
     if (snap != null && !snap.guest) {

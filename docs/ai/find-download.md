@@ -31,7 +31,7 @@ fushi_cli discover search "书名" --domain book --json
 fushi_cli discover get RESULT_ID --json
 ```
 
-`--domain` 可选 `book`、`audiobook`、`manga`、`game`。下完会自动入库。
+`--domain` 可选 `book`、`audiobook`、`manga`、`game`。下完会自动入库。服务器上的 EPUB / PDF 默认进书架；结果里 `canImportAsManga` 为 true 且用户说它是漫画时，`discover get` 加 `--as-manga`。 结果里 `canStream` 为 true 的有声书可以不下载直接听：`fushi_cli discover stream RESULT_ID --json` 把它放上书架并返回 `key`，再用 `fushi_cli library open KEY` 打开。
 
 ## C. 在线源
 
@@ -95,7 +95,7 @@ fushi_cli dl retry JOB_ID
 | 命令 | 操作 id |
 |---|---|
 | `anime` / `video discover` / `resources` / `get` | `video.discovery.search` / `video.discovery.resources` / `video.discovery.acquire` |
-| `discover sources` / `search` / `get` | `online.discovery.sources` / `online.discovery.search` / `online.discovery.acquire` |
+| `discover sources` / `search` / `get` / `stream` | `online.discovery.sources` / `online.discovery.search` / `online.discovery.acquire` / `online.discovery.stream` |
 | `source ls` / `search` / `get` / `add` / `dl` | `online.source.list` / `online.source.search` / `online.source.get` / `online.source.add` / `online.source.download` |
 | `ext ls` / `install` | `online.extension.list` / `online.extension.install` |
 | `dl targets` / `add` / `get` / `detail` / `retry` | `downloads.job.targets` / `downloads.job.add` / `downloads.job.get` / `downloads.job.detail` / `downloads.job.retry` |

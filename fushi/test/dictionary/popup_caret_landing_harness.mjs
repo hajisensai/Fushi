@@ -160,8 +160,7 @@ return { moved, relayout, replaced, steppedAfterReplace, home, keyboard: at(), e
   eq(r.errors, [], '页面报错');
 });
 
-const timer = setTimeout(() => { console.error('harness timeout'); process.exit(1); }, 150000);
-const driver = await launchChromeDriver();
+const driver = await launchChromeDriver({ budgetMs: 150000 });
 let failed = 0;
 try {
   await driver.send('Emulation.setDeviceMetricsOverride', { width: 420, height: 520, deviceScaleFactor: 1, mobile: false });
@@ -178,7 +177,6 @@ try {
   }
 } finally {
   driver.close();
-  clearTimeout(timer);
 }
 if (failed) process.exit(1);
 console.log(`PASS popup caret landing (${cases.length} scenarios)`);

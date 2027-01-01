@@ -76,6 +76,31 @@ void main() {
       Map<String, Object?>.from(raw! as Map<Object?, Object?>),
   ];
 
+  test('来自哪台服务器随任务落盘，重启后还在', () async {
+    final AudiobookTranscribeImportQueue queue = newQueue();
+    await queue.enqueue(
+      audioPaths: <String>['/a/01.mp3'],
+      title: 'Book',
+      serverOrigin: const MediaServerItemOrigin(
+        provider: 'jellyfin',
+        accountId: 'u1',
+        itemId: 'momo',
+      ),
+    );
+    await _until(() => transcriber.pending.containsKey('Book'));
+    transcriber.pending['Book']!.complete('/asr/t.srt');
+    await _until(() => queue.jobs.single.isTerminal);
+    await queue.close();
+    final AudiobookTranscribeImportQueue reloaded = newQueue();
+    await reloaded.load();
+    final MediaServerItemOrigin origin = reloaded.jobs.single.serverOrigin!;
+    expect(
+      (origin.provider, origin.accountId, origin.itemId),
+      ('jellyfin', 'u1', 'momo'),
+    );
+    await reloaded.close();
+  });
+
   test('转完即入库,结果落盘', () async {
     final AudiobookTranscribeImportQueue queue = newQueue();
     final AudiobookTranscribeJob job = await queue.enqueue(

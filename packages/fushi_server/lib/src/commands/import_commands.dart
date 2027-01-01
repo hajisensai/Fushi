@@ -17,6 +17,8 @@
 /// 已知边界（不是本命令能修的）：
 /// - PDF：走引擎的 `PdfImporter`（PDFium 由 `initServerPdfium` 加载），与代下载同口径：
 ///   PDFium 加载不了报 `unsupportedOnThisHost`，文档本身打不开报 `documentUnreadable`。
+/// - 坏掉的 EPUB / 漫画图包同样报 `documentUnreadable: <坏在哪里>`（`guardDiscoveryImport`），
+///   只算这一本失败，后面的照样入库。
 /// - `import auto` 对 zip / rar / 7z 小说包沿用代下载执行器的行为：解到**压缩包旁**
 ///   的同名目录再分类（执行器为下载目录设计，会在输入目录里留下解压产物）。
 /// - zip / 7z / rar（含加密包）都由原生库 `fushi_compute` 解，不需要外部工具。无头服务端
@@ -372,7 +374,7 @@ class _Importer {
           file: File(path),
           title: effectiveTitle,
           language: BookLanguageEvidence.none,
-          split: await textBookSplitFor(db, effectiveTitle),
+          chapterRule: await textChapterRuleFor(db, effectiveTitle),
           author: author,
         );
         return _one(

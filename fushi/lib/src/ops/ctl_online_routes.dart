@@ -19,6 +19,7 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteVideoInfo;
 
 import 'package:fushi/src/media/discovery/media_discovery_service.dart';
+import 'package:fushi/src/ops/ctl_discovery_stream_routes.dart';
 import 'package:fushi/src/media/discovery/media_discovery_source.dart';
 import 'package:fushi/src/media/download_tasks/download_start_result.dart';
 import 'package:fushi/src/media/manga/download/manga_download_service.dart'
@@ -315,6 +316,12 @@ List<CtlRoute> buildOnlineCtlRoutes(OpContext context) {
       ctl.acquireDiscovery,
       availability: allGates(<OpGate>[discovery, downloadsStore]),
     ),
+    for (final FushiOp op in buildDiscoveryStreamOps(
+      context,
+      discovery: discovery,
+      resultOf: (String id) => _discoveryResults[id],
+    ))
+      op.route,
   ];
 }
 
@@ -1680,6 +1687,9 @@ class _OnlineCtl {
           'date': entry.dateText,
           'note': entry.note,
           'downloadable': entry.isDownloadable,
+          'canImportAsManga': entry.mangaOption == DiscoveryMangaOption.offered,
+          'canStream':
+              service.sourceById(entry.sourceId)?.canStream(entry) ?? false,
         });
       }
     }
@@ -1704,6 +1714,10 @@ class _OnlineCtl {
       throw CtlFailure.notFound('没有结果 $id（结果只在本次 app 运行内有效，先 discover search）');
     }
     if (!item.isDownloadable) throw CtlFailure.rejected('结果 $id 不可下载');
+    final bool asManga = call.optBool('asManga') ?? false;
+    if (asManga && item.mangaOption == DiscoveryMangaOption.unavailable) {
+      throw CtlFailure.rejected('结果 $id 不是服务器上的 EPUB / PDF，不能当漫画导入');
+    }
     await context.focusMainWindow();
     final BuildContext? buildContext = context.navigator?.context;
     if (buildContext == null || !buildContext.mounted) {
@@ -1712,7 +1726,7 @@ class _OnlineCtl {
     final DownloadStartResult result = await startDiscoveryItemDownload(
       context: buildContext,
       appModel: appModel,
-      item: item,
+      item: asManga ? item.asManga() : item,
     );
     return ctlWriteOutcome(<String, Object?>{
       'id': id,

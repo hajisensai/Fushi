@@ -691,6 +691,7 @@ const List<NotStoredPathText> kNotStoredPathTextColumns = <NotStoredPathText>[
     'author',
     'chapters_json',
     'toc_json',
+    'text_chapter_rule',
     'source_metadata',
     'language',
     'format',
@@ -1290,6 +1291,16 @@ const List<NotStoredPathText> kNotStoredPathTextColumns = <NotStoredPathText>[
   NotStoredPathText('reading_statistics', <String>[
     'title',
     'date_key',
+  ], _kPlain),
+  NotStoredPathText('media_server_book_links', <String>[
+    'host_kind',
+    'host_uid',
+    'provider',
+    'account_id',
+    'item_id',
+    'position_unit',
+    'tracks_json',
+    'synced_server_mark',
   ], _kPlain),
   NotStoredPathText('remote_audio_bindings', <String>[
     'srt_book_uid',

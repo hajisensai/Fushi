@@ -62,6 +62,7 @@
   "discovery_column_seeders": "시드",
   "discovery_column_size": "크기",
   "discovery_content_hint_manga": "만화로 의심됨",
+  "discovery_download_as_book": "Import as a book instead",
   "discovery_download_challenge_hint": "사이트 인증을 진행하는 중입니다. 통과하면 다운로드가 자동으로 시작됩니다.",
   "discovery_download_challenge_open_browser": "브라우저에서 열기",
   "discovery_download_challenge_required": "사이트에서 사람 인증을 요구합니다",
@@ -82,7 +83,7 @@
   "discovery_jellyfin_download_forbidden": "이 Jellyfin 계정에는 다운로드 권한이 없습니다. 서버 관리자에게 미디어 다운로드 허용을 요청하세요",
   "discovery_jellyfin_folder_as_book": "이 폴더의 오디오를 오디오북 한 권으로 받기",
   "discovery_jellyfin_has_lyrics": "LRC 자막",
-  "discovery_jellyfin_manga_hint": "여기에는 CBZ, CBR, CB7이 표시됩니다. EPUB와 PDF는 책에 있습니다",
+  "discovery_jellyfin_manga_hint": "여기에는 CBZ, CBR, CB7이 표시됩니다. EPUB와 PDF는 책에 있습니다. 만화라면 다운로드할 때 \"만화로 가져오기\"를 선택하세요",
   "discovery_jellyfin_session_expired": "Jellyfin 로그인이 만료되었습니다. 설정에서 다시 로그인하세요",
   "discovery_kind_all": "전체",
   "discovery_kind_audiobook": "오디오북",
@@ -153,5 +154,7 @@
   "discovery_source_query_required": "이 소스는 키워드 검색만 지원합니다",
   "discovery_sources_failed": "소스 ${n}개에 모두 연결할 수 없음",
   "discovery_sources_failed_hint": "대부분 네트워크나 프록시 문제입니다. 확인한 뒤 다시 시도하세요.",
-  "discovery_sources_unavailable": "모든 소스를 사용할 수 없습니다"
+  "discovery_sources_unavailable": "모든 소스를 사용할 수 없습니다",
+  "discovery_stream_no_audio": "서버에 아직 재생할 수 있는 오디오가 없습니다. 라이브러리 스캔이 끝난 뒤 다시 시도하세요.",
+  "discovery_stream_play": "온라인 재생"
 }

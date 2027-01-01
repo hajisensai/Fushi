@@ -51,7 +51,7 @@ IDE（VS Code `dart.flutterSdkPath` / Android Studio 的 Flutter SDK path）指�
   进程跑的是哪个测试，两边一起改。行为测试 `flutter_test_shared_kernel_test.dart`。升 Flutter 时要回移（上游没有对应能力；
   `--experimental-faster-testing` 是把测试塞进同一个进程，隔离不同，不能代替）。
 - **0007**：`flutter test --experimental-faster-testing` 编一次，再起**几个** `flutter_tester` 分着跑。环境变量
-  `FUSHI_FLUTTER_TEST_GROUPS` 指一份 JSON（同时几个、每组哪些文件），输出逐行带组号；不设就和上游一样只有一个进程。另有两处对
+  `FUSHI_FLUTTER_TEST_GROUPS` 指一份 JSON（同时几个、每组哪些文件、每组占几个名额），输出逐行带组号；不设就和上游一样只有一个进程。另有两处对
   不分组的运行也生效：编完就关掉编译器（上游留到整个运行结束，常驻 3～4 GB）；kernel 每次运行写进自己的临时目录，同一检出里的
   两次运行不再互相覆盖。写这份 JSON、拆输出的是 `fushi/tool/test_flow/test_groups.dart`，两边一起改。行为测试
   `flutter_test_groups_test.dart`。升 Flutter 时要回移；上游给这个开关加了多进程就删。

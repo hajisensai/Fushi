@@ -123,6 +123,7 @@
   "book_import_no_book_subtitle_hint": "Puedes importar solo con el audio: elige un archivo de subtítulos para él y al importar se generará un libro a partir de los subtítulos.",
   "book_import_no_book_transcribe_action": "Transcribir y generar el libro",
   "book_import_no_book_transcribe_hint": "Puedes importar solo con el audio: transcríbelo en el dispositivo y al importar se generará un libro a partir de la transcripción.",
+  "book_import_positions_uncertain": "The chapters changed, so your reading position and bookmarks may be off.",
   "book_import_subtitle_row_hint": "Elige un archivo o transcríbelo a partir del audio",
   "book_import_subtitle_row_hint_plain": "Sincroniza el texto con el audio para leer mientras escuchas",
   "book_language_action": "Idioma del contenido",

@@ -1418,6 +1418,39 @@ bool distSuiteStartsProcess(String source) {
   return false;
 }
 
+/// What a suite keeps busy beside its own tester, and so which suites it shares
+/// a batch with.
+enum SuiteLoad {
+  /// Nothing.
+  tester,
+
+  /// Processes it waits for: the tester is idle while they run.
+  processes,
+
+  /// A browser, which answers by the clock: page timers, frames, a real click.
+  browser;
+
+  /// The places of how many testers a batch of these takes, so that while it
+  /// runs no more cores are asked for than there are.
+  ///
+  /// Measured on four cores (2027-01-01): a tester keeps 1.0 to 1.3 of them
+  /// busy, and the 68 browser suites with their browsers 0.6 on average, but 1.3
+  /// for one time in ten, and all through the longest (one page script that
+  /// computes). Beside three testers that is 5 cores; beside two it is 4.
+  int get testers => this == browser ? 2 : 1;
+}
+
+/// What the suite [source] keeps busy beside its tester. A launch through a
+/// helper counts where the scheduler knows it too: the browser by the
+/// capability, which decides what machine a suite may go to
+/// (shard_browser_suites_guard_test.dart: no browser suite goes without).
+SuiteLoad distSuiteLoad(String source) =>
+    scanSuiteRequirement(source).capabilities.contains('chrome')
+    ? SuiteLoad.browser
+    : distSuiteStartsProcess(source)
+    ? SuiteLoad.processes
+    : SuiteLoad.tester;
+
 /// `Process . start|run|runSync (` at [i].
 bool _isProcessLaunch(List<_Tok> toks, int i) =>
     i + 3 < toks.length &&

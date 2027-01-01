@@ -70,6 +70,10 @@ S/A 级同理裁剪：S 级连 worktree bootstrap 都可 `-SkipBootstrap` 到底
 
 ## 验证分级细则
 
+- **开发分支的测试范围由工具把关，不靠提示词**（2027-01-01，`fushi/tool/test_flow/heavy_scope.dart`）：`heavy.dart`、`dist_test.dart`、`pre_push_check.dart`、`flutter_test_failures.dart` 在开发分支上遇到整个 app 的 analyze，或与改动无关的套件超过 40 个的测试批次，直接拒绝（退 64），并列出该跑的测试。「有关」= 本分支改动过的测试文件（含未提交的新文件）；想多跑几个看着这些代码的，40 个以内随意。旧检出自己不会查，它交给共用调度器的作业由调度器按同一条规则拒绝。CI、合并门、发包分片不受影响，全量仍由它们跑。
+  - **出口只给集成者**：在 `integ/<名>`、`develop` 或没有分支的检出上加 `--broad="<理由>"`（或 `FUSHI_HEAVY_BROAD`）。记在 `broad-runs.jsonl`，`heavy.dart --status` 列出当天的。开发分支上写了理由也不放行。
+  - **委派写法**：写「跑改到的测试文件，绿了就推，其余交 CI」。不写「全绿再推」「跑全量确认」「analyze 干净再推」：子代理照做会被拒绝，来回就是白费。合一次 `develop` 之后也只重跑自己改到的测试。
+
 - **定向测试** = 改动直接覆盖的 test 文件 + 相邻功能的 test 文件，`flutter test test/<路径> --no-pub`。
   - 🔴 **别靠脑子想「相邻功能」是哪些，机器能算**：改了 `fushi/lib/**` 时用
     `dart run tool/tests_for_changes.dart --include-dart --explain <改的文件…>` 反查
@@ -184,7 +188,7 @@ Get-CimInstance Win32_Process |
 整批 = **有效声明**（测试自己、它的 part、经相对 import / export 拉进来的 helper——与选测器同一份闭包）里有 Dart 源码树扫描面的测试：声明写在树里（`fushi/{lib,test,integration_test}/…`、`packages/*/{lib,test}/…`，整树或子树），或宽到盖住树里的新文件（`**`、`fushi/**`、`packages/**`、`**/*.dart`，拿各树下零到两层的探针路径实测，`isDartSourceTreeGlob`），由工具从声明派生，不再手抄（工具只用 LF 断行，Git Bash 的 `$(…)` 展开不带 CR）：
 
 ```bash
-cd fushi && dart run tool/tests_for_changes.dart --scope-guards | dart tool/dist_test.dart --files-from=-
+cd fushi && dart run tool/tests_for_changes.dart --scope-guards | dart tool/dist_test.dart --files-from=- --broad="合并后守卫整批"
 # 判绿看末行 DIST TEST VERDICT + 退出码；PowerShell 里同一条管道照用
 ```
 

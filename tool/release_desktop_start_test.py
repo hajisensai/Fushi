@@ -83,6 +83,14 @@ class StartTest(unittest.TestCase):
         self.start(run(9), run(8, conclusion="success", attempt=2), BUILT)
         self.assertEqual(self.compared, ["c8...c9"])
 
+    def test_after_a_pause_counts_from_the_last_packages_before_it(self):
+        # Paused: the runs of the pushes stay as they are, or were run again and skipped everything.
+        self.assertEqual(self.start(run(9), run(8), run(7, attempt=2), BUILT,
+                                    files=["fushi/test/a_test.dart", "fushi/lib/main.dart"]), [9])
+        self.assertEqual(self.compared, ["c5...c9"])
+        # A pause of more pushes than the list holds: nothing to compare with.
+        self.assertEqual(self.start(run(9), run(8), run(7)), [9])
+
     def test_a_repair_of_the_tests_builds_what_the_red_commit_changed(self):
         # c7 changed the app and was built, but its tests were red. c9 repairs the tests and nothing else.
         self.assertEqual(self.start(run(9), run(7, conclusion="success"), BUILT,

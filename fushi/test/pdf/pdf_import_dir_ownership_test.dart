@@ -11,6 +11,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/pdf/pdf_importer.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/epub/book_import_landing.dart';
 import 'package:fushi_engine/epub/book_title_conflict.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:image/image.dart' as img;
@@ -63,25 +64,29 @@ void main() {
     final String a = fakePdf('a.pdf', 'AAA');
     final String b = fakePdf('b.pdf', 'BBB');
 
-    final List<String> keys = await Future.wait(<Future<String>>[
-      PdfImporter.persistRendered(
-        db: db,
-        filePath: a,
-        title: '同名 PDF',
-        policy: const DuplicatePolicy.suffix(),
-        pageCount: 3,
-        coverPng: cover,
-      ),
-      PdfImporter.persistRendered(
-        db: db,
-        filePath: b,
-        title: '同名 PDF',
-        policy: const DuplicatePolicy.suffix(),
-        pageCount: 5,
-        coverPng: cover,
-      ),
-    ]);
+    final List<BookImportLanding> landings =
+        await Future.wait(<Future<BookImportLanding>>[
+          PdfImporter.persistRendered(
+            db: db,
+            filePath: a,
+            title: '同名 PDF',
+            policy: const DuplicatePolicy.suffix(),
+            pageCount: 3,
+            coverPng: cover,
+          ),
+          PdfImporter.persistRendered(
+            db: db,
+            filePath: b,
+            title: '同名 PDF',
+            policy: const DuplicatePolicy.suffix(),
+            pageCount: 5,
+            coverPng: cover,
+          ),
+        ]);
 
+    final List<String> keys = <String>[
+      for (final BookImportLanding landing in landings) landing.bookKey,
+    ];
     expect(keys.toSet(), hasLength(2));
     final Set<String> bodies = <String>{};
     for (final String key in keys) {

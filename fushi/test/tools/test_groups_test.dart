@@ -199,10 +199,11 @@ void main() {
 
   test('the file the tool reads', () {
     final File file = File('${dir.path}/groups.json');
-    writeTestGroups(file, groups, testers: 3);
+    writeTestGroups(file, groups, testers: 3, cores: <int>[2, 1]);
     expect(jsonDecode(file.readAsStringSync()), <String, Object?>{
       'testers': 3,
       'groups': groups,
+      'cores': <int>[2, 1],
     });
   });
 }

@@ -491,6 +491,7 @@ void main() {
       ('release', <String>['beta']),
       ('release', <String>[_fushi, 'beta', '--force']),
       ('release', <String>[_fushi, 'beta', '6216', 'develop']),
+      ('release', <String>[_fushi, 'resume-debug', '6216']),
       ('delete-branch', <String>[_fushi, 'develop']),
       ('delete-branch', <String>[_fushi, 'claude/../develop']),
       ('feedback', <String>['bug', '', 'x']),
@@ -572,8 +573,9 @@ void main() {
       expect(handoffOff(other, _fushi, one), contains('"${other}s"'));
     }
     expect(handoffOff('delete-branch', _fushi, null), isNull);
-    for (final String channel in <String>['beta', 'formal']) {
+    for (final String channel in <String>['beta', 'formal', 'resume-debug']) {
       expect(handoffRefusal('release', <String>[_fushi, channel]), isNull);
+      if (channel == 'resume-debug') continue;
       expect(
         handoffRefusal('release', <String>[
           _fushi,

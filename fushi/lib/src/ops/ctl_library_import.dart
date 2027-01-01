@@ -370,7 +370,7 @@ class LibraryCtlImporter {
           file: File(path),
           title: title,
           language: BookLanguageEvidence.none,
-          split: await textBookSplitFor(_db, title),
+          chapterRule: await textChapterRuleFor(_db, title),
         );
         bookKey = await EpubImporter.import(
           db: _db,
@@ -794,4 +794,5 @@ String libraryCtlBlockerMessage(DiscoveryImportBlocker blocker) =>
       DiscoveryImportBlocker.archiveVolumesMissing =>
         '分卷压缩包不全：要从第一卷（.001）导入，其余各卷放在同一个文件夹里',
       DiscoveryImportBlocker.documentUnreadable => '文件打不开（损坏、加密或没有页面）',
+      DiscoveryImportBlocker.notManga => '不是漫画：里面是文字正文，请当书导入',
     };

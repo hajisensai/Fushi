@@ -46,6 +46,10 @@
 //     --concurrency gets a default of 4; a worktree-exclusive run (a test, a
 //     build) also holds this checkout's worktree lock while it runs.
 //
+// --broad="<reason>" (or FUSHI_HEAVY_BROAD): more tests than the change is
+// about, or an analyze of the whole app. Only on an integ/ branch, develop or a
+// detached commit; refused on any other (test_flow/heavy_scope.dart).
+//
 // --urgent="<reason>" (or FUSHI_SCHED_URGENT): a repair or a speed-up others
 // wait for goes before every other job, within a share of the machine's time
 // (test_flow/heavy_urgent.dart; a change to these tools says so by itself).
@@ -153,6 +157,7 @@ import 'test_flow/heavy_result_cache.dart';
 import 'test_flow/heavy_workspace_run.dart';
 import 'test_flow/heavy_sdk_check.dart';
 import 'test_flow/heavy_test_closure.dart' show testTargetsOf;
+import 'test_flow/heavy_scope.dart';
 import 'test_flow/heavy_urgent.dart';
 import 'test_flow/host_native_libs.dart';
 import 'test_flow/light_client.dart';
@@ -179,6 +184,10 @@ Future<void> _main(List<String> args) async {
   final int sep = args.indexOf('--');
   final List<String> own = sep == -1 ? args : args.sublist(0, sep);
   if (own.contains('--status')) {
+    heavyBroadStatus(
+      heavyStateDir(),
+      now: DateTime.now(),
+    ).forEach(stdout.writeln);
     exit(await schedPrintStatus(out: stdout.writeln));
   }
   if (own.isNotEmpty && own.first.startsWith('--stats')) {
@@ -492,6 +501,18 @@ Future<void> _main(List<String> args) async {
   if (full != null) {
     stderr.writeln(full);
     exit(kHeavyHopelessExit);
+  }
+
+  // A change in progress runs its own tests (test_flow/heavy_scope.dart).
+  final String? refused = await _refusedScope(
+    classified.kind,
+    asTyped,
+    own: own,
+    checkout: checkout,
+  );
+  if (refused != null) {
+    stderr.writeln('heavy: $refused');
+    exit(kHeavyUsageExit);
   }
 
   final String? urgent = heavyLeaseSkipReason(Platform.environment) != null
@@ -2421,5 +2442,37 @@ void _noteCacheHit(String label, int savedS) {
     );
   } on Object {
     // Bookkeeping only.
+  }
+}
+
+/// Why [argv] is more than this checkout's change is about, or null
+/// (test_flow/heavy_scope.dart heavyScopeCheck). Ends the process for a
+/// `--broad` without a reason.
+Future<String?> _refusedScope(
+  HeavyKind kind,
+  List<String> argv, {
+  required List<String> own,
+  required String? checkout,
+}) async {
+  if (checkout == null ||
+      (kind != HeavyKind.test && kind != HeavyKind.analyze)) {
+    return null;
+  }
+  final bool test = kind == HeavyKind.test;
+  final String verb = test ? 'test' : 'analyze';
+  // A script of the repository's own that is a test run by what it starts.
+  if (!argv.skip(1).any((String a) => a.toLowerCase() == verb)) return null;
+  try {
+    return await heavyScopeCheck(
+      root: checkout,
+      cwd: Directory.current.absolute.path,
+      kind: test ? HeavyScopeKind.test : HeavyScopeKind.analyze,
+      targets: heavyTargets(argv, verb),
+      broad: heavyBroadReason(own, Platform.environment),
+      environment: Platform.environment,
+      stateDir: heavyStateDir(),
+    );
+  } on FormatException catch (e) {
+    return e.message;
   }
 }

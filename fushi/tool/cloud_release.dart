@@ -13,12 +13,48 @@
 // are not known to be red, compiled for the release when its packages are not
 // built yet. A later one that could go out without compiling carries changes
 // nobody asked for, so it is only mentioned, with those; naming it takes it.
-// Nothing named: the tip.
+// Nothing named: a beta is the tip; a formal release is the beta that was tried
+// out, whose packages it takes over, and the tip only when there is none.
 
 import 'dart:convert';
 
 /// The channels somebody has to start. Not `debug`: every merge publishes it.
 const Set<String> kCloudReleaseChannels = <String>{'beta', 'formal'};
+
+/// Lets merges publish debug builds again, once a formal release proved good.
+const String kCloudReleaseResumeDebug = 'resume-debug';
+
+/// The repository variable both workflows read: no debug builds while `true`
+/// (docs/agent/release.md). A beta sets it, so that debug users, who are offered
+/// the newest build of any channel, stay on that beta until the formal release.
+const String kPauseDebugVariable = 'FUSHI_PAUSE_DEBUG_RELEASE';
+
+Future<bool> _debugPaused(
+  String repo,
+  Future<String> Function(List<String> args) gh,
+) async {
+  // A list, not the one by its name: that one is an error when missing.
+  final Object? got = jsonDecode(
+    await gh(<String>['api', 'repos/$repo/actions/variables?per_page=30']),
+  );
+  return ((got! as Map<Object?, Object?>)['variables']! as List<Object?>).any(
+    (Object? v) =>
+        (v! as Map<Object?, Object?>)['name'] == kPauseDebugVariable &&
+        '${(v as Map<Object?, Object?>)['value']}'.toLowerCase() == 'true',
+  );
+}
+
+Future<void> _pauseDebug(
+  String repo,
+  Future<String> Function(List<String> args) gh, {
+  required bool paused,
+}) => gh(<String>[
+  'variable',
+  'set',
+  kPauseDebugVariable,
+  '--body=$paused',
+  '--repo=$repo',
+]);
 
 /// Android, and the desktop and Apple packages: one release is both.
 const List<String> kCloudReleaseWorkflows = <String>[
@@ -40,8 +76,8 @@ const int _kLine = 400;
 const int kCloudReleaseLook = 20;
 
 /// What is known of a commit: may it be published (`passed`), not at all
-/// (`red`), or is it not known yet (`open`); why its packages have to be
-/// compiled, empty when they are built (tool/release_promote.py ready).
+/// (`red`), or is it not known yet (`open`); why a release of this channel has
+/// to compile it, empty when it is built (tool/release_promote.py ready).
 typedef CloudReleaseState = ({String gate, String packages});
 
 typedef _Run = ({int id, String sha, String url, bool over});
@@ -65,6 +101,91 @@ abstract interface class CloudReleaseGit {
 
 /// The commit to release, or why none.
 typedef _Pick = ({String? sha, String note});
+
+/// A release that went out; [at] is its version, and its sequence for a beta.
+typedef _Out = ({String tag, String sha, List<int> at});
+
+/// -1, 0 or 1. Only the numbers both have count.
+int _compare(List<int> a, List<int> b) {
+  for (int i = 0; i < a.length && i < b.length; i++) {
+    if (a[i] != b[i]) return a[i].compareTo(b[i]);
+  }
+  return 0;
+}
+
+/// The releases of [channel], newest first.
+Future<List<_Out>> _released(
+  String channel,
+  Future<Object?> Function(String path) api,
+) async {
+  final RegExp mine = RegExp(
+    channel == 'formal'
+        ? r'^refs/tags/v(\d+)\.(\d+)\.(\d+)$'
+        : r'^refs/tags/v(\d+)\.(\d+)\.(\d+)-beta\.(\d+)$',
+  );
+  return <_Out>[
+    for (final Object? t
+        in (await api('git/matching-refs/tags/v'))! as List<Object?>)
+      if (mine.firstMatch((t! as Map)['ref']! as String)
+          case final RegExpMatch m)
+        (
+          tag: m[0]!.substring('refs/tags/'.length),
+          sha: ((t as Map)['object']! as Map)['sha']! as String,
+          at: <int>[for (int g = 1; g <= m.groupCount; g++) int.parse(m[g]!)],
+        ),
+  ]..sort((_Out a, _Out b) => _compare(b.at, a.at));
+}
+
+/// A line of [CloudReleaseGit.merges] for the note.
+String _brief(String l) =>
+    '  ${l.substring(0, 9)} ${l.substring(l.indexOf(' ') + 1)}';
+
+/// The commit of the newest beta, for the formal release that follows it: that
+/// is what people tried out. Null when a formal release followed it already.
+Future<_Pick?> _tried({
+  required Future<Object?> Function(String path) api,
+  required Future<String?> Function(String sha) versionAt,
+  required CloudReleaseGit? git,
+  required Future<CloudReleaseState> Function(String sha)? stateOf,
+}) async {
+  final _Out? beta = (await _released('beta', api)).firstOrNull;
+  if (beta == null ||
+      (await _released(
+        'formal',
+        api,
+      )).any((_Out f) => _compare(f.at, beta.at) >= 0)) {
+    return null;
+  }
+  final String tip = (await git!.develop(1)).first;
+  if (!await git.within(beta.sha, tip)) {
+    return (
+      sha: null,
+      note: '${beta.tag} is not on develop: name what the release must have',
+    );
+  }
+  final String? version = await versionAt(tip);
+  if (version != beta.at.take(3).join('.')) {
+    return (
+      sha: null,
+      note:
+          'the newest beta is ${beta.tag}, but develop is at $version: name '
+          'the commit to release',
+    );
+  }
+  final CloudReleaseState state = await stateOf!(beta.sha);
+  final List<String> later = await git.merges(beta.sha, tip);
+  return (
+    sha: beta.sha,
+    note: <String>[
+      'chosen: ${beta.sha}, the commit of ${beta.tag}, which was tried out; '
+          '${state.packages.isEmpty ? 'its packages are released, nothing is compiled again' : 'it is compiled again: ${state.packages}'}',
+      'on develop since and not in it: '
+          '${later.isEmpty ? 'nothing' : later.length}',
+      ...later.take(60).map(_brief),
+      if (later.length > 60) '  and ${later.length - 60} more',
+    ].join('\n'),
+  );
+}
 
 /// The earliest commit of `develop` with all of [needs].
 Future<_Pick> _pick({
@@ -139,37 +260,9 @@ Future<_Pick> _pick({
   final bool built = at == quick;
   final String sha = line[at];
 
-  String brief(String l) =>
-      '  ${l.substring(0, 9)} ${l.substring(l.indexOf(' ') + 1)}';
-
-  // The releases of this channel, newest first.
-  final RegExp mine = RegExp(
-    channel == 'formal'
-        ? r'^refs/tags/v(\d+)\.(\d+)\.(\d+)$'
-        : r'^refs/tags/v(\d+)\.(\d+)\.(\d+)-beta\.(\d+)$',
-  );
-  final List<({String tag, String sha, List<int> at})> released =
-      <({String tag, String sha, List<int> at})>[
-        for (final Object? t
-            in (await api('git/matching-refs/tags/v'))! as List<Object?>)
-          if (mine.firstMatch((t! as Map)['ref']! as String)
-              case final RegExpMatch m)
-            (
-              tag: m[0]!.substring('refs/tags/'.length),
-              sha: ((t as Map)['object']! as Map)['sha']! as String,
-              at: <int>[
-                for (int g = 1; g <= m.groupCount; g++) int.parse(m[g]!),
-              ],
-            ),
-      ]..sort((a, b) {
-        for (int i = 0; i < a.at.length; i++) {
-          if (a.at[i] != b.at[i]) return b.at[i].compareTo(a.at[i]);
-        }
-        return 0;
-      });
   String? before;
   String? since;
-  for (final ({String tag, String sha, List<int> at}) r in released.take(15)) {
+  for (final _Out r in (await _released(channel, api)).take(15)) {
     if (await git.within(sha, r.sha)) {
       return (
         sha: null,
@@ -185,11 +278,11 @@ Future<_Pick> _pick({
   final List<String> asked = <String>[for (final int i in wanted) line[i]];
   final List<String> more = <String>[
     for (final String l in await git.merges(before ?? line[first], sha))
-      if (!asked.any(l.startsWith)) brief(l),
+      if (!asked.any(l.startsWith)) _brief(l),
   ];
   final List<String> later = <String>[
     if (quick != null && !built)
-      for (final String l in await git.merges(sha, line[quick])) brief(l),
+      for (final String l in await git.merges(sha, line[quick])) _brief(l),
   ];
   return (
     sha: sha,
@@ -214,10 +307,12 @@ Future<_Pick> _pick({
 }
 
 /// Dispatches [channel] of both workflows on `develop` of [repo] and says
-/// which runs came of it. [needs]: see the head of this file; [git] and
-/// [stateOf] are asked only for them. [gh] throws when GitHub refuses.
-/// [clear] takes away the older runs that hold the machines this release
-/// waits for (tool/ci_queue.mjs sweep) and says what it did.
+/// which runs came of it; a beta pauses the debug channel first. Or, for
+/// [kCloudReleaseResumeDebug], only ends that pause. [needs]: see the head of
+/// this file; [git] and [stateOf] are asked only for them and for what a formal
+/// release follows. [gh] throws when GitHub refuses. [clear] takes away the
+/// older runs that hold the machines this release waits for (tool/ci_queue.mjs
+/// sweep) and says what it did.
 Future<({String state, String note})> cloudRelease({
   required String repo,
   required String channel,
@@ -228,6 +323,14 @@ Future<({String state, String note})> cloudRelease({
   Future<String> Function()? clear,
   Future<void> Function(Duration d) sleep = Future<void>.delayed,
 }) async {
+  if (channel == kCloudReleaseResumeDebug) {
+    await _pauseDebug(repo, gh, paused: false);
+    return (
+      state: 'done',
+      note: 'debug builds are published again, from the next merge on',
+    );
+  }
+
   Future<Object?> api(String path) async =>
       jsonDecode(await gh(<String>['api', 'repos/$repo/$path']));
 
@@ -254,14 +357,14 @@ Future<({String state, String note})> cloudRelease({
     ];
   }
 
-  final String sha;
-  String chosen = '';
-  if (needs.isEmpty) {
-    sha =
-        ((await api('commits/develop'))! as Map<Object?, Object?>)['sha']!
-            as String;
-  } else {
-    final _Pick pick = await _pick(
+  Future<String?> versionAt(String sha) async => RegExp(
+    r'^version:\s*([0-9]+\.[0-9]+\.[0-9]+)',
+    multiLine: true,
+  ).firstMatch(await raw('fushi/pubspec.yaml', sha))?[1];
+
+  _Pick? pick;
+  if (needs.isNotEmpty) {
+    pick = await _pick(
       repo: repo,
       channel: channel,
       needs: needs,
@@ -269,14 +372,22 @@ Future<({String state, String note})> cloudRelease({
       git: git!,
       stateOf: stateOf!,
     );
-    if (pick.sha == null) return (state: 'refused', note: pick.note);
-    sha = pick.sha!;
-    chosen = pick.note;
+  } else if (channel == 'formal') {
+    pick = await _tried(
+      api: api,
+      versionAt: versionAt,
+      git: git,
+      stateOf: stateOf,
+    );
   }
-  final String? version = RegExp(
-    r'^version:\s*([0-9]+\.[0-9]+\.[0-9]+)',
-    multiLine: true,
-  ).firstMatch(await raw('fushi/pubspec.yaml', sha))?[1];
+  if (pick != null && pick.sha == null) {
+    return (state: 'refused', note: pick.note);
+  }
+  final String sha =
+      pick?.sha ??
+      ((await api('commits/develop'))! as Map<Object?, Object?>)['sha']!
+          as String;
+  final String? version = await versionAt(sha);
   if (version == null) {
     return (state: 'failed', note: 'no version in fushi/pubspec.yaml at $sha');
   }
@@ -319,21 +430,22 @@ Future<({String state, String note})> cloudRelease({
     }
   }
 
+  // Nothing is refused from here on: what goes wrong takes the pause back.
+  String? wrong;
   // A workflow is dispatched on a branch or a tag, not on a commit, and every
   // checkout of the run asks for that tag by name. tool/ci_queue.mjs deletes it
   // once no run of it is left unfinished, however they ended.
-  String ref = 'develop';
-  if (needs.isNotEmpty) {
-    ref = '$_kShip${sha.substring(0, 12)}';
-    bool there = false;
-    for (final Object? t
-        in (await api('git/matching-refs/tags/$_kShip'))! as List<Object?>) {
-      final String name = ((t! as Map)['ref']! as String).substring(
-        'refs/tags/'.length,
-      );
-      if (name == ref) there = true;
-    }
-    if (!there) {
+  final String ref = pick == null
+      ? 'develop'
+      : '$_kShip${sha.substring(0, 12)}';
+  // Before the builds: a merge meanwhile would publish a newer debug build.
+  final bool pauses = channel == 'beta' && !await _debugPaused(repo, gh);
+  try {
+    if (pauses) await _pauseDebug(repo, gh, paused: true);
+    if (pick != null &&
+        !((await api('git/matching-refs/tags/$_kShip'))! as List<Object?>).any(
+          (Object? t) => (t! as Map)['ref'] == 'refs/tags/$ref',
+        )) {
       await gh(<String>[
         'api',
         '-X',
@@ -345,12 +457,13 @@ Future<({String state, String note})> cloudRelease({
         'sha=$sha',
       ]);
     }
+  } on Object catch (e) {
+    wrong = '$e';
   }
 
   final Map<String, _Run> started = <String, _Run>{};
   final List<String> asked = <String>[];
-  String? wrong;
-  for (final String w in kCloudReleaseWorkflows) {
+  for (final String w in wrong == null ? kCloudReleaseWorkflows : <String>[]) {
     // Counted before it is known: a call that was cut off may have done it.
     asked.add(w);
     try {
@@ -399,6 +512,20 @@ Future<({String state, String note})> cloudRelease({
         left.add(r.url);
       }
     }
+    // No beta, no pause; but one that goes on still needs it.
+    String? stillPaused;
+    if (pauses) {
+      stillPaused =
+          'debug builds stay paused (release $kCloudReleaseResumeDebug ends it)';
+      if (left.isEmpty && started.length == asked.length) {
+        try {
+          await _pauseDebug(repo, gh, paused: false);
+          stillPaused = null;
+        } on Object catch (_) {
+          // Said below.
+        }
+      }
+    }
     return (
       state: 'failed',
       note: <String>[
@@ -406,6 +533,7 @@ Future<({String state, String note})> cloudRelease({
             '${started.length - left.length} cancelled. Look at the Actions '
             'page before asking again: a run that goes on is published',
         for (final String url in left) 'NOT cancelled: $url',
+        ?stillPaused,
       ].join('\n'),
     );
   }
@@ -426,8 +554,10 @@ Future<({String state, String note})> cloudRelease({
     note: <String>[
       '$channel of $version is building from $sha and is published when its '
           'tests are green; nobody has to approve it',
+      if (channel == 'beta')
+        'debug builds are paused until: release $kCloudReleaseResumeDebug',
       for (final _Run r in started.values) r.url,
-      if (chosen.isNotEmpty) chosen,
+      ?pick?.note,
       if (cleared.isNotEmpty) cleared,
     ].join('\n'),
   );

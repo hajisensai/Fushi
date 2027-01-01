@@ -297,7 +297,8 @@ class DetailActivityCard extends StatelessWidget {
       ];
 }
 
-/// 「目录」：默认只摆读到处附近的一段，「全部 N 章」就地展开（懒建）。
+/// 「目录」：默认只摆读到处附近的一段，「全部 N 章」就地展开（懒建）。卷可折叠，读到的
+/// 那一卷默认展开。
 class BookDetailTocSection extends StatefulWidget {
   const BookDetailTocSection({
     required this.entries,
@@ -315,19 +316,65 @@ class BookDetailTocSection extends StatefulWidget {
 class _BookDetailTocSectionState extends State<BookDetailTocSection> {
   bool _expanded = false;
 
+  /// 用户点过折叠箭头的卷 → 展开没有。键是（层级, 章下标），同级不重复。
+  final Map<(int, int), bool> _folds = <(int, int), bool>{};
+
+  static (int, int) _foldKey(BookTocEntry e) => (e.depth, e.sectionIndex);
+
+  bool _foldable(int i) =>
+      i + 1 < widget.entries.length &&
+      widget.entries[i + 1].depth > widget.entries[i].depth;
+
+  bool _open(int i) {
+    final BookTocEntry entry = widget.entries[i];
+    return _folds[_foldKey(entry)] ?? entry.state == BookTocState.current;
+  }
+
+  /// 现在该画的行（[BookDetailTocSection.entries] 的下标）：没有哪个上级是收起的。
+  List<int> _visibleRows() {
+    final List<BookTocEntry> all = widget.entries;
+    final List<int> rows = <int>[];
+    int? closedDepth;
+    for (int i = 0; i < all.length; i++) {
+      if (closedDepth != null && all[i].depth > closedDepth) continue;
+      rows.add(i);
+      closedDepth = _foldable(i) && !_open(i) ? all[i].depth : null;
+    }
+    return rows;
+  }
+
+  /// [rows] 里从 [start] 起的一段，前面补上它所在的各级卷名。
+  List<int> _window(List<int> rows, int start) {
+    final List<int> parents = <int>[];
+    int depth = widget.entries[rows[start]].depth;
+    for (int i = start - 1; i >= 0 && depth > 0; i--) {
+      final int parentDepth = widget.entries[rows[i]].depth;
+      if (parentDepth >= depth) continue;
+      parents.add(rows[i]);
+      depth = parentDepth;
+    }
+    return <int>[
+      ...parents.reversed,
+      ...rows.sublist(start, start + _kCollapsedToc),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     final List<BookTocEntry> all = widget.entries;
-    final bool folds = all.length > _kCollapsedToc;
-    final int current = all.indexWhere(
-      (BookTocEntry e) => e.state == BookTocState.current,
+    final List<int> rows = _visibleRows();
+    final bool folds = rows.length > _kCollapsedToc;
+    // 卷与它下面的章都在「当前」里：读到的是画出来的最深那一行。
+    final int current = rows.lastIndexWhere(
+      (int i) => all[i].state == BookTocState.current,
     );
-    final int start = _expanded || !folds
-        ? 0
-        : math.max(0, current - 2).clamp(0, all.length - _kCollapsedToc);
-    final List<BookTocEntry> shown = _expanded || !folds
-        ? all
-        : all.sublist(start, start + _kCollapsedToc);
+    final List<int> shown = _expanded || !folds
+        ? rows
+        : _window(
+            rows,
+            math.max(0, current - 2).clamp(0, rows.length - _kCollapsedToc),
+          );
+    final int? here = current < 0 ? null : rows[current];
     return SliverMainAxisGroup(
       slivers: <Widget>[
         _box(
@@ -337,41 +384,94 @@ class _BookDetailTocSectionState extends State<BookDetailTocSection> {
                 ? null
                 : _expanded
                 ? t.collection_collapse
-                : t.book_detail_toc_show_all(n: all.length),
+                : t.book_detail_toc_show_all(
+                    n: <int>[
+                      for (int i = 0; i < all.length; i++)
+                        if (!_foldable(i)) i,
+                    ].length,
+                  ),
             trailingKey: const ValueKey<String>('book-detail-toc-toggle'),
             onTrailing: () => setState(() => _expanded = !_expanded),
           ),
         ),
-        SliverGrid.builder(
-          gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
-            maxCrossAxisExtent: 480,
-            mainAxisExtent: MediaQuery.textScalerOf(
-              context,
-            ).scale(48).clamp(48, 80),
-            crossAxisSpacing: 40,
-          ),
-          itemCount: shown.length,
-          itemBuilder: fushiStaggeredItemBuilder(
-            (BuildContext context, int i) =>
-                _TocRow(entry: shown[i], onTap: () => widget.onOpen(shown[i])),
-          ),
-        ),
+        // 卷名独占一行，同一卷的章排成网格。
+        for (final List<int> run in _runs(shown))
+          if (_foldable(run.first))
+            SliverToBoxAdapter(
+              child: SizedBox(
+                height: _rowExtent(context),
+                child: _row(run.first, here: here),
+              ),
+            )
+          else
+            SliverGrid.builder(
+              gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+                maxCrossAxisExtent: 480,
+                mainAxisExtent: _rowExtent(context),
+                crossAxisSpacing: 40,
+              ),
+              itemCount: run.length,
+              itemBuilder: fushiStaggeredItemBuilder(
+                (BuildContext context, int i) => _row(run[i], here: here),
+              ),
+            ),
       ],
+    );
+  }
+
+  static double _rowExtent(BuildContext context) =>
+      MediaQuery.textScalerOf(context).scale(48).clamp(48, 80);
+
+  /// [shown] 切成一段段：能折叠的卷名各自一段，其余连着的合成一段。
+  List<List<int>> _runs(List<int> shown) {
+    final List<List<int>> runs = <List<int>>[];
+    for (final int i in shown) {
+      if (_foldable(i) || runs.isEmpty || _foldable(runs.last.first)) {
+        runs.add(<int>[i]);
+      } else {
+        runs.last.add(i);
+      }
+    }
+    return runs;
+  }
+
+  Widget _row(int i, {required int? here}) {
+    final BookTocEntry entry = widget.entries[i];
+    final bool open = _open(i);
+    return _TocRow(
+      entry: entry,
+      here: i == here,
+      open: _foldable(i) ? open : null,
+      onToggle: () => setState(() => _folds[_foldKey(entry)] = !open),
+      onTap: () => widget.onOpen(entry),
     );
   }
 }
 
 class _TocRow extends StatelessWidget {
-  const _TocRow({required this.entry, required this.onTap});
+  const _TocRow({
+    required this.entry,
+    required this.here,
+    required this.open,
+    required this.onToggle,
+    required this.onTap,
+  });
 
   final BookTocEntry entry;
+
+  /// 读到的就是这一行。
+  final bool here;
+
+  /// 卷展开着没有；null = 没有子项。
+  final bool? open;
+  final VoidCallback onToggle;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final ColorScheme cs = Theme.of(context).colorScheme;
     final FushiTypography type = context.fushiType;
-    final bool here = entry.state == BookTocState.current;
+    final bool? open = this.open;
     return DecoratedBox(
       decoration: BoxDecoration(
         border: Border(bottom: BorderSide(color: cs.outlineVariant)),
@@ -380,6 +480,7 @@ class _TocRow extends StatelessWidget {
         onTap: onTap,
         child: Row(
           children: <Widget>[
+            SizedBox(width: entry.depth * 24),
             FushiIcon(
               switch (entry.state) {
                 BookTocState.read => FushiIcons.check,
@@ -396,7 +497,7 @@ class _TocRow extends StatelessWidget {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: type.bodyLarge.copyWith(
-                  fontWeight: here ? FontWeight.w700 : null,
+                  fontWeight: here || open != null ? FontWeight.w700 : null,
                   color: here
                       ? cs.primary
                       : entry.state == BookTocState.read
@@ -417,6 +518,22 @@ class _TocRow extends StatelessWidget {
                 color: here ? cs.primary : cs.onSurfaceVariant,
               ),
             ),
+            if (open != null)
+              AnimatedRotation(
+                turns: open ? 0.5 : 0,
+                duration: fushiMotionDuration(context, FushiMotion.medium),
+                curve: FushiMotion.release,
+                child: FushiIconButtonControl(
+                  key: ValueKey<String>(
+                    'book-detail-toc-fold-${entry.sectionIndex}',
+                  ),
+                  tooltip: open
+                      ? MaterialLocalizations.of(context).expandedIconTapHint
+                      : MaterialLocalizations.of(context).collapsedIconTapHint,
+                  icon: const FushiIcon(FushiIcons.expandMore, size: 20),
+                  onPressed: onToggle,
+                ),
+              ),
           ],
         ),
       ),
