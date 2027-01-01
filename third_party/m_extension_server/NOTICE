@@ -27,7 +27,8 @@ Significant Fushi modifications:
   the bridge does not carry kept across its stateless calls;
 - requests to a site verified in the host's browser use that browser's
   User-Agent, with or without a cf_clearance;
-- the android.graphics members extensions use to rebuild page images.
+- the android.graphics members extensions use to rebuild page images;
+- the process ends when the host that started it is gone (stdin closed).
 
 Corresponding Source for shipped binaries is upstream_src/ plus
 server-build.gradle.patch plus overlay/, all in this directory. The build
