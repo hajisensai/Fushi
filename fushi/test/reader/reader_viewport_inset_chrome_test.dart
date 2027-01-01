@@ -75,7 +75,9 @@ void main() {
                 fontSize: fontSize,
               );
               cases.add(<String, Object?>{
-                'name': '$wm/${mode.storedName}/${spread.name}',
+                'name':
+                    '$wm/${mode.storedName}/'
+                    '${spread == ReaderSpreadLayout.single ? 'single' : 'double'}',
                 'css': await css(26),
                 'bigCss': await css(36),
                 'viewMode': mode.storedName,

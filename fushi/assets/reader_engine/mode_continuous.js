@@ -93,17 +93,19 @@ window.fushiReader = Object.assign({
   // ── 换排版时的阅读锚 ────────────────────────────────────────────────────────
   // 视口尺寸 / chrome 预留 / 滚动条让正文重排时，把「读到哪个字」留住，直到视口真的被移动过。
   // 每次重排都从当前视口重采的话，锚字所在行的行首会一轮比一轮靠前（开合侧板每轮退一行）。
-  // landed = 上次落定后的滚动位：此刻读到的与它一致就说明没人动过，锚仍有效；用户滚动、
+  // landed / landedLayout = 上次落定后的滚动位与排版：此刻读到的与它一致就说明没人动过，锚仍有效；用户滚动、
   // 跳转、跟读都会改滚动位，锚随之作废，不需要各入口来通知。
   // scroll + layout = 采锚那一刻的排版与滚动位：排版恰好回到那一份时还原到原像素。
   _geometryHold: null,
   _viewportResizeWaiting: false,
+  // 列全每个会让几何重锚发生的量：漏一个，只有它变了的那次重排就会被当成「没离开过采锚时的
+  // 排版」，把旧像素写回新排版上。
   _geometryLayoutKey: function() {
     var style = document.documentElement.style;
-    return [window.innerWidth, window.innerHeight, this._contW, this._contH].concat(
-        ['top', 'bottom', 'left', 'right'].map(function(side) {
-          return style.getPropertyValue('--chrome-' + side + '-inset');
-        })).join('|');
+    return [window.innerWidth, window.innerHeight, this._contW, this._contH].concat([
+      '--chrome-top-inset', '--chrome-bottom-inset', '--chrome-left-inset', '--chrome-right-inset',
+      '--fushi-continuous-height',
+    ].map(function(name) { return style.getPropertyValue(name); }), R.imageBox.applied()).join('|');
   },
   _geometryHoldValid: function() {
     return !!this._geometryHold &&
@@ -122,9 +124,12 @@ window.fushiReader = Object.assign({
       charOffset: charOffset, scroll: scroll, landed: scroll,
       layout: this._geometryLayoutKey(), reflowed: false
     };
+    this._geometryHold.landedLayout = this._geometryHold.layout;
     return this._geometryHold;
   },
   _landHeldAnchor: function(hold) {
+    // 宿主先报尺寸、WebView 后到位时，图片上限是按旧盒算的：按此刻的盒补上再落。
+    this._resetImageMaxVars();
     this.scrollToCharOffset(hold.charOffset, undefined, hold.scroll);
     if (hold.layout !== null && hold.layout === this._geometryLayoutKey()) {
       // 排版回到采锚那一份：锚字已在首行，差的只是当时那一行露出了多少。
@@ -135,6 +140,7 @@ window.fushiReader = Object.assign({
       }
     }
     hold.landed = this._readContinuousScroll();
+    hold.landedLayout = this._geometryLayoutKey();
     hold.reflowed = true;
   },
   _queueHeldAnchorLanding: function(hold) {
@@ -1105,7 +1111,9 @@ window.fushiReader = Object.assign({
     window.__fushiApplyReaderMargins(newWidth, newHeight);
     this._resetImageMaxVars();
     if (inFlight) return;
-    if (hold) {
+    // 采了锚、排版最后却没变：没有要补偿的重排，什么都不写（视口可能还没落定，见
+    // _chromeInsetsUnchanged），只放开挡板。
+    if (hold && (changed || this._geometryLayoutKey() !== hold.landedLayout)) {
       this._queueHeldAnchorLanding(hold);
       return;
     }

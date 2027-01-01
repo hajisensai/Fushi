@@ -1871,6 +1871,12 @@ R.imageBox = (function() {
       var target = style();
       return !target || entries(box).every(function(e) { return target.getPropertyValue(e[0]) === e[1]; });
     },
+    // 已生效的上限，按固定顺序。
+    applied: function() {
+      var target = style();
+      return !target ? [] : ['--fushi-image-max-width', '--fushi-image-max-height']
+          .map(function(name) { return target.getPropertyValue(name); });
+    },
     set: function(box) {
       var target = style();
       if (!target) return;

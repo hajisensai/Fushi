@@ -171,7 +171,7 @@ void main() {
           title: 'Reading settings',
           headerActions: const <Widget>[ReaderSettingsSideButton()],
           onClose: () => Navigator.of(context).pop(),
-          child: const SizedBox.expand(),
+          child: const SizedBox(height: 200),
         ),
       );
       await tester.pumpAndSettle();

@@ -69,6 +69,7 @@ function instantiate(shellSource) {
     fonts: { ready: Promise.resolve() },
   };
   window.scrollBy = () => {};
+  window.__fushiApplyReaderMargins = () => {};
   installEventBridge(window);
   const Node = { TEXT_NODE: 3 };
   compileScript(
@@ -84,7 +85,9 @@ function instantiate(shellSource) {
   );
   const reader = factory(window, document, C, {}, window.CSS, window.Highlight, getComputedStyle, Node);
 
-  const calls = { sample: 0, scrollTo: [] };
+  const calls = { sample: 0, scrollTo: [], rawWrites: [] };
+  // A raw scroll write would put back a position read from the unsettled viewport.
+  window.scrollTo = (x, y) => calls.rawWrites.push([x, y]);
   // The unsettled viewport: every sample answers "chapter start".
   reader.getFirstVisibleCharOffset = () => { calls.sample++; return 0; };
   reader.scrollToCharOffset = function() { calls.scrollTo.push(Array.from(arguments)); };
@@ -132,8 +135,26 @@ for (const [label, source] of [['paged', data.paged], ['continuous', data.contin
     reader.setChromeInsets(62, 34);
     assert.strictEqual(calls.sample, 1,
       label + ': a changed image box reflows, so the re-anchor must still sample');
+    assert.deepStrictEqual(calls.rawWrites, [],
+      label + ': a re-anchor lands on the character, never on the sampled raw scroll');
     assert.strictEqual(rootStyle.getPropertyValue('--fushi-image-max-height'), IMAGE_BOX.h + 'px',
       label + ': the image box must be re-derived');
+  }
+
+  // A''. the panel announced a resize that changed nothing: no landing, no raw write, gate open.
+  if (label === 'continuous') {
+    const { reader, calls } = instantiate(source);
+    reader._contW = 402;
+    reader._contH = 874;
+    reader._applyContinuousHeight = () => {};
+    reader.setChromeInsets(62, 34, 0, 0);
+    calls.scrollTo.length = 0;
+    reader.beginViewportResize();
+    assert.strictEqual(reader._reanchorPending, true, 'begin must hold the progress gate');
+    reader.updatePageSize(402, 874, 62, 34, 0, 0);
+    assert.strictEqual(calls.scrollTo.length, 0, 'an unchanged size must not re-anchor');
+    assert.deepStrictEqual(calls.rawWrites, [], 'an unchanged size must not write the scroll');
+    assert.notStrictEqual(reader._reanchorPending, true, 'an unchanged size must open the gate');
   }
 
   // B. a real inset change keeps the existing re-anchor behaviour.
@@ -142,6 +163,8 @@ for (const [label, source] of [['paged', data.paged], ['continuous', data.contin
     reader.setChromeInsets(62, 90);
     assert.strictEqual(calls.sample, 1, label + ': a changed inset must sample the anchor');
     assert.strictEqual(calls.scrollTo.length, 1, label + ': a changed inset must re-anchor');
+    assert.deepStrictEqual(calls.rawWrites, [],
+      label + ': a re-anchor lands on the character, never on the sampled raw scroll');
     assert.strictEqual(rootStyle.getPropertyValue('--chrome-bottom-inset'), '90px',
       label + ': the new inset must be applied');
     assert.notStrictEqual(reader._reanchorPending, true,

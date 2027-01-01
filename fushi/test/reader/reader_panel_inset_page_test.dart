@@ -115,14 +115,19 @@ void main() {
       tester,
       ReaderViewMode.paginated,
       spread: ReaderPageSpread.auto,
+      // 竖排的自动档恒为单页，只有横排才有双页可挤。
+      writingMode: 'horizontal-tb',
     );
+    final int loads = reader.documentLoads;
     await openPanel(tester, reader);
+    expect(reader.documentLoads, loads + 1);
     expect(widths(reader), isEmpty);
     await reader.finishLoad();
     await reader.completeRestore();
     await reader.settle(rounds: 8);
     expect(widths(reader), isEmpty, reason: '新文档已按窄宽排版');
     await closePanel(tester, reader);
+    expect(reader.documentLoads, loads + 2);
     await reader.finishLoad();
     await reader.completeRestore();
     expect(widths(reader), isEmpty);
