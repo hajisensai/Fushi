@@ -78,6 +78,27 @@ CompanionDailySummary buildCompanionDailySummary({
   );
 }
 
+/// Today's due counts of the built-in review; null when cards go to Anki or
+/// there is no deck list. Shared by the daily summary and the Windows tray
+/// panel (`desktop_tray_panel.dart`).
+Future<CompanionSrsDue?> collectCompanionSrsDue(Ref ref) async {
+  if (!ref.read(miningDestinationProvider).reviewsInFushi) return null;
+  final SrsDeckListData? decks = await readCompanionProviderFuture(
+    ref,
+    srsDeckListProvider.future,
+  );
+  if (decks == null) return null;
+  final SrsReviewCell review = SrsReviewCell.ofRoots(decks.decks);
+  return CompanionSrsDue(
+    newCount: decks.todayNew,
+    learnCount: decks.todayLearn,
+    reviewCount: decks.todayReview,
+    // 准备中时估计的卡没算进来，合格数也不全：都不给。
+    reviewEstimated: review.showsEstimate,
+    reviewEligible: review.pending ? null : review.eligible,
+  );
+}
+
 /// Collects the daily summary in the main engine: [loadVisibleStatFacts] for today's
 /// time, the review deck list for due counts (only when cards go to the
 /// built-in review), and the home dashboard's "continue" rules for the books /
@@ -91,24 +112,7 @@ Future<CompanionDailySummary> collectCompanionDailySummary(Ref ref) async {
   );
   final StatFacts facts = await loadVisibleStatFacts(db);
 
-  CompanionSrsDue? srsDue;
-  if (ref.read(miningDestinationProvider).reviewsInFushi) {
-    final SrsDeckListData? decks = await readCompanionProviderFuture(
-      ref,
-      srsDeckListProvider.future,
-    );
-    if (decks != null) {
-      final SrsReviewCell review = SrsReviewCell.ofRoots(decks.decks);
-      srsDue = CompanionSrsDue(
-        newCount: decks.todayNew,
-        learnCount: decks.todayLearn,
-        reviewCount: decks.todayReview,
-        // 准备中时估计的卡没算进来，合格数也不全：都不给。
-        reviewEstimated: review.showsEstimate,
-        reviewEligible: review.pending ? null : review.eligible,
-      );
-    }
-  }
+  final CompanionSrsDue? srsDue = await collectCompanionSrsDue(ref);
 
   final CompanionContinueCandidate? next = pickCompanionContinue(
     await collectCompanionContinueCandidates(ref, facts: facts),

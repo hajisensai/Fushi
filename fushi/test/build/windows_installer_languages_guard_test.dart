@@ -116,6 +116,8 @@ void main() {
       read('fushi.iss'),
       read('md3_layout.iss'),
       read('md3_controls.iss'),
+      read('uninstall_data.iss'),
+      read('uninstall_ui.iss'),
     ].join('\n');
     final Set<String> referenced = <String>{
       for (final RegExpMatch m in RegExp(
@@ -208,6 +210,8 @@ void main() {
       'fushi.iss': _codeSection(read('fushi.iss')),
       'md3_layout.iss': read('md3_layout.iss'),
       'md3_controls.iss': read('md3_controls.iss'),
+      'uninstall_data.iss': read('uninstall_data.iss'),
+      'uninstall_ui.iss': read('uninstall_ui.iss'),
       'process_control.iss': read('process_control.iss'),
     };
     expect(
@@ -328,7 +332,10 @@ const Set<String> _kInno673BundledLanguages = <String>{
 const Set<String> _kPerLanguageOptional = <String>{'FushiUiFont'};
 
 /// 各语言里写法确实与英文一样的消息（文件类型名一类专有名）。
-const Set<String> _kSameInEveryLanguage = <String>{};
+const Set<String> _kSameInEveryLanguage = <String>{
+  // 德语、法语的「Version %1」与英文同形。
+  'FushiVersionLine',
+};
 
 class _IssLanguage {
   const _IssLanguage(this.name, this.messagesFile);

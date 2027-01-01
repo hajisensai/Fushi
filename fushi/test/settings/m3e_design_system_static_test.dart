@@ -930,6 +930,10 @@ void main() {
       'lib/src/pages/implementations/font_preview/font_target_preview.dart':
           'Font preview specimens size sample content (ruby, subtitle, game '
           'dialogue) relative to the rendered sample, not UI type.',
+      'lib/src/platform/desktop/desktop_tray_panel.dart':
+          'Maps ColorScheme surface roles to the color payload of the natively '
+          'painted Windows tray panel (tray_panel_window.cpp); renders no '
+          'widgets — token bridge like popup_theme_css.',
       'lib/src/floating_ball/desktop_system_ball_assets.dart':
           'Rasterizes Material icon glyphs into PNGs for the native desktop '
           'ball window; the font size is the bitmap edge, not UI type.',
@@ -1669,6 +1673,11 @@ void main() {
       'lib/src/pages/implementations/music/music_lyric_visualizer_view.dart':
           <String>{'fontSize:'},
       'lib/src/creator/fields/image_field.dart': <String>{'fontSize:'},
+      'lib/src/platform/desktop/desktop_tray_panel.dart': <String>{
+        'surfaceContainerLow',
+        'surfaceContainerHigh',
+        'surfaceContainerHighest',
+      },
       'lib/src/floating_ball/desktop_system_ball_assets.dart': <String>{
         'fontSize:',
       },

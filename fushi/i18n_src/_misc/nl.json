@@ -320,6 +320,7 @@
   "desktop_tray_close_title": "Close Fushi?",
   "desktop_tray_close_to_tray": "Bij sluiten minimaliseren naar systeemvak",
   "desktop_tray_close_to_tray_hint": "Met de sluitknop en Alt+F4 blijft Fushi actief in het systeemvak. Afsluiten via het menu van het systeemvakpictogram.",
+  "desktop_tray_due_today": "Kaarten om vandaag te herhalen: $n",
   "desktop_tray_hidden_hint": "Fushi draait nog in het systeemvak. Klik met de rechtermuisknop op het systeemvakpictogram om af te sluiten.",
   "desktop_tray_minimize": "Minimize to tray",
   "desktop_tray_quit": "Fushi afsluiten",

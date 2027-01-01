@@ -204,8 +204,8 @@ const r = { tabs: panel().querySelectorAll('[role=tab]').length, hidden: getComp
 await tab(2); const range = row('lookup.popup_dictionary_columns').querySelector('input');
 range.value = '1'; range.dispatchEvent(new Event('input')); range.dispatchEvent(new Event('change')); await sleep(150);
 r.readout = row('lookup.popup_dictionary_columns').querySelector('.fushi-settings-value').textContent;
-r.mini = panel().querySelectorAll('.fushi-settings-mini-body > span').length;
 await tab(1); row('side').querySelectorAll('button')[0].click(); await sleep(150);
+await tab(3); r.mini = panel().querySelectorAll('.fushi-settings-mini-body > span').length;
 r.miniLeft = panel().querySelector('.fushi-settings-mini-nav').classList.contains('is-left');
 r.writes = writes(); r.stillOpen = !!panel();
 panel().querySelector('.fushi-settings-head button').click(); await sleep(400);
@@ -264,8 +264,12 @@ rows[2].click(); await sleep(150); r.hidden = zone('hidden'); return r;`, (r) =>
   eq(r.rows, ['常驻', '更多', '隐藏'], '点一下选档'); ok(r.hidden.includes('openAnki'), '选了隐藏');
 });
 
+add('preview-only-on-size-page', { height: 760 }, `
+await ready(3); await openPanel(); const r = []; for (const i of [0, 1, 2, 3]) { await tab(i); r.push(!!panel().querySelector('.fushi-settings-preview')); } return r;`,
+  (r) => eq(r, [false, false, false, true], '缩小图只在「大小」页'));
+
 add('resize-by-preview', { height: 760 }, `
-await ready(3); await openPanel(); const g = panel().querySelector('.fushi-settings-grip'); const [x, y] = mid(g);
+await ready(3); await openPanel(); await tab(3); const g = panel().querySelector('.fushi-settings-grip'); const [x, y] = mid(g);
 const live = panel().querySelector('.fushi-settings-preview .fushi-settings-hint').textContent;
 const p = drag(g, [x - 30, y - 10]); await sleep(30); await p;
 return { live, now: panel().querySelector('.fushi-settings-preview .fushi-settings-hint').textContent, writes: writes().map((c) => c[0]),
@@ -275,7 +279,7 @@ return { live, now: panel().querySelector('.fushi-settings-preview .fushi-settin
 
 // 只上下拖：宽度不写（上限可能比屏幕还大，不能顺手改成此刻画出来的宽）；拖过头停在设置行的上下限。
 add('resize-one-axis-and-limits', { height: 760 }, `
-await ready(3); await openPanel(); const grip = () => panel().querySelector('.fushi-settings-grip'); const r = {};
+await ready(3); await openPanel(); await tab(3); const grip = () => panel().querySelector('.fushi-settings-grip'); const r = {};
 let [x, y] = mid(grip()); await drag2(grip(), [x + 2, y - 30]); r.vertical = writes(); w.__calls.length = 0; r.width = w.__host.width;
 [x, y] = mid(grip()); await drag2(grip(), [x + 9000, y + 9000]); r.big = writes(); w.__calls.length = 0;
 [x, y] = mid(grip()); await drag2(grip(), [x - 9000, y - 9000]); r.small = writes(); w.__calls.length = 0;

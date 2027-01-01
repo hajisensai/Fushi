@@ -150,16 +150,20 @@ class DownloadPlan {
 
   /// 按连接数切的整包 + Range 计划：自更新与推荐包共用的唯一分片规划。
   ///
-  /// 片数 = `clamp(connectionCount, 1, maxConnections)`，再受 [minPartBytes] 约束
+  /// 片数 = `clamp(connectionCount, 1, maxConnections) * partsPerConnection`，再受 [minPartBytes] 约束
   /// （`totalBytes ~/ minPartBytes` 为上限），保证不切出比 [minPartBytes] 还小的片；
   /// 文件小于 `2 * minPartBytes` 或只剩一条连接时退化成单片（[isSinglePart]）——单片
   /// 计划不值得并发，调用方据此走单流续传（`ResumableDownloader`）。
+  ///
+  /// [partsPerConnection] > 1 时片比连接多：先下完的连接接着领片，整包不会在末尾退成
+  /// 只剩最慢那条连接在下。
   factory DownloadPlan.forConnections({
     required List<String> urls,
     required int totalBytes,
     required int connectionCount,
     int minPartBytes = kDefaultMinPartBytes,
     int maxConnections = kMaxConnections,
+    int partsPerConnection = 1,
     String? sha256,
     String? version,
     Map<String, int> sourcePreference = const <String, int>{},
@@ -169,6 +173,7 @@ class DownloadPlan {
       connectionCount: connectionCount,
       minPartBytes: minPartBytes,
       maxConnections: maxConnections,
+      partsPerConnection: partsPerConnection,
     );
     return DownloadPlan.ranged(
       urls: urls,
@@ -188,13 +193,16 @@ class DownloadPlan {
     required int connectionCount,
     int minPartBytes = kDefaultMinPartBytes,
     int maxConnections = kMaxConnections,
+    int partsPerConnection = 1,
   }) {
+    assert(partsPerConnection > 0, 'partsPerConnection 必须为正');
     if (totalBytes <= 0) return 1;
     final int safeMin = minPartBytes < 1 ? 1 : minPartBytes;
     final int connections = connectionCount.clamp(1, maxConnections);
     if (connections <= 1 || totalBytes < 2 * safeMin) return 1;
     final int byMinPart = totalBytes ~/ safeMin;
-    final int count = connections < byMinPart ? connections : byMinPart;
+    final int wanted = connections * partsPerConnection;
+    final int count = wanted < byMinPart ? wanted : byMinPart;
     return count < 1 ? 1 : count;
   }
 

@@ -320,6 +320,7 @@
   "desktop_tray_close_title": "Close Fushi?",
   "desktop_tray_close_to_tray": "Minimizar para a bandeja ao fechar",
   "desktop_tray_close_to_tray_hint": "O botão de fechar e Alt+F4 mantêm o Fushi rodando na área de notificação. Saia pelo menu do ícone da bandeja.",
+  "desktop_tray_due_today": "Cartões para revisar hoje: $n",
   "desktop_tray_hidden_hint": "O Fushi continua rodando na área de notificação. Clique com o botão direito no ícone da bandeja para sair.",
   "desktop_tray_minimize": "Minimize to tray",
   "desktop_tray_quit": "Sair do Fushi",

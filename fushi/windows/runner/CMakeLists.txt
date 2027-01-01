@@ -57,6 +57,7 @@ add_executable(${BINARY_NAME} WIN32
   "system_ocr_windows.cpp"
   "system_transparency_channel.cpp"
   "tray_icon.cpp"
+  "tray_panel_window.cpp"
   "utils.cpp"
   "win32_window.cpp"
   "window_capture.cpp"
@@ -738,6 +739,21 @@ add_custom_target(fushi_windows_floating_ball_geometry_gate
   VERBATIM
 )
 add_dependencies(${BINARY_NAME} fushi_windows_floating_ball_geometry_gate)
+
+# 托盘右键面板的排版、落点（四边任务栏 / 溢出弹层 / 副屏，不许挡住托盘图标）与
+# 方向键移动：纯函数，随每次 runner 构建跑一遍。
+add_executable(fushi_windows_tray_panel_layout_test
+  "tests/tray_panel_layout_test.cpp"
+)
+apply_standard_settings(fushi_windows_tray_panel_layout_test)
+target_compile_definitions(fushi_windows_tray_panel_layout_test PRIVATE
+  "NOMINMAX")
+add_custom_target(fushi_windows_tray_panel_layout_gate
+  COMMAND "$<TARGET_FILE:fushi_windows_tray_panel_layout_test>"
+  DEPENDS fushi_windows_tray_panel_layout_test
+  VERBATIM
+)
+add_dependencies(${BINARY_NAME} fushi_windows_tray_panel_layout_gate)
 
 # A layered window routes alpha-zero pixels to the window below it, even if
 # ButtonAt accepts the point. Exercise the production D2D renderer in memory

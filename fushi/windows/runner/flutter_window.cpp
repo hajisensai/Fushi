@@ -4851,10 +4851,13 @@ bool FlutterWindow::ApplyWindowIcon(const std::wstring& path) {
   if (new_small != nullptr) {
     SendMessage(hwnd, WM_SETICON, ICON_SMALL,
                 reinterpret_cast<LPARAM>(new_small));
-    // 托盘图标跟着换；Shell 自己拷一份图标，先换上新的再销毁旧的。
-    if (tray_) {
-      tray_->SetIcon(new_small);
-    }
+  }
+  // 托盘图标跟着换；Shell 自己拷一份图标，先换上新的再销毁旧的。只换成了大图标时
+  // 也要通知：面板顶部画的是它，旧句柄上面已经销毁。
+  if (tray_) {
+    tray_->SetIcon(new_small != nullptr ? new_small : icon_small_, icon_big_);
+  }
+  if (new_small != nullptr) {
     if (icon_small_ != nullptr) {
       DestroyIcon(icon_small_);
     }
@@ -4964,6 +4967,84 @@ std::string TrayStringArg(const flutter::EncodableMap& map, const char* key) {
   return s != nullptr ? *s : std::string();
 }
 
+// ARGB 颜色（0xFF 开头）超出 int32，标准编解码器会发成 int64：两种都收。
+int64_t TrayIntArg(const flutter::EncodableMap& map, const char* key,
+                   int64_t fallback) {
+  const flutter::EncodableValue* value = TrayArg(map, key);
+  if (value == nullptr) return fallback;
+  if (const auto* narrow = std::get_if<int32_t>(value)) return *narrow;
+  if (const auto* wide = std::get_if<int64_t>(value)) return *wide;
+  return fallback;
+}
+
+::fushi::TrayPanelWindow::Role TrayRoleArg(const flutter::EncodableMap& map) {
+  using Role = ::fushi::TrayPanelWindow::Role;
+  const std::string role = TrayStringArg(map, "role");
+  if (role == "header") return Role::kHeader;
+  if (role == "tool") return Role::kTool;
+  if (role == "nav") return Role::kNav;
+  return Role::kFooter;
+}
+
+::fushi::TrayPanelWindow::Content TrayPanelContentArg(
+    const flutter::EncodableMap& args) {
+  ::fushi::TrayPanelWindow::Content content;
+  content.subtitle = Utf8ToWideString(TrayStringArg(args, "subtitle"));
+  content.continue_label =
+      Utf8ToWideString(TrayStringArg(args, "continueLabel"));
+  if (const flutter::EncodableValue* raw = TrayArg(args, "continues")) {
+    if (const auto* list = std::get_if<flutter::EncodableList>(raw)) {
+      for (const flutter::EncodableValue& entry : *list) {
+        const auto* map = std::get_if<flutter::EncodableMap>(&entry);
+        if (map == nullptr) continue;
+        ::fushi::TrayPanelWindow::ContinueItem item;
+        item.link = TrayStringArg(*map, "link");
+        item.title = Utf8ToWideString(TrayStringArg(*map, "title"));
+        item.meta = Utf8ToWideString(TrayStringArg(*map, "meta"));
+        item.icon = static_cast<uint32_t>(TrayIntArg(*map, "icon", 0));
+        if (const flutter::EncodableValue* v = TrayArg(*map, "progress")) {
+          if (const auto* d = std::get_if<double>(v)) item.progress = *d;
+        }
+        if (const flutter::EncodableValue* v = TrayArg(*map, "cover")) {
+          if (const auto* bytes = std::get_if<std::vector<uint8_t>>(v)) {
+            item.cover = *bytes;
+          }
+        }
+        content.continues.push_back(std::move(item));
+      }
+    }
+  }
+  if (const flutter::EncodableValue* raw = TrayArg(args, "hints")) {
+    if (const auto* map = std::get_if<flutter::EncodableMap>(raw)) {
+      for (const auto& [key, value] : *map) {
+        const auto* id = std::get_if<std::string>(&key);
+        const auto* hint = std::get_if<std::string>(&value);
+        if (id != nullptr && hint != nullptr) {
+          content.hints.emplace_back(*id, Utf8ToWideString(*hint));
+        }
+      }
+    }
+  }
+  if (const flutter::EncodableValue* raw = TrayArg(args, "style")) {
+    if (const auto* map = std::get_if<flutter::EncodableMap>(raw)) {
+      auto color = [map](const char* key, uint32_t* out) {
+        *out = static_cast<uint32_t>(TrayIntArg(*map, key, *out));
+      };
+      color("surface", &content.style.surface);
+      color("tile", &content.style.tile);
+      color("hover", &content.style.hover);
+      color("ink", &content.style.ink);
+      color("sub", &content.style.sub);
+      color("accent", &content.style.accent);
+      color("line", &content.style.line);
+      content.style.eink = TrayBoolArg(*map, "eink", false);
+      content.style.open_ms = static_cast<int>(TrayIntArg(*map, "openMs", 0));
+      content.style.hover_ms = static_cast<int>(TrayIntArg(*map, "hoverMs", 0));
+    }
+  }
+  return content;
+}
+
 }  // namespace
 
 void FlutterWindow::RegisterTrayChannel() {
@@ -4985,41 +5066,56 @@ void FlutterWindow::RegisterTrayChannel() {
           if (!tray_ && hwnd != nullptr) {
             tray_ = std::make_unique<::fushi::TrayIcon>(
                 hwnd,
-                [this]() {
-                  ::fushi::TrayIcon::RevealWindow(GetHandle());
-                  if (tray_channel_) {
-                    tray_channel_->InvokeMethod(
-                        "onActivate",
-                        std::make_unique<flutter::EncodableValue>());
-                  }
-                },
-                [this](const std::string& id) {
-                  if (tray_channel_) {
-                    tray_channel_->InvokeMethod(
-                        "onMenuItem",
-                        std::make_unique<flutter::EncodableValue>(id));
-                  }
-                });
+                ::fushi::TrayIcon::Callbacks{
+                    [this]() {
+                      ::fushi::TrayIcon::RevealWindow(GetHandle());
+                      if (tray_channel_) {
+                        tray_channel_->InvokeMethod(
+                            "onActivate",
+                            std::make_unique<flutter::EncodableValue>());
+                      }
+                    },
+                    [this](const std::string& id) {
+                      if (tray_channel_) {
+                        tray_channel_->InvokeMethod(
+                            "onMenuItem",
+                            std::make_unique<flutter::EncodableValue>(id));
+                      }
+                    },
+                    [this](const std::string& link) {
+                      if (tray_channel_) {
+                        tray_channel_->InvokeMethod(
+                            "onContinue",
+                            std::make_unique<flutter::EncodableValue>(link));
+                      }
+                    },
+                    [this]() {
+                      if (tray_channel_) {
+                        tray_channel_->InvokeMethod(
+                            "onPanelRefresh",
+                            std::make_unique<flutter::EncodableValue>());
+                      }
+                    }});
             if (icon_small_ != nullptr) {
-              tray_->SetIcon(icon_small_);
+              tray_->SetIcon(icon_small_, icon_big_);
             }
           }
           if (!tray_) {
             result->Error("no_window", "main window not created");
             return;
           }
-          std::vector<::fushi::TrayIcon::MenuItem> items;
+          std::vector<::fushi::TrayPanelWindow::Item> items;
           if (const flutter::EncodableValue* raw = TrayArg(*args, "items")) {
             if (const auto* list = std::get_if<flutter::EncodableList>(raw)) {
               for (const flutter::EncodableValue& entry : *list) {
                 const auto* map = std::get_if<flutter::EncodableMap>(&entry);
                 if (map == nullptr) continue;
-                ::fushi::TrayIcon::MenuItem item;
-                item.separator = TrayBoolArg(*map, "separator", false);
+                ::fushi::TrayPanelWindow::Item item;
                 item.id = TrayStringArg(*map, "id");
                 item.label = Utf8ToWideString(TrayStringArg(*map, "label"));
                 item.enabled = TrayBoolArg(*map, "enabled", true);
-                item.is_default = TrayBoolArg(*map, "isDefault", false);
+                item.role = TrayRoleArg(*map);
+                item.icon = static_cast<uint32_t>(TrayIntArg(*map, "icon", 0));
                 item.reveal_window = TrayBoolArg(*map, "revealWindow", false);
                 items.push_back(std::move(item));
               }
@@ -5031,6 +5127,13 @@ void FlutterWindow::RegisterTrayChannel() {
           ask_before_close_ = TrayBoolArg(*args, "askBeforeClose", false);
           close_to_tray_ = TrayBoolArg(*args, "closeToTray", false);
           result->Success(flutter::EncodableValue(tray_->visible()));
+        } else if (call.method_name() == "setPanelContent") {
+          if (args == nullptr) {
+            result->Error("bad_args", "setPanelContent expects a map");
+            return;
+          }
+          if (tray_) tray_->SetPanelContent(TrayPanelContentArg(*args));
+          result->Success(flutter::EncodableValue(tray_ != nullptr));
         } else if (call.method_name() == "showNotification") {
           if (args == nullptr) {
             result->Error("bad_args", "showNotification expects a map");

@@ -28,10 +28,7 @@ enum LookupPopupPanelPlacement {
   over,
 
   /// 窗口就是弹窗本身（Android 应用外查词窗）：在弹窗里整页打开。
-  full;
-
-  /// 面板挡住了弹窗：每一页顶上都要有缩小版预览。
-  bool get coversPopup => this == over || this == full;
+  full,
 }
 
 /// 面板的摆法：横向定死，纵向由内容高度决定（见 [LookupPopupPanelFrame.topFor]）。

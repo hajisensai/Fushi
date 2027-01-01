@@ -320,6 +320,7 @@
   "desktop_tray_close_title": "Close Fushi?",
   "desktop_tray_close_to_tray": "التصغير إلى علبة النظام عند الإغلاق",
   "desktop_tray_close_to_tray_hint": "يُبقي زر الإغلاق وAlt+F4 تطبيق Fushi قيد التشغيل في منطقة الإشعارات. اخرج من قائمة أيقونة العلبة.",
+  "desktop_tray_due_today": "بطاقات المراجعة اليوم: $n",
   "desktop_tray_hidden_hint": "لا يزال Fushi يعمل في منطقة الإشعارات. انقر بزر الماوس الأيمن على أيقونة العلبة للخروج.",
   "desktop_tray_minimize": "Minimize to tray",
   "desktop_tray_quit": "إنهاء Fushi",

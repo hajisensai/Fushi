@@ -1046,6 +1046,9 @@ const Map<String, String> _contextFreeReducedMotionReaders = <String, String>{
   'lib/src/pages/implementations/popup_settings_injection.dart':
       '查词弹窗 WebView 注入样式在 widget 树之外生成，读平台无障碍开关；'
       '墨水屏另由 eink 参数归零',
+  'lib/src/platform/desktop/desktop_tray_panel.dart':
+      'Windows 托盘面板由原生侧绘制、主窗口藏着也要能开，没有 BuildContext；'
+      '墨水屏另由 eink 参数归零',
 };
 
 /// 已逐处核实、不经 fushiMotionDuration 也不会在「减弱动态效果」/ 墨水屏下播放
