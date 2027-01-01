@@ -11,6 +11,7 @@ import 'card_source_link.dart';
 import 'fushi_card_fields.dart';
 import 'fushi_field_role.dart';
 import 'lapis_note_type.dart';
+import 'mined_field_preview.dart';
 import 'note_type_preset.dart';
 
 /// TODO-779：单词远程音频获取的结果载体。两 backend 的远程音频路径
@@ -728,8 +729,16 @@ mixin AnkiNoteComposer {
     // 映射里有的字段生效。手写内容不是占位符模板，不走 handlebar 渲染；但它是从
     // [previewMinedFields] 的预填值改出来的，里面的词典媒体占位符（`fushi_dict_N`）
     // 照常换成本次真正落进 Anki 的媒体引用——不然改了一个字的释义就丢了外字图片。
-    final Map<String, String> edited =
+    // 手改值按**字段名**记；映射键不是字段名时（SRS 的键是 fieldId）先换成映射键，否则
+    // 一个都对不上，改了的字段照映射自动填（BUG-7052）。
+    final Map<String, String> editedByName =
         payload.overrides?.fieldValues ?? const <String, String>{};
+    final Map<String, String> edited = fieldNames == null
+        ? editedByName
+        : <String, String>{
+            for (final String key in fieldMappings.keys)
+              key: ?editedByName[fieldNames[key] ?? key],
+          };
     for (final entry in fieldMappings.entries) {
       final String? manual = edited[entry.key];
       var value = manual != null && manual.trim().isNotEmpty
@@ -954,6 +963,7 @@ mixin AnkiNoteComposer {
     required AnkiSettings settings,
     required AnkiMiningPayload payload,
     required AnkiMiningContext context,
+    Map<String, String>? fieldNames,
   }) => renderMediaPayload(
     preparedGlossaries: preparedGlossaries,
     settings: settings,
@@ -965,7 +975,37 @@ mixin AnkiNoteComposer {
     dictionaryMediaTags: const <String, String>{},
     keepEmpty: true,
     keepDictionaryMediaPlaceholders: true,
+    fieldNames: fieldNames,
   ).fields;
+
+  /// 这张卡落卡前列给用户改的字段：[settings] 的映射里模板非空的那些（映射顺序），值由
+  /// [previewMinedFields] 渲染。[settings] 必须已是这一次的实际映射；[fieldNames] 同
+  /// [renderMediaPayload]，给了就用它把映射键换成字段名。
+  List<MinedFieldPreview> previewCardFields({
+    MiningGlossaries? preparedGlossaries,
+    required AnkiSettings settings,
+    required AnkiMiningPayload payload,
+    required AnkiMiningContext context,
+    Map<String, String>? fieldNames,
+  }) {
+    final Map<String, String> values = previewMinedFields(
+      preparedGlossaries: preparedGlossaries,
+      settings: settings,
+      payload: payload,
+      context: context,
+      fieldNames: fieldNames,
+    );
+    return <MinedFieldPreview>[
+      for (final MapEntry<String, String> e in settings.fieldMappings.entries)
+        if (e.value.trim().isNotEmpty)
+          MinedFieldPreview(
+            name: fieldNames?[e.key] ?? e.key,
+            value: isLateBoundTemplate(e.value) ? '' : values[e.key] ?? '',
+            generatedAtMining: isLateBoundTemplate(e.value),
+            suggested: e.value.contains('glossary'),
+          ),
+    ];
+  }
 
   /// 用已备好的媒体引用把 [payload] + [context] 组装成最终渲染结果。
   ///

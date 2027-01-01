@@ -41,6 +41,7 @@ const ENDPOINTS = {
   '/api/srs/term-status-batch': 'none',
   '/api/srs/open': 'none',
   '/api/lookup/dictionary': 'stripped',
+  '/api/mine/preview': 'none',
   '/api/mine': 'stripped',
   '/api/anki/overwrite': 'stripped',
   '/api/extension/study': 'blocked',

@@ -383,6 +383,12 @@
       (layers.length ? layers[layers.length - 1].frame : fushiHost)?.focus();
       return;
     }
+    if (message.type === 'minePayload') {
+      const reply = layer.payloadReply;
+      layer.payloadReply = null;
+      if (reply) reply(message.payload || null);
+      return;
+    }
     if (message.type !== 'call') return;
     const args = Array.isArray(message.args) ? message.args : [];
     let result = null;
@@ -414,7 +420,17 @@
           fushiPendingCueWindow = oldCue;
           fushiSentenceCtx = oldDraft;
         },
-        onConfirm: function (entryIndex) { if (layers.includes(layer)) send(layer, { type: 'mine', entryIndex }); },
+        // 词条在子层的 iframe 里：这颗制卡按钮会发什么，经端口问它要。
+        buildPayload: function (entryIndex) {
+          return new Promise(function (resolve) {
+            if (!layers.includes(layer)) { resolve(null); return; }
+            layer.payloadReply = resolve;
+            send(layer, { type: 'minePayload', entryIndex });
+          });
+        },
+        onConfirm: function (entryIndex, miningOverrides) {
+          if (layers.includes(layer)) send(layer, { type: 'mine', entryIndex, ...(miningOverrides ? { miningOverrides } : {}) });
+        },
       });
     } else if (typeof message.name === 'string' && forward[message.name] === true) {
       result = withContext(layer, () => window.flutter_inappwebview.callHandler(message.name, ...args));

@@ -181,7 +181,10 @@ class ImmersionMinePayload {
     }
     final Map<String, String> fields = <String, String>{
       for (final MapEntry<Object?, Object?> e in rawFields.entries)
-        '${e.key}': _normalizeIncomingText('${e.value}'),
+        // 覆盖项是一段 JSON，不是表单文本：还原 `+` / `%xx` 会改掉用户手写的字段内容。
+        '${e.key}': e.key == MiningRequestOverrides.wireKey
+            ? '${e.value}'
+            : _normalizeIncomingText('${e.value}'),
     };
     final String? sentence = json['sentence'] as String?;
     final String? cueSentence = json['cueSentence'] as String?;

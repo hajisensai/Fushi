@@ -14,6 +14,7 @@ import 'package:fushi_engine/sync/fushi_remote_api_handlers.dart'
     show RemoteThemeColorsProvider;
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
 import 'package:fushi_engine/sync/remote_existing_card.dart';
+import 'package:fushi_engine/sync/remote_mine_preview.dart';
 import 'package:fushi_engine/sync/immersion_mine_payload.dart';
 import 'package:fushi/src/media/favorites/web_video_favorite.dart';
 import 'package:fushi/src/media/video/browser_video_study_bridge.dart';
@@ -194,7 +195,19 @@ class _FakeMining implements FushiRemoteMiningService, ExtensionMiningButtons {
 
 /// 能管理已有卡片的主机（反馈 NRFGJuBBVY）。
 class _FakeCardMining extends _FakeMining
-    implements FushiRemoteExistingCardService {
+    implements FushiRemoteExistingCardService, FushiRemoteMinePreviewService {
+  @override
+  Future<List<MinedFieldPreview>?> previewMine(
+    ImmersionMinePayload payload,
+  ) async => <MinedFieldPreview>[
+    MinedFieldPreview(
+      name: 'Word',
+      value: '${payload.fields['expression']}|${payload.sentence}',
+      generatedAtMining: false,
+      suggested: true,
+    ),
+  ];
+
   final List<(AnkiNoteHandle, ImmersionMinePayload)> overwrites =
       <(AnkiNoteHandle, ImmersionMinePayload)>[];
   AnkiNoteHandle? opened;
@@ -1087,6 +1100,33 @@ void main() {
       );
       expect(resp.statusCode, 400);
       await resp.drain<void>();
+    });
+
+    test('/api/mine/preview：回各字段；主机没有这项能力 → 404，扩展据此提示更新', () async {
+      const Map<String, dynamic> body = <String, dynamic>{
+        'fields': <String, dynamic>{'expression': '猫'},
+        'sentence': '猫だ',
+      };
+      await startServer(apiKey: null);
+      final HttpClientResponse off = await _post(
+        server.port,
+        '/api/mine/preview',
+        body,
+      );
+      expect(off.statusCode, 404);
+      await off.drain<void>();
+      await server.stop();
+
+      await startServer(apiKey: null, withCards: true);
+      final HttpClientResponse on = await _post(
+        server.port,
+        '/api/mine/preview',
+        body,
+      );
+      expect(on.statusCode, 200);
+      expect((await _json(on))['fields'], <Object?>[
+        <String, Object?>{'name': 'Word', 'value': '猫|猫だ', 'suggested': true},
+      ]);
     });
 
     test('/api/duplicate returns real duplicate flag (TODO-1176)', () async {

@@ -2286,6 +2286,17 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           }),
         }));
         sendResponse(await mineResponse(r));
+      } else if (msg.type === 'minePreview') {
+        // 「调整制卡」的字段页：这张卡有哪些字段、照映射会填什么。只要词条与句子，不带页面标题 / 网址 / 媒体。
+        const r = await fushiRequest(({ base, token, profileId }) => fetch(base + '/api/mine/preview', {
+          method: 'POST',
+          headers: profileHeaders({ 'Content-Type': 'application/json', Authorization: authHeader(token) }, profileId),
+          body: JSON.stringify({
+            fields: msg.fields, sentence: msg.sentence || '',
+            ...fushiSubtitleTracksBody(msg.primarySubtitle, msg.secondarySubtitle, null),
+          }),
+        }));
+        sendResponse({ ok: r.ok, status: r.status, data: r.ok ? await r.json() : null, ...(r.ok ? {} : await failureDetails(r)) });
       } else if (msg.type === 'duplicate') {
         // TODO-1176：查词弹窗制卡按钮真查重（+→✓，与 app 一致）。POST {expression,reading}
         // → server /api/duplicate，经 Anki 后端判断该词是否已存在，返回 {duplicate:bool}。

@@ -18,6 +18,7 @@ import 'fushi_field_role.dart';
 import 'lapis_note_type.dart';
 import 'anki_note_composer.dart';
 import 'main_definition_swap.dart';
+import 'mined_field_preview.dart';
 import 'mined_note_meta.dart';
 import 'mined_note_overwrite.dart';
 import 'mining_field_mappings.dart';
@@ -785,6 +786,18 @@ abstract class BaseAnkiRepository with AnkiNoteComposer {
   }) async => MiningFieldMappings(
     store: MiningCardStore.anki,
     byField: (await loadSettings()).forRequest(overrides).fieldMappings,
+  );
+
+  /// 这一张卡落卡前各字段会填什么（[AnkiNoteComposer.previewCardFields]）：只渲染，不落卡、
+  /// 不存媒体。字段映射必须出自**卡真正落进的那一处**，与 [effectiveFieldMappings] 同一口径；
+  /// `null` = 答不出（卡在别的设备上按那边的设置建、复习不可用）。
+  Future<List<MinedFieldPreview>?> previewMinedCard({
+    required AnkiMiningPayload payload,
+    required AnkiMiningContext context,
+  }) async => previewCardFields(
+    settings: (await loadSettings()).forRequest(payload.overrides),
+    payload: payload,
+    context: context,
   );
 
   /// 这一张卡要不要抽句子音频：没选「不要音频」，且卡落进的那一处有字段引用

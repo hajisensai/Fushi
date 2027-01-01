@@ -7,6 +7,7 @@ import 'package:fushi_anki/fushi_anki_core.dart';
 import 'package:fushi_core/fushi_core.dart' show SrsNoteCacheRow;
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/sync/fushi_remote_api_handlers.dart';
+import 'package:fushi_engine/sync/immersion_mine_payload.dart';
 import 'package:fushi_server/src/config/server_srs_config.dart';
 import 'package:fushi_server/src/remote_mining_host.dart';
 import 'package:fushi_server/src/server_srs.dart';
@@ -267,6 +268,24 @@ void main() {
       );
     },
   );
+
+  test('/api/mine/preview：按没点名落点的卡真去的地方列字段，不落卡；两边都没有 → 空列表', () async {
+    Future<List<String>> names() async => <String>[
+      for (final MinedFieldPreview f in (await mining.previewMine(
+        ImmersionMinePayload.fromJson(<String, dynamic>{
+          'fields': <String, dynamic>{'expression': '見る'},
+          'sentence': '空を見る。',
+        }),
+      ))!)
+        if (f.value == '見る') f.name,
+    ];
+    expect(await names(), isNotEmpty);
+    expect(await duplicate('見る'), isFalse, reason: '预览不落卡');
+
+    config = const ServerSrsConfig();
+    await srs.applyConfig();
+    expect(await names(), isEmpty);
+  });
 
   test('/api/mine/targets 列出服务提供的 profile 与牌组；没有 Anki 时不带 anki', () async {
     await srs.storeFor(kZh)!.createDeck('Mining');
