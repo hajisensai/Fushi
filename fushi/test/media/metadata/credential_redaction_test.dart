@@ -83,6 +83,35 @@ void main() {
     );
   });
 
+  test('纯函数：地址里的用户名口令、Xtream 播放地址路径里的账号口令', () {
+    const String r = kRedactedPlaceholder;
+    for (final (String from, String to) in <(String, String)>[
+      ('打不开 http://bob:p@ss@h:80/list.m3u', '打不开 http://$r@h:80/list.m3u'),
+      ('http://h:80/live/bob/secret/12.ts', 'http://h:80/live/$r/12.ts'),
+      ('http://h/movie/bob/secret/12.mkv)', 'http://h/movie/$r/12.mkv)'),
+      ('http://u:p@h/series/bob/secret/12.mkv', 'http://$r@h/series/$r/12.mkv'),
+      (
+        'http://h/get.php?username=bob&password=x&type=m3u',
+        'http://h/get.php?username=$r&password=$r&type=m3u',
+      ),
+      // 普通地址、邮箱不动。
+      ('https://h/live/index.html', 'https://h/live/index.html'),
+      ('见 https://h/a 与 me@example.com', '见 https://h/a 与 me@example.com'),
+    ]) {
+      expect(redactCredentialsInText(from), to);
+    }
+  });
+
+  test('redactIptvChannelUrl：网络频道只留主机，本机文件原样', () {
+    expect(
+      redactIptvChannelUrl('http://u:p@h:80/bob/secret/12?t=1'),
+      'http://h:80/$kRedactedPlaceholder',
+    );
+    expect(redactIptvChannelUrl('rtsp://h'), 'rtsp://h');
+    expect(redactIptvChannelUrl('/tv/a.ts'), '/tv/a.ts');
+    expect(redactIptvChannelUrl('file:///tv/a.ts'), 'file:///tv/a.ts');
+  });
+
   test('纯函数：空值与无 query 文本不被破坏', () {
     expect(redactCredentialsInText(''), '');
     expect(

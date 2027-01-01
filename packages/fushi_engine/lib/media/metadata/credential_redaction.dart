@@ -34,8 +34,11 @@ const Set<String> kCredentialQueryParams = <String>{
   'token',
   'auth',
   'auth_token',
+  // IPTV（Xtream）的列表与播放地址把账号口令直接放在查询参数里。
+  'username',
   'password',
   'passwd',
+  'pwd',
   'secret',
   'client_secret',
   'signature',
@@ -49,7 +52,35 @@ const Set<String> kCredentialQueryParams = <String>{
 /// 脱敏后的占位值（保留参数名，便于排查「是不是带了 key」，但不泄露值本身）。
 const String kRedactedPlaceholder = '<redacted>';
 
-/// 把自由文本里所有 `?k=v` / `&k=v` 形式的凭据参数值换成 [kRedactedPlaceholder]。
+/// 地址里的 `用户名:口令@`（口令里可以再带 `@`，到最后一个为止）。
+final RegExp _kUrlUserInfo = RegExp(r'''(://)[^/?#\s"'<>]+@''');
+
+/// Xtream 播放地址：`/live/<账号>/<口令>/<频道>`（点播 `movie` / `series`、回看
+/// `timeshift` 同形）。
+final RegExp _kXtreamPath = RegExp(
+  r'''(://[^/\s"'<>]+/(?:live|movie|series|timeshift)/)[^/\s"'<>]+/[^/\s"'<>]+/''',
+  caseSensitive: false,
+);
+
+/// IPTV 频道播放地址 [url] 的可展示形态：只留协议与主机。
+///
+/// 频道地址整条都可能是凭据——Xtream 的短形式 `http://主机/<账号>/<口令>/<频道>` 与普通
+/// 路径没有区别，别家把令牌放在任意一段。不是网络地址的（本机文件）原样返回。
+String redactIptvChannelUrl(String url) {
+  final RegExpMatch? remote = RegExp(
+    r'^([a-z][a-z0-9+.\-]*://)([^/?#]*)(.*)$',
+    caseSensitive: false,
+  ).firstMatch(url.trim());
+  if (remote == null || remote.group(1)!.toLowerCase() == 'file://') return url;
+  final String authority = remote.group(2)!;
+  final String host = authority.substring(authority.lastIndexOf('@') + 1);
+  final String rest = remote.group(3)!;
+  return '${remote.group(1)}$host'
+      '${rest.isEmpty || rest == '/' ? rest : '/$kRedactedPlaceholder'}';
+}
+
+/// 把自由文本里的凭据换成 [kRedactedPlaceholder]：`?k=v` / `&k=v` 形式的凭据参数值、
+/// 地址里的 `用户名:口令@`、Xtream 播放地址路径里的账号口令。
 ///
 /// 刻意**不做完整 URL 解析**：待处理的是异常 `toString()` 这种自由文本，URL 只是
 /// 其中一段（`..., uri=https://host/p?a=1&api_key=XXX`），后面还可能跟别的话。
@@ -64,14 +95,24 @@ String redactCredentialsInText(String text) {
     "'"
     r'<>)]*)',
   );
-  return text.replaceAllMapped(pattern, (Match m) {
-    final String sep = m.group(1)!;
-    final String name = m.group(2)!;
-    final String value = m.group(3)!;
-    if (value.isEmpty) return m.group(0)!;
-    if (!kCredentialQueryParams.contains(name.toLowerCase())) {
-      return m.group(0)!;
-    }
-    return '$sep$name=$kRedactedPlaceholder';
-  });
+  return text
+      // 先抹路径再抹 `用户名:口令@`：占位值里的尖括号会让主机段对不上。
+      .replaceAllMapped(
+        _kXtreamPath,
+        (Match m) => '${m.group(1)}$kRedactedPlaceholder/',
+      )
+      .replaceAllMapped(
+        _kUrlUserInfo,
+        (Match m) => '${m.group(1)}$kRedactedPlaceholder@',
+      )
+      .replaceAllMapped(pattern, (Match m) {
+        final String sep = m.group(1)!;
+        final String name = m.group(2)!;
+        final String value = m.group(3)!;
+        if (value.isEmpty) return m.group(0)!;
+        if (!kCredentialQueryParams.contains(name.toLowerCase())) {
+          return m.group(0)!;
+        }
+        return '$sep$name=$kRedactedPlaceholder';
+      });
 }
