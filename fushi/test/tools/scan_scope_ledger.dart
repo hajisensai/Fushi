@@ -428,6 +428,12 @@ kUnscopedListings = <String, UnscopedListing>{
         'gitUntrackedPaths 列调用方检出里未跟踪的文件（运行时给的检出根，判断那份检出的改动以什么为主），'
         '不是读仓库树的内容',
   ),
+  'fushi/tool/test_flow/heavy_scope.dart': (
+    sites: 2,
+    reason:
+        '数调用方那次运行点名的目录里有多少测试 / Dart 文件（运行时给的检出根），'
+        '被测时是测试自己建的 fixture 仓库',
+  ),
   'fushi/tool/test_flow/heavy_project_consent.dart': (
     sites: 1,
     reason: _toolRuntime,
