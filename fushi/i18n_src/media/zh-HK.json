@@ -275,7 +275,7 @@
   "media_source_add_audiobook_folder_hint": "每個含音訊的資料夾算一本，裡面的 EPUB 與字幕一起入庫",
   "media_source_add_local_folder": "Local Folder",
   "media_source_add_network": "網路",
-  "media_source_alist_account_hint": "帳户留空即以遊客訪問",
+  "media_source_alist_account_hint": "帳戶留空即以遊客訪問",
   "media_source_alist_folder": "站內目錄",
   "media_source_alist_missing_fields": "請填寫站點地址（http 或 https）",
   "media_source_alist_url": "站點地址",

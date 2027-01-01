@@ -110,7 +110,7 @@
   "manga_audio_line_emotion": "語氣",
   "manga_audio_line_emotion_synth_hint": "合成時會用上情緒：有情緒控制的聲音直接用，其餘聲音改語速、音高和音量來表現",
   "manga_audio_line_intensity": "語氣強度",
-  "manga_audio_line_intensity_none": "不标强度",
+  "manga_audio_line_intensity_none": "不標強度",
   "manga_audio_line_kind": "類型",
   "manga_audio_line_move_down": "後移",
   "manga_audio_line_move_up": "前移",
