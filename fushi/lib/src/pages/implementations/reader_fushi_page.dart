@@ -5041,6 +5041,7 @@ $liveConfigJs
     // TODO-644 / BUG-357：经制卡串行队列执行，杜绝快速连制两张卡时两次 prepare→mine
     // 在 extractAudioSegment 的 await 处交错。第二张排队等第一张完成（不丢弃请求）。
     if (fields is AdvancedMineFields) fields.handoff.captured();
+    _showMinePending(fields);
     return _mining.enqueueMining(() => _onMineFromPopupInner(fields));
   }
 
@@ -5052,8 +5053,26 @@ $liveConfigJs
     // TODO-644 / BUG-357：覆盖同样经制卡串行队列，与制卡共用同一条队列尾（两者都读
     // 同一组共享成员），避免「连制 + 覆盖」交错。
     if (fields is AdvancedMineFields) fields.handoff.captured();
+    _showMinePending(fields);
     return _mining.enqueueMining(() => _onUpdateFromPopupInner(note, fields));
   }
+
+  /// 裁音频、等前一张写完都要时间，先说「制卡中」；成功 / 失败的结果顶替它。回看卡片
+  /// （`_mining.review`）改的是已有的卡，有自己的进度，不说。
+  void _showMinePending(Map<String, String> fields) {
+    if (_mining.review != null) return;
+    FushiToast.showMine(
+      msg: t.card_mining_pending,
+      status: MineToastStatus.pending,
+      term: fields['expression'],
+      reading: fields['reading'],
+    );
+  }
+
+  /// 回看卡片时改卡的结果要回到这个弹窗，不提前收。
+  @override
+  bool get minesWithoutPopup =>
+      _mining.review == null && super.minesWithoutPopup;
 
   /// 本页键盘焦点的单一所有者：所有「把焦点收回正文 [_focusNode]」的回收都走它，
   /// 判据集中在 [_canOwnReaderFocus]。

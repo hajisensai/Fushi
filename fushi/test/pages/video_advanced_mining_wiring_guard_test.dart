@@ -77,8 +77,11 @@ void main() {
       final String compact = compactCode(maskComments(body));
       expect(
         compact,
-        contains('submitted??_captureMiningInputs(overrides);'),
-        reason: '$signature：高级制卡用提交那一刻冻结的输入，不回读宿主',
+        contains(
+          'AdvancedMineFields.inputsOf<_VideoMiningInputs>(fields)??'
+          '_captureMiningInputs(overrides);',
+        ),
+        reason: '$signature：用提交那一刻冻结的输入，不回读宿主',
       );
       expect(compact, contains('overrides:overrides,'));
     }

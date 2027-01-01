@@ -3146,6 +3146,10 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   );
 
   @override
+  void dismissHostedPendingMine(String term) =>
+      _mineNotices.dismissPending(term);
+
+  @override
   void showHostedNotice(HostedNotice notice) => _showOsd(
     notice.message,
     severity: notice.severity,
@@ -10876,6 +10880,11 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   @override
   AdvancedMiningSubmission createMiningHandoff(bool Function() isCurrent) =>
       AdvancedMiningSubmission(isCurrent, capture: _captureMiningInputs);
+
+  /// 回看卡片时改卡的结果要回到这个弹窗，不提前收。
+  @override
+  bool get minesWithoutPopup =>
+      _sourceReviewSession == null && super.minesWithoutPopup;
 
   @override
   Future<QueuedOverwriteReply> onQueueOverwrite(Map<String, String> fields) =>

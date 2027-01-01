@@ -19,6 +19,14 @@ typedef _VideoMiningInputs = ({
 
   /// 句子所在的那条字幕是不是语音识别生成的；锁定上下文时看锁住的那句。
   Future<bool> speechSubtitle,
+
+  /// 提交时「无字幕时间」的人声检测还在跑：[range] 里的区间只是占位，制卡时等它跑完再换
+  /// （[_settledInputs]）。这一笔只认自己的锚点，之后又查了别的词也不受影响。
+  _UntimedAudioAnchor? untimedPending,
+
+  /// 提交那一刻的画面；弹窗随后就关、视频续播，制卡时再截就不是这一帧了。null = 制卡时按原来
+  /// 的来源取（高级制卡的锁帧 / 不要图片 / 没有可截的画面）。
+  Future<Uint8List?>? frame,
   String episodeScope,
 });
 
@@ -472,13 +480,14 @@ extension _VideoLookupMining on _VideoFushiPageState {
     draft: _miningDraft,
   );
 
-  /// 按下「制卡」那一刻的区间、句子与锚点。高级制卡由提交对象当场调用；一键「+」由制卡
-  /// 入口在拿到字段时调用。没有播放器时为 null。
+  /// 按下「制卡」那一刻的区间、句子与锚点，由提交对象当场调用（高级制卡与一键「+」）；
+  /// 不经弹窗提交的由制卡入口调用。没有播放器时为 null。
   _VideoMiningInputs? _captureMiningInputs(MiningRequestOverrides? overrides) {
     final VideoPlayerController? controller = _controller;
     if (controller == null) return null;
     final AudioCue? anchor =
         _lockedMiningCue ?? _lastLookupCue ?? controller.currentCue;
+    final _UntimedAudioAnchor? untimed = _untimedAudioAnchorFor(_lastLookupCue);
     return (
       controller: controller,
       range: applyVideoMiningOverrides(
@@ -495,6 +504,64 @@ extension _VideoLookupMining on _VideoFushiPageState {
         _lockedMiningCue ?? _lastLookupCue,
       ),
       episodeScope: _playingEpisodeScope,
+      untimedPending: untimed?.pendingRefinement == null ? null : untimed,
+      frame: _captureLookupFrame(controller, overrides),
+    );
+  }
+
+  /// 截下此刻的画面给这张卡用。截图失败不影响制卡（另有按时刻抽帧的路），只记日志。
+  Future<Uint8List?>? _captureLookupFrame(
+    VideoPlayerController controller,
+    MiningRequestOverrides? overrides,
+  ) {
+    if (!_driver.minesFromPlayerMedia ||
+        (overrides?.omitImage ?? false) ||
+        _advancedMiningSessionFor(controller) != null) {
+      return null;
+    }
+    return controller
+        .screenshot(
+          includePlayerSubtitles: _prefs.videoMiningScreenshotSubtitles,
+        )
+        .then<Uint8List?>(
+          (Uint8List? bytes) => bytes,
+          onError: (Object error, StackTrace stack) {
+            ErrorLogService.instance.log(
+              'captureMiningInputs.lookupFrame',
+              error,
+              stack,
+            );
+            return null;
+          },
+        );
+  }
+
+  /// 人声检测没跑完的等它跑完，把占位区间换成检测结果；其余原样返回。
+  Future<_VideoMiningInputs> _settledInputs(
+    _VideoMiningInputs inputs,
+    _UntimedAudioAnchor anchor,
+    MiningRequestOverrides? overrides,
+  ) async {
+    final Future<void>? pending = anchor.pendingRefinement;
+    if (pending != null) await pending;
+    final VideoMiningRange range = inputs.range;
+    return (
+      controller: inputs.controller,
+      range: applyVideoMiningOverrides((
+        clipStartMs: anchor.window.startMs,
+        clipEndMs: anchor.window.endMs,
+        stillFrameAtMs: range.stillFrameAtMs,
+        sentence: range.sentence,
+        cueSentence: range.cueSentence,
+        subtitleTracks: range.subtitleTracks,
+      ), overrides),
+      lookupCue: anchor.cue,
+      sentence: inputs.sentence,
+      sentenceWindow: inputs.sentenceWindow,
+      speechSubtitle: inputs.speechSubtitle,
+      episodeScope: inputs.episodeScope,
+      untimedPending: null,
+      frame: inputs.frame,
     );
   }
 
@@ -549,16 +616,15 @@ extension _VideoLookupMining on _VideoFushiPageState {
     );
     // 拍板台 lmJyeqpCaO：「无字幕时间」的人声检测还没跑完就等它（只在真在跑时 await，
     // 已完成时不让出事件循环——高级制卡回点「+」要求上面那段同步读完后立刻用上）。
-    final _VideoMiningInputs? submitted =
-        AdvancedMineFields.inputsOf<_VideoMiningInputs>(fields);
-    if (submitted == null && _untimedSentenceAudioPending) {
-      await _settleUntimedSentenceAudio();
+    _VideoMiningInputs? inputs =
+        AdvancedMineFields.inputsOf<_VideoMiningInputs>(fields) ??
+        _captureMiningInputs(overrides);
+    if (inputs?.untimedPending case final _UntimedAudioAnchor anchor) {
+      inputs = await _settledInputs(inputs!, anchor, overrides);
       if (!mounted || !identical(_controller, controller)) {
         return const MinePopupResult();
       }
     }
-    final _VideoMiningInputs? inputs =
-        submitted ?? _captureMiningInputs(overrides);
     if (inputs == null || !identical(inputs.controller, controller)) {
       return const MinePopupResult();
     }
@@ -608,6 +674,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
       subtitleTracks: range.subtitleTracks,
       speechSubtitle: inputs.speechSubtitle,
       overrides: overrides,
+      frozenCurrentFrame: inputs.frame,
       awaitLocalLanding: awaitLocalLanding,
       historySnapshot: recordHistory ? historySnapshot : null,
       // 在线视频后台制卡：卡在弹窗返回之后才落地，历史行跟着落地时再写。
@@ -677,16 +744,15 @@ extension _VideoLookupMining on _VideoFushiPageState {
     final MiningRequestOverrides? overrides = MiningRequestOverrides.readFrom(
       fields,
     );
-    final _VideoMiningInputs? submitted =
-        AdvancedMineFields.inputsOf<_VideoMiningInputs>(fields);
-    if (submitted == null && _untimedSentenceAudioPending) {
-      await _settleUntimedSentenceAudio();
+    _VideoMiningInputs? inputs =
+        AdvancedMineFields.inputsOf<_VideoMiningInputs>(fields) ??
+        _captureMiningInputs(overrides);
+    if (inputs?.untimedPending case final _UntimedAudioAnchor anchor) {
+      inputs = await _settledInputs(inputs!, anchor, overrides);
       if (!mounted || !identical(_controller, controller)) {
         return const MinePopupResult();
       }
     }
-    final _VideoMiningInputs? inputs =
-        submitted ?? _captureMiningInputs(overrides);
     if (inputs == null || !identical(inputs.controller, controller)) {
       return const MinePopupResult();
     }
@@ -703,6 +769,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
       subtitleTracks: range.subtitleTracks,
       speechSubtitle: inputs.speechSubtitle,
       overrides: overrides,
+      frozenCurrentFrame: inputs.frame,
       updateNote: note,
     );
     if (result.ankiConnect) {
@@ -760,7 +827,8 @@ extension _VideoLookupMining on _VideoFushiPageState {
     final bool omitCover = overrides?.omitImage ?? false;
     final Future<Uint8List?>? frame = omitCover
         ? null
-        : _advancedMiningSessionFor(controller)?.lookupFrame ??
+        : inputs.frame ??
+              _advancedMiningSessionFor(controller)?.lookupFrame ??
               controller
                   .screenshot(
                     includePlayerSubtitles:

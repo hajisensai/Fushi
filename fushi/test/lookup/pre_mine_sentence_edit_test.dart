@@ -290,9 +290,15 @@ void main() {
       expect(
         controller,
         contains(
-          'preMineSentenceEditor:_preMineSentenceEditAvailable(GlobalLookupChannel.currentRoute)&&!canTypeInCard?_editMineSentenceInMainWindow:null,',
+          'PreMineSentenceEditor?_mineSentenceEditorFor(GlobalLookupRouteroute)=>_preMineSentenceEditAvailable(route)&&!canTypeInCard?_editMineSentenceInMainWindow:null;',
         ),
         reason: 'Windows / macOS 在卡里改句子，不再借主窗（拍板 7kbmnugTRi-window）',
+      );
+      expect(
+        controller,
+        contains(
+          'preMineSentenceEditor:ticket==null?_mineSentenceEditorFor(GlobalLookupChannel.currentRoute):ticket.preMineSentenceEditor,',
+        ),
       );
       expect(
         controller,

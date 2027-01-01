@@ -27,6 +27,8 @@ import '../helpers/source_corpus.dart';
 /// 收下且那次查词仍在屏上才执行宿主的 [MineSettlement.onAccepted]；关窗判据只有
 /// [applyAfterMiningPopupAction]。
 void main() {
+  // 关层时要认出那一层的页面还有没有没送完的制卡（按键找 State）。
+  TestWidgetsFlutterBinding.ensureInitialized();
   // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
   declareMemoryMediaSourceDb();
   // [MinePopupResult.queuedLanding] 的契约：落地结局永不以错误完成（失败也是一个结果），从它派生的查词事件
@@ -211,6 +213,9 @@ void main() {
         onOpenInAnki: null,
         onOpenAdvancedMining: null,
         deckChoice: false,
+        createSubmission: null,
+        prepareFields: null,
+        onLookupMined: null,
       );
       final PopupMiningBridge wrapped = none.begin();
       expect(wrapped.onMineEntry, isNull);
@@ -566,6 +571,11 @@ void main() {
             isTrue,
             reason: '${file.path}：弹窗没接「制卡后行为」',
           );
+          expect(
+            _hasArgument(call, 'createMiningSubmission'),
+            isTrue,
+            reason: '${file.path}：点下「+」时没冻结制卡输入，关窗 / 换词会写错卡',
+          );
         }
       }
       expect(wired, <String>{
@@ -819,6 +829,7 @@ PopupMiningBridge _bridge({
   required Future<MinePopupResult> Function() mine,
   Future<QueuedOverwriteReply> Function()? queueOverwrite,
   MineSettlement? settlement,
+  void Function(Map<String, String>, MinePopupResult) Function()? onLookupMined,
 }) => PopupMiningBridge(
   onMineEntry: (Map<String, String> _) => mine(),
   onUpdateEntry: (AnkiNoteHandle _, Map<String, String> _) => mine(),
@@ -833,6 +844,9 @@ PopupMiningBridge _bridge({
   onOpenInAnki: null,
   onOpenAdvancedMining: null,
   deckChoice: true,
+  createSubmission: null,
+  prepareFields: null,
+  onLookupMined: onLookupMined,
 );
 
 /// [path] 里全部 `DictionaryPopupLayer(...)` 构造（未解析的语法树里是方法调用形态，

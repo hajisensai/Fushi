@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:fushi/src/anki/mining_destination_choice_anki_repository.dart'
+    show asksMiningDestination;
 import 'package:fushi/src/lookup/lookup_popup_settings_anchor.dart';
 import 'package:fushi/src/mining/advanced_mining/advanced_mining_capabilities.dart';
 import 'package:fushi/src/anki/source_review_navigation.dart';
@@ -1419,7 +1421,17 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
                 closeAll: clearDictionaryResult,
               );
             },
+            settleOnSubmit: () =>
+                cardCreationEnabled &&
+                afterMiningPopupAction.closesPopup &&
+                minesWithoutPopup,
           ),
+          createMiningSubmission: () {
+            final int lookup = activeLookupGeneration;
+            return createMiningHandoff(
+              () => mounted && lookup == activeLookupGeneration,
+            );
+          },
           onUpdateEntry: cardCreationEnabled ? onUpdateFromPopup : null,
           // 用户建议 #fiwDIpFep7：顶栏就地切配置 / 牌组，随制卡模块开关。
           showMiningTargetSwitch: cardCreationEnabled,
@@ -2120,6 +2132,11 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
 
   /// 本宿主的「制卡后行为」（拍板台 8ldy3d8XFA）：按 [lookupHostModule] 那一行取
   /// [ReaderFushiSource.afterMiningPopupAction]，不属于任何一行的归查词那行。
+  /// 见 `DictionaryPageMixin.minesWithoutPopup`。
+  @protected
+  bool get minesWithoutPopup =>
+      !asksMiningDestination(ref.read(ankiRepositoryProvider));
+
   @protected
   AfterMiningPopupAction get afterMiningPopupAction => ReaderFushiSource
       .instance

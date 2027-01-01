@@ -2,6 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show Directory;
 
+import 'package:fushi/src/anki/mining_destination_choice_anki_repository.dart'
+    show asksMiningDestination;
+import 'package:fushi/src/lookup/source_line_sentence.dart';
 import 'package:fushi/src/lookup/lookup_popup_settings_anchor.dart';
 import 'package:fushi/src/anki/mined_card_undo.dart';
 import 'package:fushi/src/mining/advanced_mining/advanced_mining_capabilities.dart';
@@ -49,6 +52,7 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
         DictionaryPopupRealmKeyWebView,
         DictionaryPopupWebViewState,
         OpenAdvancedMiningCallback,
+        PrepareMineFields,
         PopupSentenceBridge,
         QueuedOverwriteReply;
 import 'package:fushi/src/anki/advanced_mining_deck_section.dart';
@@ -848,13 +852,33 @@ mixin DictionaryPageMixin {
   @protected
   ScreenOcrCardImage? get miningCardImage => null;
 
-  /// 按 [miningCardImage] 裁出本次制卡的卡图；没有来源 / 偏好关着 / 裁不出 / 高级
+  /// 这张卡的卡图来源：点下「制卡」时冻结过就认那一份（字段送回来时可能已经查了别的词）。
+  ScreenOcrCardImage? _cardImageOf(Map<String, String> fields) {
+    final SourceLineMiningInputs? inputs =
+        AdvancedMineFields.inputsOf<SourceLineMiningInputs>(fields);
+    return inputs == null ? miningCardImage : inputs.cardImage;
+  }
+
+  /// 点下「制卡」之后不用再问用户什么、写卡也不再需要弹窗：偏好是「制卡后关闭」时可以当场
+  /// 收起弹窗（[MineSettlement.settleOnSubmit]）。去向没定要弹选择、开了「制卡时框选」要出
+  /// 框选页的照旧等结果。
+  @protected
+  bool get minesWithoutPopup =>
+      !asksMiningDestination(ref.read(ankiRepositoryProvider)) &&
+      (miningCardImage == null ||
+          !screenOcrCardFrameNeeded(
+            cardImageEnabled: _mixinPrefs.screenOcrCardImage,
+            frameOnMine: _mixinPrefs.screenOcrCardFrameOnMine,
+            overrides: null,
+          ));
+
+  /// 按 [source]（[miningCardImage]）裁出本次制卡的卡图；没有来源 / 偏好关着 / 裁不出 / 高级
   /// 制卡选了「不要」返回 null。[overrides] 是「高级制卡」对话框的覆盖项（框选 / 打码
   /// / 不要图，见 [resolveScreenOcrCardImagePlan]），一键「+」为 null。
   Future<({String path, Directory dir})?> _prepareMiningCover(
+    ScreenOcrCardImage? source,
     MiningRequestOverrides? overrides,
   ) async {
-    final ScreenOcrCardImage? source = miningCardImage;
     if (source == null) return null;
     if (!_mixinPrefs.screenOcrCardImage) return null;
     final ScreenOcrCardImagePlan plan = resolveScreenOcrCardImagePlan(
@@ -921,7 +945,7 @@ mixin DictionaryPageMixin {
     MiningRequestOverrides? overrides = MiningRequestOverrides.readFrom(fields);
     // 拍板 EuOLprw_dV（选 b）：开了「制卡时框选截图」就先推出框选页，用户框好再制；
     // 点「×」就不制这张卡（弹窗把按钮放回「+」）。高级制卡里已经选过卡图的不再弹。
-    final ScreenOcrCardImage? frameSource = miningCardImage;
+    final ScreenOcrCardImage? frameSource = _cardImageOf(fields);
     if (frameSource != null &&
         screenOcrCardFrameNeeded(
           cardImageEnabled: _mixinPrefs.screenOcrCardImage,
@@ -937,6 +961,7 @@ mixin DictionaryPageMixin {
       overrides = mergeScreenOcrCardFrame(overrides, frame);
     }
     final ({String path, Directory dir})? cover = await _prepareMiningCover(
+      frameSource,
       overrides,
     );
     final ({String path, Directory dir})? audio =
@@ -1092,6 +1117,7 @@ mixin DictionaryPageMixin {
       fields,
     );
     final ({String path, Directory dir})? cover = await _prepareMiningCover(
+      _cardImageOf(fields),
       overrides,
     );
     final ({String path, Directory dir})? audio =
@@ -1259,12 +1285,15 @@ mixin DictionaryPageMixin {
   /// 点字）的查词出自一整行原文，JS 制卡不带 `sentence`，此前这里没有任何入口能把那
   /// 一行交回去，卡上就只有单词、没有例句。该宿主覆写本方法按
   /// [withSourceLineSentence] 补基础层的例句。
+  ///
+  /// 点下「制卡」那一刻调一次，返回的函数只用那一刻的页面状态：字段送回来之前隔着查重与
+  /// 取音，其间这一层可能已经关掉或换了词。
   @protected
-  Map<String, String> miningFieldsForLayer(
+  PrepareMineFields miningFieldsForLayer(
     int index,
     DictionaryPopupController controller,
-    Map<String, String> fields,
-  ) => fields;
+  ) =>
+      (Map<String, String> fields) => fields;
 
   /// TODO-1360 / BUG-2051：已制卡的词旁 ↗「在 Anki 中打开卡片」按钮的车道入口
   /// （视频/首页/独立查词，与 reader 车道 [BaseSourcePageState.onOpenInAnkiFromPopup]
@@ -1843,8 +1872,14 @@ mixin DictionaryPageMixin {
             refineSource: entry.refineSource,
             // 制卡四个出口都先过 [miningFieldsForLayer]：宿主按层补上它知道的上下文
             // （主窗查词宿主补出自那一行原文的例句，反馈 1Mwaro8UTC）。
-            onMineEntry: (Map<String, String> fields) =>
-                onMineEntry(miningFieldsForLayer(index, controller, fields)),
+            prepareMiningFields: () => miningFieldsForLayer(index, controller),
+            createMiningSubmission: () {
+              final DictionaryPopupLookup lookup = controller.lookupOf(entry);
+              return createMiningHandoff(
+                () => mounted && controller.holdsLookup(lookup),
+              );
+            },
+            onMineEntry: onMineEntry,
             mineSettlement: MineSettlement(
               captureOrigin: () => controller.captureLookupOnScreen(entry),
               onAccepted: () {
@@ -1855,12 +1890,10 @@ mixin DictionaryPageMixin {
                   closeAll: () => onPop(0),
                 );
               },
+              settleOnSubmit: () =>
+                  afterMiningPopupAction.closesPopup && minesWithoutPopup,
             ),
-            onUpdateEntry: (AnkiNoteHandle note, Map<String, String> fields) =>
-                onUpdateEntry(
-                  note,
-                  miningFieldsForLayer(index, controller, fields),
-                ),
+            onUpdateEntry: onUpdateEntry,
             // 用户建议 #fiwDIpFep7：顶栏就地切配置 / 牌组，随制卡模块开关。结果来自
             // 别的设备（[popupResourceSource] 非 null，如手机遥控电脑制卡）时卡片落在
             // 那台设备、用它的 Anki 配置，本机的切换对卡片不起作用，不显示。
@@ -1873,13 +1906,8 @@ mixin DictionaryPageMixin {
             onOverwriteTargetNoteId: findOverwriteTargetNote,
             onMinedCardAction:
                 (Map<String, String> fields, {bool openChooser = false}) =>
-                    onMinedCardAction(
-                      miningFieldsForLayer(index, controller, fields),
-                      openChooser: openChooser,
-                    ),
-            onQueueOverwrite: (Map<String, String> fields) => onQueueOverwrite(
-              miningFieldsForLayer(index, controller, fields),
-            ),
+                    onMinedCardAction(fields, openChooser: openChooser),
+            onQueueOverwrite: onQueueOverwrite,
             onOpenInAnki: onOpenInAnki,
             onCopySentence: copySentenceHandlerForLayer(index, controller),
             onFavoriteEntry: onFavoriteEntry,

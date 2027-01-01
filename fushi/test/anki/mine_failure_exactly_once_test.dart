@@ -628,7 +628,7 @@ void main() {
         reason: '_mineOriginProbe 应委托 mineOriginOnScreen，再核对发起的那张卡',
       );
       expect(
-        src.arrowExpression('_mineSettlementFor', owner: owner).toSource(),
+        src.bodyCode('_mineSettlementFor', owner: owner),
         contains('captureOrigin: () => _mineOriginProbe(origin, card)'),
       );
       expect(

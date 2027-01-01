@@ -2693,21 +2693,26 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
                               // BUG-3216：结果卡制卡补上源文本条那一句作例句（查词页没有书 /
                               // 视频的「当前句」，以前 Sentence 恒空）。只接结果区：浮层里从
                               // 释义点出来的词，源文本那句不是它的语境。
-                              onMineEntry: (Map<String, String> fields) async {
+                              onMineEntry: (Map<String, String> fields) =>
+                                  onMineEntry(_withSourceSentence(fields)),
+                              createSubmission: () =>
+                                  createMiningHandoff(_resultLookupCurrent()),
+                              prepareFields: null,
+                              onLookupMined: () {
                                 final int lookupSeq = _resultLookupSeq;
-                                final MinePopupResult result =
-                                    await onMineEntry(
-                                      _withSourceSentence(fields),
+                                return (
+                                  Map<String, String> fields,
+                                  MinePopupResult result,
+                                ) {
+                                  final LookupMinedCard? card = result
+                                      .lookupMinedCard(fields);
+                                  if (card != null) {
+                                    _resultLookupEvents.noteMined(
+                                      lookupSeq,
+                                      card,
                                     );
-                                final LookupMinedCard? card = result
-                                    .lookupMinedCard(fields);
-                                if (card != null) {
-                                  _resultLookupEvents.noteMined(
-                                    lookupSeq,
-                                    card,
-                                  );
-                                }
-                                return result;
+                                  }
+                                };
                               },
                               onUpdateEntry:
                                   (
@@ -2994,6 +2999,11 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
     );
   }
 
+  bool Function() _resultLookupCurrent() {
+    final int lookupSeq = _resultLookupSeq;
+    return () => mounted && lookupSeq == _resultLookupSeq;
+  }
+
   _ResultMiningInputs _captureResultInputs() => (
     sentence: _resultLookupContext?.sentence ?? '',
     chosen:
@@ -3068,16 +3078,18 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
   /// （[DictionaryPopupEntry.contextSentence]）——与 Yomitan 在弹窗释义里扫词同口径。
   /// 源文本条那句只属于结果区（BUG-3216），不是浮层词的语境，所以这里不用它。
   @override
-  Map<String, String> miningFieldsForLayer(
+  PrepareMineFields miningFieldsForLayer(
     int index,
     DictionaryPopupController controller,
-    Map<String, String> fields,
-  ) => index < controller.entries.length
-      ? withFallbackMiningSentence(
-          fields,
-          controller.entries[index].contextSentence,
-        )
-      : fields;
+  ) {
+    final String sentence = index < controller.entries.length
+        ? controller.entries[index].contextSentence
+        : '';
+    return (Map<String, String> fields) => AdvancedMineFields.preserve(
+      fields,
+      withFallbackMiningSentence(fields, sentence),
+    );
+  }
 
   /// TODO-931：本页的会话是否有任何**可见**弹窗层（常驻隐藏热槽不算；共用宿主时栈里
   /// 是 texthooker 的会话则不算本页的）。
@@ -3695,6 +3707,10 @@ class _DictBrowseArticleSurface implements DictBrowseArticleSurface {
             settlement: null,
             deckChoice: true,
             onMineEntry: page.onMineEntry,
+            // 阅读区的制卡没有随查词变化的宿主输入（例句由页面随字段送来）。
+            createSubmission: null,
+            prepareFields: null,
+            onLookupMined: null,
             onUpdateEntry: page.onUpdateEntry,
             onDuplicateCheck: page.checkDuplicate,
             onOverwriteTargetNoteId: page.findOverwriteTargetNote,

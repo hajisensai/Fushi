@@ -2943,6 +2943,9 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
 
   /// 画面归站点（硬件 DRM 截不到）、没有本地媒体源——只入队，由内置档重放落卡。
   @override
+  bool get minesFromPlayerMedia => false;
+
+  @override
   Future<MinePopupResult> mineEntry(
     Map<String, String> fields, {
     required bool awaitLocalLanding,

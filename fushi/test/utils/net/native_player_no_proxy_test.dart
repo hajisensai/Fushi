@@ -1,8 +1,8 @@
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/net/app_native_proxy.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 import 'package:media_kit/media_kit.dart';
 
 import '../../helpers/bundled_libmpv.dart';
@@ -17,7 +17,7 @@ void main() {
     'NO_PROXY 命中目标时 libmpv 仍走中继',
     () async {
       exportNative('NO_PROXY', '127.0.0.1');
-      await Isolate.run(ensureInProcessNativeProxyEndpoint);
+      await runIsolateWithRoots(ensureInProcessNativeProxyEndpoint);
 
       // 中继的替身：记下谁来过。直连的话请求落在 origin。
       final List<String> seen = <String>[];
