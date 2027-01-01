@@ -1,0 +1,14 @@
+## BUG-7043 · 同一系统绘字函数的两个调用点同时送来同一句，工作台每句出现两遍
+- **报告**：2026-12-31（外部 PR #6129，作者 dtotaku；该 PR 里登记为 BUG-6988，这个号在 develop 上已是另一条）。《雪影-setsuei-》选中 `GetGlyphOutlineA` 线程后，实时台词 34 条，实为 17 句各两遍，同秒、相邻序号。
+- **真实性**：✅ 真 bug（沿代码路径确认；真机现场以 #6129 的报告为据，本仓未复现该游戏）。
+  - 游戏描边与正文各调一次同一个系统函数，两个调用点的 `addr` / `ctx2` 相同、`ctx` 不同，于是 threadId 不同而 faceId 相同（`native/galgame_hook/include/luna_text_selector.h` 的 `LunaTextFaceIdFrom`，BUG-1159 起刻意不含 `ctx`）。
+  - 消费期 `_acceptsLineFromSelectedThread`（`fushi/lib/src/mining/gal_hook_session_controller.dart`）按 faceId 放行兄弟调用点，两份都进工作台、浮窗与字数统计；`TexthookerService.appendLine` 的折叠只认同一 `textThreadKey`，管不到这两份。
+- **[x] ① 已修复** — 拍板 pr6129 选 b：保留「换调用点不断流」，只归并同时送来的同一句。
+  - 新增 `fushi/lib/src/mining/gal_same_moment_fold.dart`：faceId 相同、threadId 不同、hook 原文逐字相同、两份 hook 时间戳相差 ≤ 250 ms（LunaHook 出句周期 200 ms 加计时粒度）才算同一句；且每个调用点对一句只能贡献一份，所以真正重复的台词有几遍留几遍，快进时挨得很近也不吞。
+  - 轮询与换线程后的历史回捞共用 `_appendSelectedThreadLine`。留下的那一行归用户选定的线程（游戏内语音配对只认选定线程的事件 seq）；兄弟调用点先到时，选定线程那份到了就地接手，行 id 与位置不变。
+  - 判据不看函数名，所以**不需要**约 100 个系统函数名的名单，C++ 与 Dart 两侧都没有；native 与 IPC 没有改动，旧 helper 同样生效。
+  - 删掉没有生产调用者的 `collapseParallelTextThreadDuplicates`（BUG-1133 的展示投影，v12 取消「全部线程」后就没人用），归并只剩一处。
+- **[x] ② 已加自动化测试** —
+  - `fushi/test/mining/gal_same_moment_fold_test.dart`：窗口边界、hook 面 / 原文不同不归并、每个调用点只贡献一份、回捞重送认回原句。
+  - `fushi/test/mining/gal_text_lane_consumer_filter_test.dart`：两种先后次序 × 实时与回捞两条路径每句一行且归选定线程、来回换线程、换分支不断流、真重复不吞、打字机逐段出字。
+- **备注**：未做的事——没在《雪影-setsuei-》真机上复测（`implemented_unverified`）；两遍绘制若相差超过 250 ms、或两遍的文本不逐字相同，仍会各留一行。菜单与台词共用同一函数时仍会混在一起，与修复前相同。
