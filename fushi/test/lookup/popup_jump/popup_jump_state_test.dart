@@ -7,7 +7,7 @@ void main() {
   test('popupNavState 容错：不认识的形状当没有，坏项占位不错位', () {
     expect(PopupJumpState.parse(null), PopupJumpState.hidden);
     expect(PopupJumpState.parse('x'), PopupJumpState.hidden);
-    final PopupJumpState state = PopupJumpState.parse(<String, Object?>{
+    final PopupJumpState state = PopupJumpState.parse(const <String, Object?>{
       'visible': true,
       'dictIndex': 99,
       'dictTotal': 3.0,
@@ -34,7 +34,7 @@ void main() {
     expect(state.prevDictionary, isNull);
     expect(state.nextDictionary, '明鏡');
     expect(
-      PopupJumpState.parse(<String, Object?>{'visible': true}).dictIndex,
+      PopupJumpState.parse(const <String, Object?>{'visible': true}).dictIndex,
       -1,
     );
   });

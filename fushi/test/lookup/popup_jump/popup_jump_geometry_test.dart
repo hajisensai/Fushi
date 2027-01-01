@@ -86,7 +86,7 @@ void main() {
 
   test('贴底 dock：下面没地方就放上沿外，让开选词', () {
     const Rect dock = Rect.fromLTWH(0, 500, 400, 300);
-    final Rect word = const Rect.fromLTWH(300, 455, 40, 22);
+    const Rect word = Rect.fromLTWH(300, 455, 40, 22);
     final PopupJumpPlacement at = place(
       card: dock,
       safe: phone,
@@ -98,7 +98,7 @@ void main() {
   });
 
   test('竖排碰到选词沿卡片边让开；让不开就换一面', () {
-    final Rect word = const Rect.fromLTWH(770, 380, 60, 24);
+    const Rect word = Rect.fromLTWH(770, 380, 60, 24);
     final PopupJumpPlacement at = place(card: middle, selection: word)!;
     expect(at.side, PopupJumpSide.right);
     expect(at.rect.overlaps(word), isFalse);
@@ -124,7 +124,7 @@ void main() {
 
   test('书签列不长过卡片，能缩短来让开选词', () {
     expect(place(card: middle, extent: tabs)!.rect.height, 400);
-    final Rect word = const Rect.fromLTWH(770, 380, 60, 24);
+    const Rect word = Rect.fromLTWH(770, 380, 60, 24);
     final PopupJumpPlacement at = place(
       card: middle,
       extent: tabs,
