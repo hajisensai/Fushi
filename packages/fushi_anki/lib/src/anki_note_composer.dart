@@ -728,8 +728,16 @@ mixin AnkiNoteComposer {
     // 映射里有的字段生效。手写内容不是占位符模板，不走 handlebar 渲染；但它是从
     // [previewMinedFields] 的预填值改出来的，里面的词典媒体占位符（`fushi_dict_N`）
     // 照常换成本次真正落进 Anki 的媒体引用——不然改了一个字的释义就丢了外字图片。
-    final Map<String, String> edited =
+    // 手改值按**字段名**记；映射键不是字段名时（SRS 的键是 fieldId）先换成映射键，否则
+    // 一个都对不上，改了的字段照映射自动填（BUG-7052）。
+    final Map<String, String> editedByName =
         payload.overrides?.fieldValues ?? const <String, String>{};
+    final Map<String, String> edited = fieldNames == null
+        ? editedByName
+        : <String, String>{
+            for (final String key in fieldMappings.keys)
+              key: ?editedByName[fieldNames[key] ?? key],
+          };
     for (final entry in fieldMappings.entries) {
       final String? manual = edited[entry.key];
       var value = manual != null && manual.trim().isNotEmpty

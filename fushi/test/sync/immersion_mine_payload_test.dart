@@ -35,6 +35,25 @@ void main() {
     },
   );
 
+  test('miningOverrides 是 JSON：手写内容里的 + 与 %xx 原样留着，别的字段照旧还原', () {
+    final String overrides = jsonEncode(<String, Object?>{
+      'fields': <String, String>{'Hint': 'C++ 100%25 猫+犬'},
+    });
+    final ImmersionMinePayload p = ImmersionMinePayload.fromJson(
+      <String, dynamic>{
+        'fields': <String, dynamic>{
+          'expression': '%E7%8C%AB',
+          MiningRequestOverrides.wireKey: overrides,
+        },
+      },
+    );
+    expect(p.fields['expression'], '猫');
+    expect(
+      MiningRequestOverrides.readFrom(p.fields)?.fieldValues,
+      <String, String>{'Hint': 'C++ 100%25 猫+犬'},
+    );
+  });
+
   test('parses fields+sentence+timestamp+screenshot', () {
     final b64 = base64Encode(<int>[1, 2, 3]);
     final p = ImmersionMinePayload.fromJson(<String, dynamic>{
