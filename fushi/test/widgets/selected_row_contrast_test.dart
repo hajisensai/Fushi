@@ -50,13 +50,9 @@ double _contrast(Color fg, Color bg) {
   return a > b ? (a + 0.05) / (b + 0.05) : (b + 0.05) / (a + 0.05);
 }
 
-/// 检查每个铺了底的选中行，返回检查过的文字 / 图标数。[skip]：自带底色的件里的字。
+/// 检查每个铺了底的选中行，返回检查过的文字 / 图标数。
 /// 比的是色相配对，按不透明算：副标题的 0.8 透明度是行组件自己的层级，不归这里管。
-int _checkSelectedRows(
-  WidgetTester tester,
-  String reason, {
-  Set<String> skip = const <String>{},
-}) {
+int _checkSelectedRows(WidgetTester tester, String reason) {
   int checked = 0;
   for (final Element row in find.byType(FushiAppleRow).evaluate()) {
     final FushiAppleRow widget = row.widget as FushiAppleRow;
@@ -68,7 +64,7 @@ int _checkSelectedRows(
     );
     for (final RichText text in tester.widgetList<RichText>(texts)) {
       final String plain = text.text.toPlainText();
-      if (plain.trim().isEmpty || skip.contains(plain)) continue;
+      if (plain.trim().isEmpty) continue;
       final Color? color = text.text.style?.color;
       expect(color, isNotNull, reason: '$reason: $plain');
       expect(
@@ -147,13 +143,9 @@ void main() {
           brightness: brightness,
           glass: glass,
         );
-        final int checked = _checkSelectedRows(
-          tester,
-          look,
-          skip: <String>{'1'}, // 序号压在自己的主色徽标上
-        );
-        // Apple 是平铺行 + 主色字，不铺底。
-        expect(checked, glass ? 0 : greaterThanOrEqualTo(3));
+        final int checked = _checkSelectedRows(tester, look);
+        // 标题与时间各一处；Apple 是平铺行 + 主色字，不铺底。
+        expect(checked, glass ? 0 : 2);
       });
 
       testWidgets('制作台步骤侧栏 · $look', (WidgetTester tester) async {
