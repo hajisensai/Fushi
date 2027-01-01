@@ -242,7 +242,7 @@ void main() {
       expect(
         find.byKey(const ValueKey<String>('lookup_popup_size_preview')),
         findsOneWidget,
-        reason: '开在旁边时只有「大小」页有预览',
+        reason: '只有「大小」页有预览',
       );
       await page(tester, LookupPopupPanelPage.jump);
       expect(
@@ -257,14 +257,14 @@ void main() {
     ('over', const Size(1000, 700), const Rect.fromLTWH(60, 60, 880, 560)),
     ('window', const Size(380, 480), const Rect.fromLTWH(0, 0, 380, 480)),
   ]) {
-    testWidgets('盖住弹窗时每一页顶上都有预览（$name）', (WidgetTester tester) async {
+    testWidgets('盖住弹窗时也只有「大小」页有预览（$name）', (WidgetTester tester) async {
       await pumpPanel(tester, screen: screen, popup: popup);
       for (final LookupPopupPanelPage p in LookupPopupPanelPage.values) {
         await page(tester, p);
         expect(tester.takeException(), isNull, reason: p.name);
         expect(
           find.byKey(const ValueKey<String>('lookup_popup_size_preview')),
-          findsOneWidget,
+          p == LookupPopupPanelPage.size ? findsOneWidget : findsNothing,
           reason: p.name,
         );
         await shoot(tester, 'flutter-place-$name-${p.name}');
