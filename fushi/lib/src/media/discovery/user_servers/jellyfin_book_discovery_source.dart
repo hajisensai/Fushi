@@ -5,7 +5,8 @@
 ///
 /// 浏览：根（`path == null`）列出书籍库 → 库 / 文件夹（`item:<id>`）列下一层。搜索在每个
 /// 书籍库里递归查文件名对应的条目与文件夹。同一种库里混着三个域：`AudioBook` 是有声书，
-/// `Book` 按文件格式分——图片包归漫画，其余归书（EPUB / PDF 恒归书，与 OPDS 同一口径）。
+/// `Book` 按文件格式分——图片包归漫画，其余归书。EPUB / PDF 默认归书，
+/// 下载时可选当漫画导入（[discoveryMangaOptionFor]，与 OPDS / AList 同一口径）。
 ///
 /// ## 服务器给得到什么（2026-12 按 Jellyfin 10.8～13.0 源码核过）
 ///
@@ -424,6 +425,7 @@ class JellyfinBookDiscoverySource extends MediaDiscoverySource {
                 subtitleLangCode: kLearningLanguageCode,
               )
               is! UnsupportedPlan,
+      mangaOption: discoveryMangaOptionFor(fileName),
     );
   }
 

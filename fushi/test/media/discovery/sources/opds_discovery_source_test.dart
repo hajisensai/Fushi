@@ -75,6 +75,7 @@ void main() {
         .single;
     expect(novel.title, 'A Novel');
     expect(novel.kind, DiscoveryMediaKind.novel);
+    expect(novel.mangaOption, DiscoveryMangaOption.offered);
 
     final ProviderBatchResult<DiscoveryResultPage> manga = await source.browse(
       const DiscoveryRequest(kind: DiscoveryMediaKind.manga),
@@ -83,6 +84,7 @@ void main() {
         .whereType<DiscoveryResourceItem>()
         .toList();
     expect(mangaItems.single.title, 'A Comic', reason: '漫画域不该列出只有 epub 的条目');
+    expect(mangaItems.single.mangaOption, DiscoveryMangaOption.unavailable);
     // 目录在两个域下都在：里面装什么要点进去才知道。
     expect(
       manga.items.single.entries.whereType<DiscoveryFolder>(),

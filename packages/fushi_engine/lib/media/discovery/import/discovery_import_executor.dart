@@ -26,6 +26,7 @@ class DiscoveryDomainImporters {
     required this.importSubtitleAudiobook,
     required this.transcribeAudiobook,
     required this.importMangaArchive,
+    required this.importMangaPdf,
     required this.registerGameExes,
   });
 
@@ -47,6 +48,9 @@ class DiscoveryDomainImporters {
   /// 漫画图包整包导入（cbz/cbr/cb7/rar/zip）。解包与 `.mokuro` sidecar 识别
   /// 都在域导入器内部完成，执行层只递一个路径进去。
   final Future<String?> Function(String archivePath) importMangaArchive;
+
+  /// 一份 PDF 当漫画导入（用户下载时选的）。
+  final Future<String?> Function(String filePath) importMangaPdf;
 
   /// 返回真正新登记的条目数（查重后可能为 0）。
   final Future<int> Function(List<String> exePaths) registerGameExes;
@@ -81,7 +85,9 @@ class DiscoveryImportExecutor {
   Future<DiscoveryImportOutcome> importDownload(
     DiscoveryDownloadTask task,
     File file,
-  ) => task.companionPaths.isEmpty
+  ) => task.item.mangaOption == DiscoveryMangaOption.chosen
+      ? _execute(classifyMangaDocument(file.path))
+      : task.companionPaths.isEmpty
       ? importFile(task.item.kind, file)
       : importPaths(task.item.kind, <String>[
           file.path,
@@ -205,6 +211,8 @@ class DiscoveryImportExecutor {
         return _importers.transcribeAudiobook(plan);
       case ImportMangaArchivePlan():
         return _single(await _importers.importMangaArchive(plan.archivePath));
+      case ImportMangaPdfPlan():
+        return _single(await _importers.importMangaPdf(plan.filePath));
       case RegisterGameExesPlan():
         final int registered = await _importers.registerGameExes(plan.exePaths);
         return DiscoveryImportOutcome(

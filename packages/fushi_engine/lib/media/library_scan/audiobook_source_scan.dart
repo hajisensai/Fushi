@@ -19,6 +19,7 @@ import 'package:fushi_audio/fushi_audio_core.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
+import 'package:fushi_engine/epub/book_import_landing.dart';
 import 'package:fushi_engine/epub/epub_container.dart';
 import 'package:fushi_engine/epub/book_title_conflict.dart';
 import 'package:fushi_engine/epub/epub_image_index_cache.dart';
@@ -266,9 +267,9 @@ Future<String?> _importAudiobookFolder(
   );
   switch (plan) {
     case AlignAudiobookPlan():
-      final String bookKey;
+      final BookImportLanding landing;
       try {
-        bookKey = await EpubImporter.importFromPath(
+        landing = await EpubImporter.landFromPath(
           db: db,
           filePath: plan.contentPath,
           fileName: p.basename(plan.contentPath),
@@ -280,6 +281,7 @@ Future<String?> _importAudiobookFolder(
         await onDuplicate(e.title);
         return null;
       }
+      final String bookKey = landing.bookKey;
       try {
         final EpubBookRow? row = await db.getEpubBook(bookKey);
         final AudiobookAlignmentResult aligned = await alignAndPersistAudiobook(
@@ -295,7 +297,7 @@ Future<String?> _importAudiobookFolder(
         tally._noteCuesNotSplit(folder.path, aligned.cuesNotSplit);
       } catch (_) {
         // 对齐没落成：撤掉刚导入的正文，别留一本没有音频的「有声书」，下轮扫描再试。
-        await _rollBackBook(db, bookKey);
+        await _rollBackBook(db, landing);
         rethrow;
       }
       return bookKey;
@@ -329,7 +331,7 @@ Future<String?> _importAudiobookFolder(
           db: db,
           repo: SrtBookRepository(db),
           uid: book.uid,
-          bookKey: '',
+          body: null,
           savedBook: true,
           persistDir: await AudiobookStorage.persistDirOf(book.uid),
         );
@@ -497,9 +499,9 @@ Future<bool> _sameFileBytes(String source, String copy) async {
   return filesHaveSameContent(a, b);
 }
 
-Future<void> _rollBackBook(FushiDatabase db, String bookKey) async {
-  final EpubBookRow? row = await db.getEpubBook(bookKey);
-  await db.deleteEpubBook(bookKey);
+Future<void> _rollBackBook(FushiDatabase db, BookImportLanding landing) async {
+  final EpubBookRow? row = await db.getEpubBook(landing.bookKey);
+  if (!await landing.rollBack(db)) return;
   // 解压目录、有声书持久目录都由受管文件账本回收（删行触发器释放引用，回收器删；持久目录
   // 按书键派生登记，BUG-5825）；这里只删派生缓存。
   final String extractDir = rootRegistry.localPathOrEmpty(row?.extractDir);

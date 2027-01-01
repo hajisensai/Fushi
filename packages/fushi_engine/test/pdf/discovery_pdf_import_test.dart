@@ -2,10 +2,13 @@ import 'dart:io';
 
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/epub/book_import_landing.dart';
+import 'package:fushi_engine/epub/book_title_conflict.dart';
 import 'package:fushi_engine/foundation/engine_host_bindings.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:fushi_engine/media/discovery/import/discovery_engine_importers.dart';
 import 'package:fushi_engine/media/discovery/import/discovery_import_plan.dart';
+import 'package:fushi_engine/pdf/pdf_importer.dart';
 import 'package:path/path.dart' as p;
 import 'package:pdfrx_engine/pdfrx_engine.dart' show pdfrxInitialize;
 import 'package:test/test.dart';
@@ -76,6 +79,55 @@ void main() {
       importDiscoveryPdf(db, path),
       blockedBy(DiscoveryImportBlocker.documentUnreadable),
     );
+    expect(await db.getAllEpubBooks(), isEmpty);
+  });
+
+  test('加密 PDF → documentUnreadable，书库不动', () async {
+    pdfiumInitializer = pdfrxInitialize;
+    final String path = writePdf('locked.pdf', encryptedOnePagePdf());
+    await expectLater(
+      importDiscoveryPdf(db, path),
+      blockedBy(DiscoveryImportBlocker.documentUnreadable),
+    );
+    expect(await db.getAllEpubBooks(), isEmpty);
+  });
+
+  test('损坏的 EPUB：当书、当漫画都归成 documentUnreadable', () async {
+    final String path = writePdf('broken.epub', 'not a zip'.codeUnits);
+    await expectLater(
+      importDiscoveryEpub(db, path),
+      blockedBy(DiscoveryImportBlocker.documentUnreadable),
+    );
+    await expectLater(
+      importDiscoveryMangaArchive(db, path),
+      blockedBy(DiscoveryImportBlocker.documentUnreadable),
+    );
+    expect(await db.getAllEpubBooks(), isEmpty);
+  });
+
+  test('内容已丢的同名 PDF：恢复不算新建，回滚不删用户原来那一行（BUG-7041）', () async {
+    pdfiumInitializer = pdfrxInitialize;
+    final String path = writePdf('scan.pdf', minimalOnePagePdf());
+    Future<BookImportLanding> land() => PdfImporter.landFromPath(
+      db: db,
+      filePath: path,
+      fileName: 'scan.pdf',
+      title: 'scan',
+      policy: const DuplicatePolicy.skip(),
+    );
+    final BookImportLanding first = await land();
+    expect(first.restored, isFalse);
+    final EpubBookRow before = (await db.getEpubBook('scan'))!;
+    Directory(
+      rootRegistry.localPathOrEmpty(before.extractDir),
+    ).deleteSync(recursive: true);
+
+    final BookImportLanding again = await land();
+    expect(again.restored, isTrue);
+    expect(await again.rollBack(db), isFalse);
+    expect((await db.getEpubBook('scan'))?.uid, before.uid);
+
+    expect(await first.rollBack(db), isTrue, reason: '本次新建的行照撤');
     expect(await db.getAllEpubBooks(), isEmpty);
   });
 

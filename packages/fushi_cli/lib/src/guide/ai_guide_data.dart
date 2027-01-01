@@ -834,7 +834,7 @@ fushi_cli discover search "书名" --domain book --json
 fushi_cli discover get RESULT_ID --json
 ```
 
-`--domain` 可选 `book`、`audiobook`、`manga`、`game`。下完会自动入库。
+`--domain` 可选 `book`、`audiobook`、`manga`、`game`。下完会自动入库。服务器上的 EPUB / PDF 默认进书架；结果里 `canImportAsManga` 为 true 且用户说它是漫画时，`discover get` 加 `--as-manga`。
 
 ## C. 在线源
 

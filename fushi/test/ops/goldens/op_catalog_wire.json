@@ -14198,6 +14198,11 @@
             "type": "string",
             "description": "Result id from online.discovery.search.",
             "required": true
+          },
+          {
+            "name": "asManga",
+            "type": "boolean",
+            "description": "Import this EPUB / PDF as manga instead of a book (only results with canImportAsManga)."
           }
         ]
       },
@@ -14207,6 +14212,10 @@
           "id": {
             "type": "string",
             "description": "Result id from online.discovery.search."
+          },
+          "asManga": {
+            "type": "boolean",
+            "description": "Import this EPUB / PDF as manga instead of a book (only results with canImportAsManga)."
           }
         },
         "required": [

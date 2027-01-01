@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/book_content_restore.dart';
+import 'package:fushi_engine/epub/book_import_landing.dart';
 import 'package:fushi_engine/epub/book_title_conflict.dart';
 import 'package:fushi_engine/epub/epub_book.dart';
 import 'package:fushi_engine/epub/epub_image_index_cache.dart';
@@ -89,13 +90,14 @@ class EpubImporter {
       _tryDeleteResidue(tempDir, WriteResidueKind.staging);
       rethrow;
     }
-    return _persistParsed(
+    final BookImportLanding landing = await _persistParsed(
       db: db,
       result: result,
       fileName: fileName,
       tempDir: tempDir,
       policy: policy,
     );
+    return landing.bookKey;
   }
 
   /// Import from a file path on disk.
@@ -125,6 +127,27 @@ class EpubImporter {
     int? sourceId,
     BeforeBookInsert? beforeInsert,
   }) async {
+    final BookImportLanding landing = await landFromPath(
+      db: db,
+      filePath: filePath,
+      fileName: fileName,
+      policy: policy,
+      sourceId: sourceId,
+      beforeInsert: beforeInsert,
+    );
+    return landing.bookKey;
+  }
+
+  /// [importFromPath]，并说明落到的是新建的行还是就地恢复的原有行。导入之后还有会失败的
+  /// 步骤、失败要撤掉这次导入的调用方用它，经 [BookImportLanding.rollBack] 撤。
+  static Future<BookImportLanding> landFromPath({
+    required FushiDatabase db,
+    required String filePath,
+    required String fileName,
+    DuplicatePolicy policy = const DuplicatePolicy.suffix(),
+    int? sourceId,
+    BeforeBookInsert? beforeInsert,
+  }) async {
     final String tempDir = await createStagingDir(db);
 
     // 同 [import]：解析失败时暂存目录在这里收（BUG-4841）。
@@ -139,19 +162,17 @@ class EpubImporter {
       _tryDeleteResidue(tempDir, WriteResidueKind.staging);
       rethrow;
     }
-    return recordBookImportSource(
-      db,
-      path: filePath,
-      bookKey: await _persistParsed(
-        db: db,
-        result: result,
-        fileName: fileName,
-        tempDir: tempDir,
-        policy: policy,
-        sourceId: sourceId,
-        beforeInsert: beforeInsert,
-      ),
+    final BookImportLanding landing = await _persistParsed(
+      db: db,
+      result: result,
+      fileName: fileName,
+      tempDir: tempDir,
+      policy: policy,
+      sourceId: sourceId,
+      beforeInsert: beforeInsert,
     );
+    await recordBookImportSource(db, path: filePath, bookKey: landing.bookKey);
+    return landing;
   }
 
   /// Shared post-parse persistence: resolve the title conflict, derive the
@@ -163,7 +184,7 @@ class EpubImporter {
   /// is known (parsing needs the on-disk extraction); once the unique stored
   /// title is resolved we move it to `bookDirectory(bookKey)` so the on-disk
   /// folder name matches the primary key for freshly-imported books.
-  static Future<String> _persistParsed({
+  static Future<BookImportLanding> _persistParsed({
     required FushiDatabase db,
     required _ParseResult result,
     required String fileName,
@@ -287,7 +308,11 @@ class EpubImporter {
       final String bookKey = placed.bookKey;
       final int importedAtMs = placed.importedAtMs;
       // 就地恢复不是新导入：不写「added」活动事件。
-      if (placed.restored) return bookKey;
+      final BookImportLanding landing = BookImportLanding(
+        bookKey: bookKey,
+        restored: placed.restored,
+      );
+      if (landing.restored) return landing;
 
       // v49：导入一本书写一条「added」活动事件，喂首页 Activity 时间轴。放用户导入
       // 管线（本方法），云同步/备份 MERGE 直接插行不经此路 → 不刷屏。best-effort，
@@ -304,7 +329,7 @@ class EpubImporter {
         engineLog.log('EpubImporter.addActivityEvent', e, StackTrace.current);
       }
 
-      return bookKey;
+      return landing;
     } catch (e) {
       final String? inserted = insertedKey;
       if (inserted != null) {

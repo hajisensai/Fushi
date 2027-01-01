@@ -207,4 +207,24 @@ void main() {
       expect(await repo.listAll(), hasLength(1));
     });
   });
+
+  // 选了「当漫画导入」的文字 EPUB：不是图，明确失败，不悄悄变成一本空漫画、也不改进书架。
+  test(
+    'a text EPUB chosen as manga fails instead of landing anywhere',
+    () async {
+      final File epub = File(p.join(tempRoot.path, 'text.epub'))
+        ..writeAsBytesSync(_minimalEpub('文字の本'));
+      await expectLater(
+        importers.importMangaArchive(epub.path),
+        throwsA(
+          isA<DiscoveryImportBlockedException>().having(
+            (DiscoveryImportBlockedException e) => e.blocker,
+            'blocker',
+            DiscoveryImportBlocker.notManga,
+          ),
+        ),
+      );
+      expect(await db.getAllEpubBooks(), isEmpty);
+    },
+  );
 }
