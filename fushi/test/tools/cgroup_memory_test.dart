@@ -1,6 +1,7 @@
 // The memory this process may still have is its control groups', not
 // /proc/meminfo's (heavy_job.dart readCgroupMemory).
 // tests-for-changes: fushi/tool/test_flow/heavy_job.dart
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:test/test.dart';
@@ -62,9 +63,11 @@ void main() {
   test('a process tree is counted with all it started', () async {
     final Process p = await Process.start('bash', <String>[
       '-c',
-      'sleep 30 & wait',
+      'sleep 30 & echo up; wait',
     ]);
     addTearDown(p.kill);
+    // Until its own program runs it has next to no memory.
+    expect(await p.stdout.transform(utf8.decoder).first, 'up\n');
     expect(processTreesMb(<int>{p.pid}), inInclusiveRange(1, 64));
     expect(processTreesMb(<int>{pid}), greaterThan(64));
   }, testOn: 'linux');

@@ -47,7 +47,11 @@ void main() {
       workingDirectory: at,
       environment: env,
     );
-    expect(r.exitCode, 0, reason: 'git ${args.join(' ')}: ${r.stderr}');
+    expect(
+      r.exitCode,
+      0,
+      reason: 'git ${args.join(' ')}: ${r.stdout}${r.stderr}',
+    );
     return '${r.stdout}'.trim();
   }
 
