@@ -118,7 +118,7 @@ class AnimeIdentityMapping {
     return (await _load()).byMal[malId] ?? const <AnimeIdentityEntry>[];
   }
 
-  /// 同一 TMDB 剧集下的全部季条目（不含电影），按 `tmdbEpisodeOffset` 升序。
+  /// 同一 TMDB 剧集下的全部季条目（不含电影），先按 `tmdbSeason`、再按季内的 `tmdbEpisodeOffset` 升序。
   Future<List<AnimeIdentityEntry>> entriesForTmdbTv(int tmdbId) async {
     if (tmdbId <= 0) throw ArgumentError.value(tmdbId, 'tmdbId');
     return (await _load()).byTmdbTv[tmdbId] ?? const <AnimeIdentityEntry>[];
@@ -296,23 +296,36 @@ class _AnimeIdentityCatalog {
   static int _byAnidbId(AnimeIdentityEntry a, AnimeIdentityEntry b) =>
       a.anidbId.compareTo(b.anidbId);
 
-  static int _byTvdbOrder(AnimeIdentityEntry a, AnimeIdentityEntry b) {
-    final int offset = (a.tvdbEpisodeOffset ?? 0).compareTo(
-      b.tvdbEpisodeOffset ?? 0,
-    );
-    if (offset != 0) return offset;
-    final int season = (a.tvdbSeason ?? 0).compareTo(b.tvdbSeason ?? 0);
-    if (season != 0) return season;
-    return a.anidbId.compareTo(b.anidbId);
-  }
+  /// 播出顺序：先季后偏移。偏移是**季内**的集偏移，先比它会把「同一季的后半段」排到后面几季之后
+  /// （進撃の巨人 第 3 季后半偏移 12，曾被排在第 4 季后面），按序号 / 总集号折算的季就错位。
+  ///
+  /// 没标季号的条目当第 0 季排最前：真实数据里它们是横跨前几季的长篇或特典。
+  static int _byTvdbOrder(AnimeIdentityEntry a, AnimeIdentityEntry b) =>
+      _bySeasonThenOffset(
+        a,
+        b,
+        season: (AnimeIdentityEntry e) => e.tvdbSeason,
+        offset: (AnimeIdentityEntry e) => e.tvdbEpisodeOffset,
+      );
 
-  static int _byTmdbOrder(AnimeIdentityEntry a, AnimeIdentityEntry b) {
-    final int offset = (a.tmdbEpisodeOffset ?? 0).compareTo(
-      b.tmdbEpisodeOffset ?? 0,
-    );
-    if (offset != 0) return offset;
-    final int season = (a.tmdbSeason ?? 0).compareTo(b.tmdbSeason ?? 0);
-    if (season != 0) return season;
+  static int _byTmdbOrder(AnimeIdentityEntry a, AnimeIdentityEntry b) =>
+      _bySeasonThenOffset(
+        a,
+        b,
+        season: (AnimeIdentityEntry e) => e.tmdbSeason,
+        offset: (AnimeIdentityEntry e) => e.tmdbEpisodeOffset,
+      );
+
+  static int _bySeasonThenOffset(
+    AnimeIdentityEntry a,
+    AnimeIdentityEntry b, {
+    required int? Function(AnimeIdentityEntry entry) season,
+    required int? Function(AnimeIdentityEntry entry) offset,
+  }) {
+    final int bySeason = (season(a) ?? 0).compareTo(season(b) ?? 0);
+    if (bySeason != 0) return bySeason;
+    final int byOffset = (offset(a) ?? 0).compareTo(offset(b) ?? 0);
+    if (byOffset != 0) return byOffset;
     return a.anidbId.compareTo(b.anidbId);
   }
 }
