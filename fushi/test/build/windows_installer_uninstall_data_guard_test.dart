@@ -14,14 +14,12 @@ void main() {
       File('windows/installer/$name').readAsStringSync();
   String collapse(String s) => s.replaceAll(RegExp(r'\s+'), ' ');
   String block(String code, String head) {
-    final int start = code.indexOf(head);
-    expect(start, greaterThanOrEqualTo(0), reason: 'expected $head');
-    return collapse(
-      code.substring(
-        start,
-        code.indexOf(RegExp(r'^end;', multiLine: true), start),
-      ),
-    );
+    final String? found = RegExp(
+      '${RegExp.escape(head)}[\\s\\S]*?^end;',
+      multiLine: true,
+    ).firstMatch(code)?.group(0);
+    expect(found, isNotNull, reason: 'expected $head');
+    return collapse(found!);
   }
 
   test('locations use the names AppPaths uses', () {
@@ -57,14 +55,20 @@ void main() {
       read('uninstall_data.iss'),
       'function ReadDataLocations(): Integer;',
     );
-    final int flat = code.indexOf(
-      "if Layout = '${AppPaths.documentsLayoutFlat}' then",
+    // 整个分支逐字比对：里面多出任何一句（例如登记删除目标）都算红。
+    expect(
+      code,
+      contains(
+        "if Layout = '${AppPaths.documentsLayoutFlat}' then begin "
+        "DataFolder := ExpandConstant('{#FushiDocumentsDir}'); "
+        'Result := DataShared; Exit; end;',
+      ),
     );
-    expect(flat, greaterThan(0));
-    final String branch = code.substring(flat, code.indexOf('end;', flat));
-    expect(branch, contains('Result := DataShared; Exit;'));
-    expect(branch, isNot(contains('AddDataTarget')));
-    expect(code, startsWith(RegExp(r'.*begin Result := DataUnknown;')));
+    expect(
+      code,
+      contains('begin Result := DataUnknown; SetArrayLength(DataTargets, 0);'),
+      reason: 'every early exit must mean "cannot tell"',
+    );
     expect(
       RegExp(r'Result := DataOwned;').allMatches(code).length,
       1,
