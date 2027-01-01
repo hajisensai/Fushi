@@ -43,7 +43,7 @@
   "browser_extension_prepare_button": "拡張機能ファイルを準備",
   "browser_extension_prepare_hint": "検索サーバーを起動し、拡張機能をローカルに展開します。フォルダパスがクリップボードにコピーされます。",
   "browser_extension_reinstall_button": "再準備 / ファイル更新",
-  "browser_extension_signing_key_pending": "The extension's signing key could not be moved back yet. Restart Fushi and try again.",
+  "browser_extension_signing_key_pending": "拡張機能の署名鍵をまだ元に戻せていません。Fushi を再起動してからもう一度お試しください。",
   "browser_extension_status_connected": "拡張機能接続済み",
   "browser_extension_status_lost": "拡張機能が切断されました",
   "browser_extension_status_never": "拡張機能はまだ検出されていません",

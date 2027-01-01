@@ -94,7 +94,7 @@
   "ai_agent_task_done": "已完成：${op} ${summary}",
   "ai_agent_task_failed": "未完成：${op} ${summary}",
   "ai_agent_title": "AI 助手",
-  "ai_agent_tokens": "${n} tokens",
+  "ai_agent_tokens": "${n} 個 token",
   "ai_agent_tool_declined": "未執行",
   "ai_agent_tool_failed": "失敗：${code}",
   "ai_agent_tool_interrupted": "已中斷：這一步完成前應用程式已關閉",

@@ -1,13 +1,13 @@
 {
-  "visual_search_action": "Search image online",
-  "visual_search_browser_failed": "The results are ready, but no browser could be opened. Set a default browser and try again.",
-  "visual_search_confirm_body": "Only the cropped image above will be uploaded to ${service} (${host}). Nothing is sent until you confirm. The results open in your browser.",
-  "visual_search_confirm_title": "Send this image to a search service?",
-  "visual_search_confirm_upload": "Upload and search",
-  "visual_search_no_results": "The image was sent, but ${service} did not return a results page. Try again or choose another service.",
-  "visual_search_ocr_offer": "You can crop the text and look it up with an image search service. You will see the crop and the service before anything is sent.",
-  "visual_search_ocr_offer_confirm": "Crop image",
-  "visual_search_preview_label": "Cropped image to upload",
-  "visual_search_upload_failed": "Could not upload to ${service}. Check your network or choose another service.",
-  "visual_search_uploading": "Uploading to ${service}…"
+  "visual_search_action": "画像をオンラインで検索",
+  "visual_search_browser_failed": "結果の準備はできましたが、ブラウザーを開けませんでした。既定のブラウザーを設定してから、もう一度お試しください。",
+  "visual_search_confirm_body": "上の切り抜いた画像だけが ${service}（${host}）にアップロードされます。確認するまで何も送信されません。結果はブラウザーで開きます。",
+  "visual_search_confirm_title": "この画像を検索サービスに送信しますか？",
+  "visual_search_confirm_upload": "アップロードして検索",
+  "visual_search_no_results": "画像は送信されましたが、${service} から結果ページが返りませんでした。もう一度試すか、別のサービスを選んでください。",
+  "visual_search_ocr_offer": "文字を切り抜いて、画像検索サービスで調べられます。送信前に、切り抜いた画像とサービス名を確認できます。",
+  "visual_search_ocr_offer_confirm": "画像を切り抜く",
+  "visual_search_preview_label": "アップロードする切り抜き画像",
+  "visual_search_upload_failed": "${service} にアップロードできませんでした。ネットワークを確認するか、別のサービスを選んでください。",
+  "visual_search_uploading": "${service} にアップロード中…"
 }
