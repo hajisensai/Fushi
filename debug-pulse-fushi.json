@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2027-01-01T07:32:28Z",
+ "generatedAt": "2027-01-01T08:50:06Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "7b5a2a1c5058ebee7fcb867813cd85e9b4c52944",
-  "seq": 42014
+  "sha": "07bad95647939e68b756fd8e5956f4128f3584d3",
+  "seq": 42018
  },
  "builds": [
   {
@@ -225,9 +225,10 @@
   }
  ],
  "pending": {
-  "headSha": "7b5a2a1c5058ebee7fcb867813cd85e9b4c52944",
-  "headSeq": 42014,
+  "headSha": "07bad95647939e68b756fd8e5956f4128f3584d3",
+  "headSeq": 42018,
   "prs": [
+   6224,
    6223,
    6222,
    6221,
@@ -608,19 +609,19 @@
   "platforms": {
    "android": {
     "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/53106198939"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53115311628"
    },
    "windows": {
     "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/53106198881"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53115311699"
    },
    "macos": {
     "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/53106198881"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53115311699"
    },
    "ios": {
     "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/53106198881"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53115311699"
    }
   }
  },
@@ -2416,6 +2417,15 @@
    "mergedAt": "2027-01-01T07:20:55Z",
    "additions": 369,
    "deletions": 161,
+   "labels": []
+  },
+  "6224": {
+   "number": 6224,
+   "title": "feat(mining): 点了制卡弹窗马上关，卡在后台做完（重做 #6208）",
+   "author": "hajisensai",
+   "mergedAt": "2027-01-01T08:49:13Z",
+   "additions": 3350,
+   "deletions": 665,
    "labels": []
   }
  }
