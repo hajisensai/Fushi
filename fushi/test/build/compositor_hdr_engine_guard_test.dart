@@ -79,6 +79,26 @@ void main() {
     expect(angle, contains('DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709'));
   });
 
+  test('ANGLE：scRGB 只走 DirectComposition，不在窗口上建 flip 交换链（BUG-7058）', () {
+    // 同一个 HWND 由 flip 交换链呈现过之后，8-bit 的 blt 交换链再也不上屏（Present 照样
+    // 成功），关 HDR 后画面停住。
+    final String angle = _read('$patchDir/angle-scrgb-swapchain.patch');
+    expect(
+      angle,
+      contains(
+        'mDirectComposition(directComposition || '
+        'colorSpace == EGL_GL_COLORSPACE_SCRGB_LINEAR_EXT)',
+      ),
+    );
+    final Iterable<String> added = angle
+        .split('\n')
+        .where((String line) => line.startsWith('+'));
+    expect(
+      added.where((String line) => line.contains('CreateSwapChainForHwnd')),
+      isEmpty,
+    );
+  });
+
   test('引擎：HDR 窗口 surface 带 scRGB-linear 色彩空间，且以它为能力前提', () {
     final String engine = _read('$patchDir/engine-hdr-output.patch');
     // 3.50 起窗口 surface 的属性表由 CreateWindowSurfaceWithConfig 拼：色彩空间

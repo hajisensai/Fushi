@@ -676,5 +676,11 @@
   "dialog_cancel": "ยกเลิก",
   "anki_note_open_failed": "ไม่สามารถเปิดบัตรใน Anki ได้",
   "anki_open_no_card": "ไม่พบบัตรสำหรับคำนี้ใน Anki",
-  "anki_card_action_failed": "การดำเนินการบัตรล้มเหลว กรุณาลองอีกครั้ง"
+  "anki_card_action_failed": "การดำเนินการบัตรล้มเหลว กรุณาลองอีกครั้ง",
+  "popup_nav_dictionary_count": "Dictionary {current}/{total}",
+  "popup_nav_entry_count": "Entry {current}/{total}",
+  "popup_nav_dictionary_filter": "Search dictionary names",
+  "popup_nav_choose_dictionary": "Choose dictionary",
+  "popup_nav_next_dictionary_named": "Next: {name}",
+  "popup_nav_prev_dictionary_named": "Previous: {name}"
 }

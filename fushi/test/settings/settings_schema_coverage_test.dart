@@ -1236,8 +1236,9 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
       'test/dictionary/popup_instant_scroll_step_guard_test.dart',
   'lookup/Instant scroll touch step':
       'test/dictionary/popup_instant_scroll_step_guard_test.dart',
-  // 弹窗跳转按钮（MDu3nqGVHc）与词头行放不下时的去处：写 prefsRepo；注入 / theme 下发与真 Chrome
-  // 里按钮的展开方式、左右、上下位置、分组、第二排由专项测试覆盖（harness 设置页里没有弹窗）。
+  // 弹窗跳转条（MDu3nqGVHc）与词头行放不下时的去处：写 prefsRepo；注入 / theme 下发与真 Chrome
+  // 里跳转条的样式、左右、上下位置、分组、第二排由专项测试覆盖；app 内画在卡片外侧的那份见
+  // test/lookup/popup_jump/（harness 设置页里没有弹窗）。
   'lookup/Jump buttons':
       'test/pages/popup_settings_injection_memo_test.dart + test/dictionary/popup_nav_buttons_test.dart',
   'lookup/Jump buttons on the': 'test/dictionary/popup_nav_buttons_test.dart',

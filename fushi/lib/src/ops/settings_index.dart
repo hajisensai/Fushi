@@ -833,8 +833,13 @@ Future<void> applySettingsIndexValue(
       final bool? legacy = item.fromSwitch == null
           ? null
           : tryParseSettingsCliBool(raw);
+      final Object? renamed = item.legacyTokens?[raw.trim().toLowerCase()];
       final int index = indexOfCtlSettingOption(
-        legacy == null ? raw : ctlSettingOptionToken(item.fromSwitch!(legacy)),
+        legacy != null
+            ? ctlSettingOptionToken(item.fromSwitch!(legacy))
+            : renamed != null
+            ? ctlSettingOptionToken(renamed)
+            : raw,
         tokens: <String>[
           for (final SettingsSegmentOption<Object> option in choices)
             ctlSettingOptionToken(option.value),

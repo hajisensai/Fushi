@@ -9,10 +9,13 @@ library;
 
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter/gestures.dart'
     show GestureDisposition, PanGestureRecognizer;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/lookup/popup_jump/popup_jump_geometry.dart';
+import 'package:fushi/src/lookup/popup_jump/popup_jump_state.dart';
 import 'package:fushi/src/lookup/popup_nav_options.dart';
 import 'package:fushi/src/models/popup_header_buttons.dart';
 import 'package:fushi/src/models/preferences_repository.dart'
@@ -94,7 +97,7 @@ class LookupPopupPreviewLook {
     navLeft: prefs.popupNavLeft,
     navPosition: prefs.popupNavPosition / 100,
     navSize: prefs.popupNavSize / 100,
-    navGroups: PopupNavGroup.values.where(prefs.popupNavGroupEnabled).length,
+    navGroups: PopupNavGroup.values.where(prefs.popupNavGroupEnabled).toSet(),
     pinned: prefs.popupHeaderButtons.zone(PopupHeaderButtonTier.pinned).length,
     wrap: prefs.popupHeaderOverflowWrap,
     background: background,
@@ -105,14 +108,14 @@ class LookupPopupPreviewLook {
   final PopupNavDisplay nav;
   final bool navLeft;
 
-  /// 跳转按钮的上下位置，0 = 最上，1 = 最下。
+  /// 跳转条的上下位置，0 = 最上，1 = 最下。
   final double navPosition;
 
-  /// 跳转按钮的大小倍率，1 = 默认。
+  /// 跳转条的大小倍率，1 = 默认。
   final double navSize;
 
-  /// 留着几组跳转按钮；0 = 没有按钮。
-  final int navGroups;
+  /// 跳转条留着哪几组；空 = 没有跳转条。
+  final Set<PopupNavGroup> navGroups;
 
   /// 常驻词头行的按钮数（含跟在词头后面的发音）。
   final int pinned;
@@ -131,7 +134,7 @@ class LookupPopupPreviewLook {
       other.navLeft == navLeft &&
       other.navPosition == navPosition &&
       other.navSize == navSize &&
-      other.navGroups == navGroups &&
+      setEquals(other.navGroups, navGroups) &&
       other.pinned == pinned &&
       other.wrap == wrap &&
       other.background == background;
@@ -142,6 +145,7 @@ class LookupPopupPreviewLook {
     nav,
     navLeft,
     navPosition,
+    navSize,
     navSize,
     navGroups,
     pinned,
@@ -283,6 +287,20 @@ class _LookupPopupSizePreviewState extends State<LookupPopupSizePreview> {
     final bool gripLeft = popup.right <= selection.left;
     final bool gripTop = popup.bottom <= selection.top;
 
+    final ({PopupJumpPlacement? placement, bool tabs, int parts}) jump =
+        _jumpPreview(
+          look: widget.look,
+          screen: screen,
+          topReserve: topReserve,
+          popup: popup,
+          selection: selection,
+          uiScale: widget.uiScale,
+          touch: switch (Theme.of(context).platform) {
+            TargetPlatform.android || TargetPlatform.iOS => true,
+            _ => false,
+          },
+        );
+
     final _PreviewPalette palette = _PreviewPalette.of(context);
     final FushiRoleColors roles = FushiRoleColors.of(context);
     final TextStyle? caption = Theme.of(
@@ -377,10 +395,36 @@ class _LookupPopupSizePreviewState extends State<LookupPopupSizePreview> {
                             ink: roles.label,
                             faint: roles.secondaryLabel,
                             accent: roles.accent,
-                            navFill: palette.navFill,
+                            navInline: jump.parts > 0 && jump.placement == null,
                           ),
                         ),
                       ),
+                      if (jump.placement case final PopupJumpPlacement placed)
+                        AnimatedPositioned(
+                          key: const ValueKey<String>(
+                            'lookup_popup_size_preview_jump',
+                          ),
+                          duration: motion,
+                          curve: FushiMotion.standard,
+                          left: placed.rect.left * scale,
+                          top: placed.rect.top * scale,
+                          width: placed.rect.width * scale,
+                          height: placed.rect.height * scale,
+                          child: IgnorePointer(
+                            child: CustomPaint(
+                              painter: _MiniJumpPainter(
+                                vertical: placed.side.vertical,
+                                towardsLeft: placed.side == PopupJumpSide.right,
+                                tabs: jump.tabs,
+                                parts: jump.parts,
+                                fill: palette.navFill,
+                                line: roles.separator,
+                                ink: roles.secondaryLabel,
+                                accent: roles.accent,
+                              ),
+                            ),
+                          ),
+                        ),
                       if (draggable)
                         AnimatedPositioned(
                           duration: motion,
@@ -525,7 +569,167 @@ class _ImmediatePan extends PanGestureRecognizer {
   }
 }
 
-/// 缩小版弹窗：词头行（词、按钮、「⋯」）、释义列、跳转按钮。只表达结构与配色，不画真字。
+/// 这份设置下跳转条摆在哪、画几格：与真弹窗同一个 [resolvePopupJumpPlacement]。[placement]
+/// 为 null 而 [parts] > 0 = 四面都没地方，网页在正文上方自己留一行。
+({PopupJumpPlacement? placement, bool tabs, int parts}) _jumpPreview({
+  required LookupPopupPreviewLook look,
+  required Size screen,
+  required double topReserve,
+  required Rect popup,
+  required Rect selection,
+  required double uiScale,
+  required bool touch,
+}) {
+  final PopupJumpConfig config = PopupJumpConfig(
+    display: look.nav,
+    touch: touch,
+    left: look.navLeft,
+    groups: look.navGroups,
+    scale: uiScale,
+    size: look.navSize,
+  );
+  final List<PopupJumpSegment> segments = popupJumpSegments(
+    config,
+    PopupJumpState.nominal,
+  );
+  final bool tabs = look.nav == PopupNavDisplay.tabs;
+  if (segments.isEmpty) return (placement: null, tabs: tabs, parts: 0);
+  final int dictionaries = PopupJumpState.nominal.dictionaries.length;
+  PopupJumpPlacement? place(PopupJumpConfig fitted) {
+    final PopupJumpMetrics metrics = PopupJumpMetrics.of(fitted);
+    PopupJumpExtent extent({required bool vertical}) => metrics.extent(
+      display: look.nav,
+      segments: segments,
+      tabs: dictionaries,
+      vertical: vertical,
+    );
+    return resolvePopupJumpPlacement(
+      card: popup,
+      safe: Rect.fromLTRB(
+        0,
+        math.min(topReserve, screen.height),
+        screen.width,
+        screen.height,
+      ),
+      selection: selection,
+      left: look.navLeft,
+      position: look.navPosition,
+      vertical: extent(vertical: true),
+      horizontal: extent(vertical: false),
+    );
+  }
+
+  return (
+    placement: fitPopupJump(config, place)?.placement,
+    tabs: tabs,
+    parts: tabs
+        ? segments.contains(PopupJumpSegment.dictionaries)
+              ? dictionaries
+              : segments.length
+        : segments.length,
+  );
+}
+
+/// 缩小版跳转条：竖条是一枚胶囊，每段上下箭头夹一个读数；书签是一列长短不一的小条。
+class _MiniJumpPainter extends CustomPainter {
+  const _MiniJumpPainter({
+    required this.vertical,
+    required this.towardsLeft,
+    required this.tabs,
+    required this.parts,
+    required this.fill,
+    required this.line,
+    required this.ink,
+    required this.accent,
+  });
+
+  final bool vertical;
+
+  /// 卡片在左边：书签从左缘伸出来。
+  final bool towardsLeft;
+  final bool tabs;
+  final int parts;
+  final Color fill;
+  final Color line;
+  final Color ink;
+  final Color accent;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final Rect box = Offset.zero & size;
+    final Radius round = Radius.circular(
+      tabs ? 2 : math.min(size.width, size.height) / 2,
+    );
+    canvas
+      ..drawRRect(RRect.fromRectAndRadius(box, round), Paint()..color = fill)
+      ..drawRRect(
+        RRect.fromRectAndRadius(box, round).deflate(0.25),
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 0.5
+          ..color = line,
+      );
+    final double length = vertical ? size.height : size.width;
+    final double cross = vertical ? size.width : size.height;
+    // 沿排列方向 [along]、垂直方向 [across] 的一小条。
+    void mark(
+      double along,
+      double span,
+      double across,
+      double w,
+      Color color,
+    ) => canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        vertical
+            ? Rect.fromLTWH(across, along, w, span)
+            : Rect.fromLTWH(along, across, span, w),
+        const Radius.circular(1),
+      ),
+      Paint()..color = color,
+    );
+    if (tabs) {
+      final double step = length / parts;
+      for (int i = 0; i < parts; i++) {
+        final bool current = i == 1 || parts == 1;
+        final double w = cross * (!vertical || current ? 0.84 : 0.66);
+        mark(
+          step * i + step * 0.2,
+          step * 0.6,
+          !vertical || towardsLeft ? cross * 0.08 : cross * 0.92 - w,
+          w,
+          current ? accent : ink.withValues(alpha: 0.4),
+        );
+      }
+      return;
+    }
+    final double step = length / (parts * 3);
+    for (int i = 0; i < parts * 3; i++) {
+      final bool readout = i % 3 == 1;
+      final double w = cross * (readout ? 0.6 : 0.3);
+      mark(
+        step * (i + 0.5) - math.min(1.2, step * 0.2),
+        math.min(2.4, step * 0.4),
+        (cross - w) / 2,
+        w,
+        readout ? accent : ink,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_MiniJumpPainter old) =>
+      old.vertical != vertical ||
+      old.towardsLeft != towardsLeft ||
+      old.tabs != tabs ||
+      old.parts != parts ||
+      old.fill != fill ||
+      old.line != line ||
+      old.ink != ink ||
+      old.accent != accent;
+}
+
+/// 缩小版弹窗：词头行（词、按钮、「⋯」）、释义列。只表达结构与配色，不画真字；跳转条在卡片外面，
+/// 见 [_MiniJumpPainter]。
 class _MiniPopupPainter extends CustomPainter {
   const _MiniPopupPainter({
     required this.look,
@@ -534,7 +738,7 @@ class _MiniPopupPainter extends CustomPainter {
     required this.ink,
     required this.faint,
     required this.accent,
-    required this.navFill,
+    required this.navInline,
   });
 
   final LookupPopupPreviewLook look;
@@ -545,7 +749,9 @@ class _MiniPopupPainter extends CustomPainter {
   final Color ink;
   final Color faint;
   final Color accent;
-  final Color navFill;
+
+  /// 卡片四面都放不下跳转条：正文上方留出一行。
+  final bool navInline;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -612,18 +818,12 @@ class _MiniPopupPainter extends CustomPainter {
       bodyTop += 8 * u;
     }
 
-    // 跳转按钮：收起是边上的小把手，一直展开是一条竖胶囊，正文让出它的宽。
-    final bool navShown = look.nav != PopupNavDisplay.off && look.navGroups > 0;
-    final bool navOpen = navShown && look.nav == PopupNavDisplay.open;
-    final double nu = u * look.navSize;
-    final double navWidth = navOpen ? 9 * nu : 5 * nu;
-    final double navHeight = math.min(
-      navOpen ? 16.0 * nu * look.navGroups : 12 * nu,
-      size.height - 4,
-    );
-    final double gutter = navOpen ? navWidth + 3 * u : 0;
-    final double left = pad + (look.navLeft ? gutter : 0);
-    final double right = size.width - pad - (look.navLeft ? 0 : gutter);
+    if (navInline) {
+      bar(pad, bodyTop - 2 * u, size.width - pad * 2, 5 * u, accent);
+      bodyTop += 8 * u;
+    }
+    final double left = pad;
+    final double right = size.width - pad;
 
     // 释义：每列一个词典名加几行字。
     final double gap = 7 * u;
@@ -643,23 +843,6 @@ class _MiniPopupPainter extends CustomPainter {
       }
     }
 
-    if (navShown) {
-      final double top = 2 + (size.height - 4 - navHeight) * look.navPosition;
-      final double nx = look.navLeft ? 1.5 : size.width - 1.5 - navWidth;
-      bar(nx, top, navWidth, navHeight, navOpen ? navFill : accent);
-      if (navOpen) {
-        for (int i = 0; i < look.navGroups * 2; i++) {
-          canvas.drawCircle(
-            Offset(
-              nx + navWidth / 2,
-              top + navHeight * (i + 0.5) / (look.navGroups * 2),
-            ),
-            1.2 * nu,
-            Paint()..color = accent,
-          );
-        }
-      }
-    }
     canvas
       ..restore()
       ..drawRRect(
@@ -679,7 +862,7 @@ class _MiniPopupPainter extends CustomPainter {
       old.ink != ink ||
       old.faint != faint ||
       old.accent != accent ||
-      old.navFill != navFill;
+      old.navInline != navInline;
 }
 
 /// 预览屏幕里的「正文」：横排画行、竖排画列，只是示意。
@@ -727,7 +910,7 @@ class _TextLinesPainter extends CustomPainter {
       oldDelegate.color != color || oldDelegate.vertical != vertical;
 }
 
-/// 预览缩略图的面色：屏幕底、屏幕上的正文、弹窗卡面（与真弹窗同一底色）、跳转按钮条。
+/// 预览缩略图的面色：屏幕底、屏幕上的正文、弹窗卡面（与真弹窗同一底色）、跳转条。
 @immutable
 class _PreviewPalette implements FushiSkinStyle {
   const _PreviewPalette({

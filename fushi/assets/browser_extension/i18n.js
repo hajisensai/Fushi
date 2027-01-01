@@ -256,6 +256,12 @@
     NavTop: 'popup_nav_top',
     NavBottom: 'popup_nav_bottom',
     NavMore: 'popup_nav_more',
+    NavDictionaryCount: 'popup_nav_dictionary_count',
+    NavEntryCount: 'popup_nav_entry_count',
+    NavDictionaryFilter: 'popup_nav_dictionary_filter',
+    NavChooseDictionary: 'popup_nav_choose_dictionary',
+    NavNextDictionaryNamed: 'popup_nav_next_dictionary_named',
+    NavPrevDictionaryNamed: 'popup_nav_prev_dictionary_named',
   };
   // 已制卡 ✓ 的提示与操作面板：popup.js 读 window.i18n<名字>，app 内由 popup_settings_injection.dart
   // 按 app 语言注入。扩展此前没有注入，面板在所有语言下都是 popup.js 里的中文回落。派生方式同上。

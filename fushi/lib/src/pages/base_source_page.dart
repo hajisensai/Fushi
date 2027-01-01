@@ -1237,6 +1237,12 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
         setState(() => item.entranceSettled = settled);
       },
       screen: screen,
+      // 卡片外侧的跳转条不盖住被查的词，也不压到顶栏 / 底栏。
+      selectionRect: item.selectionRect,
+      reserve: EdgeInsets.only(
+        top: popupTopReserve,
+        bottom: popupBottomReserve,
+      ),
       child: _withPopupSettingsPanel(
         visible: item.visible && _popupHidingDialogDepth == 0,
         builder: (VoidCallback? openSettings) => DictionaryPopupLayer(

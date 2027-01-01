@@ -676,5 +676,11 @@
   "dialog_cancel": "취소",
   "anki_note_open_failed": "Anki에서 카드를 열 수 없습니다.",
   "anki_open_no_card": "Anki에서 이 단어의 카드를 찾을 수 없습니다.",
-  "anki_card_action_failed": "카드 작업 실패. 다시 시도하세요."
+  "anki_card_action_failed": "카드 작업 실패. 다시 시도하세요.",
+  "popup_nav_dictionary_count": "사전 {current}/{total}",
+  "popup_nav_entry_count": "표제어 {current}/{total}",
+  "popup_nav_dictionary_filter": "사전 이름 검색",
+  "popup_nav_choose_dictionary": "사전 선택",
+  "popup_nav_next_dictionary_named": "다음 사전: {name}",
+  "popup_nav_prev_dictionary_named": "이전 사전: {name}"
 }

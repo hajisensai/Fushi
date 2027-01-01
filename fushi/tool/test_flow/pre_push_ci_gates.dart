@@ -53,7 +53,7 @@ enum LocalGate {
   releasePolicy,
 
   /// The `python3 …_test.py` unit tests of ci-config-gate (`tool/` and
-  /// `.github/scripts/`).
+  /// `.github/scripts/`, and ci/ios_sdk_test.py).
   toolPythonTests,
 
   /// services/leaderboard `npm test`.
@@ -200,6 +200,7 @@ kPrGateSteps = <String, Map<String, GateCoverage>>{
     ),
     'Release relabel unit tests': GateCoverage.local(LocalGate.toolPythonTests),
     'Release promote unit tests': GateCoverage.local(LocalGate.toolPythonTests),
+    'iOS SDK check unit tests': GateCoverage.local(LocalGate.toolPythonTests),
     'Symbol index unit tests': GateCoverage.local(LocalGate.toolPythonTests),
     'Extension ABI extractor unit tests': GateCoverage.local(
       LocalGate.toolPythonTests,

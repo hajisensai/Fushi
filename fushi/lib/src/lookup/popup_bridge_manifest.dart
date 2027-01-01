@@ -52,6 +52,8 @@ enum PopupExtensionRoute {
 /// popupSettings = 弹窗内改设置：拖侧边把手存位置；应用外查词窗与扩展另用它画整页「弹窗设置」面板
 /// （请求形状见 `lookup_popup_settings_port.dart`）。扩展只在网页里的第一层给，嵌套卡片与侧栏没有自己的
 /// 尺寸盒。
+/// popupNavState = 跳转条的状态（第几本词典 / 第几个词条、能往哪走、当前词条有哪些词典），宿主据此
+/// 把跳转条画在卡片外侧（`lookup/popup_jump/popup_jump_state.dart`）；只在变化时发，不等回包。
 /// 原生插件的 _fushiLockBridge 握手独立于业务协议，绝不注册为业务 handler。
 enum PopupBridge {
   dictStorage(
@@ -155,6 +157,11 @@ enum PopupBridge {
     'popupSettings',
     PopupBridgeGroup.layout,
     PopupExtensionRoute.content,
+  ),
+  popupNavState(
+    'popupNavState',
+    PopupBridgeGroup.layout,
+    PopupExtensionRoute.none,
   ),
   minedCardAction(
     'minedCardAction',

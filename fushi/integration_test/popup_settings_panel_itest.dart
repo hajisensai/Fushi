@@ -13,7 +13,7 @@ import 'package:fushi/src/lookup/popup_nav_options.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
-    show DictionaryPopupWebViewState;
+    show DictionaryPopupWebView, DictionaryPopupWebViewState;
 import 'package:fushi/src/pages/implementations/home_dictionary_page.dart';
 import 'package:fushi/src/pages/implementations/home_page.dart'
     show HomePage, HomeTab;
@@ -32,12 +32,12 @@ import 'test_helpers.dart';
 ///
 /// 路径：首页查词 tab → 生产 `_pushNestedPopup` 开「足」的弹窗（真 WebView）→ 滚到 200px →
 /// 「⋯」→「弹窗设置」（走 popup.js onclick → `onOpenSettings` 桥 → Flutter 面板）→ 焦点驱动切到
-/// 「跳转」把按钮挪到另一边 → 切到「排版」改列数 → 每改一次断言：弹窗 WebView 里的把手 / 列数变了、
+/// 「跳转」把跳转条挪到另一边 → 切到「排版」改列数 → 每改一次断言：弹窗旁的跳转条 / 弹窗里的列数变了、
 /// 偏好写进去了、还是同一个 WebView、同一个词、同一个滚动位置 → 关面板，弹窗还在。
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
-  testWidgets('弹窗设置面板：改把手位置与列数，弹窗当场跟着变', (WidgetTester tester) async {
+  testWidgets('弹窗设置面板：改跳转条位置与列数，弹窗当场跟着变', (WidgetTester tester) async {
     await launchFushiTestApp();
     expect(await waitForHome(tester), isTrue, reason: '主页应在 90s 内出现');
     await tester.pump(const Duration(seconds: 2));
@@ -54,7 +54,7 @@ void main() {
       await prefs.setPopupNavLeft(oldLeft);
       prefs.setPopupDictionaryColumns(oldColumns);
     });
-    await prefs.setPopupNavDisplay(PopupNavDisplay.folded);
+    await prefs.setPopupNavDisplay(PopupNavDisplay.bar);
     await prefs.setPopupNavLeft(false);
     prefs.setPopupDictionaryColumns(2);
 
@@ -132,8 +132,19 @@ void main() {
         1,
       ),
       isTrue,
-      reason: '弹窗里的把手要当场换到左边',
+      reason: '弹窗要当场收到换边',
     );
+    // 跳转条画在弹窗外侧（放得下的时候）：换到弹窗左边。
+    final Finder bar = find.byKey(const ValueKey<String>('popup-jump-bar'));
+    if (bar.evaluate().isNotEmpty) {
+      final Rect placed = tester.getRect(bar);
+      final Rect popup = tester.getRect(
+        find.byType(DictionaryPopupWebView).last,
+      );
+      if (placed.height > placed.width) {
+        expect(placed.center.dx, lessThan(popup.center.dx));
+      }
+    }
     await _shotPopup(page, 'panel-04-nav-left');
     expect(
       (await captureFlutterFrame(tester, 'panel-04-nav-left')).saved,

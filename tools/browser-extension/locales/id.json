@@ -676,5 +676,11 @@
   "dialog_cancel": "BATAL",
   "anki_note_open_failed": "Tidak dapat membuka kartu di Anki.",
   "anki_open_no_card": "Tidak ada kartu untuk kata ini di Anki.",
-  "anki_card_action_failed": "Tindakan kartu gagal. Silakan coba lagi."
+  "anki_card_action_failed": "Tindakan kartu gagal. Silakan coba lagi.",
+  "popup_nav_dictionary_count": "Dictionary {current}/{total}",
+  "popup_nav_entry_count": "Entry {current}/{total}",
+  "popup_nav_dictionary_filter": "Search dictionary names",
+  "popup_nav_choose_dictionary": "Choose dictionary",
+  "popup_nav_next_dictionary_named": "Next: {name}",
+  "popup_nav_prev_dictionary_named": "Previous: {name}"
 }

@@ -612,10 +612,14 @@ void main() {
     for (final (String raw, PopupNavDisplay want)
         in <(String, PopupNavDisplay)>[
           ('false', PopupNavDisplay.off),
-          ('true', PopupNavDisplay.folded),
-          ('open', PopupNavDisplay.open),
+          ('true', PopupNavDisplay.bar),
+          ('tabs', PopupNavDisplay.tabs),
+          // 改版前的两个选项名。
+          ('open', PopupNavDisplay.bar),
           ('off', PopupNavDisplay.off),
-          ('on', PopupNavDisplay.folded),
+          ('folded', PopupNavDisplay.bar),
+          ('off', PopupNavDisplay.off),
+          ('on', PopupNavDisplay.bar),
         ]) {
       await applySettingsIndexValue(entry, settings, raw);
       expect(prefs.popupNavDisplay, want, reason: raw);

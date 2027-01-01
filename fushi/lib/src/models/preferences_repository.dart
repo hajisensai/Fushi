@@ -2201,25 +2201,25 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
-  /// 查词弹窗 / 查词页右侧的跳转按钮排（上 / 下一个词典、词条，到顶 / 到底）。
+  /// 查词弹窗 / 查词页的跳转条（上 / 下一本词典、词条，到顶 / 到底）要不要。
   bool get popupNavButtons => prefOf<bool>('popup_nav_buttons', true);
 
-  /// 跳转按钮怎么出现。「不要」就是旧开关 `popup_nav_buttons` 关着，「收起 / 一直展开」由
-  /// `popup_nav_always_open` 分——旧用户关过的仍是不要，开着的仍是收起。
+  /// 跳转条长什么样。「不要」就是旧开关 `popup_nav_buttons` 关着，竖条 / 词典书签由
+  /// `popup_nav_tabs` 分——旧用户关过的仍是不要，其余（收起、一直展开）一律是竖条。
   PopupNavDisplay get popupNavDisplay => !popupNavButtons
       ? PopupNavDisplay.off
-      : get(kPopupNavAlwaysOpenPref)
-      ? PopupNavDisplay.open
-      : PopupNavDisplay.folded;
+      : get(kPopupNavTabsPref)
+      ? PopupNavDisplay.tabs
+      : PopupNavDisplay.bar;
 
   Future<void> setPopupNavDisplay(PopupNavDisplay value) async {
-    // 「不要」只关总开关，不动「一直展开」：下次再打开还是原来那种。
+    // 「不要」只关总开关，不动样式：下次再打开还是原来那种。
     if (value == PopupNavDisplay.off) {
       await setPref('popup_nav_buttons', false);
     } else {
       await setPrefs(<String, dynamic>{
         'popup_nav_buttons': true,
-        kPopupNavAlwaysOpenPref.name: value == PopupNavDisplay.open,
+        kPopupNavTabsPref.name: value == PopupNavDisplay.tabs,
       });
     }
     notifyListeners();

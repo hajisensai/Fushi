@@ -1454,6 +1454,12 @@ String popupTocI18nJs() {
     'NavTop': t.popup_nav_top,
     'NavBottom': t.popup_nav_bottom,
     'NavMore': t.popup_nav_more,
+    'NavDictionaryCount': t.popup_nav_dictionary_count,
+    'NavEntryCount': t.popup_nav_entry_count,
+    'NavDictionaryFilter': t.popup_nav_dictionary_filter,
+    'NavChooseDictionary': t.popup_nav_choose_dictionary,
+    'NavNextDictionaryNamed': t.popup_nav_next_dictionary_named,
+    'NavPrevDictionaryNamed': t.popup_nav_prev_dictionary_named,
   };
   final StringBuffer sb = StringBuffer();
   strings.forEach((String name, String value) {

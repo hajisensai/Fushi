@@ -92,6 +92,8 @@ void main() {
         // `scope.dictName` 真名。
         'displayName: __fushiDictDisplayName(dictName),',
         "return term + ' › ' + __fushiDictDisplayName(scope.dictName);",
+        // 跳转条的按钮文字、读法与词典列表；跳转按序号走，不拿名字当键。
+        "return name ? String(__fushiDictDisplayName(name) || name) : '';",
       ];
 
       final List<String> offenders = <String>[];
