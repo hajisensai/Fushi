@@ -333,6 +333,10 @@ def main() -> int:
     args = parser.parse_args()
     repo = os.environ["GITHUB_REPOSITORY"]
     if args.platform == "ready":
+        shallow = subprocess.run(["git", "rev-parse", "--is-shallow-repository"], check=True,
+                                 capture_output=True, text=True, cwd=ROOT).stdout.strip()
+        if shallow != "false":
+            raise SystemExit("this is a shallow clone: the release sequence counts all commits")
         print(json.dumps(ready(release_gate.gh_api, repo, args.sha, sequence_of(args.sha))))
         return 0
     hit = False
