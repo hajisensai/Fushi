@@ -111,6 +111,34 @@ void main() {
     expect(net(), 1300);
   });
 
+  test('reflow：只换了排版，当前单元不结算；来回多次之后翻走，只计真读过的', () {
+    ledger.arrive(0, 500);
+    ledger.arrive(500, 1000);
+    final int before = net();
+    for (int i = 0; i < 3; i++) {
+      // 侧板打开：页首换成靠前 / 靠后的字、可见区间变短，都还是这一页。
+      expect(ledger.reflow(500, 740), isTrue);
+      expect(ledger.reflow(620, -1), isTrue, reason: '终点探不到照样不算翻走');
+      expect(ledger.reflow(500, 1000), isTrue);
+    }
+    expect(net(), before);
+    expect(retracts, isEmpty);
+    expect(ledger.current, (500, 1000));
+    // 变宽露出更多：接上尾部。
+    expect(ledger.reflow(500, 1200), isTrue);
+    expect(ledger.current, (500, 1200));
+    ledger.arrive(1200, 1700);
+    expect(net(), 1200);
+  });
+
+  test('reflow：没有当前单元、或起点不在当前单元里 → 不处理，交回 arrive', () {
+    expect(ledger.reflow(0, 500), isFalse);
+    expect(ledger.current, isNull);
+    ledger.arrive(0, 500);
+    expect(ledger.reflow(500, 900), isFalse);
+    expect(ledger.current, (0, 500));
+  });
+
   test('leave：并入 + 按终点入账并清空（跳走 / 显式跳句；关书不调）', () {
     ledger.arrive(0, 500);
     ledger.leave();

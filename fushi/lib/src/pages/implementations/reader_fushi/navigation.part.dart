@@ -465,6 +465,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     _readLedger.leave();
     // BUG-1231 / TODO-1309：新导航先作废上一代的章内精确定位。
     _preciseLocateQueue.clear();
+    _viewport.holdRestoredAnchor = false;
     // 代际 +1、换章号与恢复目标、可信位置换成目标、挂遮罩、武装看门狗、换等待句柄
     // 全在位置机一次完成。句尾锚只属于显式带它的这次导航（TODO-1308 问题②），
     // fragment 也一样（HBK-AUDIT-037：上次内链的残留不得漏进本次 setup 脚本）。
@@ -1425,7 +1426,12 @@ extension _ReaderNavigation on _ReaderFushiPageState {
       chapter: _currentChapter,
       charOffset: snapshot.charOffsetEnd,
     );
-    if (unitStart >= 0 && unitEnd > unitStart) {
+    if (snapshot.geometryHeld &&
+        unitStart >= 0 &&
+        _readLedger.reflow(unitStart, unitEnd)) {
+      // 侧板开合 / 拖窗口 / 改边距只是换了排版，人没翻页：不结算当前单元，也不算「翻页后
+      // 开始」的那一次翻页。
+    } else if (unitStart >= 0 && unitEnd > unitStart) {
       _traceArrive(unitStart, unitEnd);
       // 「翻页后开始」：先喂门（首次翻页即起表）再 arrive——打开时停着读的那页在
       // 翻走那一刻入账，落进刚开的段（BUG-3100：旧顺序先 arrive，时钟还停着，
