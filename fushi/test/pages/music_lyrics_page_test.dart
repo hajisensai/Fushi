@@ -1574,6 +1574,104 @@ void main() {
     await unmountPage(tester);
   });
 
+  // #6353（rf--UcsGta）：无时间歌词同样有相邻行上下文，高级制卡必须提供句子分区
+  // （不给音频分区）并把前后文写进卡片；只有单行无邻居时不显示句子分区。
+  testWidgets('无时间歌词的高级制卡：有前后句选取、无音频分区，选中前后句写进卡片', (WidgetTester tester) async {
+    final File lrc = File('${dir.path}${Platform.pathSeparator}song.lrc');
+    if (lrc.existsSync()) lrc.deleteSync();
+    File(
+      '${dir.path}${Platform.pathSeparator}song.txt',
+    ).writeAsStringSync('夜に駆ける\n沈むように\n溶けていく\n月の光\n');
+    await pumpPage(tester);
+    await tester.pump();
+    final Rect row = tester.getRect(find.bySemanticsLabel('沈むように'));
+    await tester.longPressAt(row.centerLeft + const Offset(14, 0));
+    await tester.pump();
+
+    final dynamic state = tester.state(find.byType(MusicLyricsPage));
+    final AdvancedMiningSections sections =
+        await tester.runAsync(
+              () =>
+                  state.buildAdvancedMiningSections(matched: '沈む')
+                      as Future<AdvancedMiningSections>,
+            )
+            as AdvancedMiningSections;
+    expect(sections.sentence, isNotNull, reason: '无时间多行歌词应提供前后句选取');
+    expect(sections.audio, isNull, reason: '无时间歌词没有可裁剪的音频区间');
+
+    final AdvancedMiningSentenceSection sentence = sections.sentence!;
+    expect(await tester.runAsync(() => sentence.setContext(1, 1)), 2);
+    final Map<String, Object?> preview = (await tester.runAsync(
+      sentence.fetchPreview,
+    ))!;
+    expect(preview['prev'], <String>['夜に駆ける']);
+    expect(preview['current'], '沈むように');
+    expect(preview['next'], <String>['溶けていく']);
+
+    await tester.runAsync(
+      () =>
+          state.onMineFromPopup(<String, String>{
+                'expression': '沈む',
+                'reading': 'しずむ',
+                'glossary': 'sink',
+              })
+              as Future<Object?>,
+    );
+    expect(anki.mined.single.sentence, '夜に駆ける\n沈むように\n溶けていく');
+    expect(anki.mined.single.sentenceAudioPath, isNull);
+
+    // 锁定上下文在无时间歌词上同样生效：切行后依然能打开句子分区并沿用锁定的句子。
+    await tester.runAsync(() => sentence.setContext(1, 0));
+    await tester.runAsync(() => sentence.setLocked!(true));
+    final Rect nextRow = tester.getRect(find.bySemanticsLabel('月の光'));
+    await tester.longPressAt(nextRow.centerLeft + const Offset(14, 0));
+    await tester.pump();
+    await tester.runAsync(
+      () =>
+          state.onMineFromPopup(<String, String>{
+                'expression': '月',
+                'reading': 'つき',
+              })
+              as Future<Object?>,
+    );
+    expect(anki.mined.last.sentence, '夜に駆ける\n沈むように');
+    await tester.runAsync(() => sentence.setLocked!(false));
+
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 50)),
+    );
+    await unmountPage(tester);
+  });
+
+  testWidgets('无时间单行歌词没有上下文邻居时，高级制卡不显示句子分区', (WidgetTester tester) async {
+    final File lrc = File('${dir.path}${Platform.pathSeparator}song.lrc');
+    if (lrc.existsSync()) lrc.deleteSync();
+    File(
+      '${dir.path}${Platform.pathSeparator}song.txt',
+    ).writeAsStringSync('沈むように\n');
+    await pumpPage(tester);
+    await tester.pump();
+    final Rect row = tester.getRect(find.bySemanticsLabel('沈むように'));
+    await tester.longPressAt(row.centerLeft + const Offset(14, 0));
+    await tester.pump();
+
+    final dynamic state = tester.state(find.byType(MusicLyricsPage));
+    final AdvancedMiningSections sections =
+        await tester.runAsync(
+              () =>
+                  state.buildAdvancedMiningSections(matched: '沈む')
+                      as Future<AdvancedMiningSections>,
+            )
+            as AdvancedMiningSections;
+    expect(sections.sentence, isNull, reason: '只有单行、没有前后句上下文时不显示句子分区');
+    expect(sections.audio, isNull);
+
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 50)),
+    );
+    await unmountPage(tester);
+  });
+
   // 双屏副屏：查词显示在副屏「查词」页时，「查词时暂停」仍按设置生效（与页内弹窗同一入口），
   // 副屏关掉查词时续播；副屏随屏幕 / 顶屏 stop 消失时只撤标记、不自己播起来。
   group('pause on lookup with the dual-screen companion', () {

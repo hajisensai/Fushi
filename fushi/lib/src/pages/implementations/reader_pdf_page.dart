@@ -21,7 +21,9 @@ import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
 import 'package:fushi/src/epub/book_file_location.dart';
+import 'package:fushi/src/lookup/captured_context_sentences.dart';
 import 'package:fushi/src/lookup/sentence_extraction.dart';
+import 'package:fushi/src/media/audiobook/mining_sentence_draft.dart';
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
 import 'package:fushi/src/media/audiobook/audiobook_jump.dart';
 import 'package:fushi/src/media/audiobook/audiobook_launch_refusal.dart';
@@ -36,7 +38,7 @@ import 'package:fushi/src/presence/presence_activity.dart';
 import 'package:fushi/src/presence/presence_hub.dart';
 import 'package:fushi/src/pages/base_source_page.dart';
 import 'package:fushi/src/mining/advanced_mining/advanced_mining_capabilities.dart'
-    show AdvancedMiningSubmission;
+    show AdvancedMiningSections, AdvancedMiningSubmission;
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/src/reader/bookmark_edit_dialog.dart';
 import 'package:fushi/src/reader/reader_audiobook_list.dart';
@@ -250,6 +252,8 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
   /// 最近一次查词命中的句子与词在句中的偏移，喂制卡（[AnkiMiningContext]）。
   String _lastSentence = '';
   int _lastSentenceOffset = 0;
+  CapturedSentenceContext? _lastSentenceContext;
+  final MiningSentenceDraft _miningDraft = MiningSentenceDraft();
 
   /// 本书有声书会话的控制器（进程级 [AudiobookSession] 持有，本页只读、不 dispose）。
   /// null = 本书没挂有声书 / 听书模块关闭 / 会话还没起来。
@@ -739,6 +743,12 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
     );
     _lastSentence = extracted.sentence.trim();
     _lastSentenceOffset = extracted.selStart;
+    _lastSentenceContext = splitCapturedContext(
+      contextText: flattened,
+      selStart: charIndex,
+      selLen: 1,
+    );
+    _miningDraft.clear();
     if (_lastSentence.isNotEmpty) {
       appModel.currentMediaSource?.setCurrentSentence(
         selection: FushiTextSelection(text: _lastSentence),
@@ -1408,8 +1418,28 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
     Map<String, String> fields,
   ) => _mineFromPopup(fields, overwriteNote: note);
 
+  @override
+  Future<AdvancedMiningSections> buildAdvancedMiningSections({
+    required String matched,
+  }) async {
+    final CapturedSentenceContext? context = _lastSentenceContext;
+    if (!_miningDraft.isLocked && (context == null || !context.hasNeighbours)) {
+      return AdvancedMiningSections.none;
+    }
+    return AdvancedMiningSections(
+      sentence: capturedContextSentenceSection(
+        draft: _miningDraft,
+        context: context ?? CapturedSentenceContext.empty,
+      ),
+    );
+  }
+
   _PdfMiningInputs _captureMiningInputs() => (
-    sentence: _lastSentence,
+    sentence: _miningDraft.isLocked
+        ? _miningDraft.composeText('')
+        : (_lastSentence.isEmpty
+              ? ''
+              : _miningDraft.composeText(_lastSentence)),
     sentenceOffset: _lastSentenceOffset,
     pageIndex: _currentPageIndex,
   );
@@ -1495,6 +1525,7 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
         unawaited(_recordMinedCount());
       }
       if (described.success) {
+        _miningDraft.clear();
         FushiToast.showMine(
           msg: described.message,
           status: described.status,

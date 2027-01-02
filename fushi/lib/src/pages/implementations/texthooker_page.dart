@@ -36,7 +36,9 @@ import 'package:fushi/src/lookup/gal_hook_text_overlay_controller.dart';
 import 'package:fushi/src/lookup/gal_lookup_surface_profile.dart';
 import 'package:fushi/src/lookup/overlay_stat_source.dart'
     show overlayMinedSentenceGameOrigin;
+import 'package:fushi/src/lookup/captured_context_sentences.dart';
 import 'package:fushi/src/lookup/sentence_extraction.dart';
+import 'package:fushi/src/media/audiobook/mining_sentence_draft.dart';
 import 'package:fushi/src/mining/advanced_mining/advanced_mining_capabilities.dart';
 import 'package:fushi/src/mining/gal_hook_mining_failure_text.dart';
 import 'package:fushi/src/mining/gal_hook_failure_text.dart';
@@ -276,6 +278,7 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
   bool _revalidatingMined = false;
   String? _activeLineId;
   String? _activeSentence;
+  final MiningSentenceDraft _miningDraft = MiningSentenceDraft();
   bool _followLive = true;
   int _unreadLines = 0;
   String? _lastObservedLineId;
@@ -915,9 +918,23 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
   /// 重置；没打码的制卡不读它（照旧现抓 / 录动图）。
   GalHookLineScreenshot? _advancedMiningStill;
 
-  /// 外部窗口模式（Windows、已绑定游戏窗口）下给高级制卡一个静态截图分区：预览这句
-  /// 台词此刻的窗口画面，可在上面打码（反馈：HCG 不想原图进卡）。纯文本 fallback 制卡
-  /// 不出图，不给图片分区。
+  CapturedSentenceContext? _texthookerSentenceContext(
+    List<TexthookerLineEntry> live,
+    String? lineId,
+  ) {
+    if (lineId == null || live.isEmpty) return null;
+    final int idx = live.indexWhere((TexthookerLineEntry e) => e.id == lineId);
+    if (idx < 0) return null;
+    return contextFromOrderedLines(
+      lines: <String>[
+        for (final TexthookerLineEntry e in live) _visibleHookLineText(e).text,
+      ],
+      currentIndex: idx,
+    );
+  }
+
+  /// 外部窗口模式（Windows、已绑定游戏窗口）下给高级制卡静态截图分区；同时凡有相邻历史
+  /// 台词（或上下文已锁定）时提供前后句选取分区（#6353）。纯单行且未绑定窗口时不给分区。
   @override
   Future<AdvancedMiningSections> buildAdvancedMiningSections({
     required String matched,
@@ -925,39 +942,54 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
     _advancedMiningStill = null;
     final GalHookSessionState sessionState = _session.state;
     final String? lineId = _activeLineId;
-    if (!_hookCapture ||
-        !sessionState.externalWindowMode ||
-        sessionState.boundWindow == null ||
-        lineId == null) {
+    final List<TexthookerLineEntry> live = TexthookerService.instance.entries;
+    final CapturedSentenceContext? context = _texthookerSentenceContext(
+      live,
+      lineId,
+    );
+    final AdvancedMiningSentenceSection? sentence =
+        _miningDraft.isLocked || (context != null && context.hasNeighbours)
+        ? capturedContextSentenceSection(
+            draft: _miningDraft,
+            context: context ?? CapturedSentenceContext.empty,
+          )
+        : null;
+    if (_hookCapture &&
+        sessionState.externalWindowMode &&
+        sessionState.boundWindow != null &&
+        lineId != null) {
+      // 开窗当下就抓：对话框里看到的、打码的、最终进卡的是同一张图。
+      final Future<Uint8List?> capture = GalHookMiningCoordinator.instance
+          .captureBoundWindowStill()
+          .then((Uint8List? png) {
+            if (png != null && png.isNotEmpty && mounted) {
+              _advancedMiningStill = GalHookLineScreenshot(
+                lineId: lineId,
+                pngBytes: png,
+              );
+            }
+            return png;
+          });
+      // 与制卡同一个解析入口（全局 + 本游戏覆盖，反馈 3dRZdakRdJ）：本游戏覆盖成静态截图
+      // 时，这里若读全局值会误报「打码会强制改成静态图」。
+      final VideoMiningImageMode mode = mixinAppModel
+          .galMiningSettingsForGame(_session.activityGameKey)
+          .imageMode;
+      // 与协调器 staleScene 同一判据：不是最新一行，截到的就不是那句台词当时的画面。
+      final bool historical = live.isEmpty || live.last.id != lineId;
+      return AdvancedMiningSections(
+        sentence: sentence,
+        stillImage: AdvancedMiningStillImageSection(
+          loadImage: () => capture,
+          mosaicForcesStill: !mode.isStill,
+          historicalLine: historical,
+        ),
+      );
+    }
+    if (sentence == null) {
       return AdvancedMiningSections.none;
     }
-    // 开窗当下就抓：对话框里看到的、打码的、最终进卡的是同一张图。
-    final Future<Uint8List?> capture = GalHookMiningCoordinator.instance
-        .captureBoundWindowStill()
-        .then((Uint8List? png) {
-          if (png != null && png.isNotEmpty && mounted) {
-            _advancedMiningStill = GalHookLineScreenshot(
-              lineId: lineId,
-              pngBytes: png,
-            );
-          }
-          return png;
-        });
-    // 与制卡同一个解析入口（全局 + 本游戏覆盖，反馈 3dRZdakRdJ）：本游戏覆盖成静态截图
-    // 时，这里若读全局值会误报「打码会强制改成静态图」。
-    final VideoMiningImageMode mode = mixinAppModel
-        .galMiningSettingsForGame(_session.activityGameKey)
-        .imageMode;
-    // 与协调器 staleScene 同一判据：不是最新一行，截到的就不是那句台词当时的画面。
-    final List<TexthookerLineEntry> live = TexthookerService.instance.entries;
-    final bool historical = live.isEmpty || live.last.id != lineId;
-    return AdvancedMiningSections(
-      stillImage: AdvancedMiningStillImageSection(
-        loadImage: () => capture,
-        mosaicForcesStill: !mode.isStill,
-        historicalLine: historical,
-      ),
-    );
+    return AdvancedMiningSections(sentence: sentence);
   }
 
   @override
@@ -969,10 +1001,13 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
       final MinePopupResult result = await super.onMineEntry(
         _fieldsForMine(fields, inputs),
       );
-      final String? lineId = inputs.line?.id;
-      if (result.ankiConnect && lineId != null) {
-        // BUG-1799：带上笔记句柄，供日后向 Anki 复核这张卡是否还在。
-        TexthookerService.instance.markLineMined(lineId, note: result.note);
+      if (result.ankiConnect) {
+        _miningDraft.clear();
+        final String? lineId = inputs.line?.id;
+        if (lineId != null) {
+          // BUG-1799：带上笔记句柄，供日后向 Anki 复核这张卡是否还在。
+          TexthookerService.instance.markLineMined(lineId, note: result.note);
+        }
       }
       return result;
     }
@@ -990,7 +1025,12 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
   ) async {
     final _GameMiningInputs inputs = _miningInputsOf(fields);
     if (!inputs.externalWindow) {
-      return super.onUpdateEntry(note, _fieldsForMine(fields, inputs));
+      final MinePopupResult result = await super.onUpdateEntry(
+        note,
+        _fieldsForMine(fields, inputs),
+      );
+      if (result.ankiConnect) _miningDraft.clear();
+      return result;
     }
     return _mineActiveLine(
       fields: fields,
@@ -1011,10 +1051,20 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
     final TexthookerLineEntry? line = lineId == null
         ? null
         : _session.entryById(lineId);
+    final String? rawLineText = line == null
+        ? null
+        : _visibleHookLineText(line).text;
+    final String? composedLineText = _miningDraft.isLocked
+        ? _miningDraft.composeText('')
+        : (rawLineText == null ? null : _miningDraft.composeText(rawLineText));
+    final String? baseActive = _activeSentence;
+    final String? composedActive = _miningDraft.isLocked
+        ? _miningDraft.composeText('')
+        : (baseActive == null ? null : _miningDraft.composeText(baseActive));
     return (
       line: line,
-      lineText: line == null ? null : _visibleHookLineText(line).text,
-      activeSentence: _activeSentence,
+      lineText: composedLineText,
+      activeSentence: composedActive,
       externalWindow:
           sessionState.externalWindowMode &&
           sessionState.boundWindow != null &&
@@ -1112,6 +1162,7 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
     }
     // 失败原因交给弹窗就地说，不另弹 toast（见 MinePopupResult.message）。
     if (described.success) {
+      _miningDraft.clear();
       FushiToast.showMine(
         msg: described.message,
         status: described.status,
@@ -1996,6 +2047,7 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
   void _selectLine(TexthookerLineEntry line) {
     final String sentence = _visibleHookLineText(line).text;
     if (_activeLineId == line.id && _activeSentence == sentence) return;
+    _miningDraft.clear();
     setState(() {
       _activeLineId = line.id;
       _activeSentence = sentence;

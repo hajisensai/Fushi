@@ -142,6 +142,32 @@ bool _containsDelimiter(String text, int from, int to) {
   return false;
 }
 
+/// 从有序行列表（如台词历史、歌词行）以 [currentIndex] 为锚构造
+/// [CapturedSentenceContext]：跳过空行，保留前文与后文的阅读顺序。越界或当前行为空返回 null。
+CapturedSentenceContext? contextFromOrderedLines({
+  required List<String> lines,
+  required int currentIndex,
+  int? currentSelStart,
+}) {
+  if (currentIndex < 0 || currentIndex >= lines.length) return null;
+  final String current = lines[currentIndex].trim();
+  if (current.isEmpty) return null;
+  final List<String> before = <String>[
+    for (int i = 0; i < currentIndex; i++)
+      if (lines[i].trim() case final String s when s.isNotEmpty) s,
+  ];
+  final List<String> after = <String>[
+    for (int i = currentIndex + 1; i < lines.length; i++)
+      if (lines[i].trim() case final String s when s.isNotEmpty) s,
+  ];
+  return CapturedSentenceContext(
+    before: List<String>.unmodifiable(before),
+    current: current,
+    currentSelStart: currentSelStart,
+    after: List<String>.unmodifiable(after),
+  );
+}
+
 /// 高级制卡的句子分区：前后句来自 [context]，选择落进 [draft]（与阅读器 / 视频 /
 /// 歌词同一份草稿语义：整体设置上下文、按原句记手改与移除）。
 AdvancedMiningSentenceSection capturedContextSentenceSection({

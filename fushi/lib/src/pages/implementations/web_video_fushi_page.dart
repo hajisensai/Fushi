@@ -82,7 +82,10 @@ import 'package:fushi/src/media/video/web_mine_queue_dialog.dart';
 import 'package:fushi/src/media/video/web_mine_return_state.dart';
 import 'package:fushi/src/pages/implementations/dictionary_page_mixin.dart';
 import 'package:fushi/src/mining/advanced_mining/advanced_mining_capabilities.dart'
-    show AdvancedMiningSubmission;
+    show
+        AdvancedMiningSections,
+        AdvancedMiningSentenceSection,
+        AdvancedMiningSubmission;
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
     show AdvancedMineFields, DictionaryPopupRealmKeyWebView, MinePopupResult;
 import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart'
@@ -489,6 +492,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
 
   /// 与 [_lastLookupCue] 同一刻记下的被查那句（同时显示的多行合一），制卡写进卡片。
   String _lastLookupSentence = '';
+  final MiningSentenceDraft _miningDraft = MiningSentenceDraft();
 
   OverlayEntry? _popupOverlayEntry;
   bool _overlayInert = false;
@@ -1304,14 +1308,18 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     final _WebMiningInputs inputs = _miningInputsOf(fields);
     final WebVideoMineSnapshot? snapshot = inputs.snapshot;
     if (snapshot == null) {
-      return super.onMineEntry(
+      final MinePopupResult result = await super.onMineEntry(
         withVideoMiningSentence(fields, inputs.sentence),
       );
+      if (result.ankiConnect) _miningDraft.clear();
+      return result;
     }
     if (await _mineLocalCue(snapshot.withFields(fields))) {
+      _miningDraft.clear();
       FushiToast.show(msg: t.web_video_mine_background);
       return const MinePopupResult.queued();
     }
+    _miningDraft.clear();
     FushiToast.show(msg: t.web_video_mine_queued(count: _minePending));
     // 卡还没真落地：不把弹窗按钮画成 ✓（弹窗侧「未知结局不重画」契约，TODO-448）。
     return const MinePopupResult.told();
@@ -1322,21 +1330,133 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
   Future<MinePopupResult> onUpdateEntry(
     AnkiNoteHandle note,
     Map<String, String> fields,
-  ) => super.onUpdateEntry(
-    note,
-    withVideoMiningSentence(fields, _miningInputsOf(fields).sentence),
-  );
+  ) async {
+    final MinePopupResult result = await super.onUpdateEntry(
+      note,
+      withVideoMiningSentence(fields, _miningInputsOf(fields).sentence),
+    );
+    if (result.ankiConnect) _miningDraft.clear();
+    return result;
+  }
 
   /// 高级制卡用提交那一刻冻结的；一键「+」当场取。
   _WebMiningInputs _miningInputsOf(Map<String, String> fields) =>
       AdvancedMineFields.inputsOf<_WebMiningInputs>(fields) ??
       _captureMiningInputs();
 
+  ({List<List<AudioCue>> sentences, int index})? _webSubtitleSentenceAnchor() {
+    final AudioCue? anchor = _lastLookupCue ?? _controller.currentCue;
+    if (anchor == null) return null;
+    final List<AudioCue> cues = _controller.cueStreamOwning(anchor);
+    if (cues.isEmpty) return null;
+    final List<List<AudioCue>> sentences = groupSimultaneousCues(
+      foldSignRuns(cues),
+    );
+    final int idx = sentences.indexWhere(
+      (List<AudioCue> group) =>
+          group.any((AudioCue c) => isSameShownCue(c, anchor)),
+    );
+    if (idx < 0) return null;
+    return (sentences: sentences, index: idx);
+  }
+
+  Future<int> _setWebSentenceContext(int prevCount, int nextCount) async {
+    final ({List<List<AudioCue>> sentences, int index})? located =
+        _webSubtitleSentenceAnchor();
+    if (located == null) {
+      _miningDraft.setContext();
+      return _miningDraft.length;
+    }
+    final ({List<List<AudioCue>> prev, List<List<AudioCue>> next}) around =
+        cueContextNeighbors<List<AudioCue>>(
+          cues: located.sentences,
+          anchorIndex: located.index,
+          prevCount: prevCount,
+          nextCount: nextCount,
+        );
+    MiningDraftSentence toEntry(List<AudioCue> group) => MiningDraftSentence(
+      sentence: joinSimultaneousCueText(group),
+      audioRange: AudioPlaybackRange(
+        audioFileIndex: 0,
+        startMs: group.first.startMs,
+        endMs: group.first.endMs,
+      ),
+    );
+    _miningDraft.setContext(
+      prev: <MiningDraftSentence>[
+        for (final List<AudioCue> group in around.prev) toEntry(group),
+      ],
+      next: <MiningDraftSentence>[
+        for (final List<AudioCue> group in around.next) toEntry(group),
+      ],
+    );
+    return _miningDraft.length;
+  }
+
+  @override
+  Future<AdvancedMiningSections> buildAdvancedMiningSections({
+    required String matched,
+  }) async {
+    final ({List<List<AudioCue>> sentences, int index})? located =
+        _webSubtitleSentenceAnchor();
+    final bool hasNeighbours = located != null && located.sentences.length > 1;
+    if (!_miningDraft.isLocked && !hasNeighbours) {
+      return AdvancedMiningSections.none;
+    }
+    return AdvancedMiningSections(
+      sentence: AdvancedMiningSentenceSection(
+        draft: _miningDraft,
+        fetchPreview: () async => buildSentenceContextPreview(
+          draft: _miningDraft,
+          current: _lastLookupSentence.trim(),
+          currentOffset: null,
+        ),
+        setContext: _setWebSentenceContext,
+        editSentence: (SentenceContextSlot slot, int index, String text) async {
+          _miningDraft.editSentence(slot: slot, index: index, text: text);
+        },
+        removeSentence:
+            (SentenceContextSlot slot, int index, bool removed) async {
+              _miningDraft.setSentenceRemoved(
+                slot: slot,
+                index: index,
+                removed: removed,
+              );
+            },
+        setLocked: (bool locked) async {
+          if (!locked) {
+            _miningDraft.unlock();
+            return;
+          }
+          final AudioCue? anchor = _lastLookupCue ?? _controller.currentCue;
+          final String current = _lastLookupSentence.trim();
+          if (current.isEmpty) return;
+          _miningDraft.lock(
+            MiningDraftSentence(
+              sentence: current,
+              audioRange: anchor == null
+                  ? null
+                  : AudioPlaybackRange(
+                      audioFileIndex: 0,
+                      startMs: anchor.startMs,
+                      endMs: anchor.endMs,
+                    ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   _WebMiningInputs _captureMiningInputs() {
     final AudioCue? cue = _lastLookupCue ?? _controller.currentCue;
     final VideoBookRow? row = _row;
+    final String base = _lastLookupSentence.trim();
+    final String sentence = _miningDraft.isLocked
+        ? _miningDraft.composeText('')
+        : (base.isEmpty ? '' : _miningDraft.composeText(base));
     return (
-      sentence: _lastLookupSentence.trim(),
+      sentence: sentence,
       snapshot: cue == null || row == null
           ? null
           : _localMineSnapshot(cue, row),
@@ -1379,16 +1499,22 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
           origin: VideoLookupTextOrigin.subtitle,
           cue: cue,
           cueStream: _controller.cueStreamOwning(cue),
-          // 本页没有「上 N 句 / 下 N 句」。
-          draft: MiningSentenceDraft(),
+          draft: _miningDraft,
         );
+    final AudioPlaybackRange? merged = _miningDraft.composeAudioRange(
+      AudioPlaybackRange(
+        audioFileIndex: 0,
+        startMs: cue.startMs,
+        endMs: cue.endMs,
+      ),
+    );
     return _mineSnapshot(
       row: row,
       fields: const <String, String>{},
       sentence: text.sentence,
       cueSentence: text.cueSentence,
-      startMs: cue.startMs,
-      endMs: cue.endMs,
+      startMs: merged?.startMs ?? cue.startMs,
+      endMs: merged?.endMs ?? cue.endMs,
       delayMs: delayMs,
       cueStream: _controller.cueStreamOwning(cue),
     );
@@ -2431,6 +2557,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
       anchor: anchor,
       tappedSentence: sentence,
     );
+    _miningDraft.clear();
     await pushNestedPopup(
       query: term,
       selectionRect: charRect,
