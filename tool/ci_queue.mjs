@@ -50,7 +50,7 @@ const GATE = /^(build|tests)( |$)/;
 const WAITING = ['requested', 'waiting', 'pending', 'queued'];
 
 /** @typedef {{ id: number, status: string, event: string, head_branch: string, head_sha: string, path: string,
- *   name: string, created_at: string, head_repository: { full_name: string } | null }} Run */
+ *   name: string, run_attempt?: number, created_at: string, head_repository: { full_name: string } | null }} Run */
 /** @typedef {{ head: { ref: string, sha: string, repo: { full_name: string } | null } }} Pull */
 
 const repoOf = (it) => it?.full_name ?? '?';
@@ -71,6 +71,10 @@ export function staleRuns(runs, pulls) {
   }
   const out = [];
   const develop = new Map();
+  // 重跑（第二次起的尝试）是有人点名要那个提交的结果，不是排在队里等着被更新的提交顶掉的。
+  const superseded = (run) => {
+    if (!(run.run_attempt > 1)) out.push({ run, why: '被后面的提交取代' });
+  };
   for (const run of runs) {
     if (run.event === 'pull_request' || run.event === 'pull_request_target') {
       if (KEPT.includes(run.path)) continue;
@@ -97,24 +101,24 @@ export function staleRuns(runs, pulls) {
     running.sort(runOrder);
     waiting.sort(runOrder);
     if (!running.length) {
-      for (const run of waiting.slice(1, -1)) out.push({ run, why: '被后面的提交取代' });
+      for (const run of waiting.slice(1, -1)) superseded(run);
       continue;
     }
     const newestRunning = running.at(-1);
     for (const run of running.slice(0, -1)) {
-      if (run.head_sha !== newestRunning.head_sha) out.push({ run, why: '被后面的提交取代' });
+      if (run.head_sha !== newestRunning.head_sha) superseded(run);
     }
     const newerWaiting = [];
     for (const run of waiting) {
       if (runOrder(run, newestRunning) < 0 && run.head_sha !== newestRunning.head_sha) {
-        out.push({ run, why: '被后面的提交取代' });
+        superseded(run);
       } else {
         newerWaiting.push(run);
       }
     }
     if (newerWaiting.length >= 2) {
       const cut = newerWaiting[0].status === 'pending' ? newerWaiting.slice(0, -1) : newerWaiting.slice(1, -1);
-      for (const run of cut) out.push({ run, why: '被后面的提交取代' });
+      for (const run of cut) superseded(run);
     }
   }
   return out;
