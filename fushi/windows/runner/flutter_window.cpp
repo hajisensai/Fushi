@@ -779,19 +779,19 @@ std::string StringFromValue(const flutter::EncodableMap* args, const char* key,
   return s != nullptr ? *s : fallback;
 }
 
-void BindRouteContext(GlobalLookupWindow* window,
+bool BindRouteContext(GlobalLookupWindow* window,
                       const flutter::EncodableMap* args,
                       const std::string& fallback_source) {
   if (window == nullptr) {
-    return;
+    return false;
   }
   std::string source = StringFromValue(args, "source", fallback_source);
   if (source != "desktop" && source != "galCard") {
     source = fallback_source;
   }
-  window->SetRouteContext(std::move(source),
-                          Int64FromValue(args, "routeEpoch", 0),
-                          Int64FromValue(args, "lookupEpoch", 0));
+  return window->SetRouteContext(std::move(source),
+                                 Int64FromValue(args, "routeEpoch", 0),
+                                 Int64FromValue(args, "lookupEpoch", 0));
 }
 
 // Decodes Dart's `getMedia` reply (fushi/lib/src/lookup/overlay_resource_reply
@@ -3297,9 +3297,40 @@ void FlutterWindow::RegisterGlobalLookupChannel() {
             return;
           }
         }
-        BindRouteContext(win, args,
-                         win == gal_lookup_card_window_.get() ? "galCard"
-                                                             : "desktop");
+        const bool route_accepted = BindRouteContext(
+            win, args,
+            win == gal_lookup_card_window_.get() ? "galCard" : "desktop");
+        // Route-scoped mutations must reject stale epochs (or source
+        // mismatches); process/window-level queries and async bridge/mine
+        // settlements (BUG-2859 / review-gal-overlay-mine-fail) stay exempt.
+        const bool is_exempt_from_route_gate =
+            method == "prepare" || method == "prewarmWebView" ||
+            method == "setBlockCapture" || method == "setGlobalMouseTrigger" ||
+            method == "isShowing" || method == "isWebViewReady" ||
+            method == "lookupOverlaySelection" || method == "resolveBridge" ||
+            method == "settleQueuedMine";
+        if (!route_accepted && !is_exempt_from_route_gate) {
+          if (method == "showAt") {
+            result->Success(flutter::EncodableValue(flutter::EncodableMap{
+                {flutter::EncodableValue("ok"), flutter::EncodableValue(false)},
+                {flutter::EncodableValue("workW"), flutter::EncodableValue(0)},
+                {flutter::EncodableValue("workH"), flutter::EncodableValue(0)},
+                {flutter::EncodableValue("cursorWorkX"),
+                 flutter::EncodableValue(0)},
+                {flutter::EncodableValue("cursorWorkY"),
+                 flutter::EncodableValue(0)},
+                {flutter::EncodableValue("monitorDpr"),
+                 flutter::EncodableValue(0.0)},
+            }));
+          } else if (method == "setCardTextInput" ||
+                     method == "suspendForCapture" ||
+                     method == "restoreAfterCapture") {
+            result->Success(flutter::EncodableValue(false));
+          } else {
+            result->Success();
+          }
+          return;
+        }
 
         if (method == "suspendForCapture") {
           const int64_t capture_generation =
@@ -3519,6 +3550,9 @@ void FlutterWindow::RegisterGlobalLookupChannel() {
           // passes notify=false for the reset that precedes a fresh lookup so it
           // does not fire overlayHidden between two lookups.
           win->Hide(BoolFromValue(args, "notify", true));
+          result->Success();
+        } else if (method == "armPendingDismiss") {
+          win->ArmPendingDismiss();
           result->Success();
         } else if (method == "isShowing") {
           result->Success(

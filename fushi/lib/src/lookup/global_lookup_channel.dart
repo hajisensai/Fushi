@@ -154,6 +154,9 @@ abstract final class GlobalLookupChannel {
   static Future<void> setOutsideClickOwner(int hwnd) =>
       _impl.setOutsideClickOwner(hwnd);
 
+  /// See [OverlayWindowChannel.armPendingDismiss].
+  static Future<void> armPendingDismiss() => _impl.armPendingDismiss();
+
   static Future<void> hide({bool notify = true}) => _impl.hide(notify: notify);
 
   static Future<bool> isShowing() => _impl.isShowing();

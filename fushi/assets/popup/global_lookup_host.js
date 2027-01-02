@@ -1502,6 +1502,7 @@
       injectedSettingsJs: null,
       staticSettingsRequestRevision: null,
       waitingForStatic: false,
+      renderFailed: false,
       // Reading scrollHeight/offsetHeight forces layout in every same-origin
       // iframe. Surviving ancestors do not change on a stack truncate, so keep
       // their last measured height and invalidate it only when content or width
@@ -1526,6 +1527,7 @@
       record.injectedRenderJs = null;
       record.injectedSettingsJs = null;
       record.waitingForStatic = false;
+      record.renderFailed = false;
       record.measuredContentHeight = 0;
       record.contentMeasureDirty = true;
       wrapFrameBridge(record);
@@ -1901,6 +1903,7 @@
     record.revealReady = false;
     record.requiredGeometryEpoch = 0;
     record.waitingForStatic = false;
+    record.renderFailed = false;
     record.injectedEntriesJs = null;
     record.injectedRenderJs = null;
     record.injectedSettingsJs = null;
@@ -2060,6 +2063,7 @@
     record.revealReady = false;
     record.requiredGeometryEpoch = 0;
     record.waitingForStatic = false;
+    record.renderFailed = false;
     record.injectedEntriesJs = null;
     record.injectedRenderJs = null;
     record.injectedSettingsJs = null;
@@ -2598,6 +2602,32 @@
     record.staticSettingsRequestRevision = null;
   }
 
+  function reportRenderFailure(record, err) {
+    if (!record) {
+      return;
+    }
+    record.renderFailed = true;
+    record.contentReady = false;
+    record.awaitingAsyncEntries = false;
+    if (record.shell && typeof record.shell.setAttribute === 'function') {
+      record.shell.setAttribute(ATTR_CONTENT_READY, 'false');
+    }
+    if (record.contentSafetyTimer != null) {
+      clearTimerSafe(record.contentSafetyTimer);
+      record.contentSafetyTimer = null;
+    }
+    var detail = '';
+    try {
+      detail = String((err && err.message) || err || 'injectContent failed');
+    } catch (_) {
+      detail = 'injectContent failed';
+    }
+    postToHost(
+        'overlayRenderFailed',
+        [record.id, record.parentIndex < 0, detail],
+        record.route);
+  }
+
   function injectContent(record) {
     var win = null;
     try {
@@ -2606,8 +2636,12 @@
       win = null;
     }
     if (!win) {
+      if (record.loaded) {
+        reportRenderFailure(record, 'iframe contentWindow unavailable');
+      }
       return false;
     }
+    record.renderFailed = false;
     var d = record.descriptor || {};
     var revision = cacheDescriptorStaticSettings(d);
     var modern = revision != null &&
@@ -2668,6 +2702,7 @@
       syncFrameShellChrome(record);
       return true;
     } catch (e) {
+      reportRenderFailure(record, e);
       return false;
     }
   }
@@ -3357,6 +3392,7 @@
     resetRealmScroll(record);
     // Re-arm the content half of the reveal gate for the reused shell.
     record.contentReady = false;
+    record.renderFailed = false;
     record.manualHeightFloor = 0;
     disconnectDesktopContentObservers(record);
     if (record.shell && typeof record.shell.setAttribute === 'function') {
@@ -3611,15 +3647,20 @@
       return;
     }
     var waitingForStatic = false;
+    var rootRenderFailed = false;
     frames.forEach(function (record) {
-      if (sameRoute(record.route, route) && record.waitingForStatic) {
-        waitingForStatic = true;
+      if (sameRoute(record.route, route)) {
+        if (record.waitingForStatic) {
+          waitingForStatic = true;
+        }
+        if (record.parentIndex < 0 && record.renderFailed) {
+          rootRenderFailed = true;
+        }
       }
     });
     // Do not report bootstrap geometry for an empty/stale iframe while its
-    // static settings are missing. The routed resend will inject content and
-    // schedule a fresh measurement; until then the shell must remain invisible.
-    if (waitingForStatic) {
+    // static settings are missing, or for a root whose injection failed.
+    if (waitingForStatic || rootRenderFailed) {
       return;
     }
     // TODO-1231 v2 (BUG-583) — the union bbox has two independently-sourced
@@ -3664,7 +3705,7 @@
     var rootHeight = 0;
     var firstShellHeight = 0;
     frames.forEach(function (record) {
-      if (!sameRoute(record.route, route)) {
+      if (!sameRoute(record.route, route) || record.renderFailed) {
         return;
       }
       routedFrameCount++;
@@ -4225,6 +4266,11 @@
       }
       posted = true;
       dismissingRoot = false;
+      // If a newer lookup superseded this route during the slide-out, never
+      // emit a stale dismiss for the retired card.
+      if (!sameRoute(activeRoute, route)) {
+        return;
+      }
       postToHost('dismissPopupAt', [0], route);
     };
     if (typeof shell.addEventListener === 'function') {
@@ -4252,6 +4298,9 @@
   function frameIdAtPoint(x, y) {
     var deepest = null;
     frames.forEach(function (record, id) {
+      if (record && record.renderFailed) {
+        return;
+      }
       // TODO-1189 — record.shell.style.left/top are coordinates INSIDE the layer,
       // which measureAndReport shifted by (-layerOffsetLeft, -layerOffsetTop) to
       // pin the union bbox to the window origin. The incoming (x, y) is in WINDOW

@@ -843,7 +843,9 @@ void CALLBACK GlobalLookupWindow::ForegroundHookProc(HWINEVENTHOOK, DWORD,
     self->expected_foreground_return_ = nullptr;
     return;
   }
-  if (!self->lookup_pinned_ && self->IsShowing() && hwnd != self->hwnd_) {
+  if (fushi::global_lookup::ShouldHideOnForegroundChange(
+          self->IsShowing(), self->reveal_state_.pending_reveal,
+          self->lookup_pinned_, hwnd == self->hwnd_)) {
     self->Hide();
   }
 }
@@ -866,8 +868,9 @@ void GlobalLookupWindow::HandleGlobalClick(POINT screen_pt,
   // BUG-2651 — 自绘右键菜单的模态循环里，点菜单项那一下常落在卡片 rect 之外；
   // 菜单自己负责「点菜单外即收起」，这里不能把它当成点卡外去关卡（那会在菜单
   // 命令生效前就把宿主窗口藏掉）。卡内改句子时同理：点输入法候选窗不是点卡外。
-  if (!ShouldHandleGlobalCardClick(IsShowing(), context_menu_active_,
-                                   lookup_pinned_, text_input_active_)) {
+  if (!fushi::global_lookup::ShouldHandleCardOrPendingClick(
+          IsShowing(), reveal_state_.pending_reveal, context_menu_active_,
+          lookup_pinned_, text_input_active_)) {
     return;
   }
   // TODO-867 P3c C4/E2 — the window is now the whole nested-stack bounding
@@ -878,8 +881,8 @@ void GlobalLookupWindow::HandleGlobalClick(POINT screen_pt,
   // the web host, which owns the per-shell geometry truth and decides whether
   // to keep (hit a card) or dismiss the root (gap between cards). C++ only
   // feeds coordinates; the host hit-tests (no shell geometry duplicated here).
-  if (!inside_window) {
-    Hide();  // Click outside the whole stack window -> dismiss.
+  if (!IsShowing() || !inside_window) {
+    Hide();  // Click outside (or before card reveal) -> dismiss.
   } else {
     ForwardGlobalClickToHost(screen_pt.x, screen_pt.y);
   }
@@ -971,39 +974,17 @@ void GlobalLookupWindow::ForwardGlobalWheelToHost(
 
 GlobalLookupWindow::GlobalLookupWindow() = default;
 
-void GlobalLookupWindow::SetRouteContext(std::string source,
+bool GlobalLookupWindow::SetRouteContext(std::string source,
                                          int64_t route_epoch,
                                          int64_t lookup_epoch) {
-  if (source != "desktop" && source != "galCard") {
-    source = "desktop";
+  bool route_changed = false;
+  if (!reveal_state_.BindRoute(
+          {std::move(source), route_epoch, lookup_epoch}, &route_changed)) {
+    return false;
   }
-  if (route_epoch < 0) {
-    route_epoch = 0;
-  }
-  if (lookup_epoch < 0) {
-    lookup_epoch = 0;
-  }
-
-  if (route_context_bound_) {
-    if (route_epoch < route_context_.route_epoch ||
-        (route_epoch == route_context_.route_epoch &&
-         lookup_epoch < route_context_.lookup_epoch)) {
-      return;
-    }
-    // A physical window has exactly one route source. Equal epochs are repeated
-    // commands for that same route, never authority to relabel the window.
-    if (route_epoch == route_context_.route_epoch &&
-        lookup_epoch == route_context_.lookup_epoch &&
-        source != route_context_.source) {
-      return;
-    }
-  }
-
-  const bool route_changed =
-      !route_context_bound_ || source != route_context_.source ||
-      route_epoch != route_context_.route_epoch ||
-      lookup_epoch != route_context_.lookup_epoch;
-  route_context_ = {std::move(source), route_epoch, lookup_epoch};
+  route_context_ = {reveal_state_.route.source,
+                    reveal_state_.route.route_epoch,
+                    reveal_state_.route.lookup_epoch};
   route_context_bound_ = true;
   if (route_changed) {
     // A lookup created while an older card is capture-suppressed owns the HWND
@@ -1021,6 +1002,33 @@ void GlobalLookupWindow::SetRouteContext(std::string source,
     direct_view_height_ = 0;
     ResetDirectRootPin();
   }
+  return true;
+}
+
+void GlobalLookupWindow::ArmPendingDismissHooks() {
+  if (!OwnsLiveWindow() || pending_outside_click_owner_ != nullptr) {
+    return;
+  }
+  s_hook_owner_ = this;
+  if (foreground_hook_ == nullptr) {
+    foreground_hook_ = SetWinEventHook(
+        EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr,
+        &GlobalLookupWindow::ForegroundHookProc, 0, 0,
+        WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+  }
+  if (!mouse_hook_armed_) {
+    fushi::ArmLowLevelMouseHook(hwnd_);
+    mouse_hook_armed_ = true;
+  }
+}
+
+void GlobalLookupWindow::ArmPendingDismiss() {
+  if (IsShowing() ||
+      !reveal_state_.BeginPendingLookup(pending_outside_click_owner_ !=
+                                        nullptr)) {
+    return;
+  }
+  ArmPendingDismissHooks();
 }
 
 bool GlobalLookupWindow::BeginGeometryRequest(int64_t geometry_epoch) {
@@ -1272,6 +1280,7 @@ void GlobalLookupWindow::ForgetDeadWindow() {
   recovering_ = false;
   visible_ = false;
   revealed_ = false;
+  reveal_state_.MarkHide(false);
   CancelCaptureSuppression();
   offscreen_active_ = false;
   latest_geometry_epoch_ = 0;
@@ -1285,6 +1294,10 @@ void GlobalLookupWindow::ForgetDeadWindow() {
 
 bool GlobalLookupWindow::ShowAt(int x, int y, int width, int height,
                                 HWND owner) {
+  if (!reveal_state_.BeginShowAt(pending_outside_click_owner_ != nullptr)) {
+    NativeGlog("lookup showAt rejected: route already dismissed");
+    return false;
+  }
   EnsureWindowClass();
   // A previously-created window may have been destroyed out from under us; drop
   // the dangling handle so the guard below rebuilds instead of SetWindowPos-ing
@@ -1345,10 +1358,15 @@ bool GlobalLookupWindow::ShowAt(int x, int y, int width, int height,
     }
   }
   // Shown (so WebView2 lays out + renders) but parked off-screen and NOT yet
-  // "visible_" — the click-outside hooks stay disarmed until Reveal().
+  // "visible_" — keep outside-click hooks armed only as pass-through pending
+  // cancellation for ordinary desktop lookups so a 0..150ms outside click can
+  // still abort before Reveal().
   ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
   visible_ = false;
   offscreen_active_ = false;
+  if (reveal_state_.pending_reveal) {
+    ArmPendingDismissHooks();
+  }
   return true;
 }
 
@@ -1396,7 +1414,15 @@ void GlobalLookupWindow::Reveal(int width, int height,
                                 bool clamp_to_work_area,
                                 HWND consume_outside_owner,
                                 RevealLayerOrigin layer_origin) {
-  if (hwnd_ == nullptr || capture_suppressed_) {
+  if (!OwnsLiveWindow() || !reveal_state_.CanReveal(capture_suppressed_)) {
+    return;
+  }
+  if (layer_origin == RevealLayerOrigin::kCursorSingleCard &&
+      !reveal_state_.CanRevealLegacyDesktop(
+          capture_suppressed_,
+          !shell_rects_css_.empty() || !pending_shell_rects_css_.empty())) {
+    NativeGlog("lookup reveal declined: no card geometry");
+    Hide(true);
     return;
   }
   // attached 表面打开的桌面 route：Dart 事先经 SetOutsideClickConsumeOwner 记下
@@ -1481,6 +1507,7 @@ void GlobalLookupWindow::Reveal(int width, int height,
   revealed_ = true;
   visible_ = true;
   offscreen_active_ = false;
+  reveal_state_.MarkRevealed();
   // BUG-2651 — 选区若在卡片离屏期间就已存在，上屏这一刻补注册 Ctrl+C。
   UpdateCopyHotkey();
   // BUG-2123：这条 legacy 路径把窗口放在**光标处、单卡尺寸**，而不是 bbox 原点 +
@@ -1536,8 +1563,18 @@ void GlobalLookupWindow::Reveal(int width, int height,
 void GlobalLookupWindow::RevealStack(int dx, int dy, int width, int height,
                                      double bbox_left, double bbox_top,
                                      int64_t geometry_epoch) {
-  if (capture_suppressed_ || !BeginGeometryRequest(geometry_epoch) ||
-      hwnd_ == nullptr || width <= 0 || height <= 0) {
+  if (!OwnsLiveWindow() || !reveal_state_.CanReveal(capture_suppressed_) ||
+      !BeginGeometryRequest(geometry_epoch) || width <= 0 || height <= 0) {
+    return;
+  }
+  if (shell_rects_css_.empty() && pending_shell_rects_css_.empty()) {
+    NativeGlog("lookup revealStack declined: no card geometry");
+    Hide(true);
+    return;
+  }
+  if (webview_ == nullptr && shell_rects_css_.empty()) {
+    NativeGlog("lookup revealStack declined: webview unavailable");
+    Hide(true);
     return;
   }
   // The window moves to (cursor + dx, cursor + dy) and grows to the bbox size.
@@ -1579,6 +1616,14 @@ void GlobalLookupWindow::RevealStack(int dx, int dy, int width, int height,
       NativeGlog("attached desktop revealStack: consume-owner arm was not acknowledged; falling back to pass-through arm");
     }
   }
+  if (fushi::global_lookup::ShouldUseEmptyHitRegionWhilePendingCommit(
+          !shell_rects_css_.empty(), shell_geometry_pending_, resizing_)) {
+    // Install an empty hit region BEFORE moving onto the desktop (even if
+    // SetWindowPos keeps the same size and emits no WM_SIZE). Once
+    // commitLayerShift acknowledges true, FinalizePendingShellGeometry swaps in
+    // the exact rounded shell-union HRGN.
+    ApplyRoundedRegion();
+  }
   if (!SetWindowPos(hwnd_, HWND_TOPMOST, x, y, width, height,
                     SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW)) {
     if (consume_armed) {
@@ -1593,6 +1638,7 @@ void GlobalLookupWindow::RevealStack(int dx, int dy, int width, int height,
   revealed_ = true;
   visible_ = true;
   offscreen_active_ = false;
+  reveal_state_.MarkRevealed();
   // BUG-2651 — 选区若在卡片离屏期间就已存在，上屏这一刻补注册 Ctrl+C。
   UpdateCopyHotkey();
   // BUG-1479：只设一次不够——同置顶带里「最后一次 SetWindowPos 的赢」，
@@ -1627,16 +1673,32 @@ void GlobalLookupWindow::RevealStack(int dx, int dy, int width, int height,
         std::to_wstring(bbox_left + clamp_dx_css) + L", " +
         std::to_wstring(bbox_top + clamp_dy_css) + L", " +
         std::to_wstring(geometry_epoch) + L");";
+    const RouteContext shifted_route = route_context_;
     const HRESULT shift_hr = webview_->ExecuteScript(
         shift_script.c_str(),
         Callback<ICoreWebView2ExecuteScriptCompletedHandler>(
-            [this, geometry_epoch, clamp_dx_css, clamp_dy_css](
+            [this, geometry_epoch, clamp_dx_css, clamp_dy_css, shifted_route](
                 HRESULT error_code, LPCWSTR result_json) -> HRESULT {
+              const bool same_route =
+                  route_context_.source == shifted_route.source &&
+                  route_context_.route_epoch == shifted_route.route_epoch &&
+                  route_context_.lookup_epoch == shifted_route.lookup_epoch &&
+                  !reveal_state_.route_dismissed;
+              if (!same_route || !OwnsLiveWindow()) {
+                return S_OK;
+              }
               if (ScriptResultIsTrue(error_code, result_json)) {
                 // Keep HRGN/shadow in the clamped HWND's coordinate system,
                 // exactly matching commitLayerShift's adjusted DOM origin.
                 FinalizePendingShellGeometry(geometry_epoch, clamp_dx_css,
                                              clamp_dy_css);
+              } else if (fushi::global_lookup::ShouldRollbackOnCommitFailure(
+                             !shell_rects_css_.empty(), geometry_epoch,
+                             latest_geometry_epoch_, same_route,
+                             capture_suppressed_)) {
+                NativeGlog("lookup revealStack rollback: commitLayerShift "
+                           "rejected or failed");
+                Hide(true);
               }
               return S_OK;
             })
@@ -1644,6 +1706,11 @@ void GlobalLookupWindow::RevealStack(int dx, int dy, int width, int height,
     if (FAILED(shift_hr)) {
       ReportOverlayError("overlay layer-shift ExecuteScript call failed",
                          shift_hr);
+      if (fushi::global_lookup::ShouldRollbackOnCommitFailure(
+              !shell_rects_css_.empty(), geometry_epoch, latest_geometry_epoch_,
+              true, capture_suppressed_)) {
+        Hide(true);
+      }
     }
   }
   // Arm the click-outside dismiss hooks now that the stack is on-screen (the
@@ -1677,7 +1744,8 @@ void GlobalLookupWindow::SetOutsideClickConsumeOwner(HWND owner) {
 }
 
 void GlobalLookupWindow::ResizeTo(int width, int height) {
-  if (hwnd_ == nullptr || width <= 0 || height <= 0) {
+  if (!OwnsLiveWindow() || !IsShowing() || reveal_state_.route_dismissed ||
+      width <= 0 || height <= 0) {
     return;
   }
   RECT rc;
@@ -1731,7 +1799,8 @@ void GlobalLookupWindow::ResizeStackForGal(int dx, int dy, int width,
                                             double bbox_top,
                                             int64_t geometry_epoch,
                                             int root_height) {
-  if (!BeginGeometryRequest(geometry_epoch)) {
+  if (!reveal_state_.CanReveal(capture_suppressed_) ||
+      !BeginGeometryRequest(geometry_epoch)) {
     return;
   }
   // 游戏内嵌查词耗时诊断：Dart 的 revealStack 何时真正到达平台线程、对应脚本何时在
@@ -1999,6 +2068,7 @@ void GlobalLookupWindow::Hide(bool notify) {
   // FROM on-screen (was_showing) so a double dismiss (mouse hook then foreground
   // hook, both fire on one click-outside) does not double-notify Dart.
   const bool was_showing = visible_ || offscreen_active_;
+  const bool was_pending_reveal = reveal_state_.MarkHide(notify);
   const RouteContext hidden_route = route_context_;
   NativeGlog("lookup hide tick=" + std::to_string(GetTickCount64()) +
              " notify=" + std::to_string(notify ? 1 : 0) +
@@ -2052,6 +2122,10 @@ void GlobalLookupWindow::Hide(bool notify) {
   // post to the creating thread's loop; the JS path is already there), so the
   // channel InvokeMethod wired to this callback is safe.
   if (notify && was_showing && hidden_cb_) {
+    hidden_cb_(hidden_route);
+  } else if (notify && was_pending_reveal && hidden_cb_) {
+    // Issue #6309: a desktop lookup canceled during the 0..150ms pre-reveal
+    // window must still notify Dart once so its active route and timers retire.
     hidden_cb_(hidden_route);
   }
 }
@@ -3685,6 +3759,9 @@ void GlobalLookupWindow::SettleQueuedMine(const std::string& json_literal) {
 }
 
 void GlobalLookupWindow::RenderJson(const std::string& full_script) {
+  if (reveal_state_.route_dismissed) {
+    return;
+  }
   // full_script is the complete JS built in Dart (settings + lookupEntries +
   // renderPopup), mirroring dictionary_popup_webview._pushResults. Cached until
   // the page finishes loading (renderPopup must exist).
@@ -3961,6 +4038,17 @@ void GlobalLookupWindow::ApplyRoundedRegion() {
   // committed geometry; the finalizer moves pending -> committed first and is
   // the only place allowed to expose the new hit/paint region.
   const std::vector<std::array<double, 4>>& region_rects = shell_rects_css_;
+  if (fushi::global_lookup::ShouldUseEmptyHitRegionWhilePendingCommit(
+          !region_rects.empty(), shell_geometry_pending_, resizing_)) {
+    // Keep the HWND click-through until commitLayerShift confirms the card
+    // origin and FinalizePendingShellGeometry installs the real rounded union.
+    HRGN empty_region = CreateRectRgn(0, 0, 0, 0);
+    if (empty_region != nullptr &&
+        SetWindowRgn(hwnd_, empty_region, FALSE) == 0) {
+      DeleteObject(empty_region);
+    }
+    return;
+  }
   if (!region_rects.empty() && !resizing_) {
     const double dpr = static_cast<double>(dpi) / 96.0;
     HRGN union_region = CreateRectRgn(0, 0, 0, 0);

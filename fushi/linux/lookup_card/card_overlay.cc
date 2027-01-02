@@ -303,7 +303,32 @@ Reply CardOverlay::Handle(const std::string& method, JsonObject* args) {
     reply.error_message = "in-game lookup card window is not available on Linux";
     return reply;
   }
-  BindRouteContext(args);
+  const bool route_accepted = BindRouteContext(args);
+  const bool route_exempt =
+      method == "prepare" || method == "prewarmWebView" ||
+      method == "setBlockCapture" || method == "setGlobalMouseTrigger" ||
+      method == "isShowing" || method == "isWebViewReady" ||
+      method == "lookupOverlaySelection" || method == "resolveBridge" ||
+      method == "settleQueuedMine";
+  if (!route_accepted && !route_exempt) {
+    if (method == "showAt") {
+      JsonObject* reply = json_object_new();
+      json_object_set_boolean_member(reply, "ok", FALSE);
+      json_object_set_double_member(reply, "workW", 0);
+      json_object_set_double_member(reply, "workH", 0);
+      json_object_set_double_member(reply, "cursorWorkX", 0);
+      json_object_set_double_member(reply, "cursorWorkY", 0);
+      json_object_set_double_member(reply, "monitorDpr", 0);
+      JsonNode* node = json_node_new(JSON_NODE_OBJECT);
+      json_node_take_object(node, reply);
+      return ValueReply(node);
+    }
+    if (method == "setCardTextInput" || method == "suspendForCapture" ||
+        method == "restoreAfterCapture") {
+      return ValueReply(BoolNode(false));
+    }
+    return NullReply();
+  }
 
   if (method == "prepare") {
     assets_dir_ = StringArg(args, "assetsDir", "");
@@ -395,9 +420,10 @@ Reply CardOverlay::Handle(const std::string& method, JsonObject* args) {
     return ValueReply(
         BoolNode(RestoreAfterCapture(Int64Arg(args, "captureGeneration", 0))));
   }
-  if (method == "setBlockCapture" || method == "setOutsideClickOwner") {
+  if (method == "setBlockCapture" || method == "setOutsideClickOwner" ||
+      method == "armPendingDismiss") {
     // X11 cannot exclude a window from screen capture; the outside-click owner
-    // is the attached galgame surface (Windows). Accepted as no-ops.
+    // and pre-reveal hook are Windows-only. Accepted as no-ops.
     return NullReply();
   }
   if (method == "setGlobalMouseTrigger") {
@@ -409,14 +435,28 @@ Reply CardOverlay::Handle(const std::string& method, JsonObject* args) {
   return reply;
 }
 
-void CardOverlay::BindRouteContext(JsonObject* args) {
+bool CardOverlay::BindRouteContext(JsonObject* args) {
   RouteContext next;
   next.source =
       StringArg(args, "source", "desktop") == "galCard" ? "galCard" : "desktop";
-  next.route_epoch = Int64Arg(args, "routeEpoch", 0);
-  next.lookup_epoch = Int64Arg(args, "lookupEpoch", 0);
+  next.route_epoch = std::max<int64_t>(0, Int64Arg(args, "routeEpoch", 0));
+  next.lookup_epoch = std::max<int64_t>(0, Int64Arg(args, "lookupEpoch", 0));
+  if (route_bound_) {
+    if (next.route_epoch < route_.route_epoch ||
+        (next.route_epoch == route_.route_epoch &&
+         next.lookup_epoch < route_.lookup_epoch)) {
+      return false;
+    }
+    if (next.route_epoch == route_.route_epoch &&
+        next.lookup_epoch == route_.lookup_epoch) {
+      return next.source == route_.source;
+    }
+  }
   route_ = next;
   route_bound_ = true;
+  route_dismissed_ = false;
+  show_armed_ = false;
+  return true;
 }
 
 JsonNode* CardOverlay::Envelope(const RouteContext& route) const {
@@ -666,6 +706,19 @@ void CardOverlay::SetMeasuring() {
 // ---- showAt / reveal / resize / hide ----
 
 JsonNode* CardOverlay::ShowAt(JsonObject* args) {
+  if (route_dismissed_) {
+    JsonObject* result = json_object_new();
+    json_object_set_boolean_member(result, "ok", FALSE);
+    json_object_set_double_member(result, "workW", 0);
+    json_object_set_double_member(result, "workH", 0);
+    json_object_set_double_member(result, "cursorWorkX", 0);
+    json_object_set_double_member(result, "cursorWorkY", 0);
+    json_object_set_double_member(result, "monitorDpr", 0);
+    JsonNode* node = json_node_new(JSON_NODE_OBJECT);
+    json_node_take_object(node, result);
+    return node;
+  }
+  show_armed_ = true;
   const int width_px = IntArg(args, "width", 420);
   const int height_px = IntArg(args, "height", 600);
   const bool at_cursor = BoolArg(args, "atCursor", false);
@@ -762,7 +815,8 @@ void CardOverlay::Present() {
 }
 
 void CardOverlay::Reveal(int width, int height) {
-  if (capture_suppressed_ || window_ == nullptr) {
+  if (capture_suppressed_ || route_dismissed_ || !show_armed_ ||
+      window_ == nullptr) {
     return;
   }
   Frame frame = frame_;
@@ -802,8 +856,9 @@ bool CardOverlay::BeginGeometryRequest(int64_t epoch) {
 void CardOverlay::RevealStack(int dx, int dy, int width, int height,
                               double bbox_left, double bbox_top,
                               int64_t geometry_epoch) {
-  if (capture_suppressed_ || !BeginGeometryRequest(geometry_epoch) ||
-      window_ == nullptr || width <= 0 || height <= 0) {
+  if (capture_suppressed_ || route_dismissed_ || !show_armed_ ||
+      !BeginGeometryRequest(geometry_epoch) || window_ == nullptr ||
+      width <= 0 || height <= 0) {
     return;
   }
   const Frame intended{(pending_x_ + dx) / anchor_scale_,
@@ -850,6 +905,10 @@ void CardOverlay::Hide(bool notify) {
   visible_ = false;
   revealed_ = false;
   measuring_ = false;
+  show_armed_ = false;
+  if (notify) {
+    route_dismissed_ = true;
+  }
   DisarmDismissMonitors();
   EndResizeTracking(false);
   if (window_ != nullptr) {
@@ -1208,6 +1267,9 @@ void CardOverlay::Evaluate(const std::string& script) {
 // lookupEntries + renderPopup). Held until the host document finished loading
 // (renderPopup must exist): last wins, like pending_json_.
 void CardOverlay::Render(const std::string& script) {
+  if (route_dismissed_) {
+    return;
+  }
   last_script_ = script;
   if (recovering_ || !web_view_ready_ || web_view_ == nullptr) {
     pending_script_ = script;

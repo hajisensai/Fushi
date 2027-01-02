@@ -340,6 +340,15 @@ void main() {
     );
   }
 
+  Future<void> drainReadySafety(WidgetTester tester) async {
+    // Issue #6309: desktop ready-safety waits up to _kReadySafetyMaxAttempts
+    // (6 x 450ms) for overlaySize instead of revealing a blank window at 450ms.
+    for (int i = 0; i < 8; i++) {
+      await tester.pump(const Duration(milliseconds: 500));
+    }
+    await tester.pump();
+  }
+
   testWidgets(
     'whole text shows the full source strip on the root card and a strip tap '
     're-looks-up in place from the tapped char',
@@ -387,8 +396,7 @@ void main() {
       await tester.pump();
       expect(appModel.searchedTerms.length, searches);
 
-      await tester.pump(const Duration(milliseconds: 500));
-      await tester.pump();
+      await drainReadySafety(tester);
     },
   );
 
@@ -429,8 +437,7 @@ void main() {
         1,
       );
 
-      await tester.pump(const Duration(milliseconds: 500));
-      await tester.pump();
+      await drainReadySafety(tester);
     },
   );
 
@@ -443,8 +450,7 @@ void main() {
     // 条与词头重复时没有例句（与应用内查词页同一判据）。
     expect(controller.debugRootSourceStrip?.redundant, isTrue);
     expect(controller.debugRootSourceStrip?.miningSentence, '');
-    await tester.pump(const Duration(milliseconds: 500));
-    await tester.pump();
+    await drainReadySafety(tester);
   });
 
   testWidgets(
@@ -456,8 +462,7 @@ void main() {
       expect(await controller.lookupText('猫', autoRead: false), isTrue);
       expect(_rootStrip(renders().last), isNull);
       expect(controller.debugRootSourceStrip, isNull);
-      await tester.pump(const Duration(milliseconds: 500));
-      await tester.pump();
+      await drainReadySafety(tester);
     },
   );
 
@@ -487,8 +492,7 @@ void main() {
     });
 
     Future<void> drain(WidgetTester tester) async {
-      await tester.pump(const Duration(milliseconds: 500));
-      await tester.pump();
+      await drainReadySafety(tester);
     }
 
     for (final String source in <String>[

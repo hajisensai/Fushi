@@ -194,15 +194,17 @@ void main() {
           isTrue,
           reason: '必须在来源路由的上下文里派发 hidden',
         );
-        // notify:false 只属于「不是用户关闭」的两类路径，共 5 处：
+        // notify:false 只属于「不是用户关闭」的两类路径，共 10 处：
         //   前导复位 3 处：_onHotKey（热键前导）、_lookupExternal（渲染前
         //     TODO-1079 D）、lookupText（TODO-1268/BUG-578 程序化悬浮字幕点词）；
-        //   失败收尾 2 处：_lookupExternal 里 showAt 被拒 / 抛异常时，把一张从未
-        //     给用户看到过的卡收掉。同样不是用户关闭：发 overlayHidden 会把
-        //     暂停的视频当成「用户关了卡」恢复播放。
+        //   失败/中止收尾 7 处：_lookupExternal 里 showAt 被拒、_renderStack 未产出
+        //     脚本或抛异常、_endAbortedRoute 撤销已武装的 pending 监听、
+        //     _scheduleReadyDrivenSafety 桌面端超时未收到 overlaySize、
+        //     overlayRenderFailed（根卡或子卡清栈后无卡可显）。均不属于用户关闭：
+        //     发 overlayHidden 会把暂停的视频当成「用户关了卡」恢复播放。
         expect(
           'GlobalLookupChannel.hide(notify: false)'.allMatches(c).length,
-          5,
+          10,
           reason: '只有非用户关闭的前导 / 失败收尾才能用 notify:false',
         );
         // 反向判据。光数 notify:false 的条数可以被绕：把一条真用户关闭改成静默、

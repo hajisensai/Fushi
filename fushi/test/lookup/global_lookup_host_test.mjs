@@ -4073,4 +4073,136 @@ function flushTimers() {
   assert.strictEqual(deliveringOf(done.document).length, 0);
 }
 
+// Issue #6309 — root injectContent failure must report overlayRenderFailed and
+// MUST NOT emit shellRects / overlaySize for an invisible failed shell.
+{
+  const { host, document } = freshHost({ withObserver: true, withTimers: true });
+  host.beginLookup('frame-0', 'desktop', 0, 1);
+  const root = revisionDescriptor(
+    'frame-0', -1, 901,
+    '/* FAIL-ENTRIES */', '/* FAIL-RENDER */',
+    '/* FAIL-HEAD */', '/* FAIL-TAIL */',
+  );
+  hostPostLog = [];
+  host.renderStack({ popups: [root] });
+  const shell = shellsOf(document)[0];
+  const iframe = shell.children.find((c) => c.tagName === 'IFRAME');
+  iframe.contentWindow.eval = () => {
+    throw new Error('root inject boom');
+  };
+  // Reset messages from the fake DOM's synchronous initial load inside
+  // createRecord before exercising the failing reload.
+  hostPostLog = [];
+  iframe._listeners.load[0]();
+  flushTimers();
+  host.measureAndReport();
+
+  const failed = hostPostLog.find((m) => m.handler === 'overlayRenderFailed');
+  assert.ok(failed, '#6309: root eval failure must emit overlayRenderFailed');
+  assert.strictEqual(failed.args[0], 'frame-0');
+  assert.strictEqual(failed.args[1], true);
+  assert.ok(
+    !hostPostLog.some((m) => m.handler === 'shellRects' || m.handler === 'overlaySize'),
+    '#6309: failed root must not publish shellRects/overlaySize',
+  );
+  assert.strictEqual(
+    host.frameIdAtPoint(20, 20),
+    null,
+    '#6309: failed shell must not swallow clicks',
+  );
+}
+
+// Issue #6309 — nested child injectContent failure must report
+// overlayRenderFailed(isRoot=false) while keeping the healthy root card's
+// geometry and click handling intact.
+{
+  const { host, document } = freshHost({ withObserver: true, withTimers: true });
+  host.beginLookup('frame-0', 'desktop', 0, 2);
+  host.renderStack({
+    popups: [
+      { id: 'frame-0', parentIndex: -1, frame: { left: 0, top: 0, width: 240, height: 200 }, settingsJs: '/* ok */' },
+    ],
+  });
+  const rootIframe = shellsOf(document)[0].children.find((c) => c.tagName === 'IFRAME');
+  rootIframe._renderContent(160);
+  commitLatestGeometry(host);
+
+  hostPostLog = [];
+  host.renderStack({
+    popups: [
+      { id: 'frame-0', parentIndex: -1, frame: { left: 0, top: 0, width: 240, height: 200 }, settingsJs: '/* ok */' },
+      { id: 'frame-1', parentIndex: 0, frame: { left: 260, top: 0, width: 240, height: 200 }, settingsJs: '/* bad */' },
+    ],
+  });
+  const childShell = shellsOf(document).find((s) => s.getAttribute('data-frame-id') === 'frame-1');
+  const childIframe = childShell.children.find((c) => c.tagName === 'IFRAME');
+  childIframe.contentWindow.eval = () => {
+    throw new Error('child inject boom');
+  };
+  hostPostLog = [];
+  childIframe._listeners.load[0]();
+  flushTimers();
+  host.measureAndReport();
+
+  const failed = hostPostLog.find((m) => m.handler === 'overlayRenderFailed');
+  assert.ok(failed, '#6309: child eval failure must emit overlayRenderFailed');
+  assert.strictEqual(failed.args[0], 'frame-1');
+  assert.strictEqual(failed.args[1], false);
+  assert.strictEqual(host.frameIdAtPoint(20, 20), 'frame-0',
+    '#6309: healthy root remains clickable');
+  assert.strictEqual(host.frameIdAtPoint(300, 20), null,
+    '#6309: failed child shell is ignored by hit testing');
+  const sizes = hostPostLog.filter((m) => m.handler === 'overlaySize');
+  assert.ok(
+    sizes.every((m) => m.args[1].width <= 240),
+    '#6309: failed child shell must not expand the native hit region',
+  );
+}
+
+// Issue #6309 — a slide-out close interrupted by beginLookup (new lookup on
+// the reused root) must NOT emit a delayed dismissPopupAt for the old route.
+{
+  const { host, document } = freshHost({ withObserver: true, withTimers: true });
+  host.beginLookup('frame-0', 'desktop', 0, 10);
+  host.renderStack({ popups: [descriptor('frame-0', -1)] });
+  const shell = shellsOf(document)[0];
+  const classes = new Set();
+  shell.classList = {
+    add: (c) => classes.add(c),
+    remove: (c) => classes.delete(c),
+    contains: (c) => classes.has(c),
+  };
+  shell.addEventListener = () => {};
+  shell.removeEventListener = () => {};
+  hostPostLog = [];
+  host.dismissRootWithSlide();
+  // User triggers a new lookup before the 250ms slide safety timer fires.
+  host.beginLookup('frame-0', 'desktop', 0, 11);
+  flushTimers();
+  assert.ok(
+    !hostPostLog.some((m) => m.handler === 'dismissPopupAt'),
+    '#6309: superseded slide-out must not post a stale dismissPopupAt',
+  );
+}
+
+// Issue #6309 — pinned desktop card ignores outside handleGlobalClick.
+{
+  const { host, document } = freshHost({ withObserver: true, withTimers: true });
+  host.beginLookup('frame-0', 'desktop', 0, 20);
+  host.renderStack({
+    popups: [descriptor('frame-0', -1)],
+    windowControls: { left: 0, top: 0, width: 1920, height: 1080, drag: 'Drag', pin: 'Pin', unpin: 'Unpin' },
+  });
+  const shell = shellsOf(document)[0];
+  const pinBtn = shell.children.find((c) => c.className === 'global-lookup-pin');
+  assert.ok(pinBtn, 'desktop card with windowControls has a pin button');
+  hostPostLog = [];
+  pinBtn._listeners['click'][0]();
+  assert.ok(hostPostLog.some((m) => m.handler === 'pinLookup'));
+  hostPostLog = [];
+  assert.strictEqual(host.handleGlobalClick(1500, 900), true,
+    'pinned card ignores outside clicks');
+  assert.ok(!hostPostLog.some((m) => m.handler === 'dismissPopupAt'));
+}
+
 console.log('global_lookup_host_test: PASS');
