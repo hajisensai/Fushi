@@ -178,6 +178,7 @@ class _GitHub {
     List<String> needs = const <String>[],
     _Develop? develop,
     Future<String> Function()? clear,
+    Future<String?> Function(String sha)? check,
   }) => cloudRelease(
     repo: _repo,
     channel: channel,
@@ -186,6 +187,7 @@ class _GitHub {
     git: develop,
     stateOf: develop?.state,
     clear: clear,
+    check: check ?? (String _) async => null,
     sleep: (Duration _) async {},
   );
 }
@@ -205,6 +207,65 @@ void main() {
       expect(o.note, contains('https://github.com/run/102'));
     });
   }
+
+  group('先过静态检查与守卫', () {
+    test('问的是要发的那个提交；红了什么都不动，原话说出哪条红', () async {
+      for (final String channel in kCloudReleaseChannels) {
+        final _GitHub github = _GitHub();
+        final List<String> checked = <String>[];
+        final ({String state, String note}) o = await github.ask(
+          channel,
+          check: (String sha) async {
+            checked.add(sha);
+            expect(github.switched, isEmpty, reason: '没过之前不暂停调试版');
+            return 'RED guard test/build/x_guard_test.dart: y';
+          },
+        );
+        expect(o.state, 'refused');
+        expect(o.note, contains('RED guard test/build/x_guard_test.dart: y'));
+        expect(checked, <String>[_tip]);
+        expect(github.done, isEmpty);
+        expect(github.switched, isEmpty);
+      }
+    });
+
+    test('本来就不能发的不白跑检查', () async {
+      for (final _GitHub github in <_GitHub>[
+        _GitHub(busy: true),
+        _GitHub(notes: const <String>[]),
+      ]) {
+        final ({String state, String note}) o = await github.ask(
+          'beta',
+          check: (String _) async => fail('不该跑'),
+        );
+        expect(o.state, 'refused');
+      }
+      final ({String state, String note}) o = await _GitHub().ask(
+        kCloudReleaseResumeDebug,
+        check: (String _) async => fail('不该跑'),
+      );
+      expect(o.state, 'done');
+    });
+
+    test('检查期间 develop 又合了别的：照发查过的那个提交，不发新的', () async {
+      final _GitHub github = _GitHub()
+        ..facts['git/matching-refs/tags/ship-'] = const <Object?>[];
+      final ({String state, String note}) o = await github.ask(
+        'beta',
+        check: (String _) async {
+          github.facts['commits/develop'] = <String, String>{'sha': 'b' * 40};
+          return null;
+        },
+      );
+      expect(o.state, 'done', reason: o.note);
+      final String tag = 'ship-${_tip.substring(0, 12)}';
+      expect(github.done.first, contains('ref=refs/tags/$tag -f sha=$_tip'));
+      expect(github.done.skip(1), <String>[
+        for (final String w in kCloudReleaseWorkflows)
+          'workflow run $w --repo=$_repo --ref=$tag -f channel=beta',
+      ]);
+    });
+  });
 
   test('测试版先暂停调试版再开始；正式版不碰开关；恢复只关开关', () async {
     final _GitHub github = _GitHub();

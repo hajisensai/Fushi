@@ -16,6 +16,11 @@
 // Nothing named: a beta is the tip; a formal release is the beta that was tried
 // out, whose packages it takes over, and the tip only when there is none.
 
+//
+// Before anything is started the analysis and the guards of that commit have
+// to be green ([cloudRelease]'s `check`, local_gate.dart --release-static):
+// the release itself says so half an hour later, after compiling for nothing.
+
 import 'dart:convert';
 
 /// The channels somebody has to start. Not `debug`: every merge publishes it.
@@ -372,7 +377,9 @@ Future<_Pick> _pick({
 /// this file; [git] and [stateOf] are asked only for them and for what a formal
 /// release follows. [gh] throws when GitHub refuses. [clear] takes away the
 /// older runs that hold the machines this release waits for (tool/ci_queue.mjs
-/// sweep) and says what it did.
+/// sweep) and says what it did. [check]: why the commit must not be released,
+/// with what is red, or null when its analysis and guards are green; it may take
+/// a while.
 Future<({String state, String note})> cloudRelease({
   required String repo,
   required String channel,
@@ -380,6 +387,7 @@ Future<({String state, String note})> cloudRelease({
   List<String> needs = const <String>[],
   CloudReleaseGit? git,
   Future<CloudReleaseState> Function(String sha)? stateOf,
+  required Future<String?> Function(String sha) check,
   Future<String> Function()? clear,
   Future<void> Function(Duration d) sleep = Future<void>.delayed,
 }) async {
@@ -500,6 +508,30 @@ Future<({String state, String note})> cloudRelease({
     );
   }
 
+  Future<String?> underWay() async {
+    for (final String w in kCloudReleaseWorkflows) {
+      for (final _Run r in await dispatched(w)) {
+        if (r.sha == sha && !r.over) return r.url;
+      }
+    }
+    return null;
+  }
+
+  // Asked before the check as well: no need to run it for nothing.
+  if (await underWay() case final String url) {
+    return (
+      state: 'refused',
+      note: 'a release of $sha is under way already: $url',
+    );
+  }
+  final String? no = await check(sha);
+  if (no != null) {
+    return (
+      state: 'refused',
+      note: '$sha is not released, nothing was started:\n$no',
+    );
+  }
+
   final Map<String, Set<int>> before = <String, Set<int>>{};
   for (final String w in kCloudReleaseWorkflows) {
     final List<_Run> runs = await dispatched(w);
@@ -519,14 +551,16 @@ Future<({String state, String note})> cloudRelease({
   // A workflow is dispatched on a branch or a tag, not on a commit, and every
   // checkout of the run asks for that tag by name. tool/ci_queue.mjs deletes it
   // once no run of it is left unfinished, however they ended.
-  final String ref = pick == null
-      ? 'develop'
-      : '$_kShip${sha.substring(0, 12)}';
+  // So is what was the tip before the check and is not any more.
+  final bool tip =
+      pick == null &&
+      ((await api('commits/develop'))! as Map<Object?, Object?>)['sha'] == sha;
+  final String ref = tip ? 'develop' : '$_kShip${sha.substring(0, 12)}';
   // Before the builds: a merge meanwhile would publish a newer debug build.
   final bool pauses = channel == 'beta' && !await _debugPaused(repo, gh);
   try {
     if (pauses) await _pauseDebug(repo, gh, paused: true);
-    if (pick != null &&
+    if (!tip &&
         !((await api('git/matching-refs/tags/$_kShip'))! as List<Object?>).any(
           (Object? t) => (t! as Map)['ref'] == 'refs/tags/$ref',
         )) {

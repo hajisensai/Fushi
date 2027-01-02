@@ -469,8 +469,8 @@ class HandoffServer {
   final SessionQueue? queue;
   final Stopwatch _sinceDesk = Stopwatch();
 
-  /// The last of each: the gates one after another, the integration tests,
-  /// and everything else.
+  /// The last of each: the gates one after another, the integration tests, the
+  /// releases, and everything else.
   final Map<String, Future<void>> _lanes = <String, Future<void>>{};
 
   /// How many of them are not over.
@@ -615,7 +615,10 @@ class HandoffServer {
   }
 
   void _begin(String desk, HandoffAsk ask) {
-    final String lane = ask.op == 'gate' || ask.op == 'itest' ? ask.op : '';
+    // What runs tests first. A release does when nobody has said yet that its
+    // commit is green (cloud_release.dart `check`): half an hour, and whoever
+    // goes through the feedback waits six minutes ([kHandoffAnswerWait]).
+    final String lane = kHandoffOwnerAllows.containsKey(ask.op) ? ask.op : '';
     _open++;
     _lanes[lane] = (_lanes[lane] ?? Future<void>.value())
         .then((_) => _do(desk, ask))
@@ -749,6 +752,65 @@ class _ReleaseGit implements CloudReleaseGit {
       '--format=%H %s',
       '$from..$to',
     ]),
+  );
+}
+
+/// Starts [channel] of [repo] from the checkout [root] whose `origin` it is, or
+/// says why not ([cloudRelease]). The one way both a session's ask and
+/// release_start.dart take.
+Future<HandoffOutcome> releaseNow({
+  required String repo,
+  required String root,
+  required String channel,
+  List<String> needs = const <String>[],
+}) {
+  return cloudRelease(
+    repo: repo,
+    channel: channel,
+    needs: needs,
+    gh: _gh,
+    git: _ReleaseGit(root),
+    stateOf: (String sha) async {
+      final ProcessResult r = await handoffProcess(
+        Platform.isWindows ? 'python' : 'python3',
+        <String>['tool/release_promote.py', 'ready', sha, '--channel=$channel'],
+        cwd: root,
+        env: <String, String>{'GITHUB_REPOSITORY': repo},
+        within: kHandoffCommandMost,
+      );
+      if (r.exitCode != 0) {
+        throw StateError('release_promote.py ready $sha: ${r.stderr}');
+      }
+      final Map<Object?, Object?> said =
+          jsonDecode('${r.stdout}') as Map<Object?, Object?>;
+      return (
+        gate: said['gate']! as String,
+        packages: said['packages']! as String,
+      );
+    },
+    check: (String sha) async {
+      // Its own output is the reason: every red is in it, however many.
+      final HandoffOutcome o = await _run(
+        Platform.resolvedExecutable,
+        <String>[
+          'tool/local_gate.dart',
+          '--release-static=$sha',
+          '--repo=$repo',
+        ],
+        '$root/fushi',
+        whole: true,
+        within: null,
+      );
+      return o.state == 'done' ? null : o.note;
+    },
+    clear: () async {
+      final HandoffOutcome o = await _run('node', <String>[
+        'tool/ci_queue.mjs',
+        'sweep',
+      ], root);
+      if (o.state != 'done') throw StateError(o.note);
+      return o.note;
+    },
   );
 }
 
@@ -962,43 +1024,11 @@ Future<HandoffOutcome> _act(
         step: kHandoffCommandMost,
       );
     case 'release':
-      return cloudRelease(
+      return releaseNow(
         repo: repo,
+        root: root,
         channel: ask.args[1],
         needs: ask.args.sublist(2),
-        gh: _gh,
-        git: _ReleaseGit(root),
-        stateOf: (String sha) async {
-          final ProcessResult r = await handoffProcess(
-            Platform.isWindows ? 'python' : 'python3',
-            <String>[
-              'tool/release_promote.py',
-              'ready',
-              sha,
-              '--channel=${ask.args[1]}',
-            ],
-            cwd: root,
-            env: <String, String>{'GITHUB_REPOSITORY': repo},
-            within: kHandoffCommandMost,
-          );
-          if (r.exitCode != 0) {
-            throw StateError('release_promote.py ready $sha: ${r.stderr}');
-          }
-          final Map<Object?, Object?> said =
-              jsonDecode('${r.stdout}') as Map<Object?, Object?>;
-          return (
-            gate: said['gate']! as String,
-            packages: said['packages']! as String,
-          );
-        },
-        clear: () async {
-          final HandoffOutcome o = await _run('node', <String>[
-            'tool/ci_queue.mjs',
-            'sweep',
-          ], root);
-          if (o.state != 'done') throw StateError(o.note);
-          return o.note;
-        },
       );
     case 'delete-branch':
       final String branch = ask.args[1];

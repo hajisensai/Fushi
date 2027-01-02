@@ -137,6 +137,13 @@ jobs:
       - name: Release gate unit tests
         if: ${{ !cancelled() && matrix.shard == 0 && steps.checkout.outcome == 'success' }}
         run: python3 tool/release_gate_test.py
+      # 发版前问一个提交的静态检查与守卫；手动发的版红了撤掉剩下的构建。
+      - name: Release static check unit tests
+        if: ${{ !cancelled() && matrix.shard == 0 && steps.checkout.outcome == 'success' }}
+        run: python3 tool/release_static_test.py
+      - name: Release stop unit tests
+        if: ${{ !cancelled() && matrix.shard == 0 && steps.checkout.outcome == 'success' }}
+        run: python3 tool/release_stop_test.py
       # 轮到一个提交时要不要、怎么开桌面构建；发正式 / 测试版直接用 develop 已编好的包。
       - name: Release desktop start unit tests
         if: ${{ !cancelled() && matrix.shard == 0 && steps.checkout.outcome == 'success' }}

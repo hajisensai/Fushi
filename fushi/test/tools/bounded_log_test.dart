@@ -91,6 +91,9 @@ void main() {
       // GitHub Actions' $GITHUB_OUTPUT (a few key=value lines per step),
       // owned and discarded by the runner per step.
       'tool/unit_status_ci.dart',
+      // <checkout>/.dart_tool/fushi_setup_steps.jsonl: two lines per lock a
+      // setup waits for; every setup begins the file anew (setup_steps.sh).
+      'tool/test_flow/said_lock.dart',
       // <state>/auto-gate/pr-<N>-<sha12>.log: one auto-claimed local_gate
       // run's output per (PR, head SHA) (the ledger does not start a settled
       // SHA again), swept after kAutoGateKeepFor.
@@ -113,7 +116,7 @@ void main() {
             .join('\n');
         final bool lockFile =
             lines[i].contains('openSync(mode: FileMode.append)') &&
-            after.contains('lockSync');
+            (after.contains('lockSync') || after.contains('lockSaying('));
         if (lockFile || perRunLogs.contains(path)) continue;
         offenders.add('$path:${i + 1}: ${lines[i].trim()}');
       }

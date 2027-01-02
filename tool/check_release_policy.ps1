@@ -273,7 +273,7 @@ Require-Text 'fushi/android/app/build.gradle' $buildGradle 'output.versionCodeOv
 
 Require-Text '.github/workflows/_build-windows.yml' $builds.windows 'flutter build windows --release' 'desktop workflow must still publish Windows'
 Require-Text '.github/workflows/_build-macos.yml' $builds.macos 'flutter build macos --release' 'desktop workflow must publish macOS app zips'
-Require-Text '.github/workflows/_build-ios.yml' $builds.ios 'flutter build ios --release --no-codesign' 'desktop workflow must publish unsigned iOS IPA artifacts without requiring Apple signing'
+Require-Text '.github/workflows/_build-ios.yml' $builds.ios 'flutter build ipa --release --no-codesign' 'desktop workflow must publish unsigned iOS IPA artifacts without requiring Apple signing'
 Require-Text '.github/workflows/release-desktop.yml' $desktopWorkflow 'fushi-*-windows-setup.exe' 'desktop workflow must upload Windows installer assets'
 Require-Text '.github/workflows/release-desktop.yml' $desktopWorkflow 'fushi-*-macos-arm64.zip' 'desktop workflow must upload macOS (Apple Silicon) zip assets'
 Require-Text '.github/workflows/release-desktop.yml' $desktopWorkflow 'fushi-*-macos-arm64.dmg' 'desktop workflow must upload macOS (Apple Silicon) dmg assets for manual install'

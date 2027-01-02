@@ -459,6 +459,89 @@ void main() {
     },
   );
 
+  test('a unit with nothing left to hand out holds no other up, and its worker '
+      'claims no more (BUG-7126)', () async {
+    final Directory dir = Directory.systemTemp.createTempSync('fushi_units_');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final LocalUnitQueue queue = LocalUnitQueue(
+      total: 5,
+      digest: digest,
+      readStatuses: () async => <CommitStatus>[],
+      readPlacement: () async => (running: <int>{}, queued: <int>{}),
+    );
+    File mark(int unit) => File('${dir.path}/$unit');
+    final Map<int, Completer<void>> tails = <int, Completer<void>>{};
+    final List<int> began = <int>[];
+    Future<void> claimed(int n) async {
+      await untilReal(
+        () => began.length >= n,
+        what: '$n units begun',
+        state: () => 'begun: $began',
+      );
+      expect(began, hasLength(n));
+    }
+
+    final Future<void> done = queue.runWorkers(() async {
+      bool replaced = false;
+      while (!replaced && queue.hasWork) {
+        final claim = await queue.claim();
+        if (claim == null) return;
+        final ran = await queue.feeding(mark(claim.index), () async {
+          began.add(claim.index);
+          await (tails[claim.index] = Completer<void>()).future;
+        }, every: const Duration(milliseconds: 10));
+        replaced = ran.replaced;
+      }
+    });
+    // 屏障：claimed 等的就是下面断言读的 began。
+    await claimed(kLocalGateUnitConcurrency);
+    // Nothing handed out yet: no third one.
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(began, hasLength(kLocalGateUnitConcurrency));
+    mark(began.first).writeAsStringSync('');
+    await claimed(kLocalGateUnitConcurrency + 1);
+    // Its own end starts nothing in its place.
+    tails[began.first]!.complete();
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(began, hasLength(kLocalGateUnitConcurrency + 1));
+    // One that never said so is followed when it ends.
+    tails[began[1]]!.complete();
+    await claimed(kLocalGateUnitConcurrency + 2);
+    tails[began[2]]!.complete();
+    await claimed(5);
+    for (final int i in began.skip(3)) {
+      tails[i]!.complete();
+    }
+    await done;
+    expect(began.toSet(), hasLength(5));
+  });
+
+  test(
+    'a worker that fails fails the run, once every other one is through',
+    () async {
+      final LocalUnitQueue queue = LocalUnitQueue(
+        total: 2,
+        digest: digest,
+        readStatuses: () async => <CommitStatus>[],
+        readPlacement: () async => (running: <int>{}, queued: <int>{}),
+      );
+      int n = 0;
+      final Completer<void> other = Completer<void>();
+      bool over = false;
+      final Future<void> done = queue
+          .runWorkers(() async {
+            if (n++ == 0) throw StateError('no');
+            await other.future;
+          })
+          .whenComplete(() => over = true);
+      final Future<void> failed = expectLater(done, throwsStateError);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(over, isFalse);
+      other.complete();
+      await failed;
+    },
+  );
+
   test(
     'units overlap, a helper takes more at once and rechecks the queue for each',
     () async {

@@ -50,6 +50,23 @@ void main() {
           '这些 key 只有人读、develop 上没有人写，读方每次都 miss。给它在 develop push 或 '
           'schedule 会跑的 workflow 里补一个写入者（小件放 actions-cache-warm.yml）。',
     );
+
+    // 写入者全在能被仓库变量关掉的 job 里、读方却照跑：调试版一暂停（可能好几天）就等于没人写。
+    final Set<String> alwaysWritten = <String>{
+      for (final _CacheUse u in uses)
+        if (u.writesOnDevelop && !u.pausable) u.identity,
+    };
+    expect(
+      <String>{
+        for (final _CacheUse u in readers)
+          if (!u.pausable && !alwaysWritten.contains(u.identity)) u.step,
+      },
+      // 存量，只减不增：Gradle 的下载物 1.9 GB、读一次就续一次命，还有前缀回退；译文现生成只要几秒。
+      <String>{'Cache Gradle caches', 'Restore generated translations'},
+      reason:
+          '这些 key 只有能被仓库变量关掉的 job 在写（FUSHI_PAUSE_DEBUG_RELEASE），暂停期间 PR 每次都 '
+          'miss。写入者放到不受它管的 workflow（actions-cache-warm.yml）。',
+    );
   });
 
   test('RWKV 权重缓存只有一份定义，key 由 fetch_model.sh 的内容得出', () {
@@ -118,12 +135,20 @@ void main() {
 class _CacheUse {
   const _CacheUse({
     required this.where,
+    required this.step,
+    required this.pausable,
     required this.identity,
     required this.readOnly,
     required this.writesOnDevelop,
   });
 
   final String where;
+
+  /// 步骤名。
+  final String step;
+
+  /// 所在 job 能被仓库变量关掉（[_pausable]）。
+  final bool pausable;
 
   /// 同一条缓存记录：动作 + 平台 + path + key（rust-cache 另含它自动拼进 key 的 job id）。
   final String identity;
@@ -213,6 +238,7 @@ List<_CacheUse> _allCacheUses() {
       );
       final bool jobRuns =
           !_otherEventOnly(caller['if']) && !_otherEventOnly(job['if']);
+      final bool pausable = _pausable(caller['if']) || _pausable(job['if']);
       for (final String os in _platforms(job)) {
         _walk(scope, (YamlMap step, _Scope at, bool runs) {
           final _CacheUse? use = _useOf(
@@ -222,6 +248,7 @@ List<_CacheUse> _allCacheUses() {
             job: innerId,
             where: '$file/$id',
             develop: develop && jobRuns && runs,
+            pausable: pausable,
           );
           if (use != null) out.add(use);
         });
@@ -293,6 +320,11 @@ bool _otherEventOnly(Object? condition) =>
           sides.last != "'schedule'";
     });
 
+/// 条件看仓库变量（`vars.*`）：主人一关（调试版暂停就是 FUSHI_PAUSE_DEBUG_RELEASE）它就不跑，
+/// 可能连着好几天，那时它写的缓存等于没有写入者。
+bool _pausable(Object? condition) =>
+    '${condition ?? ''}'.contains(RegExp(r'\bvars\.'));
+
 /// 条件要求某个输入为 'true'（直接写，或经一个同名的步骤输出），而调用方没有打开它。
 bool _switchedOff(YamlMap step, _Scope scope) {
   for (final String term in ciConditionConjuncts('${step['if'] ?? ''}')) {
@@ -322,6 +354,7 @@ _CacheUse? _useOf(
   required String job,
   required String where,
   required bool develop,
+  required bool pausable,
 }) {
   final String action = '${step['uses']}'.split('@').first;
   final Map<String, String> inputs = _strings(step['with']);
@@ -330,6 +363,8 @@ _CacheUse? _useOf(
     final String? saveIf = inputs['save-if'];
     return _CacheUse(
       where: at,
+      step: '${step['name'] ?? action}',
+      pausable: pausable,
       identity: <String>[
         'rust-cache',
         os,
@@ -349,6 +384,8 @@ _CacheUse? _useOf(
   final bool perPlatform = RegExp(r'runner\.|<').hasMatch('$key$cachePath');
   return _CacheUse(
     where: at,
+    step: '${step['name'] ?? action}',
+    pausable: pausable,
     identity: <String>[
       'actions/cache',
       os == 'Windows' || perPlatform ? os : 'Linux / macOS',

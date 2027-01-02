@@ -108,3 +108,109 @@ HeavyNeed heavyWorkspaceNeed({
         : takes.inMilliseconds <= kHeavyGuestHotMs,
   );
 }
+
+/// How many cores [command] (run in [cwd]) will keep busy on a machine of
+/// [cores], by the number of processes or workers its tool starts by itself, in
+/// thousandths of a core: what it books before a run of it was measured
+/// (sched/sched_cpu.dart). Null: no tool known to do so. A package manager's
+/// task is what package.json says it runs.
+int? heavyCpuAsk(
+  List<String> command, {
+  required String cwd,
+  required int cores,
+}) {
+  final List<String> words = _taskWords(command, cwd);
+  int? option(String long, [String? short]) {
+    for (int i = 0; i < words.length; i++) {
+      final String w = words[i];
+      final String? said = w.startsWith('$long=')
+          ? w.substring(long.length + 1)
+          : w == long || w == short
+          ? words.elementAtOrNull(i + 1)
+          : null;
+      if (said == null) continue;
+      if (said == 'auto') return cores;
+      final int? n = int.tryParse(said.replaceFirst('%', ''));
+      if (n == null) continue;
+      return said.endsWith('%') ? cores * n ~/ 100 : n;
+    }
+    return null;
+  }
+
+  bool has(String word) => words.contains(word);
+  bool runs(String program) =>
+      words.any((String w) => _programOf(w) == program);
+  final int spare = cores - 1;
+  final int most;
+  if (runs('node') && has('--test')) {
+    // A process for each file, so many at once.
+    final int all = option('--test-concurrency') ?? spare;
+    final List<String> files = <String>[
+      for (final String w in words)
+        if (_scriptFile.hasMatch(w)) w,
+    ];
+    final bool listed =
+        files.isNotEmpty &&
+        !files.any((String f) => f.contains(RegExp(r'[*{?]')));
+    most = listed && files.length < all ? files.length : all;
+  } else if (runs('vitest')) {
+    most = has('--no-file-parallelism') || has('--fileParallelism=false')
+        ? 1
+        : option('--maxWorkers') ?? option('--max-workers') ?? spare;
+  } else if (runs('jest')) {
+    most = has('-i') || has('--runInBand')
+        ? 1
+        : option('--maxWorkers', '-w') ?? spare;
+  } else if (runs('pytest')) {
+    most = option('--numprocesses', '-n') ?? 1;
+  } else if (has('unittest')) {
+    most = 1;
+  } else {
+    return null;
+  }
+  return most.clamp(1, cores) * 1000;
+}
+
+final RegExp _scriptFile = RegExp(r'\.(m|c)?(js|ts)$');
+
+String _programOf(String word) => word
+    .replaceAll(r'\', '/')
+    .split('/')
+    .last
+    .toLowerCase()
+    .replaceFirst(RegExp(r'\.(exe|com|bat|cmd|ps1|mjs|cjs|js)$'), '');
+
+/// [command], or what the task it names runs.
+List<String> _taskWords(List<String> command, String cwd) {
+  if (!const <String>{
+    'npm',
+    'pnpm',
+    'yarn',
+    'bun',
+  }.contains(_programOf(command.first))) {
+    return command;
+  }
+  final List<String> rest = <String>[
+    for (final String a in command.skip(1))
+      if (a != 'run' && a != 'run-script') a,
+  ];
+  final Object? j;
+  try {
+    j = jsonDecode(File(p.join(cwd, 'package.json')).readAsStringSync());
+  } on FileSystemException {
+    return command;
+  } on FormatException {
+    return command;
+  }
+  final Object? script = j is Map && j['scripts'] is Map && rest.isNotEmpty
+      ? (j['scripts'] as Map<Object?, Object?>)[rest.first]
+      : null;
+  return script is! String
+      ? command
+      : <String>[
+          ...script
+              .split(RegExp(r'\s+'))
+              .map((String w) => w.replaceAll(RegExp('["\']'), '')),
+          ...rest.skip(1).where((String a) => a != '--'),
+        ];
+}

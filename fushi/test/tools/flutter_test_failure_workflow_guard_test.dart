@@ -71,7 +71,7 @@ void main() {
       // parts 去掉（release_signed_shards_guard_test.dart）；其余一律整张矩阵。
       r"${{ fromJSON(needs.suite-timings-pick.outputs.full == 'true' && "
       '\'["checks"]\' || needs.suite-timings-pick.outputs.parts || '
-      '\'["packages-largest","packages-second","packages-rest","0","1","2","3","4","5","6","7","8","checks"]\') }}',
+      '\'["checks","packages-largest","packages-second","packages-rest","0","1","2","3","4","5","6","7","8"]\') }}',
     );
     expect(
       workflowJob('main.yml', 'affected-tests')['strategy']['matrix']['shard'],
@@ -165,7 +165,13 @@ void main() {
       package['run'],
       contains(r'ci_package_selection.py --group "${PACKAGE_PART#packages-}"'),
     );
-    expect(job['strategy']['fail-fast'], false);
+    // push 要看全所有的红；手动发的版红一片就停（release_gate_guard_test.dart）。
+    expect(
+      job['strategy']['fail-fast'],
+      r"${{ github.event_name == 'workflow_dispatch' && "
+      r"github.event.inputs.channel != 'debug' && "
+      r"github.event.inputs.build_only != 'true' }}",
+    );
     expect(
       workflowJob('release.yml', 'publish-android')['if'],
       contains("needs.tests.result == 'success'"),

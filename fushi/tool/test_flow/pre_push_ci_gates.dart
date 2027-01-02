@@ -195,6 +195,10 @@ kPrGateSteps = <String, Map<String, GateCoverage>>{
     'Shard reuse unit tests': GateCoverage.local(LocalGate.toolPythonTests),
     'Push range base unit tests': GateCoverage.local(LocalGate.toolPythonTests),
     'Release gate unit tests': GateCoverage.local(LocalGate.toolPythonTests),
+    'Release static check unit tests': GateCoverage.local(
+      LocalGate.toolPythonTests,
+    ),
+    'Release stop unit tests': GateCoverage.local(LocalGate.toolPythonTests),
     'Release desktop start unit tests': GateCoverage.local(
       LocalGate.toolPythonTests,
     ),

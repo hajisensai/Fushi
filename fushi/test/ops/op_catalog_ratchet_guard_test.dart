@@ -104,6 +104,19 @@ List<String> _growth(Object? actual, Object? baseline) {
   ];
 }
 
+/// [wanted] 里以 `'…'` 或 `"…"` 出现在 [source] 中的那些。只扫一遍 [source]：[wanted] 都不含
+/// 引号，所以它被引号包着出现时，两侧正是同一种引号里相邻的两个。几百个模式各在几千个文件里
+/// `contains` 一遍要两分多钟，占掉这份守卫几乎全部时间。
+Set<String> _quotedIn(String source, Set<String> wanted) {
+  final Set<String> found = <String>{};
+  for (final String quote in const <String>["'", '"']) {
+    // 头尾两段不在一对引号之间。
+    final List<String> parts = source.split(quote);
+    found.addAll(parts.take(parts.length - 1).skip(1).where(wanted.contains));
+  }
+  return found;
+}
+
 void main() {
   final OpContext context = OpContext(ref: _UnusedRef());
   final List<CtlRoute> domain = buildDomainOpRoutes(context);
@@ -261,6 +274,11 @@ void main() {
         if (route.op != null) route.pattern,
     };
     expect(migrated, isNotEmpty);
+    expect(
+      migrated.where((String p) => p.contains("'") || p.contains('"')),
+      isEmpty,
+      reason: '模式里有引号时 _quotedIn 按相邻引号取段就认不出它',
+    );
     final RegExp viaDecl = RegExp(
       r'\b[A-Z]\w*Ops\.(?:\w+\.(?:pattern|method)|root)\b',
     );
@@ -269,10 +287,8 @@ void main() {
       final String path = _repoPath(file);
       if (!path.startsWith('fushi/lib/')) continue;
       final String source = file.text;
-      for (final String pattern in migrated) {
-        if (source.contains("'$pattern'") || source.contains('"$pattern"')) {
-          offenders.add('$path: $pattern');
-        }
+      for (final String pattern in _quotedIn(source, migrated)) {
+        offenders.add('$path: $pattern');
       }
       for (final RegExpMatch m in viaDecl.allMatches(source)) {
         offenders.add('$path: ${m.group(0)}');
@@ -283,6 +299,19 @@ void main() {
       isEmpty,
       reason: '已迁操作按声明对象调（kit.invoke / OpSpec.bind），不写路径字符串',
     );
+  });
+
+  test('判据自检：引号里的路由模式都认得出，差一个字、不成对的引号不算', () {
+    const Set<String> wanted = <String>{'/api/a', '/api/a/{id}', '/api/b'};
+    expect(
+      _quotedIn(
+        "it's kit.callRoute('/api/a'); f(\"/api/a/{id}\", '/api/b/x', '/api/');",
+        wanted,
+      ),
+      <String>{'/api/a', '/api/a/{id}'},
+    );
+    expect(_quotedIn("'/api/a''/api/b'", wanted), <String>{'/api/a', '/api/b'});
+    expect(_quotedIn("/api/a '/api/b", wanted), isEmpty);
   });
 
   test('旧路径的手写路由都有描述（豁免前缀除外）', () {

@@ -57,7 +57,19 @@ import '../../tool/test_flow/heavy_project_consent.dart';
 // The daemon runs in this process on a private FUSHI_HEAVY_DIR (never the
 // machine's real state directory), with an injected placement policy and
 // fake remote nodes; clients talk to it over real loopback sockets.
-void main() {
+/// 每条都真起一个守护进程，合在一个文件里要近两分钟。
+enum SchedDaemonPart {
+  /// 本机的槽位与内存、远端余量、连接诊断。
+  leases,
+
+  /// 交来的作业，与守护进程换代、收尾。
+  jobs,
+}
+
+/// 本机的槽位与内存、远端余量、连接诊断。
+void main() => schedDaemonTests(SchedDaemonPart.leases);
+
+void schedDaemonTests(SchedDaemonPart part) {
   late Directory tmp;
   final List<SchedDaemon> daemons = <SchedDaemon>[];
   final List<SchedClient> clients = <SchedClient>[];
@@ -111,7 +123,7 @@ void main() {
     Duration remoteIdleRelease = kSchedRemoteIdleRelease,
     Duration stalledFor = kSchedStalledFor,
     Duration congestedFor = kSchedCongestedFor,
-    Duration grantTaken = kSchedGrantTaken,
+    Duration? grantTaken,
     List<String> localCaps = const <String>['golden'],
     Set<String> localExes = const <String>{},
     Duration scanEvery = const Duration(milliseconds: 100),
@@ -180,7 +192,13 @@ void main() {
       remoteIdleRelease: remoteIdleRelease,
       stalledFor: stalledFor,
       congestedFor: congestedFor,
-      grantTaken: grantTaken,
+      // The clients of these tests never say that they took a slot. Where the
+      // test moves the clock, by minutes at once, the next look (every 100 ms of
+      // real time) would take it back from them, before or after what the test
+      // does next: as fast as the machine is (BUG-6921).
+      grantTaken:
+          grantTaken ??
+          (clock == null ? kSchedGrantTaken : const Duration(days: 365)),
       officialScripts: officialScripts,
       autoGate: autoGate,
       clock: clock,
@@ -314,7 +332,7 @@ void main() {
     return name.startsWith(kSchedGrantFilePrefix) && name.endsWith('.lock');
   }).toList();
 
-  group('the budget is what this machine really has left (BUG-7006)', () {
+  void budgetTests() {
     test('memory that others took is booked: the run waits, says why, and '
         'starts when it is there', () async {
       int free = 5000;
@@ -368,10 +386,16 @@ void main() {
       await one.release();
       await two.release();
     });
-  });
+  }
 
-  group('grants held by their work (2026-11-30: a daemon that died left its '
-      'grants running unseen and the next one granted them again)', () {
+  if (part == SchedDaemonPart.leases) {
+    group(
+      'the budget is what this machine really has left (BUG-7006)',
+      budgetTests,
+    );
+  }
+
+  void heldGrantTests() {
     test('a lease its holder still runs counts on the next daemon, compat '
         'off too, until it is released', () async {
       final SchedDaemon d1 = await startDaemon(
@@ -611,12 +635,20 @@ void main() {
       h.localDone(run.task, exitCode: 0);
       await _until(() => grantFiles().isEmpty);
     });
-  });
+  }
+
+  if (part == SchedDaemonPart.leases) {
+    group(
+      'grants held by their work (2026-11-30: a daemon that died left its '
+      'grants running unseen and the next one granted them again)',
+      heldGrantTests,
+    );
+  }
 
   // 2026-12-31: a session's job was told that one of its suites cannot run
   // here, left, and was handed the only slot 30 ms later. Nobody ran anything
   // in it, and nobody else got it for 21 minutes.
-  group('a local slot nobody took on', () {
+  void freeSlotTests() {
     /// Another job gets the only slot, and runs.
     Future<void> nextRuns(SchedClient c) async {
       final SchedJobHandle next = c.submit(jobReq(1, remote: false));
@@ -708,59 +740,63 @@ void main() {
       h.localDone(task);
       await nextRuns(c);
     });
-  });
+  }
 
-  test(
-    'a test of scripts runs beside the only slot, on a light lane',
-    () async {
-      await startDaemon(place: schedPlace, budgetMb: 12288);
-      final SchedClient c = await connect();
-      final SchedLease long = await c.lease(leaseReq('long', bookMb: 8192));
-      SchedLeaseRequest guest(HeavyNeed n) => SchedLeaseRequest(
-        compile: heavyCompileForKind(n.kind),
-        kind: n.kind,
-        label: 'node --test',
-        cwd: tmp.path,
-        worktreeRoot: null,
-        bookMb: n.bookedMb,
-        capMb: n.capMb,
-        light: n.light,
-        worktreeExclusive: n.worktreeExclusive,
+  if (part == SchedDaemonPart.leases) {
+    group('a local slot nobody took on', freeSlotTests);
+
+    test(
+      'a test of scripts runs beside the only slot, on a light lane',
+      () async {
+        await startDaemon(place: schedPlace, budgetMb: 12288);
+        final SchedClient c = await connect();
+        final SchedLease long = await c.lease(leaseReq('long', bookMb: 8192));
+        SchedLeaseRequest guest(HeavyNeed n) => SchedLeaseRequest(
+          compile: heavyCompileForKind(n.kind),
+          kind: n.kind,
+          label: 'node --test',
+          cwd: tmp.path,
+          worktreeRoot: null,
+          bookMb: n.bookedMb,
+          capMb: n.capMb,
+          light: n.light,
+          worktreeExclusive: n.worktreeExclusive,
+        );
+        final SchedLease script = await c
+            .lease(guest(heavyWorkspaceNeed(scriptTest: true, takes: null)))
+            .timeout(const Duration(seconds: 20));
+        expect(script.slot, greaterThanOrEqualTo(kLightSlotBase));
+        await script.release();
+        await long.release();
+      },
+    );
+
+    // Review of #4821: on a POSIX machine without perl no step process can
+    // start, local or ssh; that is said once for the machine, not as every
+    // remote node being unreachable.
+    test('a machine that cannot start steps says so at start and in its '
+        'status', () async {
+      final List<String> logs = <String>[];
+      const String why = 'this machine has no perl (test)';
+      final SchedDaemon d = await startDaemon(
+        stepProcessesWhy: () => why,
+        onLog: logs.add,
       );
-      final SchedLease script = await c
-          .lease(guest(heavyWorkspaceNeed(scriptTest: true, takes: null)))
-          .timeout(const Duration(seconds: 20));
-      expect(script.slot, greaterThanOrEqualTo(kLightSlotBase));
-      await script.release();
-      await long.release();
-    },
-  );
+      final String line = schedNoStepsLine(why)!;
+      expect(line, startsWith('this machine cannot start steps: $why'));
+      expect(d.statusLines(), contains(line));
+      expect(logs.where((String l) => l.endsWith(line)), hasLength(1));
 
-  // Review of #4821: on a POSIX machine without perl no step process can
-  // start, local or ssh; that is said once for the machine, not as every
-  // remote node being unreachable.
-  test('a machine that cannot start steps says so at start and in its '
-      'status', () async {
-    final List<String> logs = <String>[];
-    const String why = 'this machine has no perl (test)';
-    final SchedDaemon d = await startDaemon(
-      stepProcessesWhy: () => why,
-      onLog: logs.add,
-    );
-    final String line = schedNoStepsLine(why)!;
-    expect(line, startsWith('this machine cannot start steps: $why'));
-    expect(d.statusLines(), contains(line));
-    expect(logs.where((String l) => l.endsWith(line)), hasLength(1));
+      final SchedDaemon fine = await startDaemon(stateName: 'fine');
+      expect(
+        fine.statusLines().where((String l) => l.contains('cannot start')),
+        isEmpty,
+      );
+      expect(schedNoStepsLine(null), isNull);
+    });
+  }
 
-    final SchedDaemon fine = await startDaemon(stateName: 'fine');
-    expect(
-      fine.statusLines().where((String l) => l.contains('cannot start')),
-      isEmpty,
-    );
-    expect(schedNoStepsLine(null), isNull);
-  });
-
-  group('local leases', () {
+  void leaseTests() {
     test('granted, queued behind, handed on at release', () async {
       final SchedDaemon d = await startDaemon();
       final SchedClient a = await connect();
@@ -2170,7 +2206,10 @@ void main() {
       }) async {
         Duration later = Duration.zero;
         final _FakeCloud cloud = _FakeCloud('cloud-1');
-        DateTime clock() => DateTime.now().add(later);
+        // Time passes only as the test says: what the daemon decides here hangs
+        // on how long the batch has run, and a slow machine must not add to it.
+        final DateTime base = DateTime.now();
+        DateTime clock() => base.add(later);
         for (final _FakeCloud c in <_FakeCloud>[cloud, ...more]) {
           c
             ..away = true
@@ -3160,9 +3199,12 @@ void main() {
       'what a node\'s batches take besides their tests is measured, the '
       'cloud machines\' together, and kept over a restart (BUG-6447)',
       () async {
-        _FakeCloud cloud(String name) =>
-            _FakeCloud(name)
-              ..says.add('{"success":true,"type":"done","time":4000}');
+        _FakeCloud cloud(String name) => _FakeCloud(name)
+          // A Linux node's last line is not its runner's (BUG-7123).
+          ..says.addAll(<String>[
+            '{"success":true,"type":"done","time":4000}',
+            '{"type":"fushiReads","data":"H4sI"}',
+          ]);
         final List<_FakeCloud> nodes = <_FakeCloud>[
           cloud('cloud-1'),
           cloud('cloud-2'),
@@ -3623,9 +3665,13 @@ void main() {
         expect('$err', contains('not admitted after'));
       },
     );
-  });
+  }
 
-  group('jobs', () {
+  if (part == SchedDaemonPart.leases) {
+    group('local leases', leaseTests);
+  }
+
+  void jobTests() {
     test('mixed local / remote placement event sequence', () async {
       final _FakeRemote r1 = _FakeRemote('r1');
       final SchedDaemon d = await startDaemon(remotes: <SchedRemote>[r1]);
@@ -6867,14 +6913,17 @@ void main() {
       );
       await expectLater(c.lease(leaseReq('l')), throwsA(isA<SchedFailed>()));
     });
-  });
+  }
+
+  if (part == SchedDaemonPart.jobs) {
+    group('jobs', jobTests);
+  }
 
   // Decision infra-sched-remote-limit-vs-admission: the limit came from
   // the RAM, the worker admits by what the machine has available; an
   // unmeasured analyze asked self-mac for its 13056 MB limit against
   // 11.5 GB available idle and was refused every time.
-  group('a remote node\'s room (what its worker admits with no fushi work '
-      'there)', () {
+  void roomTests() {
     test('an unmeasured job asks for no more than the room, so the worker '
         'admits it on an idle machine', () async {
       // 16384 MB: limit 12288 (3/4), floor 2048; idle 11500 -> room 9452.
@@ -7090,6 +7139,25 @@ void main() {
       );
     });
 
+    test('a machine with more to run than processors counts as that much '
+        'slower, whatever it is that runs', () async {
+      final _FakeRemote r1 = _FakeRemote('r1', slots: 1);
+      final SchedDaemon d = await startDaemon(
+        place: schedPlace,
+        remotes: <SchedRemote>[r1],
+      );
+      await connect();
+      await _until(() => d.debugWorld().nodes.last.healthy);
+      final double idle = d.debugWorld().nodes.last.speed;
+      r1.loadMilli = 2500;
+      d.debugProbeAll();
+      await _until(() => d.debugWorld().nodes.last.speed > idle);
+      expect(d.debugWorld().nodes.last.speed, closeTo(idle * 2.5, 0.001));
+      r1.loadMilli = 400;
+      d.debugProbeAll();
+      await _until(() => d.debugWorld().nodes.last.speed == idle);
+    });
+
     test('a job whose measurement there is past the room waits for the node '
         '(unavailable, not "cannot run"), is never sent there to be '
         'refused, and is handed back after stalledFor', () async {
@@ -7229,9 +7297,17 @@ void main() {
       expect(r1.runCount, 0, reason: 'nothing was sent with need 0');
       expect(r1.memoryAsked, isEmpty);
     });
-  });
+  }
 
-  group('schedConnectAt diagnoses a failed connection (BUG-6452)', () {
+  if (part == SchedDaemonPart.leases) {
+    group(
+      'a remote node\'s room (what its worker admits with no fushi work '
+      'there)',
+      roomTests,
+    );
+  }
+
+  void connectTests() {
     const String token = 'fixture-secret-do-not-log';
     Future<void> fails(String reason) async {
       await expectLater(
@@ -7336,12 +7412,19 @@ void main() {
         'protocol',
       );
     });
-  });
+  }
+
+  if (part == SchedDaemonPart.leases) {
+    group(
+      'schedConnectAt diagnoses a failed connection (BUG-6452)',
+      connectTests,
+    );
+  }
 
   // Decision infra-sched-private-daemon-fairness: a private daemon (a
   // checkout whose scheduler is not the released one) drove other machines
   // itself, outside the shared queue's fair order.
-  group('other machines take work only from the shared daemon', () {
+  void sharedOnlyTests() {
     test('a private daemon probes no other machine and gives none a job; a '
         'unit only another machine can run is told why', () async {
       // A platform this machine is not: on a Linux host (CI) a Linux-only
@@ -8139,9 +8222,16 @@ void main() {
         contains('other machines are not used'),
       );
     });
-  });
+  }
 
-  group('transition layer and lifecycle', () {
+  if (part == SchedDaemonPart.leases) {
+    group(
+      'other machines take work only from the shared daemon',
+      sharedOnlyTests,
+    );
+  }
+
+  void lifecycleTests() {
     test(
       'holds slot-N.lock for a grant; counts other holders as foreign',
       () async {
@@ -8782,74 +8872,88 @@ void main() {
       await _until(() => ev.length == 2);
       expect(ev.last, isA<SchedJobDone>());
     });
-  });
+  }
 
-  test('real launch: compiled, detached, outlives its client, stops', () async {
-    final String? dart = _dartExecutable();
-    if (dart == null) {
-      markTestSkipped('no dart executable');
-      return;
-    }
-    final Map<String, String> childEnv =
-        Map<String, String>.of(Platform.environment)
-          ..remove(kHeavyLeaseEnv)
-          ..remove('CI')
-          ..remove('FUSHI_HEAVY')
-          ..[kSchedScopeEnv] = kSchedScopeTest
-          ..['FUSHI_HEAVY_DIR'] = tmp.path
-          ..['FUSHI_DIST_CONFIG'] = '${tmp.path}/none.json';
-    final ProcessResult ensure = await Process.run(
-      dart,
-      <String>['tool/sched.dart', 'ensure'],
-      environment: childEnv,
-      includeParentEnvironment: false,
-    );
-    expect(ensure.exitCode, 0, reason: '${ensure.stdout}\n${ensure.stderr}');
-    final SchedEndpoint ep = SchedEndpoint.read(
-      Directory('${tmp.path}/sched'),
-    )!;
-    expect('${ensure.stdout}', contains('scheduler pid ${ep.pid}'));
-    expect(ep.pid, isNot(pid));
-    // The client process is gone; the daemon still answers.
-    expect(await schedEndpointAnswers(ep), isTrue);
-    expect(
-      Directory('${tmp.path}/sched/bin').listSync().whereType<File>().where(
-        (File f) => f.path.endsWith('.dill'),
-      ),
-      hasLength(1),
-    );
-    // Its resources are bundled next to the kernel (it runs outside every
-    // checkout and reads none of their files).
-    expect(
-      Directory('${tmp.path}/sched/bin')
-          .listSync()
-          .whereType<Directory>()
-          .where((Directory d) => d.path.endsWith('.res')),
-      hasLength(1),
-    );
-    final SchedClient? c = await schedConnectExisting(
-      purpose: 'test',
-      environment: <String, String>{
-        'FUSHI_HEAVY_DIR': tmp.path,
-        kSchedScopeEnv: kSchedScopeTest,
+  if (part == SchedDaemonPart.jobs) {
+    group('transition layer and lifecycle', lifecycleTests);
+  }
+
+  if (part == SchedDaemonPart.leases) {
+    test(
+      'real launch: compiled, detached, outlives its client, stops',
+      () async {
+        final String? dart = _dartExecutable();
+        if (dart == null) {
+          markTestSkipped('no dart executable');
+          return;
+        }
+        final Map<String, String> childEnv =
+            Map<String, String>.of(Platform.environment)
+              ..remove(kHeavyLeaseEnv)
+              ..remove('CI')
+              ..remove('FUSHI_HEAVY')
+              ..[kSchedScopeEnv] = kSchedScopeTest
+              ..['FUSHI_HEAVY_DIR'] = tmp.path
+              ..['FUSHI_DIST_CONFIG'] = '${tmp.path}/none.json';
+        final ProcessResult ensure = await Process.run(
+          dart,
+          <String>['tool/sched.dart', 'ensure'],
+          environment: childEnv,
+          includeParentEnvironment: false,
+        );
+        expect(
+          ensure.exitCode,
+          0,
+          reason: '${ensure.stdout}\n${ensure.stderr}',
+        );
+        final SchedEndpoint ep = SchedEndpoint.read(
+          Directory('${tmp.path}/sched'),
+        )!;
+        expect('${ensure.stdout}', contains('scheduler pid ${ep.pid}'));
+        expect(ep.pid, isNot(pid));
+        // The client process is gone; the daemon still answers.
+        expect(await schedEndpointAnswers(ep), isTrue);
+        expect(
+          Directory('${tmp.path}/sched/bin').listSync().whereType<File>().where(
+            (File f) => f.path.endsWith('.dill'),
+          ),
+          hasLength(1),
+        );
+        // Its resources are bundled next to the kernel (it runs outside every
+        // checkout and reads none of their files).
+        expect(
+          Directory('${tmp.path}/sched/bin')
+              .listSync()
+              .whereType<Directory>()
+              .where((Directory d) => d.path.endsWith('.res')),
+          hasLength(1),
+        );
+        final SchedClient? c = await schedConnectExisting(
+          purpose: 'test',
+          environment: <String, String>{
+            'FUSHI_HEAVY_DIR': tmp.path,
+            kSchedScopeEnv: kSchedScopeTest,
+          },
+        );
+        expect(c, isNotNull);
+        final List<String> lines = (await c!.status()).lines;
+        await c.close();
+        // ignore: avoid_print
+        print('daemon status: ${lines.join(' | ')}');
+        expect(lines.first, contains('in a job: no'));
+        final ProcessResult stop = await Process.run(
+          dart,
+          <String>['tool/sched.dart', 'stop'],
+          environment: childEnv,
+          includeParentEnvironment: false,
+        );
+        expect('${stop.stdout}', contains('stopped'), reason: '${stop.stderr}');
+        expect(await schedEndpointAnswers(ep), isFalse);
+        expect(File('${tmp.path}/sched/endpoint.json').existsSync(), isFalse);
       },
+      timeout: const Timeout(Duration(minutes: 5)),
     );
-    expect(c, isNotNull);
-    final List<String> lines = (await c!.status()).lines;
-    await c.close();
-    // ignore: avoid_print
-    print('daemon status: ${lines.join(' | ')}');
-    expect(lines.first, contains('in a job: no'));
-    final ProcessResult stop = await Process.run(
-      dart,
-      <String>['tool/sched.dart', 'stop'],
-      environment: childEnv,
-      includeParentEnvironment: false,
-    );
-    expect('${stop.stdout}', contains('stopped'), reason: '${stop.stderr}');
-    expect(await schedEndpointAnswers(ep), isFalse);
-    expect(File('${tmp.path}/sched/endpoint.json').existsSync(), isFalse);
-  }, timeout: const Timeout(Duration(minutes: 5)));
+  }
 }
 
 Duration? _noEta(
@@ -8858,15 +8962,19 @@ Duration? _noEta(
   SchedWorldExtras extras = const SchedWorldExtras(),
 }) => null;
 
-/// Polls [cond] until it holds (or fails the test after [timeout]).
+/// Until [cond] holds: as long as the test may take, or [timeout] where that is
+/// what is tested. Not ten seconds of a clock: a machine that runs other suites
+/// beside this one took longer.
 Future<void> _until(
   bool Function() cond, {
-  Duration timeout = const Duration(seconds: 10),
+  Duration? timeout,
   String what = 'condition',
 }) async {
   final Stopwatch sw = Stopwatch()..start();
   while (!cond()) {
-    if (sw.elapsed > timeout) fail('$what not met within $timeout');
+    if (timeout != null && sw.elapsed > timeout) {
+      fail('$what not met within $timeout');
+    }
     await Future<void>.delayed(const Duration(milliseconds: 10));
   }
 }
@@ -9197,6 +9305,9 @@ class _FakeRemote implements SchedRemote {
   /// What probe() reports as `mem_idle_mb` (SchedProbe.memIdleMb).
   int? memIdleMb;
 
+  /// What it reports as `load_milli` (SchedProbe.loadMilli).
+  int? loadMilli;
+
   /// What probe(executables: true) reports (null: the node cannot say).
   Set<String>? exes;
 
@@ -9277,6 +9388,7 @@ class _FakeRemote implements SchedRemote {
       flutterVersion: flutterVersion,
       memTotalMb: memTotalMb,
       memIdleMb: memIdleMb,
+      loadMilli: loadMilli,
       executables: executables ? exes : null,
       scripts: scripts,
     );

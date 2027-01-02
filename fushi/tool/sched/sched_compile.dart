@@ -108,6 +108,14 @@ class SchedCompilePool {
   int get _given =>
       _compiles.values.fold<int>(0, (int n, _Compile c) => n + c.all);
 
+  /// The threads that other work here has booked as cores (sched_cpu.dart): no
+  /// compile is lent those. What a compile has for itself is another matter:
+  /// it starts as it did, whatever else runs.
+  int kept = 0;
+
+  /// What of [spare] may be lent.
+  int get _lendable => spare - math.min(kept, threads - 1);
+
   /// Free of this scheduler's; below 0: what runs has more than there is
   /// (the first compile, a build), and gives back what it can.
   int get spare => _held.length - _given;
@@ -119,6 +127,9 @@ class SchedCompilePool {
       _compiles.values
           .where((_Compile c) => c.shape.waits)
           .fold<int>(0, (int n, _Compile c) => n + c.own);
+
+  /// All that [id] has now, lent ones included.
+  int givenTo(String id) => _compiles[id]?.all ?? 0;
 
   /// The threads that are [id]'s as long as it runs, of a compile that waited
   /// for one; else 0 ([others] has it).
@@ -189,10 +200,10 @@ class SchedCompilePool {
         ? own
         : math.max(
             1,
-            math.min(spare, amongOthers ? (threads + 1) ~/ 2 : threads),
+            math.min(_lendable, amongOthers ? (threads + 1) ~/ 2 : threads),
           );
     final _Compile c = _compiles[id] = _Compile(shape, has, server);
-    if (server != null && !waiting && !_othersCompile(c)) _lend(c, spare);
+    if (server != null && !waiting && !_othersCompile(c)) _lend(c, _lendable);
     return <String, String>{
       ...?server?.environment,
       if (server == null) 'CARGO_BUILD_JOBS': '$has',
@@ -262,12 +273,12 @@ class SchedCompilePool {
       final bool wanted =
           waiting ||
           elsewhere ||
-          spare < 0 ||
+          _lendable < 0 ||
           hungry.any((_Compile h) => !identical(h, c));
       if (c.left > 0 && wanted) {
         // One look can fall between two compilers of a build that needs it:
         // taken at once only for who has less.
-        if (waiting || spare < 0 || c.wasLeft || c.all > least + 1) {
+        if (waiting || _lendable < 0 || c.wasLeft || c.all > least + 1) {
           final int got = c.server!.take(c.left);
           c.lent -= got;
           c.left -= got;
@@ -285,7 +296,7 @@ class SchedCompilePool {
       }
       c.wasLeft = c.left > 0;
     }
-    int free = spare - need;
+    int free = _lendable - need;
     final List<_Compile> takers = open.length == 1 && !waiting && !elsewhere
         ? (open.single.left == 0 || open.single.lent == 0
               ? open

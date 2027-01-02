@@ -39,6 +39,20 @@ standalone_packages=(
 # FLUTTER_ROOT 在 Windows 上是 `C:\x\flutter` 这种反斜杠路径，先换成 Git Bash 认的正斜杠；
 # 模式与替换各自加单引号（'\' 换成 '/'），不靠数反斜杠的转义层数。POSIX 路径里没有反斜杠，
 # 原样不变。
+#
+# 取的是 SDK 自带的可执行文件（bin/cache/dart-sdk/bin/dart），不是 bin/dart 启动器：启动器每次先抢
+# 整份 SDK 的启动锁，Windows 上（shared.bat :acquire_lock）抢不到就一声不吭地空转、不设上限，macOS 上
+# （shared.sh，没有 flock 时用 mkdir 当锁）被强杀过一次就再也抢不到；SDK 条目全机共用，别的 worktree
+# 占着锁这里就卡住（BUG-7125）。条目是建好才登记的，不需要启动器替它更新。SDK 还没有自带 dart 时才
+# 用启动器（它会去下载）。
+# shellcheck source=git_hooks/git_env.sh
+if [[ -f "$(dirname "${BASH_SOURCE[0]}")/git_hooks/git_env.sh" ]]; then
+  . "$(dirname "${BASH_SOURCE[0]}")/git_hooks/git_env.sh"
+fi
+dart_of_sdk() {
+  if declare -F fushi_bundled_dart >/dev/null && fushi_bundled_dart "$1"; then return; fi
+  printf '%s\n' "$1/bin/dart"
+}
 select_dart() {
   # The checkout's Flutter SDK entry (fushi/tool/flutter_sdk_store.dart) first:
   # the SDK the root pub get resolved with.
@@ -50,19 +64,19 @@ select_dart() {
     # tool/flutter_sdk_env.sh judges it; anything else falls through.
     if [[ -n "$entry" && -f "$entry/bin/cache/fushi-sdk-entry.json" &&
           -x "$entry/bin/dart" ]]; then
-      printf '%s\n' "$entry/bin/dart"
+      dart_of_sdk "$entry"
       return
     fi
   fi
   if [[ -n "${FLUTTER_ROOT:-}" ]]; then
     local flutter_root="${FLUTTER_ROOT//'\'/'/'}"
     if [[ -x "$flutter_root/bin/dart" ]]; then
-      printf '%s\n' "$flutter_root/bin/dart"
+      dart_of_sdk "$flutter_root"
       return
     fi
   fi
   if command -v flutter >/dev/null 2>&1; then
-    printf '%s\n' "$(dirname "$(command -v flutter)")/dart"
+    dart_of_sdk "$(dirname "$(dirname "$(command -v flutter)")")"
     return
   fi
   printf '%s\n' dart
@@ -82,6 +96,12 @@ esac
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 dart="$(select_dart)"
+# 启动器会给 pub 设 FLUTTER_ROOT；直接起自带的 dart 就由这里设，认的还是同一份 SDK。
+case "$dart" in
+  */bin/cache/dart-sdk/bin/dart | */bin/cache/dart-sdk/bin/dart.exe)
+    export FLUTTER_ROOT="${dart%/bin/cache/dart-sdk/bin/dart*}"
+    ;;
+esac
 
 for pkg in "${standalone_packages[@]}"; do
   echo "==> dart pub get $* ($pkg)" >&2

@@ -444,7 +444,7 @@ void main() {
     expect(macosJob, contains(r'fushi-${BUILD_VERSION_NAME}-macos-arm64.dmg'));
     expect(macosJob, contains('xattr -dr com.apple.quarantine'));
 
-    expect(iosJob, contains('flutter build ios --release --no-codesign'));
+    expect(iosJob, contains('flutter build ipa --release --no-codesign'));
     expect(iosJob, contains('Payload'));
     expect(iosJob, contains(r'fushi-${BUILD_VERSION_NAME}-ios.ipa'));
 

@@ -471,6 +471,64 @@ void main() {
         },
       );
 
+      /// Another scheduler of this machine, at the same record.
+      SshSchedRemote other() => SshSchedRemote(
+        const DistWorkerConfig(
+          name: 'friend',
+          kind: DistWorkerKind.sshShim,
+          platform: DistPlatform.linux,
+          host: 'u@friend',
+        ),
+        slotScript: _slotScript,
+        workerFiles: _haveFiles,
+        claims: SchedRemoteClaims(claimsDir, owner: 'scheduler B'),
+        start: t.start,
+        killTree: (Process p) async => p.kill(),
+      );
+
+      test('a batch of a warm slot leaves the push of the next snapshot alone, '
+          'and keeps the slot past it (BUG-7124)', () async {
+        final SshSchedRemote rival = other();
+        await node.ready(0, _snapA, log: log);
+        await node.yieldSlot(0);
+        hang(_b);
+        final Future<void> prefetch = node.prefetch(_snapB, log: log);
+        await pushing(2);
+        // Two batches of the warm snapshot, the first one's end still queued
+        // behind the push when the second begins.
+        await node.ready(0, _snapA, log: log);
+        final Future<void> first = node.yieldSlot(0);
+        await node.ready(0, _snapA, log: log);
+        for (final _FakeProcess p in t.live) {
+          p.exit(0);
+        }
+        await prefetch;
+        await first;
+        expect(t.pushes, hasLength(2), reason: 'pushed once, in one go');
+        // Still the second batch's.
+        expect(rival.inUseElsewhere.keys, <int>[0]);
+        await node.yieldSlot(0);
+        expect(rival.inUseElsewhere, isEmpty);
+        await node.ready(0, _snapB, log: log);
+        expect(t.pushes, hasLength(2));
+        expect(node.warmCommit(0), _b);
+      });
+
+      test('a batch that ends while the next snapshot is pushed lets the slot '
+          'go with that push', () async {
+        await node.ready(0, _snapA, log: log);
+        hang(_b);
+        final Future<void> prefetch = node.prefetch(_snapB, log: log);
+        await pushing(2);
+        final Future<void> yielded = node.yieldSlot(0);
+        for (final _FakeProcess p in t.live) {
+          p.exit(0);
+        }
+        await prefetch;
+        await yielded;
+        expect(other().inUseElsewhere, isEmpty);
+      });
+
       test(
         'ready goes ahead of the prefetches, which are made up for',
         () async {
@@ -2568,7 +2626,7 @@ void main() {
     test('probe asks flutter and df under the configured PATH', () async {
       t.reply = (_Call c) => _ok(
         'flutter=3.50.0\nfree_disk_gb=300\nmem_total_mb=16384\n'
-        'mem_idle_mb=11500\n',
+        'mem_idle_mb=11500\nload_milli=2300\n',
       );
       final SchedProbe p = await node.probe();
       // develop's worker files go first (once), then the probe proper.
@@ -2583,6 +2641,8 @@ void main() {
       expect(t.calls.last.step, contains('/worker_proc.sh'));
       expect(t.calls.last.step, contains('wp_mem_idle_mb'));
       expect(p.memIdleMb, 11500);
+      expect(t.calls.last.step, contains('load_milli='));
+      expect(p.loadMilli, 2300);
       expect(t.calls.last.step, startsWith('export PATH="\$HOME/flutter/bin'));
       expect(t.calls.last.step, contains('flutter --version'));
       expect(p.flutterVersion, '3.50.0');

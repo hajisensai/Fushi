@@ -215,7 +215,7 @@ jobs:
       # Only a trusted release build produces this entry. PR smoke
       # compiler overrides must never populate the release namespace.
       - name: Save plain desktop libraries to native artifact store
-        if: ${{ !cancelled() && steps.native_build.outcome == 'success' && inputs.mode == 'release' && github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main') && steps.native_build.outputs.packaged-new == 'true' }}
+        if: ${{ !cancelled() && steps.native_build.outcome == 'success' && inputs.mode == 'release' && github.event_name != 'release' && (github.ref == 'refs/heads/develop' || startsWith(github.ref, 'refs/tags/ship-')) && steps.native_build.outputs.packaged-new == 'true' }}
         env:
           FUSHI_CI_CACHE_PRODUCER: native_build
           FUSHI_CI_EFFECT: cache

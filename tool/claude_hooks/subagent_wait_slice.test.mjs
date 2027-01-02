@@ -1,19 +1,9 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 
-import { FULL_HOLD_FLAG, HOLD_MS, STALL_ENV } from './subagent_hold_stop.mjs';
-import {
-  INSTALLED_FILES,
-  SUBAGENT_FOREGROUND_TIMEOUT_MS,
-  WAIT_REFUSED,
-  install,
-  slicedToolInput,
-} from './subagent_wait_slice.mjs';
+import { refusesWait, slicedToolInput, SUBAGENT_FOREGROUND_TIMEOUT_MS } from './subagent_wait_slice.mjs';
 
 const sub = (toolInput, toolName = 'Bash') => ({
   agent_id: 'a1',
@@ -65,93 +55,17 @@ test('a subagent heavy.dart run stays in the queue: only the timeout is cut (BUG
   });
 });
 
-test('the hook answers updatedInput JSON on stdin input, nothing otherwise', () => {
-  const script = fileURLToPath(new URL('./subagent_wait_slice.mjs', import.meta.url));
-  const run = (stdin) => spawnSync(process.execPath, [script], { input: stdin, encoding: 'utf8' });
-
-  const capped = run(JSON.stringify(sub({ command: 'make all', timeout: 600000 })));
-  assert.equal(capped.status, 0);
-  assert.deepEqual(JSON.parse(capped.stdout).hookSpecificOutput, {
-    hookEventName: 'PreToolUse',
-    updatedInput: { command: 'make all', timeout: SUBAGENT_FOREGROUND_TIMEOUT_MS },
-  });
-
+test('only a subagent\'s foreground wait is refused', () => {
   const poll = { command: 'until x; do sleep 20; done', timeout: 600000 };
-  const refused = JSON.parse(run(JSON.stringify(sub(poll))).stdout).hookSpecificOutput;
-  assert.deepEqual(refused, {
-    hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: WAIT_REFUSED,
-  });
-
-  for (const stdin of [
-    JSON.stringify({ tool_name: 'Bash', tool_input: poll }), // the main conversation may
-    JSON.stringify(sub({ ...poll, run_in_background: true })),
-    JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'x', timeout: 600000 } }),
-    'not json',
-    '',
-  ]) {
-    const quiet = run(stdin);
-    assert.equal(quiet.status, 0);
-    assert.equal(quiet.stdout, '');
-  }
+  assert.equal(refusesWait(sub(poll)), true);
+  assert.equal(refusesWait({ tool_name: 'Bash', tool_input: poll }), false, 'the main conversation may');
+  assert.equal(refusesWait(sub({ ...poll, run_in_background: true })), false);
+  assert.equal(refusesWait(sub({ command: 'make all', timeout: 600000 })), false);
 });
 
-test('--install copies the hook, registers it once and keeps the old settings', () => {
-  const home = mkdtempSync(path.join(os.tmpdir(), 'wait-slice-'));
-  try {
-    const claudeDir = path.join(home, '.claude');
-    mkdirSync(claudeDir);
-    const settingsPath = path.join(claudeDir, 'settings.json');
-    const before = '﻿{"env":{"A":"中文"},"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[]}]}}';
-    writeFileSync(settingsPath, before);
-
-    install(home);
-    const target = path.join(claudeDir, 'hooks', 'subagent_wait_slice.mjs');
-    assert.ok(existsSync(target));
-    assert.equal(readFileSync(`${settingsPath}.bak-subagent-wait-slice`, 'utf8'), before);
-    const settings = JSON.parse(readFileSync(settingsPath, 'utf8'));
-    assert.equal(settings.env.A, '中文');
-    assert.equal(settings.env.CLAUDE_CODE_STOP_HOOK_BLOCK_CAP, '1000');
-    assert.equal(settings.hooks.PreToolUse.length, 2);
-    const entry = settings.hooks.PreToolUse[1];
-    assert.equal(entry.matcher, 'Bash|PowerShell');
-    assert.equal(entry.hooks[0].command, `node "${target.replace(/\\/g, '/')}"`);
-
-    const stop = settings.hooks.SubagentStop[0].hooks[0];
-    assert.ok(stop.command.endsWith(`/hooks/subagent_hold_stop.mjs" ${FULL_HOLD_FLAG}`));
-    // The wait ends before the hook's own timeout, and that before the agent counts as stalled.
-    assert.ok(HOLD_MS < stop.timeout * 1000 && stop.timeout * 1000 < Number(settings.env[STALL_ENV]));
-    for (const name of INSTALLED_FILES) assert.ok(existsSync(path.join(claudeDir, 'hooks', name)), name);
-
-    // The installed copy answers like the original, and a second run adds nothing.
-    const out = spawnSync(process.execPath, [target], {
-      input: JSON.stringify(sub({ command: 'x', timeout: 600000 })),
-      encoding: 'utf8',
-    });
-    assert.equal(JSON.parse(out.stdout).hookSpecificOutput.updatedInput.timeout, SUBAGENT_FOREGROUND_TIMEOUT_MS);
-    assert.ok(install(home).includes('already registered in settings.json'));
-    assert.equal(JSON.parse(readFileSync(settingsPath, 'utf8')).hooks.PreToolUse.length, 2);
-
-    // An older registration is brought up to date in place; a larger limit of the user's stays.
-    const older = structuredClone(settings);
-    older.hooks.SubagentStop[0].hooks[0] = { type: 'command', command: 'node C:/x/subagent_hold_stop.mjs', timeout: 330, statusMessage: 's' };
-    delete older.env[STALL_ENV];
-    older.env.CLAUDE_CODE_STOP_HOOK_BLOCK_CAP = '5000';
-    writeFileSync(settingsPath, JSON.stringify(older));
-    install(home);
-    const updated = JSON.parse(readFileSync(settingsPath, 'utf8'));
-    assert.deepEqual(updated.hooks.SubagentStop, [{ hooks: [{ ...stop, statusMessage: 's' }] }]);
-    assert.deepEqual(updated.env, { ...settings.env, CLAUDE_CODE_STOP_HOOK_BLOCK_CAP: '5000' });
-
-    // No settings file yet: one is created.
-    const fresh = mkdtempSync(path.join(os.tmpdir(), 'wait-slice-'));
-    try {
-      install(fresh);
-      const created = JSON.parse(readFileSync(path.join(fresh, '.claude', 'settings.json'), 'utf8'));
-      assert.equal(created.hooks.PreToolUse.length, 1);
-    } finally {
-      rmSync(fresh, { recursive: true, force: true });
-    }
-  } finally {
-    rmSync(home, { recursive: true, force: true });
-  }
+test('its installer of before says where it went', () => {
+  const script = fileURLToPath(new URL('./subagent_wait_slice.mjs', import.meta.url));
+  const out = spawnSync(process.execPath, [script, '--install'], { encoding: 'utf8' });
+  assert.equal(out.status, 64);
+  assert.match(out.stderr, /install_heavy_hooks\.mjs --install/);
 });

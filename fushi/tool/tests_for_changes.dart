@@ -260,8 +260,10 @@ RepoPath? normalizeRepoPath(String candidate, RepoFs fs) {
 final RegExp _illegalPathChar = RegExp(r'[:*?<>|"]');
 
 /// 任意含 `/` 的路径形 token。故意不认 `$`/`{`，插值前缀会在后缀匹配里被丢掉。
+/// 只从一段的开头试：最左匹配本来就从那里起，不写的话每个不带 `/` 的词要从它的
+/// 每个字母各试一遍，扫全部测试源码慢几倍。
 final RegExp _slashPathToken = RegExp(
-  r'[A-Za-z0-9_.\-]+(?:/[A-Za-z0-9_.\-]+)+',
+  r'(?<![A-Za-z0-9_.\-])[A-Za-z0-9_.\-]+(?:/[A-Za-z0-9_.\-]+)+',
 );
 
 /// `join(` / `p.join(` / `path.join(` 调用起点。
@@ -350,9 +352,14 @@ final RegExp _declaredTrigger = RegExp(
   multiLine: true,
 );
 
+/// 两种声明（[_declaredTrigger]、[_declaredIgnore]）都以它开头。绝大多数源码里没有，先按子串排除：
+/// 正则要在每一行行首试一遍，上万个文件逐个扫要十几秒。
+const String _declaredPrefix = 'tests-for-changes';
+
 /// 提取一个测试文件里声明的触发 glob。
 List<String> extractDeclaredTriggerGlobs(String source) {
   final List<String> globs = <String>[];
+  if (!source.contains(_declaredPrefix)) return globs;
   for (final RegExpMatch m in _declaredTrigger.allMatches(source)) {
     for (final String g in m.group(1)!.trim().split(RegExp(r'\s+'))) {
       if (g.isNotEmpty) globs.add(g);
@@ -380,6 +387,7 @@ final RegExp _declaredIgnore = RegExp(
 /// 提取一个测试文件里声明的忽略路径（仓库根相对）。
 Set<RepoPath> extractDeclaredIgnoredPaths(String source) {
   final Set<RepoPath> paths = <RepoPath>{};
+  if (!source.contains(_declaredPrefix)) return paths;
   for (final RegExpMatch m in _declaredIgnore.allMatches(source)) {
     for (final String p in m.group(1)!.trim().split(RegExp(r'\s+'))) {
       if (p.isNotEmpty) paths.add(p);

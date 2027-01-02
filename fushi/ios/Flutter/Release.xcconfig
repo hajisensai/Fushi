@@ -7,8 +7,7 @@
 // 见 Runner 的 OTHER_LDFLAGS。
 #include? "../../../native/fushi_ios_umbrella/prebuilt/ios/fushi_ios_umbrella.xcconfig"
 // APNs 环境（Runner/Runner.entitlements 的 aps-environment）。只在接入了那份 entitlements
-// 时才起作用：CI 在描述文件带 aps-environment 时追加 CODE_SIGN_ENTITLEMENTS，并用描述文件
-// 里的值覆盖这里。默认不接入，见那个文件的注释。
+// 时才起作用（本地真机调试）；CI 签归档时直接把描述文件里的值写进那份文件，不读这里。
 FUSHI_APS_ENVIRONMENT = production
 
 // 主屏小组件 / Live Activity 与主 app 共用的 App Group（Runner/Runner.entitlements、

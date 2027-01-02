@@ -47,6 +47,7 @@ class SchedProbe {
     this.minFreeDiskGb,
     this.memTotalMb,
     this.memIdleMb,
+    this.loadMilli,
     this.setupWhy,
     this.why,
     this.executables,
@@ -79,6 +80,11 @@ class SchedProbe {
   /// shim, which admits by no estimate; installed worker files older than
   /// it).
   final int? memIdleMb;
+
+  /// How many of its processors' worth of work was wanting to run over the last
+  /// minute, whoever's, in thousandths of all it has: above 1000 everything on
+  /// it takes longer by that. Null when it did not say (a shim).
+  final int? loadMilli;
 
   /// Non-null: the worker's installed shim is too old for what the daemon
   /// needs (the owner must rerun worker_setup); the text says what.

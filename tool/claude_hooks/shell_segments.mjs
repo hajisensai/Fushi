@@ -7,8 +7,9 @@
 // somewhere in the command": a regex over the whole command line matched
 // `wc -l a.dart heavy.dart`, a quoted grep pattern or a heredoc body as if
 // they were runs (2026-11-21 false denials; 2026-11-30 `--wait-max-min=10`
-// inserted into a `wc` / `sed` command). Node built-ins only: the wait-slice
-// hook installs a copy of itself and of this file into ~/.claude/hooks/.
+// inserted into a `wc` / `sed` command). Node built-ins only: a copy of this
+// file serves hooks of the user's own in ~/.claude/hooks/, and
+// install_heavy_hooks.mjs keeps it as it is here.
 
 /**
  * @typedef {{ text: string, start: number, end: number }} Span

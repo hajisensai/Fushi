@@ -132,6 +132,7 @@ import 'sched/sched_stats.dart';
 import 'sched/sched_work.dart'
     show SchedAnalyzeWork, SchedGuestWork, SchedTestWork, SchedWork;
 import 'test_flow/bounded_log.dart';
+import 'test_flow/checkouts_now.dart';
 import 'test_flow/analyze_two_step.dart' show twoStepAnalyzeCommand;
 import 'test_flow/dist_plan.dart' show DistAnalyze, kDistAppPackage;
 import 'test_flow/heavy_analyze_label.dart';
@@ -189,6 +190,7 @@ Future<void> _main(List<String> args) async {
       heavyStateDir(),
       now: DateTime.now(),
     ).forEach(stdout.writeln);
+    checkoutsNow(Directory.current.path).forEach(stdout.writeln);
     exit(await schedPrintStatus(out: stdout.writeln));
   }
   if (outerOwn.isNotEmpty && outerOwn.first.startsWith('--stats')) {
@@ -407,11 +409,22 @@ Future<void> _main(List<String> args) async {
   // heavyMeasuredBookMb). An explicit --cap-mb books what it asks for, held
   // to this machine's whole budget (heavyLocalBook).
   final int staticMb = testPlan?.bookMb ?? classified.bookedMb;
-  final HeavyCompile? compile = heavyCompileOf(
-    command,
-    classified.kind,
-    exists: (String p) => File(p).existsSync(),
-  );
+  final int? cpuAsk = localRun == null
+      ? null
+      : heavyCpuAsk(
+          asTyped,
+          cwd: Directory.current.absolute.path,
+          cores: Platform.numberOfProcessors,
+        );
+  // A test runner of scripts compiles nothing: all of its processor time is its
+  // own, and measured as that.
+  final HeavyCompile? compile = cpuAsk != null
+      ? null
+      : heavyCompileOf(
+          command,
+          classified.kind,
+          exists: (String p) => File(p).existsSync(),
+        );
   // An analyze books by what it analyzes (heavy_offload.dart
   // heavyAnalyzeScope): a part of a split whole-app analyze is not the
   // whole run.
@@ -569,6 +582,16 @@ Future<void> _main(List<String> args) async {
     bookMeasured: compile == HeavyCompile.coordinator || book.authoritative,
     compile: compile,
     memScope: memScope,
+    // The same command at the same place keeps the same cores busy, a test
+    // runner of scripts there as many as its other runs, or all it will start
+    // ([heavyCpuAsk]); another test run as its kind does.
+    cpuKey: cpuAsk != null
+        ? heavyWorkspaceRunOf(<String>[
+            'processors',
+            heavyWorkspaceLabel(asTyped),
+          ], cwd: Directory.current.absolute.path)
+        : localRun ?? '${classified.kind.name}:${memScope ?? ''}',
+    cpuMilli: cpuAsk,
     localRun: localRun,
     remoteTestMemScope: testPlan?.remoteMemScope,
     waitMax: waitMax > 0 ? Duration(minutes: waitMax) : null,
@@ -622,6 +645,8 @@ class _Heavy {
     required this.bookMeasured,
     required this.compile,
     required this.memScope,
+    required this.cpuKey,
+    required this.cpuMilli,
     required this.localRun,
     required this.remoteTestMemScope,
     required this.waitMax,
@@ -675,6 +700,10 @@ class _Heavy {
   /// What part of its kind this run is, for memory (heavy_offload.dart
   /// heavyAnalyzeScope); null: the kind as a whole.
   final String? memScope;
+
+  /// SchedLeaseRequest.cpuKey and .cpuMilli.
+  final String cpuKey;
+  final int? cpuMilli;
 
   /// [HeavyHistoryEntry.run].
   final String? localRun;
@@ -979,6 +1008,7 @@ class _Heavy {
     int code, {
     int? peakMb,
     Duration? ran,
+    Duration? cpu,
   }) {
     appendHeavyHistory(
       heavyStateDir(),
@@ -1002,6 +1032,7 @@ class _Heavy {
         cwd: checkout ?? guest?.root,
         scope: memScope,
         run: localRun,
+        cpu: cpu,
         hereWhy: _hereWhy,
       ),
     );
@@ -1558,6 +1589,8 @@ class _Heavy {
           waitMax: heavyRemainingWait(waitMax, _nativeLockWaited),
           urgent: urgent,
           compile: compile,
+          cpuKey: cpuKey,
+          cpuMilli: cpuMilli,
         ),
         onQueue: (SchedQueued q) {
           final String line =
@@ -1593,6 +1626,7 @@ class _Heavy {
     final _LocalRun r = _LocalRun(this);
     int? code;
     int? peak;
+    Duration? cpu;
     try {
       code = await r.run(
         slot: lease.slot,
@@ -1602,9 +1636,10 @@ class _Heavy {
         holdsWorktree: lease.holdsWorktreeLock,
       );
       peak = r.peakMb;
+      cpu = r.cpu;
       return code;
     } finally {
-      await lease.release(exitCode: code, peakMb: peak, ran: r.ran);
+      await lease.release(exitCode: code, peakMb: peak, ran: r.ran, cpu: cpu);
     }
   }
 
@@ -1825,6 +1860,9 @@ class _LocalRun {
   int? peakMb;
   Duration? ran;
 
+  /// The processor time of all it ran, when the OS says.
+  Duration? cpu;
+
   /// Set by [kill]: no attempt starts after it, one starting is killed.
   bool _killed = false;
 
@@ -1947,6 +1985,9 @@ class _LocalRun {
         environment.containsKey(kSchedCompileThreadsEnv)
         ? schedHandOnJobserver(environment)
         : environment;
+    // What this process had run before, a build of the native libraries or a
+    // look at git, is none of the command's.
+    final Duration? cpuBefore = endedChildrenCpuTime();
     final Stopwatch ranSw = Stopwatch()..start();
     // A cacheable run whose output goes to a pipe (an agent's tool call) is
     // teed, so a later cache hit can repeat its last lines (test count,
@@ -2124,6 +2165,12 @@ class _LocalRun {
         ? kHeavyIdleExit
         : exited;
     final int? peak = peakMb = _steps.peakMb();
+    cpu = cpuBefore == null
+        ? _steps.cpuTime?.call()
+        : switch (endedChildrenCpuTime()) {
+            final Duration now => now - cpuBefore,
+            null => null,
+          };
     final int? cap = h.commandCapMb;
     h._record(
       HeavyRanWhere.here,
@@ -2131,6 +2178,7 @@ class _LocalRun {
       cut ? 124 : code,
       peakMb: peak,
       ran: ranSw.elapsed,
+      cpu: cpu,
     );
     if (!cut) {
       h._remember(
@@ -2395,6 +2443,7 @@ void _replay(int days) {
         // What heavy.dart books today: the measured class where enough
         // runs are on record.
         books: heavyReplayMeasuredBooks(entries),
+        cores: Platform.numberOfProcessors,
       ),
       days: days,
       slots: slots,

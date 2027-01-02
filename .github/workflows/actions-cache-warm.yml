@@ -7,10 +7,11 @@
 # * native-cache-warm.yml 带路径过滤、每日定时，而且按「这次 push 改了什么」决定编哪些平台；
 #   去掉过滤会让无关 push 顶掉排队中的预热。它管的是持久库里的原生件，几十天才过期；这里管的是
 #   会被 LRU 驱逐的 Actions 缓存（整个 10 GB 约一小时换一轮），一天一次补不回来。
+# * release.yml 的安卓构建在调试版暂停期间整段跳过，那时它写的缓存就没有写入者。
 # * release.yml 的 packages 分片也读权重，但它常被后一次 push 取消、前面还有几分钟准备。
 #
 # 每次 develop push + 每小时各跑一次：命中就只是一次还原（顺带刷新最近访问时间，推迟驱逐），
-# 被驱逐了就重新下载并存。整个 job 半分钟左右。只写 Actions 缓存，不产出 artifact / release。
+# 被驱逐了就重新下载 / 重编并存。只写 Actions 缓存，不产出 artifact / release。
 name: actions-cache-warm
 
 on:
@@ -49,3 +50,30 @@ jobs:
       - name: Fetch RWKV weights (pinned URL, SHA-256 checked)
         if: ${{ success() }}
         run: bash native/fushi_rwkv/fetch_model.sh
+
+  # PR 的 R8 校验构建（_build-android.yml）要的 arm64 原生库。以前只有 release.yml 的调试版构建写它，
+  # 调试版一暂停（FUSHI_PAUSE_DEBUG_RELEASE）就没人写、条目随后被驱逐（2027-01-02 查时一条都没有），于是每条动了原生 / 依赖的
+  # PR 都从头编一遍（2027-01-02 抽到的 6 次全是，9 到 15 分钟）。全命中只是一次还原；有库的源码变了
+  # 只编那几个。发版构建照旧也写，谁先编完算谁的。
+  android-arm64-libs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Build what the cache lacks of the required Android libraries
+        id: libs
+        if: ${{ success() }}
+        uses: ./.github/actions/android-native-libs
+        with:
+          abis: arm64-v8a
+      - name: Save verified develop Android arm64 libraries
+        if: ${{ !cancelled() && steps.libs.outcome == 'success' && github.ref == 'refs/heads/develop' && steps.libs.outputs.arm64-key != '' }}
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        env:
+          FUSHI_CI_CACHE_PRODUCER: libs
+          FUSHI_CI_EFFECT: cache
+        with:
+          path: ${{ runner.temp }}/android-arm64-libs
+          key: ${{ steps.libs.outputs.arm64-key }}

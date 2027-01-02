@@ -361,7 +361,7 @@ function main([command, ...rest]) {
           if (!d) return console.log('no proven shard');
           console.log(`::notice title=Signed shards::${total - d.left.length} of ${total} shards proven by our own machines, table ${d.artifact}; left: ${d.left.join(',') || 'none'}`);
           output([
-            `parts=${JSON.stringify([...PACKAGE_PARTS, ...d.left.map(String), 'checks'])}`,
+            `parts=${JSON.stringify(['checks', ...PACKAGE_PARTS, ...d.left.map(String)])}`,
             `artifact=${d.artifact}`,
             ...(d.left.length === 0 ? ['units=none'] : []),
           ]);

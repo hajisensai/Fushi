@@ -242,8 +242,11 @@ jobs:
           # build_bundle.sh stages the packaged libraries only when it compiled one of them.
           if [ -d build/linux-native-staged ]; then echo "packaged-new=true" >> "$GITHUB_OUTPUT"; fi
 
+      # A release started by hand fills the store like a push does: while debug builds are paused no
+      # push gets here, and every beta compiled all of it again (20 to 27 minutes). What may be
+      # taken from it is decided on the way out (native-artifact-store, desktop_producer).
       - name: Save Linux static torrent bridge
-        if: ${{ !cancelled() && steps.linux_build.outcome == 'success' && steps.linux_torrent.outputs.hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/develop' }}
+        if: ${{ !cancelled() && steps.linux_build.outcome == 'success' && steps.linux_torrent.outputs.hit != 'true' && github.event_name != 'release' && (github.ref == 'refs/heads/develop' || startsWith(github.ref, 'refs/tags/ship-')) }}
         continue-on-error: true
         env:
           FUSHI_CI_EFFECT: cache
@@ -255,7 +258,7 @@ jobs:
           path: build/linux-native-torrent
 
       - name: Save Linux Anki helper
-        if: ${{ !cancelled() && steps.linux_build.outcome == 'success' && steps.linux_anki.outputs.hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/develop' }}
+        if: ${{ !cancelled() && steps.linux_build.outcome == 'success' && steps.linux_anki.outputs.hit != 'true' && github.event_name != 'release' && (github.ref == 'refs/heads/develop' || startsWith(github.ref, 'refs/tags/ship-')) }}
         continue-on-error: true
         env:
           FUSHI_CI_EFFECT: cache
@@ -267,7 +270,7 @@ jobs:
           path: build/linux-native-anki
 
       - name: Save Linux packaged Rust libraries
-        if: ${{ !cancelled() && steps.linux_build.outcome == 'success' && steps.linux_build.outputs.packaged-new == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/develop' }}
+        if: ${{ !cancelled() && steps.linux_build.outcome == 'success' && steps.linux_build.outputs.packaged-new == 'true' && github.event_name != 'release' && (github.ref == 'refs/heads/develop' || startsWith(github.ref, 'refs/tags/ship-')) }}
         continue-on-error: true
         env:
           FUSHI_CI_EFFECT: cache

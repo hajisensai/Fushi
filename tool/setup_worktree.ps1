@@ -83,6 +83,11 @@ if (-not $mainLine) { throw "无法解析 git worktree list 输出。" }
 $mainWt = ($mainLine.Line -replace '^worktree ', '').Trim()
 
 # git 一律返回正斜杠；统一后大小写不敏感比较(Windows 路径不区分大小写)。
+. (Join-Path $PSScriptRoot 'setup_steps.ps1')
+$setupMine = Start-SetupRecord -Root $here -What 'tool/setup_worktree.ps1'
+trap { if ($setupMine) { Stop-SetupRecord -Mine $true -ExitCode 1 }; break }
+Write-SetupStep '密钥与 git 钩子'
+
 $hereN = ($here -replace '\\', '/')
 $mainN = ($mainWt -replace '\\', '/')
 
@@ -283,6 +288,7 @@ if (Get-Command node -ErrorAction SilentlyContinue) {
 if ($SkipBootstrap) {
     # bootstrap 会在 pub get 之后生成；跳过它时也要生成(依赖已解析过的 worktree 约 1~15 秒、
     # 不联网)。还没 pub get 过的 worktree 由 gen_i18n.sh 说明原因后跳过，失败则让本脚本失败。
+    Write-SetupStep '生成 i18n' '本检出的生成锁；没命中内容仓时是本机 CPU'
     Push-Location $here
     try {
         & $setupBash tool/git_hooks/gen_i18n.sh setup
@@ -295,6 +301,7 @@ if ($SkipBootstrap) {
     # 不入库的预编译二进制（tool/vendored_binaries.json）也由 bootstrap 取回；跳过 bootstrap
     # 时它们缺席，读 libmpv / FFmpegKit / LunaHook 的构建和测试会报文件不存在。
     Write-Host "`n已跳过 bootstrap。跑 flutter test / build 前请先: pwsh -File tool/bootstrap.ps1（含取回不入库的预编译二进制；只要二进制: pwsh -File tool/vendored_binaries.ps1）" -ForegroundColor Cyan
+    Stop-SetupRecord -Mine $setupMine
     return
 }
 
@@ -325,13 +332,12 @@ function Resolve-SetupDart {
     $m = [regex]::Match([IO.File]::ReadAllText($cfg), '"flutterRoot"\s*:\s*"([^"]*)"')
     if (-not $m.Success) { throw "$cfg 里没有 flutterRoot。" }
     $sdk = ([Uri]$m.Groups[1].Value).LocalPath
-    $exe = if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) { 'dart.bat' } else { 'dart' }
-    $dart = Join-Path $sdk "bin/$exe"
-    if (-not (Test-Path -LiteralPath $dart)) { throw "找不到 $dart。" }
-    return $dart
+    return Get-FushiSdkDart -SdkRoot $sdk
 }
+. (Join-Path $PSScriptRoot 'flutter_sdk_env.ps1')
 $setupDart = Resolve-SetupDart -Root $here
 
+Write-SetupStep '复用 build hook 下载产物' '网络（本机没有的才下载）'
 Write-Host "`n复用 build hook 的下载产物..." -ForegroundColor Cyan
 Push-Location $here
 try {
@@ -357,6 +363,7 @@ if ($SkipTestSeed) {
     Write-Host "`n已跳过 flutter test 编译 seed(-SkipTestSeed)。" -ForegroundColor DarkGray
 }
 else {
+    Write-SetupStep 'flutter test 编译 seed' '全机没有这份时要编一次，经调度器排队'
     Write-Host "`n准备 flutter test 第三方库编译 seed..." -ForegroundColor Cyan
     Push-Location $here
     try {
@@ -371,4 +378,5 @@ else {
     }
 }
 
+Stop-SetupRecord -Mine $setupMine
 Write-Host "`nworktree 就绪。" -ForegroundColor Green

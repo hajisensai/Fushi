@@ -27,6 +27,7 @@ import 'dart:io';
 import '../test_flow/dist_plan.dart'
     show DistHostExecutable, DistPlatform, kDistHostExecutables;
 import '../test_flow/heavy_budget.dart' show HeavyCompile, HeavyKind;
+import '../test_flow/sched_since_this.dart';
 import 'sched_model.dart';
 import 'sched_work.dart';
 
@@ -809,9 +810,10 @@ const int kSchedProtocol = 1;
 const int kSchedGeneration = 125;
 
 /// In place of a generation, for a peer that is this very code: it knows
-/// everything this one does, also what has no number yet (that is
-/// kSchedSinceThis, which is not named here: develop replaces it).
-const int kSchedSameCode = 1 << 30;
+/// everything this one does, also what has no number yet. It keeps the import
+/// of sched_since_this.dart here when develop puts the numbers in: a branch
+/// that says kSchedSinceThis in this file merges with that as it is.
+const int kSchedSameCode = kSchedNoNumberYet;
 
 /// What the shared scheduler tells a checkout of an older [generation] that
 /// hands it jobs from a private scheduler: before 117 the tools there take
@@ -903,6 +905,11 @@ const Set<String> kSchedDelegateMessages = <String>{
   'retiring',
 };
 
+/// Messages of the delegate wire that came later: a client says them only to a
+/// daemon whose generation knows them ([kSchedGiveBackGeneration]), so they
+/// need no new [kSchedDelegateProtocol].
+const Set<String> kSchedDelegateLater = <String>{'giveBack'};
+
 /// Fields of the delegate wire that a daemon of the same
 /// [kSchedDelegateProtocol] may not know: it drops them, and the job is right
 /// without. A request that says why it is urgent is an ordinary one there,
@@ -912,8 +919,9 @@ const Set<String> kSchedDelegateMessages = <String>{
 /// to so far is only said to, and by, one that knows of it
 /// ([kSchedPartialHandOver]).
 const Map<String, Set<String>> kSchedDelegateOptional = <String, Set<String>>{
-  'submit': <String>{'urgent', 'sinceMs', 'soFar'},
+  'submit': <String>{'urgent', 'locksWorktree', 'sinceMs', 'soFar'},
   'failed': <String>{'left', 'seq', 'soFar'},
+  'localDone': <String>{'cpuMs'},
   'cancel': <String>{'begun'},
   'remoteDone': <String>{'infra'},
 };
@@ -928,6 +936,12 @@ const int kSchedTimedOutDone = 120;
 /// (`failed` with `retiring` and what is `left`), and the client has the next
 /// one do that. An older one would ask for the whole job again.
 const int kSchedPartialHandOver = 125;
+
+/// From this generation on a scheduler gives a run no slot while its checkout's
+/// worktree lock is held by somebody it did not start, and takes a local task
+/// back that found it held all the same (`giveBack`). Of an older one the client
+/// keeps the slot and waits with it.
+const int kSchedGiveBackGeneration = kSchedSinceThis;
 
 /// The oldest client generation a daemon serves ([kSchedGeneration] is the
 /// newest). Raise it -- with a new [kSchedGeneration] -- when the daemon
@@ -977,12 +991,15 @@ const Map<String, List<String>> kSchedMessageFields = <String, List<String>>{
     'waitMaxMs',
     'via',
     'urgent',
+    'locksWorktree',
+    'cpuKey',
+    'cpuMilli',
     'compile',
     'threads',
     'parent',
     'sinceMs',
   ],
-  'release': <String>['id', 'exitCode', 'peakMb', 'ranMs'],
+  'release': <String>['id', 'exitCode', 'peakMb', 'ranMs', 'cpuMs'],
   'submit': <String>[
     'id',
     'kind',
@@ -1006,10 +1023,20 @@ const Map<String, List<String>> kSchedMessageFields = <String, List<String>>{
     'maxRunMs',
     'priority',
     'urgent',
+    'locksWorktree',
     'sinceMs',
     'soFar',
   ],
-  'localDone': <String>['id', 'task', 'exitCode', 'ranMs', 'peakMb', 'infra'],
+  'localDone': <String>[
+    'id',
+    'task',
+    'exitCode',
+    'ranMs',
+    'peakMb',
+    'cpuMs',
+    'infra',
+  ],
+  'giveBack': <String>['id', 'task', 'noCopies'],
   'more': <String>['id', 'seq', 'units', 'avoid'],
   'cancel': <String>['id', 'begun'],
   'status': <String>['id'],
@@ -1157,6 +1184,9 @@ Map<String, Object?> schedLeaseMessage({
   required Duration? waitMax,
   required String? via,
   String? urgent,
+  bool locksWorktree = false,
+  String? cpuKey,
+  int? cpuMilli,
   HeavyCompile? compile,
   int? threads,
   String? parent,
@@ -1176,6 +1206,9 @@ Map<String, Object?> schedLeaseMessage({
   'waitMaxMs': waitMax?.inMilliseconds,
   'via': via,
   'urgent': urgent,
+  'locksWorktree': locksWorktree ? true : null,
+  'cpuKey': cpuKey,
+  'cpuMilli': cpuMilli,
   'compile': compile?.name,
   'threads': threads,
   'parent': parent,
@@ -1199,6 +1232,9 @@ class SchedLeaseWire {
     required this.waitMax,
     required this.via,
     this.urgent,
+    this.locksWorktree = false,
+    this.cpuKey,
+    this.cpuMilli,
     this.compile,
     this.threads = 1,
     this.parent,
@@ -1226,6 +1262,15 @@ class SchedLeaseWire {
 
   /// Why it goes first (sched_urgent.dart); null: it does not.
   final String? urgent;
+
+  /// It takes its checkout's worktree lock once it has a slot, and is given
+  /// none while somebody else holds that. An older client does not say: it may
+  /// be the child of who holds it.
+  final bool locksWorktree;
+
+  /// As SchedLeaseRequest.cpuKey and .cpuMilli.
+  final String? cpuKey;
+  final int? cpuMilli;
 
   /// How it compiles; null: not at all, or the client does not say
   /// (heavy_budget.dart heavyCompileUnsaid).
@@ -1264,6 +1309,12 @@ class SchedLeaseWire {
     waitMax: _ms(j['waitMaxMs']),
     via: j['via'] as String?,
     urgent: _reason(j['urgent']),
+    locksWorktree: j['locksWorktree'] == true,
+    cpuKey: j['cpuKey'] as String?,
+    cpuMilli: switch (j['cpuMilli']) {
+      final int n when n > 0 => n,
+      _ => null,
+    },
     compile: switch (j['compile']) {
       final String name => HeavyCompile.values.asNameMap()[name],
       _ => null,
@@ -1347,6 +1398,7 @@ class SchedSubmitWire {
     required this.maxRun,
     this.priority = SchedPriority.normal,
     this.urgent,
+    this.locksWorktree = false,
     this.since,
     this.soFar,
   });
@@ -1383,6 +1435,9 @@ class SchedSubmitWire {
   /// daemon that does not know it would refuse the request.
   final String? urgent;
 
+  /// As [SchedLeaseWire.locksWorktree].
+  final bool locksWorktree;
+
   /// As [SchedLeaseWire.since].
   final DateTime? since;
 
@@ -1418,6 +1473,7 @@ class SchedSubmitWire {
     'maxRunMs': maxRun?.inMilliseconds,
     'priority': priority == SchedPriority.normal ? null : priority.name,
     'urgent': urgent,
+    'locksWorktree': locksWorktree ? true : null,
     'sinceMs': since?.millisecondsSinceEpoch,
     'soFar': soFar?.toJson(),
   });
@@ -1460,6 +1516,7 @@ class SchedSubmitWire {
     maxRun: _ms(j['maxRunMs']),
     priority: schedPriorityFromWire(j['priority']),
     urgent: _reason(j['urgent']),
+    locksWorktree: j['locksWorktree'] == true,
     since: _at(j['sinceMs']),
     soFar: SchedSoFar.of(j['soFar']),
   );

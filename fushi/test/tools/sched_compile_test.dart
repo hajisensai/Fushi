@@ -179,6 +179,24 @@ void main() {
       q.close();
     });
 
+    test('none is lent what other work has booked, and a compile starts all '
+        'the same', () {
+      final SchedCompilePool p = pool(threads: 8)..kept = 3;
+      p.start('1', HeavyCompile.jobserver);
+      expect(jobs['a1']!.inside, 4, reason: 'and one that is its own');
+      p.kept = 0;
+      jobs['a1']!.use(4);
+      p.tick();
+      expect(jobs['a1']!.inside, 3, reason: 'that work is over');
+      p.kept = 99;
+      expect(
+        p.start('2', HeavyCompile.fixed)['CARGO_BUILD_JOBS'],
+        '1',
+        reason: 'it never waits for other work',
+      );
+      p.close();
+    });
+
     test('two never have more than there are, and who links leaves its '
         'threads to who compiles', () {
       final SchedCompilePool p = pool();

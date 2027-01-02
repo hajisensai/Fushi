@@ -532,6 +532,10 @@ void main() {
     testWidgets('连续播放：光晕每个字只烤一次，之后每帧贴图', (WidgetTester tester) async {
       const Size size = Size(1600, 900);
       await tester.binding.setSurfaceSize(size);
+      // 每帧真栅格化一遍，默认的 3 倍视图是 4800×2700，1200 帧里八成时间花在铺像素上。数的是
+      // 烤几次、贴几次：取决于树里 MediaQuery 的像素比（下面的 2），与画面铺多大无关。
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetDevicePixelRatio);
       const String pool = '夜空光風雨雪花月星海山川森街道心夢愛恋涙声歌時間永遠世界明日昨日今僕君私彼女';
       final List<String> chars = pool.split('');
       final List<LyricLine> lines = <LyricLine>[];

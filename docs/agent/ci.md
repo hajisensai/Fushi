@@ -53,7 +53,8 @@ develop 那条被驱逐，下一个 PR run 就 miss 并在自己的 PR 桶里存
 - **每个只读缓存都要有 develop 上的写入者**（BUG-6904）：PR 只读得到自己的桶和 develop 的桶，写入者若只在
   pull_request 上跑，别的 PR 永远 miss，而步骤照样是绿的。守卫 `fushi/test/build/workflow_cache_develop_writer_guard_test.dart`
   把每个 `actions/cache/restore` 与带 `save-if` 的 rust-cache 展开成「平台 + path + key」，要求某个 develop push / schedule 会跑的
-  workflow 写同一条。小件的写入者放 `actions-cache-warm.yml`：每次 develop push 加每小时一次，命中只是一次还原，被驱逐了就补回。
+  workflow 写同一条；写入者不能只在被仓库变量关掉的 job 里（调试版暂停时的 `release.yml` build），存量两条列在守卫里只减不增。小件的写入者放 `actions-cache-warm.yml`：每次 develop push 加每小时一次，命中只是一次还原，被驱逐了就补回。
+  PR 的 R8 校验要的 Android arm64 原生库也由它写（2027-01-02：调试版暂停后没人写，6 次抽样每次都从头编 9～15 分钟）；键认 NDK 与钉死的 Rust，不认镜像版本号。
 - **RWKV 权重**（约 13 MB）一律先 `uses: ./.github/actions/rwkv-weights-cache` 再跑 `fetch_model.sh`：key 是 `fetch_model.sh` 的内容哈希，只有
   `actions-cache-warm.yml` 传 `seed: 'true'` 写缓存，其余只读。权重没有再分发许可，只能放 Actions 缓存，不许进 artifact / release / 仓库
   （`native/fushi_rwkv/UPSTREAM.md`「小模型权重的许可」）。
@@ -78,7 +79,7 @@ gh api "repos/hajisensai/Fushi/actions/caches?per_page=100"   --jq '.actions_cac
 大多也在 miss。现在 libtorrent / fushi_p2p DLL、galgame helper dist、Mihon runtime、
 fushi-anki-sync 五样按「输入哈希 + runner 镜像 + 工具链钉版」命名，存成 workflow
 artifact（不占缓存配额，develop/main 保留 30 天、PR 7 天），下次按名字取；只认本仓
-develop/main 产出的件（PR run 另外认同一 PR head 自己产出的件），并先核 SHA256SUMS。
+develop/main 与手动发版（`ship-` 标签，提交须在 develop 里）产出的件（PR run 另外认同一 PR head 自己产出的件），并先核 SHA256SUMS。
 取不到就照旧从源码编，所以它不会重演 TODO-416「跨 workflow artifact 过期即静默缺件」。
 vcpkg 的两条 actions/cache 只在 libtorrent 持久库 miss 时才挂。
 `release.yml` 的 Android `build` job 同样把 libtorrent `.so`（arm64-v8a）与 fushi_p2p
@@ -120,7 +121,7 @@ Linux 静态 torrent bridge。规则：
 
 **叠层 PR**（BUG-6000）：按仓库规则，整串完成后只把最上层 PR 的目标分支改回 `develop`。即使头提交没变，`main.yml` 也会在改目标分支时检查整串差异。仍指向上一层分支的 PR 不触发主门。普通 PR 开启、重开、推送照旧。只改标题或正文时，工作流跳过各任务，保留已有检查。
 
-2026-12-15 调整了 PR 的执行顺序。静态分析和 Android 验证在 plan 后直接开始，主机测试库只在应用相关时编译，包测试独立并行。快门按 pub 依赖图选中改动包及其直接、间接依赖方，再补跑其他包里读取跨包源码、目录或夹具的测试。共享测试辅助文件命中时跑该包全部测试，依赖图不完整时跑全部包。单改 native/*/tests/ 下的 .cpp 或 .rs 测试源码不再触发应用全量和 R8，原生工作流仍按原路径运行。Windows 金图默认不在进 develop 的 PR 上跑，由合并后的 push 全量比（见下「过期 run」一节的分档）。
+2026-12-15 调整了 PR 的执行顺序。静态分析和 Android 验证在 plan 后直接开始，主机测试库只在应用相关时编译，包测试独立并行。缓存命中时 plan 自己就把库备好、不再另排一个 `host-test-libs` job；2027-01-02 起 fork 的 PR 也这样（此前跳过，那一跳排队中位 34 分钟、最长 57 分钟，真正只跑 1 分钟），Linux 的缓存键改认编译器与 glibc 的版本，不认镜像版本号（镜像滚动更新那几天两个版本混着发，查的和存的会对不上）。快门按 pub 依赖图选中改动包及其直接、间接依赖方，再补跑其他包里读取跨包源码、目录或夹具的测试。共享测试辅助文件命中时跑该包全部测试，依赖图不完整时跑全部包。单改 native/*/tests/ 下的 .cpp 或 .rs 测试源码不再触发应用全量和 R8，原生工作流仍按原路径运行。Windows 金图默认不在进 develop 的 PR 上跑，由合并后的 push 全量比（见下「过期 run」一节的分档）。
 
 - Linux 快门保留同一份选测清单，大批次像全量分片一样共享编译、单并发，小批次保留普通模式，最多 400 个文件一批。Windows 仍按命令行长度切批。R8 按事件里的 base 和 PR head 做三点差异，避免排队期间合成合并提交带入别的改动。
 - 测试库只在 develop push 验证通过后保存到 Actions 缓存，按完整的登记表源码、编译配方、工具链和 runner 镜像精确匹配。PR 只恢复。未命中、缺文件或镜像信息不全时从源码编译。命中仍检查 ABI 和测试特性，不给发布包使用。
@@ -137,6 +138,8 @@ Linux 静态 torrent bridge。规则：
   合并提交的 tree 与 PR 头完全相同、PR 头不落后于 develop、且托管 `main.yml` 在那个头上真的跑绿了，就跳过对应部分：
   PR 跑过全量的跳过全部单测分片与包测试（`full`），静态检查跑绿的跳过 `checks` 里的 analyze / fushi_lints / 独立包 analyze（`analysis`）。
   近 45 次合并里约 25 次 tree 相同；全跳过时一次省约 3.5 小时 runner。任何一条查不到（API 出错、内容不同、快门 PR）都照跑。
+  同一提交的另一轮 `release.yml` 跑绿的部分也认，手动发的测试版 / 正式版同样适用（2027-01-02；9 片单测必须出自同一轮，合起来才算）。
+- **手动发版的快停**（2027-01-02）：`release.yml` 的 `tests` 只在手动发测试版 / 正式版时 `fail-fast`，红了再由 `stop-release` 撤掉其余构建；push 照旧跑完所有的片（[release.md](release.md#发包门)）。
 - **要在某条分支上跑全量**：`gh workflow run main.yml --ref <分支>`（结果挂在同一个 head commit 上，PR 页看得到）；或先给 PR 打 `full-ci` 标签再 push（标签在 push 时读，打完标签不会自动重跑）。
 - **快门不是完备的**：只经传递依赖受影响的测试它选不到。回放最近 80 个已合并 PR，按传递 import 闭包选会选中 1400～3000 个测试文件（import 图里有大环），等于全量，所以不做。这类回归在合并后的 `develop` 上由 `release.yml` 暴露，红了按根因修——这正是「批量合并不逐条等 PR CI，合完看 `develop` 尖端」那条规则本来的做法。
 - 选测与本地预检 `fushi/tool/pre_push_check.dart` 是同一份实现：从选测里删一条规则，等于从 PR 门里删。CI 上放开了 hub 上限（本地默认跳过「被 40 个以上测试 import 的库」）。
@@ -147,7 +150,7 @@ Linux 静态 torrent bridge。规则：
   - **仍有的缺口**：脚本 A 调用脚本 B、测试只点名 A 时，改 B 选不到这个测试（根 `tool/` 的改动由 `ci-config-gate.yml` 整批跑到，但它不是必过检查，只显示红、不拦合并；其余等合并后）。
   - 包测试会读 `fushi/android/`、`tool/`、`ci/`，这些路径改动时跑全部包测试；这条 `all_packages` 判据由本机门从同一行读取，托管判全量时本机门也跑全部包。
 - **同日 `native-fsrs-gate.yml`**：编译只占 2～4 分钟，慢的是跑测试。CI 上 `tool/rust_test.sh` 用满核（原来 4 核只开 3 个进程）；linux-x86_64 只跑 `id_audit` 构建（独立 job），默认构建由另外三格覆盖；Windows 的临时目录换到工作盘；Android 只编 armeabi-v7a / x86_64，arm64 由 `main.yml`（合并后 `release.yml`）编，三处都监听 `.cargo/config.toml`。
-- **iOS 发布的两次出包没有合并**：签名那次会按描述文件删 entitlement，缺小组件描述文件时还会摘掉小组件扩展，拿它的归档改成侧载包会改变侧载用户拿到的功能。
+- **iOS 发布只编一次**（2027-01-02）：编一份不签名的归档，先打侧载包，再签名导出 TestFlight 包。反过来拿签名归档改侧载包不行：签名会按描述文件删 entitlement、缺描述文件时拿掉小组件扩展，侧载用户会少功能（[release.md](release.md#ios-包体积与崩溃符号2026-11-15)）。
 - **加分片（2026-12-30）**：瓶颈是测试步骤本身（全量 9 片时每片 20～27 分钟，准备约 2.5 分钟）。单测 9 → 16 片，快门 `affected-tests` 4 → 6 片；包测试按文件数把最大、第二大的包各放一台，其余一台（2027-01-01 起 `release.yml` 也这样分）。
 - **一片编一次、几个进程一起跑（2027-01-01）**：见下一节。
 - **全量单测与本机门分摊（2026-12-09）**：全量的第 i 片是一个工作单元，做完记成 PR 头提交上的 commit status `unit-tests/<i>-of-<n>`=success（描述带整个分区的 digest，换表 / 片数 / 测试树不混算）。`plan` 只读选一次耗时表（优先沿用最早的 `unit-tests/table`），各片按同一快照分区。第 0 片通过后若仍无记录才写入，和本机门并发时只共享同一 digest 的结果；分片开跑前查自己的单元，已绿（本机门跑过）就跳过准备与测试，自己跑绿了写 success。全量时 `unit-tests` 检出 PR 头提交（不是合并引用：status 挂在头提交上，本机门测的也是它），fork PR 照旧。全量时 `ci-required` 内的 `units-green` 步骤（无检出，只读状态，分片总数来自矩阵）按 status 核「每个单元对同一 digest 都是 success」，它红 `gate-status` 就不写 `gate`。两边都只写 success，红了归跑的一方。实现与纯函数：`fushi/tool/test_flow/unit_status.dart`、`fushi/tool/unit_status_ci.dart`；本机门一侧见 [rules-detail.md](rules-detail.md#合并走集成-pr)。
@@ -176,6 +179,12 @@ Linux 静态 torrent bridge。规则：
   浏览器退出、连接断开、页面崩溃都立刻报错，不等时限。
 - **片数仍是 9**：按当天的表，9 片最慢的一片 7.5 分钟，16 片也要 7.1 分钟，因为最长的一个 suite（`sched_session_queue_test.dart`）就是
   7.1 分钟，再加片没有用。仓库在个人账号下，同时能用的托管机有限（免费档 20 台），发包时还有各平台的包要编。
+- **一个测试文件不超过 90 秒**（2027-01-02）：片再多，最慢的一片也不会比最长的那个文件短。先找它反复做了什么、改成只做一次，还超的
+  再按主题分份（约定在 `fushi/tool/test_flow/suite_parts.dart`）：用例留在原文件的一个函数里，用一个枚举参数说跑哪一份，
+  原文件的 `main` 是第一份，其余每份一个几行的 `<原名>_<份>_test.dart`，import 原文件、换一个枚举值。这样账本和注释里按文件名的引用
+  大多不用动；`@TestOn`、`@Tags`、`kSchedCloudUnfit` 要每份都写。守卫 `suite_parts_guard_test.dart` 查每个枚举值都有文件跑、
+  没有两份跑同一批、机器要求没漏写，也查入库耗时表里超过 90 秒又不止一条用例的文件；develop 每次全量更新耗时表时，新超的会在
+  `suite-timings` 作业里打成 `::warning`。只有一条用例的文件拆不开，只能改它做的事。
 - 在本机量之前先把主机测试库备齐：缺 `fushi_compute` 时有两条用例会一直等到 10 分钟超时，看上去像并行卡死。
 - 事件日志按批整段写，所以 `flutter_test.jsonl` 里看不出先后交错；每个 suite 的耗时仍是它自己的。正在跑的批边跑边写
   `flutter_test.group-<n>.jsonl`，跑完并入；作业撞上时限时这几份还在，跟着 `unit-test-events-*` 一起上传。

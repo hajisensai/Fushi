@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 import '../../tool/test_flow/app_test_selector.dart';
+import '../../tool/test_flow/pre_push_selection.dart';
 import '../../tool/tests_for_changes.dart';
 
 /// 选测器按文件名命中的规则（[AppTestSelection.byName]），在临时目录的合成仓库上跑。真实仓库上的
@@ -107,5 +108,40 @@ void main() {
       t: "f('Gone.java');",
     }, '$java/Gone.java');
     expect(s.byName.keys, <String>[t]);
+  });
+
+  // The selector answers by its indexes what directImpactTests answers by going
+  // through every source: the same tests, for each way to be tied to a file.
+  test('what names the changed file itself is what a full scan finds', () {
+    const String helper = 'fushi/test/helpers/h.dart';
+    final Map<String, String> tests = <String, String>{
+      t: "import 'helpers/h.dart';",
+      'fushi/test/b_test.dart': "import 'h.dart';",
+      'fushi/test/c_test.dart': "import 'other_h.dart'; // helpers/h.dart",
+      'fushi/test/h_test.dart': '',
+      'fushi/test/sub/h_test.dart': '',
+    };
+    for (final (String changed, int count) in <(String, int)>[
+      (helper, 4),
+      ('fushi/lib/h.dart', 2),
+      ('fushi/test/h_test.dart', 1),
+      ('fushi/test/helpers/gone.dart', 0),
+      (ball, 0),
+    ]) {
+      final Set<String> found = select(<String, String>{
+        helper: '',
+        ...tests,
+      }, changed).byImport;
+      expect(
+        found,
+        directImpactTests(
+          changed: <String>[changed],
+          testSources: tests,
+          importKeys: const <String>{},
+        ),
+        reason: changed,
+      );
+      expect(found, hasLength(count), reason: changed);
+    }
   });
 }

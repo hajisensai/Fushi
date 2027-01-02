@@ -56,6 +56,7 @@ import 'dart:math' as math;
 
 import '../test_flow/heavy_budget.dart'
     show HeavyCompile, HeavyKind, heavyLeaseSkipReason, kHeavyLeaseEnv;
+import '../test_flow/heavy_job.dart' show heavyWorktreeLockSkipReason;
 import '../test_flow/heavy_offload.dart' show heavyOffloadConfig;
 import 'sched_launch.dart';
 import 'sched_model.dart';
@@ -78,6 +79,9 @@ class SchedLeaseRequest {
     this.waitMax,
     this.via,
     this.urgent,
+    this.locksWorktree,
+    this.cpuKey,
+    this.cpuMilli,
     required this.compile,
   });
 
@@ -114,6 +118,21 @@ class SchedLeaseRequest {
   /// heavyUrgentWhy); null: it does not.
   final String? urgent;
 
+  /// Whether the run takes its checkout's worktree lock once it has a slot, so
+  /// that it is given none while somebody else holds that; null: as
+  /// [heavyWorktreeLockSkipReason] says of this process. Not with a parent that
+  /// holds it (ensure_native_libs.dart -- flutter test): that one waits for
+  /// this run.
+  final bool? locksWorktree;
+
+  /// What its processor use is measured and booked as; null: its kind.
+  final String? cpuKey;
+
+  /// The most it books of them, in thousandths of a core, and what it does
+  /// until one of [cpuKey] was measured here (heavy_workspace_run.dart
+  /// heavyCpuAsk); null: its kind's guess (sched_cpu.dart schedCpuGuess).
+  final int? cpuMilli;
+
   /// How it compiles (heavy_compile.dart heavyCompileOf); null: not at all.
   /// To be said by everyone: a native one that leaves it out is taken for an
   /// older client's (heavy_budget.dart heavyCompileUnsaid).
@@ -134,6 +153,9 @@ class SchedLeaseRequest {
     waitMax: waitMax,
     via: via,
     urgent: urgent,
+    locksWorktree: locksWorktree,
+    cpuKey: cpuKey,
+    cpuMilli: cpuMilli,
     compile: compile,
   );
 }
@@ -148,13 +170,24 @@ abstract class SchedLease {
   String? get skipReason;
   Duration get waited;
 
+  /// Whether this scheduler holds such a request back while its checkout's
+  /// worktree lock is taken: one that finds it taken all the same releases
+  /// this, and asks again (SchedEntry.holdHere).
+  bool get gatesWorktree;
+
   /// The environment children must get (FUSHI_HEAVY_LEASE so nested tools
   /// do not ask again).
   Map<String, String> get childEnvironment;
 
   /// Frees the capacity. [exitCode] / [peakMb] / [ran] go into the daemon's
-  /// task journal. Idempotent.
-  Future<void> release({int? exitCode, int? peakMb, Duration? ran});
+  /// task journal; [cpu], the processor time of all it ran, is what the next
+  /// one of its key books ([SchedLeaseRequest.cpuKey]). Idempotent.
+  Future<void> release({
+    int? exitCode,
+    int? peakMb,
+    Duration? ran,
+    Duration? cpu,
+  });
 }
 
 /// What a job runs and where it may run.
@@ -182,6 +215,7 @@ class SchedJobRequest {
     this.maxRun,
     this.priority = SchedPriority.normal,
     this.urgent,
+    this.locksWorktree,
     this.soFar,
   });
 
@@ -229,6 +263,9 @@ class SchedJobRequest {
 
   /// As [SchedLeaseRequest.urgent].
   final String? urgent;
+
+  /// As [SchedLeaseRequest.locksWorktree].
+  final bool? locksWorktree;
 
   /// As [SchedSubmitWire.soFar] ([schedHandedOn]).
   final SchedSoFar? soFar;
@@ -453,8 +490,17 @@ abstract class SchedJobHandle {
     int? exitCode,
     Duration? ran,
     int? peakMb,
+    Duration? cpu,
     String? infra,
   });
+
+  /// Gives local [task] back not begun, because its checkout's worktree lock is
+  /// held by somebody: the scheduler has its units wait for that without a slot
+  /// (BUG-7129), and hands them out again. [noCopies]: and every later batch
+  /// of the job, which has no checkouts of its own after all
+  /// ([SchedJobRequest.localCopies]). False: this scheduler knows nothing of it
+  /// ([kSchedGiveBackGeneration]), and the task is still the client's.
+  bool giveBack(String task, {bool noCopies = false});
 
   /// Takes local [task] ([SchedRunLocal]) on: from now until its [localDone]
   /// something of the client's runs there. False: it was taken back meanwhile
@@ -851,6 +897,7 @@ Future<SchedClient> schedConnectAt(
   Directory stateDir, {
   required String purpose,
   String? distConfig,
+  bool own = false,
 }) async {
   final SchedEndpoint ep;
   try {
@@ -862,7 +909,7 @@ Future<SchedClient> schedConnectAt(
   } on FormatException catch (e) {
     throw SchedFailed(e.message);
   }
-  final _Hello hello = await _hello(ep, purpose, distConfig);
+  final _Hello hello = await _hello(ep, purpose, distConfig, own: own);
   final SchedClient? client = hello.client;
   if (client != null) return client;
   final Object? why =
@@ -918,6 +965,13 @@ SchedJobRequest schedJobHereOnly(SchedJobRequest r) => SchedJobRequest(
   soFar: r.soFar,
 );
 
+/// What a request with [asked] as its locksWorktree says of itself.
+bool _locksWorktree(bool? asked, bool writes, String? root) =>
+    asked ??
+    (writes &&
+        root != null &&
+        heavyWorktreeLockSkipReason(Platform.environment, root) == null);
+
 /// [r] as the message `submit`: with [schedRequestOf] the one place that names
 /// every field, for the daemon's connection and the session mailbox
 /// (sched_session_queue.dart) alike. A field that is missing in either is
@@ -957,6 +1011,11 @@ SchedSubmitWire schedSubmitOf(
   maxRun: r.maxRun,
   priority: r.priority,
   urgent: r.urgent,
+  locksWorktree: _locksWorktree(
+    r.locksWorktree,
+    r.worktreeExclusive || r.localCopies,
+    r.worktreeRoot,
+  ),
   since: since,
   soFar: r.soFar,
 );
@@ -987,6 +1046,7 @@ SchedJobRequest schedRequestOf(SchedSubmitWire w, {bool localCopies = false}) =>
       maxRun: w.maxRun,
       priority: w.priority,
       urgent: w.urgent,
+      locksWorktree: w.locksWorktree,
       soFar: w.soFar,
     );
 
@@ -1670,6 +1730,13 @@ class _DaemonClient implements SchedClient {
         waitMax: request.waitMax,
         via: request.via,
         urgent: request.urgent,
+        locksWorktree: _locksWorktree(
+          request.locksWorktree,
+          request.worktreeExclusive,
+          request.worktreeRoot,
+        ),
+        cpuKey: request.cpuKey,
+        cpuMilli: request.cpuMilli,
         compile: request.compile,
         parent: parent,
         since: since,
@@ -1879,10 +1946,17 @@ class _DaemonLease implements SchedLease {
   @override
   final Duration waited;
   @override
+  bool get gatesWorktree => _client.generation >= kSchedGiveBackGeneration;
+  @override
   Map<String, String> get childEnvironment => Map<String, String>.of(_env);
 
   @override
-  Future<void> release({int? exitCode, int? peakMb, Duration? ran}) async {
+  Future<void> release({
+    int? exitCode,
+    int? peakMb,
+    Duration? ran,
+    Duration? cpu,
+  }) async {
     if (_released) return;
     _released = true;
     _hold?.release();
@@ -1892,6 +1966,7 @@ class _DaemonLease implements SchedLease {
         'exitCode': exitCode,
         'peakMb': peakMb,
         'ranMs': ran?.inMilliseconds,
+        'cpuMs': cpu?.inMilliseconds,
       }),
     );
   }
@@ -2051,6 +2126,7 @@ class _DaemonJob implements SchedJobHandle {
     int? exitCode,
     Duration? ran,
     int? peakMb,
+    Duration? cpu,
     String? infra,
   }) {
     _granted.remove(task);
@@ -2062,9 +2138,25 @@ class _DaemonJob implements SchedJobHandle {
         'exitCode': exitCode,
         'ranMs': ran?.inMilliseconds,
         'peakMb': peakMb,
+        'cpuMs': cpu?.inMilliseconds,
         'infra': infra,
       }),
     );
+  }
+
+  @override
+  bool giveBack(String task, {bool noCopies = false}) {
+    if (_client.generation < kSchedGiveBackGeneration) return false;
+    _granted.remove(task);
+    _begun.remove(task)?.release();
+    _client._send(
+      schedMessage('giveBack', <String, Object?>{
+        'id': id,
+        'task': task,
+        'noCopies': noCopies,
+      }),
+    );
+    return true;
   }
 
   @override
@@ -2261,11 +2353,16 @@ class _DeferredJob implements SchedJobHandle {
   bool localBegan(String task) => _handle?.localBegan(task) ?? false;
 
   @override
+  bool giveBack(String task, {bool noCopies = false}) =>
+      _handle?.giveBack(task, noCopies: noCopies) ?? false;
+
+  @override
   void localDone(
     String task, {
     int? exitCode,
     Duration? ran,
     int? peakMb,
+    Duration? cpu,
     String? infra,
   }) => _then(
     (SchedJobHandle h) => h.localDone(
@@ -2273,6 +2370,7 @@ class _DeferredJob implements SchedJobHandle {
       exitCode: exitCode,
       ran: ran,
       peakMb: peakMb,
+      cpu: cpu,
       infra: infra,
     ),
   );
@@ -2336,9 +2434,16 @@ class _OffLease implements SchedLease {
   @override
   Duration get waited => Duration.zero;
   @override
+  bool get gatesWorktree => false;
+  @override
   Map<String, String> get childEnvironment => const <String, String>{};
   @override
-  Future<void> release({int? exitCode, int? peakMb, Duration? ran}) async {}
+  Future<void> release({
+    int? exitCode,
+    int? peakMb,
+    Duration? ran,
+    Duration? cpu,
+  }) async {}
 }
 
 class _OffJob implements SchedJobHandle {
@@ -2382,11 +2487,15 @@ class _OffJob implements SchedJobHandle {
   bool localBegan(String task) => _live.contains(task);
 
   @override
+  bool giveBack(String task, {bool noCopies = false}) => false;
+
+  @override
   void localDone(
     String task, {
     int? exitCode,
     Duration? ran,
     int? peakMb,
+    Duration? cpu,
     String? infra,
   }) {
     if (!_live.remove(task) || _over) return;

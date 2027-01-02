@@ -91,7 +91,7 @@ jobs:
       suite_timings: ${{ steps.resolve.outputs.suite_timings }}
       table: ${{ steps.resolve.outputs.table }}
       host_ready: ${{ steps.warm.outputs.restored-artifact }}
-      # No capability on older heads or forks: keep the single producer.
+      # No capability on older heads: keep the single producer.
       host_split: ${{ steps.warm.outputs.can-split == 'true' && steps.warm.outputs.restored-artifact != 'true' }}
     steps:
     # 本 workflow 的输入清单与「改动碰没碰它」的判定（原来是 workflow 级 `paths:`，挪进来的原因见
@@ -328,7 +328,7 @@ jobs:
     # + 本轮事件日志」合成新表传成 suite-timings 产物；这里只在全量时**选一次**最新那份的 id，
     # 交给每个分片按 id 下载同一份（产物不可变，各片分区一致）；一份都没有就全体用入库表兜底。
     - name: Check out timing and host cache inputs
-      if: ${{ success() && (steps.decide.outputs.full == 'true' || (steps.relevant.outputs.relevant == 'true' && github.event.pull_request.head.repo.fork != true)) }}
+      if: ${{ success() && (steps.decide.outputs.full == 'true' || steps.relevant.outputs.relevant == 'true') }}
       uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       with:
         ref: ${{ github.event.pull_request.head.repo.fork != true && github.event.pull_request.head.sha || '' }}
@@ -396,9 +396,12 @@ jobs:
     # plan runner on a cache hit (never compiles here) and stage the verified files
     # once as a workflow artifact so a cache miss or eviction cannot fan out parallel
     # native builds across shards.
+    # Forks included: nearly every PR comes from one, and without this each of them queued the
+    # separate producer job for 34 minutes (median) to restore the same entry in one. Their token is
+    # read-only and the entry comes from develop's cache, exactly as in that job.
     - name: Share a verified host cache hit across test jobs
       id: warm
-      if: ${{ success() && steps.relevant.outputs.relevant == 'true' && github.event.pull_request.head.repo.fork != true }}
+      if: ${{ success() && steps.relevant.outputs.relevant == 'true' }}
       uses: ./.github/actions/host-test-libs
       with:
         restore-only: 'true'

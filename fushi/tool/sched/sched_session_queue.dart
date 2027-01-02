@@ -909,17 +909,23 @@ class SessionJob implements SchedJobHandle {
     int? exitCode,
     Duration? ran,
     int? peakMb,
+    Duration? cpu,
     String? infra,
   }) => _here?.localDone(
     task,
     exitCode: exitCode,
     ran: ran,
     peakMb: peakMb,
+    cpu: cpu,
     infra: infra,
   );
 
   @override
   bool localBegan(String task) => _here?.localBegan(task) ?? false;
+
+  @override
+  bool giveBack(String task, {bool noCopies = false}) =>
+      _here?.giveBack(task, noCopies: noCopies) ?? false;
 
   SchedJobHandle _hereWith(
     List<SchedUnit> units, [

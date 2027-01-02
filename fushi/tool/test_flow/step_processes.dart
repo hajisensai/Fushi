@@ -87,7 +87,10 @@
 // it names: detached starts, short probes).
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ffi';
 import 'dart:io';
+
+import 'package:ffi/ffi.dart';
 
 import 'heavy_job.dart' show HeavyStepJob;
 import 'step_processes_windows.dart' show startProcessInJob;
@@ -384,6 +387,30 @@ class StepProcesses {
       if (p != null && (peak == null || p > peak)) peak = p;
     }
     return peak;
+  }
+}
+
+/// User and kernel time of every process this one has started and waited for,
+/// and of those they waited for; null on Windows, where a step's job says it
+/// ([StepProcesses.cpuTime]).
+Duration? endedChildrenCpuTime() {
+  if (Platform.isWindows) return null;
+  // struct rusage: ru_utime and ru_stime first, each of seconds and
+  // microseconds (the latter 32 bits wide on macOS).
+  final Pointer<Int64> usage = calloc<Int64>(32);
+  try {
+    final int Function(int, Pointer<Int64>) get = DynamicLibrary.process()
+        .lookupFunction<
+          Int32 Function(Int32, Pointer<Int64>),
+          int Function(int, Pointer<Int64>)
+        >('getrusage');
+    if (get(-1, usage) != 0) return null;
+    return Duration(
+      seconds: usage[0] + usage[2],
+      microseconds: (usage[1] & 0xffffffff) + (usage[3] & 0xffffffff),
+    );
+  } finally {
+    calloc.free(usage);
   }
 }
 

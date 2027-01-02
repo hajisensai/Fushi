@@ -139,22 +139,28 @@ void main() {
     expect(did, hasLength(3));
   });
 
-  test('门在跑的时候，别的事照样做', () async {
-    final HandoffClient a = session(_desk);
-    await a.ask('gate', <String>[_fushi, '12']);
-    final Completer<void> between = Completer<void>();
-    await owner((HandoffAsk ask) async {
-      if (ask.op == 'gate') {
-        expect((await a.status()).single.$2?.state, 'running');
-        await a.ask('feedback', <String>['other', 'T', 'text']);
-        await between.future.timeout(const Duration(seconds: 60));
-      } else {
-        between.complete();
-      }
-      return done;
-    }).serve();
-    expect((await a.status()).map((s) => s.$2), <Object?>[done, done]);
-  }, timeout: const Timeout(Duration(minutes: 2)));
+  // 发版前可能要先跑半小时的静态检查，和门一样不能挡住等着回答的反馈命令。
+  for (final (String op, List<String> args) in <(String, List<String>)>[
+    ('gate', <String>[_fushi, '12']),
+    ('release', <String>[_fushi, 'beta']),
+  ]) {
+    test('$op 在跑的时候，别的事照样做', () async {
+      final HandoffClient a = session(_desk);
+      await a.ask(op, args);
+      final Completer<void> between = Completer<void>();
+      await owner((HandoffAsk ask) async {
+        if (ask.op == op) {
+          expect((await a.status()).single.$2?.state, 'running');
+          await a.ask('feedback', <String>['other', 'T', 'text']);
+          await between.future.timeout(const Duration(seconds: 60));
+        } else {
+          between.complete();
+        }
+        return done;
+      }).serve();
+      expect((await a.status()).map((s) => s.$2), <Object?>[done, done]);
+    }, timeout: const Timeout(Duration(minutes: 2)));
+  }
 
   test('处理反馈：命令由单子拼，写的字只进文件；结果全文取得回来', () {
     final String sha = 'a' * 40;
