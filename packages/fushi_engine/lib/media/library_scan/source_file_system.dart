@@ -11,6 +11,8 @@
 /// drift 生成行类 `MediaSourceRow`，消费侧用别名 `SourceLibraryRow`。
 library;
 
+import 'dart:async';
+import 'dart:collection';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -64,6 +66,115 @@ class SourceFileEntry {
 /// 列目录进度回调：开始列 [dirPath] 时调用，[filesSoFar] 为此前累计找到的文件数。
 typedef SourceListingProgressCallback =
     void Function(String dirPath, int filesSoFar);
+
+/// 网络盘递归列目录的默认最大同时在飞目录数。
+///
+/// 6 路在局域网 / 广域网 NAS（WebDAV / SFTP / AList）上能把逐目录往返耗时压低数倍，
+/// 同时不超出 `dart:io` 每主机默认 6 条持久连接，也避免对低配 NAS 或 OpenList 造成
+/// 请求风暴与限流。
+const int kDefaultNetworkListingConcurrency = 6;
+
+/// 列出单个目录返回的直接条目与待继续下钻的子目录路径。
+typedef SourceDirectoryPage = ({
+  List<SourceFileEntry> entries,
+  List<String> subdirs,
+});
+
+/// 以受控并发度遍历目录树（所有支持并发的网络传输共用同一实现）。
+///
+/// - [recursive] 为 false 时仅列出 [rootDir] 一层，直接返回排序后的条目；
+/// - [recursive] 为 true 时用有界动态工作池从 [rootDir] 广度下钻，任意时刻最多
+///   [maxConcurrency] 个 [listDirectory] 在飞（[maxConcurrency] 为 1 时退化为串行）；
+/// - 经 [normalizeKey] 去重已入队目录，避免符号链接 / 重定向环导致死循环；
+/// - 任一目录抛错时立即停止派发尚未开始的目录，等已在飞的少量请求自然收尾后再
+///   以原栈帧重抛首个异常（避免未捕获异步异常泄漏）；
+/// - 末尾统一按 [SourceFileEntry.path] 排序，保证无论并发度与响应快慢，输出顺序
+///   与归组结果 100% 确定性一致。
+Future<List<SourceFileEntry>> walkSourceDirectoriesConcurrently({
+  required String rootDir,
+  required bool recursive,
+  required Future<SourceDirectoryPage> Function(String dir) listDirectory,
+  int maxConcurrency = kDefaultNetworkListingConcurrency,
+  String Function(String dir)? normalizeKey,
+  SourceListingProgressCallback? onDirectoryListed,
+}) async {
+  if (maxConcurrency < 1) {
+    throw ArgumentError.value(maxConcurrency, 'maxConcurrency', 'must be >= 1');
+  }
+  final List<SourceFileEntry> result = <SourceFileEntry>[];
+  if (!recursive) {
+    onDirectoryListed?.call(rootDir, 0);
+    final SourceDirectoryPage page = await listDirectory(rootDir);
+    result.addAll(page.entries);
+    result.sort(
+      (SourceFileEntry a, SourceFileEntry b) => a.path.compareTo(b.path),
+    );
+    return result;
+  }
+
+  String keyOf(String dir) => normalizeKey == null ? dir : normalizeKey(dir);
+
+  final Queue<String> pending = Queue<String>()..add(rootDir);
+  final Set<String> seen = <String>{keyOf(rootDir)};
+  final Completer<void> done = Completer<void>();
+  int inFlight = 0;
+  Object? firstError;
+  StackTrace? firstStack;
+
+  late void Function() schedule;
+
+  Future<void> runOne(String dir) async {
+    try {
+      onDirectoryListed?.call(dir, result.length);
+      final SourceDirectoryPage page = await listDirectory(dir);
+      if (firstError == null) {
+        result.addAll(page.entries);
+        for (final String sub in page.subdirs) {
+          if (seen.add(keyOf(sub))) {
+            pending.add(sub);
+          }
+        }
+      }
+    } catch (error, stackTrace) {
+      if (firstError == null) {
+        firstError = error;
+        firstStack = stackTrace;
+        pending.clear();
+      }
+    } finally {
+      inFlight--;
+      if (firstError == null) {
+        schedule();
+      }
+      if (inFlight == 0 && (pending.isEmpty || firstError != null)) {
+        if (!done.isCompleted) {
+          done.complete();
+        }
+      }
+    }
+  }
+
+  schedule = () {
+    while (firstError == null &&
+        inFlight < maxConcurrency &&
+        pending.isNotEmpty) {
+      final String dir = pending.removeFirst();
+      inFlight++;
+      unawaited(runOne(dir));
+    }
+  };
+
+  schedule();
+  await done.future;
+
+  if (firstError != null) {
+    Error.throwWithStackTrace(firstError!, firstStack!);
+  }
+  result.sort(
+    (SourceFileEntry a, SourceFileEntry b) => a.path.compareTo(b.path),
+  );
+  return result;
+}
 
 /// 来源库文件系统抽象：把「列目录 / 找 sidecar / 读文本 / 拉到本地」统一成
 /// 一套契约，使扫描器与具体传输（本地磁盘 vs 网络盘）解耦。
