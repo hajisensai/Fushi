@@ -26,6 +26,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 
 /// 主机版本行要用到的远程调用。
 abstract interface class HostUpdateRemote {
@@ -168,8 +169,8 @@ class InterconnectHostUpdateTile extends StatefulWidget {
       _InterconnectHostUpdateTileState();
 }
 
-class _InterconnectHostUpdateTileState
-    extends State<InterconnectHostUpdateTile> {
+class _InterconnectHostUpdateTileState extends State<InterconnectHostUpdateTile>
+    with StateResourceScope<InterconnectHostUpdateTile> {
   HostUpdateStatus? _status;
 
   /// [_status] 是哪台 host 答的（[HostUpdateAnswer.host]）。触发与跟踪只认这一台：
@@ -199,7 +200,7 @@ class _InterconnectHostUpdateTileState
   @override
   void initState() {
     super.initState();
-    _pairingChanges.addListener(_onPairingChanged);
+    listenTo(_pairingChanges, _onPairingChanged, slot: #pairingChanges);
     unawaited(_load(refresh: true));
   }
 
@@ -210,14 +211,12 @@ class _InterconnectHostUpdateTileState
         oldWidget.pairingChanges ?? SyncRepository.fushiClientUrlsRevision;
     final Listenable nextListenable = _pairingChanges;
     if (!identical(oldListenable, nextListenable)) {
-      oldListenable.removeListener(_onPairingChanged);
-      nextListenable.addListener(_onPairingChanged);
+      listenTo(nextListenable, _onPairingChanged, slot: #pairingChanges);
     }
   }
 
   @override
   void dispose() {
-    _pairingChanges.removeListener(_onPairingChanged);
     _poll?.cancel();
     super.dispose();
   }
