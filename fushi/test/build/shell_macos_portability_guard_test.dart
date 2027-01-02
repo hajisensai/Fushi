@@ -6,7 +6,7 @@
 // 守卫（Issue #6334）：仓库里的 `.sh` 脚本与脚本守卫在 macOS 自带 `/bin/bash`（3.2）
 // 与 BSD coreutils（`date` / `install`）下必须可移植，不能只在 Linux（bash 5 + GNU）绿。
 //
-// 三个真实必红的根因：
+// 真实必红的根因：
 // 1. bash 3.2 在 `set -u` 下展开空数组（`extra=()` 后直接 `"${extra[@]}"`）会报
 //    `extra[@]: unbound variable`（bash 4.4+ 才放宽）；必须写成
 //    `${arr[@]+"${arr[@]}"}` 或在展开前用 `${#arr[@]}` 判空。
@@ -14,6 +14,8 @@
 //    工具脚本必须做 GNU / BSD 能力分派（如 `date --version` 判 GNU，否则走 BSD `-v` / `-j -f`）。
 // 3. macOS BSD `install` 没有 GNU `install -D` 自动建父目录语义；改用
 //    `mkdir -p <dir> && install -m<mode> <src> <dst>`。
+// 4. bash 3.2 没有 `mapfile` / `readarray`，也没有关联数组（`declare -A`）；改用
+//    `while IFS= read -r line; do arr+=("$line"); done < <(...)`。
 
 import 'dart:convert';
 import 'dart:io';
@@ -44,6 +46,12 @@ final RegExp _bsdDateFallbackRe = RegExp(
 );
 final RegExp _gnuInstallDRe = RegExp(
   r'\binstall\b[^\n]*\s-[A-Za-z]*D[A-Za-z0-9]*\b',
+);
+
+final RegExp _bash4OnlyRe = RegExp(
+  r'(?:^|[;&|({]|\b(?:then|do|else)\b)\s*'
+  r'(?:mapfile|readarray|(?:declare|local|typeset)\s+-[a-zA-Z]*A[a-zA-Z]*)\s',
+  multiLine: true,
 );
 
 /// 剥掉整行注释，保留原始行号（行内 `#` 可能是 `${#arr[@]}` 或参数去前缀，不盲剥）。
@@ -125,6 +133,16 @@ List<String> _gnuOnlyInstallDOffenders(String text, String label) {
   ];
 }
 
+List<String> _bash4OnlyOffenders(String text, String label) {
+  final String code = _stripCommentLines(text);
+  return <String>[
+    for (final RegExpMatch m in _bash4OnlyRe.allMatches(code))
+      '$label:${_lineOf(code, m.end)}: 使用了 bash 4 才有的 '
+          '`${m[0]!.trim()}`（macOS bash 3.2 会报 command not found / invalid option）；'
+          '请改为 `while IFS= read -r line; do arr+=("\$line"); done < <(...)`',
+  ];
+}
+
 List<String> _trackedShellScripts() {
   final ProcessResult r = Process.runSync(
     'git',
@@ -152,7 +170,7 @@ List<String> _trackedShellScripts() {
 }
 
 void main() {
-  test('判据自校验：空数组裸展开、GNU date -d 与 install -D 都能准确抓住并放过安全写法', () {
+  test('判据自校验：空数组裸展开、GNU date -d、install -D 与 bash 4 内建都能准确抓住并放过安全写法', () {
     const String badArray = r'''
 #!/usr/bin/env bash
 set -euo pipefail
@@ -215,6 +233,24 @@ install -m755 src/lib.so dst/dir/lib.so
       hasLength(1),
     );
     expect(_gnuOnlyInstallDOffenders(goodInstall, 'good_install.sh'), isEmpty);
+
+    const String badBash4 = r'''
+#!/usr/bin/env bash
+mapfile -t files < <(ls)
+if true; then readarray -t more <<< "$text"; fi
+declare -A seen=()
+f() { local -A mine; }
+''';
+    const String goodBash4 = r'''
+#!/usr/bin/env bash
+# mapfile -t files
+files=()
+while IFS= read -r line; do files+=("$line"); done < <(ls)
+declare -a list=()
+f() { local -a mine=(); echo "no mapfile here"; }
+''';
+    expect(_bash4OnlyOffenders(badBash4, 'bad_bash4.sh'), hasLength(4));
+    expect(_bash4OnlyOffenders(goodBash4, 'good_bash4.sh'), isEmpty);
   });
 
   test(
@@ -242,6 +278,7 @@ install -m755 src/lib.so dst/dir/lib.so
           encoding: const Utf8Codec(allowMalformed: true),
         );
         violations.addAll(_bareEmptyArrayOffenders(text, rel));
+        violations.addAll(_bash4OnlyOffenders(text, rel));
         if (rel.startsWith('tool/')) {
           violations.addAll(_gnuOnlyDateOffenders(text, rel));
           violations.addAll(_gnuOnlyInstallDOffenders(text, rel));

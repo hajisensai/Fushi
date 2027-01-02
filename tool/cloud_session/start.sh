@@ -75,7 +75,8 @@ fi
 checkout=$(sed -n 's/^FUSHI_SESSION_CHECKOUT=//p' <<< "$said")
 config=$(sed -n 's/^FUSHI_DIST_CONFIG=//p' <<< "$said")
 providers=$(sed -n 's/^FUSHI_SESSION_PROVIDERS=//p' <<< "$said")
-mapfile -t notes < <(sed -n 's/^FUSHI_SESSION_NOTE=//p' <<< "$said")
+notes=()
+while IFS= read -r line; do notes+=("$line"); done < <(sed -n 's/^FUSHI_SESSION_NOTE=//p' <<< "$said")
 if [ -z "$checkout" ] || [ ! -f "$config" ]; then
   status "Fushi scheduler: missing checkout or worker configuration, see $log."
   exit 0
