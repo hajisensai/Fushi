@@ -2512,9 +2512,11 @@ class _OnboardingFontPackPickerState extends State<OnboardingFontPackPicker> {
   String _name(FontStarterPack pack) {
     final String uiTag = LocaleSettings.currentLocale.languageTag;
     return switch (pack) {
-      // 语言名表只到主语言，分不出简繁；自称人人看得懂。
-      FontStarterPack.simplifiedChinese => '简体中文',
-      FontStarterPack.traditionalChinese => '繁體中文',
+      // 语言名表只到主语言，分不出简繁。
+      FontStarterPack.simplifiedChinese =>
+        t.font_library_script_simplified_chinese,
+      FontStarterPack.traditionalChinese =>
+        t.font_library_script_traditional_chinese,
       FontStarterPack.western => t.onboarding_fonts_western,
       _ => languageDisplayName(pack.languages.first, uiTag: uiTag),
     };

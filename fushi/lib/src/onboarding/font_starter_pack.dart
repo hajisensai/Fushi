@@ -7,10 +7,8 @@ library;
 
 import 'package:dio/dio.dart' show CancelToken;
 import 'package:flutter/foundation.dart';
-import 'package:fushi/src/reader/custom_font_library.dart';
 import 'package:fushi/src/reader/font_language_scope.dart';
 import 'package:fushi/src/reader/reader_settings.dart' show FontTarget;
-import 'package:fushi/src/utils/misc/error_log_service.dart';
 
 /// 一种语言的字体搭配。[bodyFont] 给正文，[textFont] 给查词弹窗与复习卡面。
 ///
@@ -63,11 +61,28 @@ enum FontStarterPack {
   };
 }
 
+/// 一款字体的安装结果；[unreachable] = 所有下载源都连不上。
+enum FontInstallOutcome { installed, failed, unreachable, cancelled }
+
+/// 安装器要的字体库能力，由 `CustomFontLibrary` 实现。接口放在这里，安装器就不必
+/// 依赖字体库背后的页面与 AppModel。
+abstract interface class FontStarterPackStore {
+  Future<Set<String>> installedFontNames();
+
+  Future<FontInstallOutcome> installForLanguages(
+    String name, {
+    required Set<FontTarget> targets,
+    required FontLanguageScope languages,
+    CancelToken? cancelToken,
+    void Function(double? progress)? onProgress,
+  });
+}
+
 /// 下载并装好选中的搭配。离开引导页后继续下载，所以状态在这里而不在页面里。
 class FontStarterPackInstaller extends ChangeNotifier {
-  FontStarterPackInstaller(this._library);
+  FontStarterPackInstaller(this._store);
 
-  final CustomFontLibrary _library;
+  final FontStarterPackStore _store;
 
   Set<FontStarterPack> _installed = const <FontStarterPack>{};
   Set<FontStarterPack> get installed => _installed;
@@ -94,7 +109,8 @@ class FontStarterPackInstaller extends ChangeNotifier {
   /// 从字体库重读哪些搭配已经装齐。
   Future<void> refreshInstalled() async {
     final Set<String> names = <String>{
-      for (final row in await _library.list()) row.name.trim().toLowerCase(),
+      for (final String name in await _store.installedFontNames())
+        name.trim().toLowerCase(),
     };
     _installed = <FontStarterPack>{
       for (final FontStarterPack pack in FontStarterPack.values)
@@ -115,6 +131,7 @@ class FontStarterPackInstaller extends ChangeNotifier {
     _failed = const <String>[];
     _unreachable = false;
     try {
+      install:
       for (final FontStarterPack pack in FontStarterPack.values) {
         if (!packs.contains(pack)) continue;
         for (final MapEntry<String, Set<FontTarget>> font
@@ -122,23 +139,26 @@ class FontStarterPackInstaller extends ChangeNotifier {
           _currentFont = font.key;
           _progress = null;
           notifyListeners();
-          try {
-            await _library.ensureRecommendedForLanguages(
-              font.key,
-              targets: font.value,
-              languages: pack.scope,
-              cancelToken: token,
-              onProgress: _onProgress,
-            );
-          } on CustomFontLibraryException catch (e, stack) {
-            ErrorLogService.instance.log('FontStarterPack.install', e, stack);
-            failed.add(font.key);
-            unreachable = unreachable || e.unreachable;
+          switch (await _store.installForLanguages(
+            font.key,
+            targets: font.value,
+            languages: pack.scope,
+            cancelToken: token,
+            onProgress: _onProgress,
+          )) {
+            case FontInstallOutcome.installed:
+              break;
+            case FontInstallOutcome.failed:
+              failed.add(font.key);
+            case FontInstallOutcome.unreachable:
+              failed.add(font.key);
+              unreachable = true;
+            case FontInstallOutcome.cancelled:
+              // 已装好的留下，其余不算失败。
+              break install;
           }
         }
       }
-    } on CustomFontDownloadCancelled {
-      // 用户取消：已装好的留下，其余不算失败。
     } finally {
       _cancelToken = null;
       _currentFont = null;

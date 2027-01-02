@@ -6,6 +6,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/onboarding/font_starter_pack.dart';
 import 'package:fushi/src/pages/implementations/custom_fonts_page.dart';
 import 'package:fushi/src/pages/implementations/onboarding_wizard_page.dart';
@@ -43,6 +44,26 @@ class _FontServer implements HttpClientAdapter {
   void close({bool force = false}) {}
 }
 
+/// 页面测试用：什么都没装，记下被要求安装的字体。
+class _EmptyStore implements FontStarterPackStore {
+  final List<String> requested = <String>[];
+
+  @override
+  Future<Set<String>> installedFontNames() async => const <String>{};
+
+  @override
+  Future<FontInstallOutcome> installForLanguages(
+    String name, {
+    required Set<FontTarget> targets,
+    required FontLanguageScope languages,
+    CancelToken? cancelToken,
+    void Function(double? progress)? onProgress,
+  }) async {
+    requested.add(name);
+    return FontInstallOutcome.unreachable;
+  }
+}
+
 void main() {
   late FushiDatabase db;
   late Directory tempDir;
@@ -50,8 +71,9 @@ void main() {
   late CustomFontLibrary library;
   late FontStarterPackInstaller installer;
 
-  setUp(() {
+  setUp(() async {
     db = FushiDatabase.forTesting(NativeDatabase.memory());
+    await PreferencesRepository(db).loadFromDb();
     tempDir = Directory.systemTemp.createTempSync('fushi_font_pack_');
     server = _FontServer();
     ReaderFushiSource.readerSettings = null;
@@ -162,6 +184,9 @@ void main() {
 
   testWidgets('预勾界面语言与默认内容语言，点下载前不联网', (WidgetTester tester) async {
     LocaleSettings.setLocale(AppLocale.zhCn);
+    final _EmptyStore store = _EmptyStore();
+    final FontStarterPackInstaller installer = FontStarterPackInstaller(store);
+    addTearDown(installer.dispose);
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(900, 1600);
     addTearDown(tester.view.reset);
@@ -178,7 +203,6 @@ void main() {
         ),
       ),
     );
-    await tester.runAsync(installer.refreshInstalled);
     await tester.pumpAndSettle();
 
     bool selected(FontStarterPack pack) => tester
@@ -207,6 +231,15 @@ void main() {
       find.text(t.onboarding_fonts_download_action(size: 42)),
       findsOneWidget,
     );
-    expect(server.requests, isEmpty);
+    expect(store.requested, isEmpty);
+
+    await tester.tap(find.text(t.onboarding_fonts_download_action(size: 42)));
+    await tester.pumpAndSettle();
+    expect(store.requested, <String>['LXGW WenKai', 'Noto Sans SC']);
+    expect(
+      find.textContaining(t.custom_fonts_download_unreachable_hint),
+      findsOneWidget,
+      reason: '连不上要说清楚，不能悄悄停掉',
+    );
   });
 }

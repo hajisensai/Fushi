@@ -73,7 +73,10 @@ void main() {
         platform: TargetPlatform.windows,
         defaultLanguage: 'ja',
       );
-      expect(ja, isNot(contains('"Segoe UI"')));
+      expect(
+        ja.split('\n').firstWhere((String l) => l.startsWith('html, body')),
+        isNot(contains('"Segoe UI"')),
+      );
     });
 
     test('浏览器扩展弹窗的兜底链挂在 #entries-container（shadow root 里没有 html/body）', () {

@@ -96,11 +96,14 @@ void main() {
     expect(body.rule, contains('font-variant-east-asian: proportional-width;'));
   });
 
-  test('非 Windows 平台英文书不加拉丁 face（通用族已按 lang 给拉丁字体）', () async {
+  test('非 Windows 平台英文书也先挑好看的西文字体', () async {
     debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
     final ({String family, String rule}) body = bodyOf(
       await cssFor('en', ReaderViewMode.paginated),
     );
-    expect(body.family, 'serif');
+    expect(
+      body.family,
+      '"Literata", "Noto Serif", "Georgia", "Times New Roman", serif',
+    );
   });
 }

@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:dio/dio.dart' show CancelToken;
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/onboarding/font_starter_pack.dart'
+    show FontInstallOutcome, FontStarterPackStore;
 import 'package:fushi/src/pages/implementations/custom_fonts_page.dart';
 import 'package:fushi/src/pages/implementations/font_preview/system_font_catalog.dart';
 import 'package:fushi/src/reader/font_catalog.dart';
@@ -12,6 +14,7 @@ import 'package:fushi/src/reader/font_download_service.dart';
 import 'package:fushi/src/reader/font_file_health.dart'
     show FontFileRejectedException;
 import 'package:fushi/src/reader/reader_settings.dart';
+import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
 import 'package:path/path.dart' as p;
 
@@ -67,7 +70,7 @@ class CustomFontRemoval {
 ///
 /// 每次变更都是「读目录 → 改 → 写穿」整段串行（静态链），两个并发请求不会
 /// 互相覆盖对方的 commit。
-class CustomFontLibrary {
+class CustomFontLibrary implements FontStarterPackStore {
   CustomFontLibrary({
     required FushiDatabase database,
     required Directory fontsDir,
@@ -201,6 +204,38 @@ class CustomFontLibrary {
     }
     onCommit?.call();
     return _append(result.files, targets, languages: languages);
+  }
+
+  @override
+  Future<Set<String>> installedFontNames() async => <String>{
+    for (final CustomFontCatalogRow row in await list()) row.name,
+  };
+
+  @override
+  Future<FontInstallOutcome> installForLanguages(
+    String name, {
+    required Set<FontTarget> targets,
+    required FontLanguageScope languages,
+    CancelToken? cancelToken,
+    void Function(double? progress)? onProgress,
+  }) async {
+    try {
+      await ensureRecommendedForLanguages(
+        name,
+        targets: targets,
+        languages: languages,
+        cancelToken: cancelToken,
+        onProgress: onProgress,
+      );
+      return FontInstallOutcome.installed;
+    } on CustomFontDownloadCancelled {
+      return FontInstallOutcome.cancelled;
+    } on CustomFontLibraryException catch (e, stack) {
+      ErrorLogService.instance.log('CustomFontLibrary.install', e, stack);
+      return e.unreachable
+          ? FontInstallOutcome.unreachable
+          : FontInstallOutcome.failed;
+    }
   }
 
   /// 让推荐字体 [name] 用于 [languages] 的 [targets]：不在库里就下载；已在库里则把用途和
