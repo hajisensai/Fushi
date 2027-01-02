@@ -22,8 +22,8 @@ on:
       - 'tool/install_claude_usage_upload.ps1'
       - 'packages/fushi_engine/lib/feedback/feedback_wire.g.dart'
       - 'packages/fushi_compute/test/fixtures/archive/**'
-      - 'native/fushi_compute/testdata/kindle/**'
-      - 'native/fushi_music/tests/fixtures/library/Formats/**'
+      - 'native/*/testdata/**'
+      - 'native/*/tests/fixtures/**'
       - '.github/workflows/leaderboard-worker-deploy.yml'
       - '.github/workflows/leaderboard-worker.yml'
   push:
@@ -39,8 +39,8 @@ on:
       - 'tool/install_claude_usage_upload.ps1'
       - 'packages/fushi_engine/lib/feedback/feedback_wire.g.dart'
       - 'packages/fushi_compute/test/fixtures/archive/**'
-      - 'native/fushi_compute/testdata/kindle/**'
-      - 'native/fushi_music/tests/fixtures/library/Formats/**'
+      - 'native/*/testdata/**'
+      - 'native/*/tests/fixtures/**'
       - '.github/workflows/leaderboard-worker-deploy.yml'
       - '.github/workflows/leaderboard-worker.yml'
 

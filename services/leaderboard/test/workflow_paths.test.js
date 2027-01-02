@@ -16,6 +16,12 @@ function pathsOf(event) {
   return [...block.slice(block.indexOf('paths:')).matchAll(/^      - '([^']+)'$/gm)].map((m) => m[1]);
 }
 
+/** GitHub 的 paths 写法：`*` 不跨目录，`**` 跨。 */
+function globOf(pattern) {
+  const body = pattern.split('**').map((part) => part.split('*').map((s) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('[^/]*')).join('.*');
+  return new RegExp(`^${body}$`);
+}
+
 /** 服务目录的代码读到的目录外路径（仓库相对；经 import 的再往下找）。 */
 function outsidePaths() {
   const out = new Set();
@@ -43,8 +49,8 @@ describe('leaderboard-worker.yml 的触发路径', () => {
     const used = outsidePaths();
     expect(used).toEqual(expect.arrayContaining(['tool/env_proxy.mjs', 'tool/bug_status_samples.json', 'packages/fushi_engine/lib/feedback/feedback_wire.g.dart']));
     for (const event of ['pull_request', 'push']) {
-      const listed = pathsOf(event);
-      const covered = (path) => listed.some((p) => (p.endsWith('/**') ? path.startsWith(p.slice(0, -2)) : p === path));
+      const listed = pathsOf(event).map(globOf);
+      const covered = (path) => listed.some((glob) => glob.test(path));
       expect(used.filter((path) => !covered(path)), event).toEqual([]);
     }
   });

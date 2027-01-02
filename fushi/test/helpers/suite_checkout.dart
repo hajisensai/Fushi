@@ -249,7 +249,7 @@ String suiteReadsLine(String text) => jsonEncode(<String, Object?>{
   'data': base64.encode(gzip.encode(utf8.encode(text))),
 });
 
-final RegExp _testVariantDpr = RegExp(r'/?(\d+(?:\.\d*)?)x$');
+final RegExp _testVariantDpr = RegExp(r'\d+(?:\.\d*)?x$');
 
 /// Encodes [manifest] (`asset -> variants`) in Flutter's StandardMessageCodec
 /// binary format, matching flutter_tools `_createAssetManifestBinary`.
@@ -293,8 +293,8 @@ Uint8List encodeTestAssetManifestBin(Map<String, List<String>> manifest) {
   double? parseDpr(String key) {
     final List<String> segs = Uri.parse(key).pathSegments;
     if (segs.length <= 1) return null;
-    final RegExpMatch? m = _testVariantDpr.firstMatch(segs[segs.length - 2]);
-    return m == null ? null : double.parse(m.group(1)!);
+    final String? dpr = _testVariantDpr.stringMatch(segs[segs.length - 2]);
+    return dpr == null ? null : double.parse(dpr.substring(0, dpr.length - 1));
   }
 
   out.addByte(13);
