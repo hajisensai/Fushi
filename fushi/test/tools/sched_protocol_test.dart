@@ -1,7 +1,6 @@
 // tests-for-changes: fushi/tool/**
 
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -14,7 +13,6 @@ import '../../tool/test_flow/heavy_commands.dart'
     show HeavyGuestRepo, kHeavyGuestRepos;
 import '../../tool/test_flow/heavy_scope_rule.dart' show kSchedScopeGeneration;
 import '../../tool/test_flow/sched_since_this.dart';
-import '../../tool/sched/sched_launch.dart';
 import '../../tool/sched/sched_model.dart';
 import '../../tool/sched/sched_protocol.dart';
 import '../../tool/sched/sched_work.dart';
