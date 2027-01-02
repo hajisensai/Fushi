@@ -49,6 +49,7 @@ GitHub 默认分支是 `develop`（用户 2026-11-25 拍板：开发分支才是
 2. 导出：`dart fushi/tool/i18n_untranslated.dart --export <目录>`，每种语言一份 `<语言>.json`（键 → 英文）。
 3. 原地把值换成译文。占位符（`$name`、`${n}`）一个不能少；本来就该写成英文的（产品名、外来词）留着不动；这轮不翻的删掉那一行。
 4. 导回：`--import <目录>`。留着英文的记进 `fushi/tool/i18n_same_as_english.json`，英文原文没变就不再算未翻译。
+5. 浏览器扩展的弹窗文案从 app 译文派生，导回后同步：`node tools/browser-extension/scripts/sync-app-popup-strings.mjs`，再跑 `node tools/browser-extension/scripts/sync-mirrors.mjs`；漏了 CI 的 `browser-extension` 会红。
 
 ## 发布通道
 
