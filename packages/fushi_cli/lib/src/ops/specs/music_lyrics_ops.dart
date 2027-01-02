@@ -14,7 +14,9 @@ abstract final class MusicLyricsOps {
 
   static const OpParam uid = OpParam.string(
     'uid',
-    description: 'Track uid from music.track.list.',
+    description:
+        'Track uid from music.track.list, music.player.status, or '
+        'music.playlist.tracks.',
     required: true,
     inPath: true,
   );

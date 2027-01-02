@@ -15,10 +15,12 @@ import 'package:fushi/src/ai/ai_rejected_value.dart';
 import 'package:fushi/src/media/music/lyrics/music_lyrics_service.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/ai_theme/lyric_visualizer_ai_theme_store.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_theme.dart';
+import 'package:fushi/src/media/music/music_output_backend.dart'
+    show MusicPlayItem;
+import 'package:fushi/src/media/music/music_remote_tracks.dart'
+    show MusicServerBindingLoader;
 import 'package:fushi/src/media/privacy/music_track_privacy.dart';
 import 'package:fushi/src/models/module_id.dart';
-import 'package:fushi/src/ops/ctl_music_lyrics_routes.dart'
-    show ctlMusicLyricsTrackRef;
 import 'package:fushi/src/ops/music_ctl_privacy.dart';
 import 'package:fushi/src/ops/op_context.dart';
 
@@ -29,6 +31,7 @@ List<FushiOp> buildMusicLyricsThemeOps(OpContext context) =>
           (await context.music.musicLyrics.resolve(track))?.timeline,
       store: LyricVisualizerAiThemeStore.instance,
       gates: context.gates,
+      playingTracks: () => ctlMusicPlayingTracks(context.music),
     );
 
 /// 操作本体：依赖按参数注入（测试给真库与临时目录，不起 app）。
@@ -37,14 +40,23 @@ List<FushiOp> buildMusicLyricsThemeOpsFor({
   required Future<LyricTimeline?> Function(MusicLyricsTrackRef track) lyricsOf,
   required LyricVisualizerAiThemeStore store,
   required OpGates gates,
+  Iterable<MusicPlayItem> Function()? playingTracks,
+  bool? remoteAvailable,
+  MusicServerBindingLoader? servers,
 }) {
   final OpGate music = gates.module(ModuleId.music, kMusicModuleOffMessage);
   final OpGate ai = gates.module(ModuleId.ai, 'AI 模块已在设置里关闭，歌词动画不会套用每首主题');
 
   Future<_ThemeTrack> open(OpArgs args) async {
     final FushiDatabase db = database();
-    final MusicTrackRow row = await requireCtlMusicTrack(db, args);
-    final MusicLyricsTrackRef ref = await ctlMusicLyricsTrackRef(db, row);
+    final CtlMusicPlayableTrack resolved = await requireCtlMusicPlayableTrack(
+      db,
+      args,
+      playingTracks: playingTracks,
+      remoteAvailable: remoteAvailable,
+      servers: servers,
+    );
+    final MusicLyricsTrackRef ref = resolved.lyricsRef;
     final LyricTimeline? timeline;
     try {
       timeline = await lyricsOf(ref);
@@ -60,7 +72,7 @@ List<FushiOp> buildMusicLyricsThemeOpsFor({
         db,
         trackUid: ref.trackUid,
         path: ref.path,
-        albumUid: row.albumUid,
+        albumUid: resolved.albumUid,
       )).mayLeaveTrace,
     );
   }

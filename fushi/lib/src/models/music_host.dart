@@ -200,6 +200,8 @@ class MusicHost extends ChangeNotifier
   /// 播放器「喜欢」用的 Apple Music 评分客户端（懒建，跨账号复用：token 每次现取）。
   AppleMusicPersonalClient? _appleMusicRatingsClient;
 
+  MusicSession? _musicSession;
+
   /// 进程级音乐会话（音乐模块，docs/specs/2026-10-23-music-module-design.md §7）：独立
   /// libmpv 实例（首次播放才建）、队列 / 无缝 / ReplayGain 编排，与有声书互斥持有
   /// 媒体会话。
@@ -207,6 +209,10 @@ class MusicHost extends ChangeNotifier
     '首次取用时建会话：会话自己听它读的偏好',
     _createMusicSession,
   );
+
+  /// 音乐会话已经建好时的 [musicSession]；还没建（这次启动没放过歌）为 null，不为
+  /// 读当前播放队列去建会话。
+  MusicSession? get musicSessionIfStarted => _musicSession;
 
   MusicLyricsLive? _musicLyricsLive;
 
@@ -467,7 +473,7 @@ class MusicHost extends ChangeNotifier
       engine: engine,
       platform: musicOutputPlatformOfHost(),
     );
-    return session;
+    return _musicSession = session;
   }
 
   /// 歌词页之外的当前行（桌面歌词 / 锁屏副标题）。

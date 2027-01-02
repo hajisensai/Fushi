@@ -4,8 +4,12 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/music/music_plugin_identity.dart';
+import 'package:fushi_engine/media/music/youtube_music_identity.dart';
 
 import 'package:fushi/src/ops/op_gates.dart';
+import 'package:fushi/src/media/music/music_output_backend.dart'
+    show MusicPlayItem;
 import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/media/music/music_player_engine.dart';
@@ -597,6 +601,27 @@ void main() {
         ),
         _status(400),
       );
+    });
+
+    test('BUG-7099 队列里的插件与 YouTube 远程曲目在 player 状态中可见', () async {
+      final String pluginUid = musicPluginTrackUid('moe.fushi.netease', 'p1');
+      await player.playQueue(<MusicPlayItem>[
+        MusicPlayItem(
+          trackUid: pluginUid,
+          path: musicPluginTrackPath('moe.fushi.netease', 'p1'),
+          title: 'Plugin Track',
+        ),
+        MusicPlayItem(
+          trackUid: 'yt-1',
+          path: youtubeMusicTrackPath('dQw4w9WgXcQ'),
+          title: 'YT Track',
+        ),
+      ]);
+      final Map<String, Object?> status = asMap(
+        await call('GET', '$kMusicCtlRoot/player'),
+      );
+      expect(status['active'], isTrue);
+      expect(status['queue'], <String>[pluginUid, 'yt-1']);
     });
   });
 }

@@ -12,11 +12,13 @@ import 'package:fushi/src/media/audio_cd/audio_cd_import.dart';
 import 'package:fushi/src/media/music/disc/music_disc_import.dart';
 import 'package:fushi/src/media/music/lyrics/music_lyrics_service.dart';
 import 'package:fushi/src/media/music/music_audio_intake.dart';
+import 'package:fushi/src/media/music/music_output_backend.dart'
+    show MusicPlayItem;
+import 'package:fushi/src/media/music/music_remote_tracks.dart'
+    show MusicServerBindingLoader;
 import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/media/source_library/source_library_scanner.dart';
 import 'package:fushi/src/models/module_id.dart';
-import 'package:fushi/src/ops/ctl_music_lyrics_routes.dart'
-    show ctlMusicLyricsTrackRef;
 import 'package:fushi/src/ops/ctl_music_routes.dart' show kMusicCtlRoot;
 import 'package:fushi/src/ops/music_ctl_privacy.dart';
 import 'package:fushi/src/ops/op_context.dart';
@@ -62,6 +64,7 @@ List<CtlRoute> buildMusicImportCtlRoutes(OpContext context) =>
           rip: _ripToDocuments,
           importRipped: _importRipped,
         ),
+        playingTracks: () => ctlMusicPlayingTracks(context.music),
       ),
     );
 
@@ -142,6 +145,9 @@ class MusicImportCtlDeps {
     required this.discCandidates,
     required this.exportLyrics,
     required this.audioCd,
+    this.playingTracks,
+    this.remoteAvailable,
+    this.servers,
     this.clock,
   });
 
@@ -163,6 +169,9 @@ class MusicImportCtlDeps {
   )
   exportLyrics;
   final MusicCtlAudioCd audioCd;
+  final Iterable<MusicPlayItem> Function()? playingTracks;
+  final bool? remoteAvailable;
+  final MusicServerBindingLoader? servers;
   final int Function()? clock;
 }
 
@@ -495,15 +504,21 @@ List<CtlRoute> buildMusicImportCtlRoutesFor(
     ) async {
       final String uid = call.params['uid'] ?? '';
       final FushiDatabase db = deps.database();
-      final MusicTrackRow track = await requireCtlMusicTrack(db, call);
+      final CtlMusicPlayableTrack resolved = await requireCtlMusicPlayableTrack(
+        db,
+        call,
+        playingTracks: deps.playingTracks,
+        remoteAvailable: deps.remoteAvailable,
+        servers: deps.servers,
+      );
       final String format = (call.optString('format') ?? 'ttml').toLowerCase();
       if (!kMusicLyricsExportFormats.contains(format)) {
         throw CtlFailure.badRequest(
           'format 只能是 ${kMusicLyricsExportFormats.join(' / ')}：$format',
         );
       }
-      final MusicLyricsTrackRef ref = await ctlMusicLyricsTrackRef(db, track);
-      if (!ref.isLocalFile) {
+      final MusicLyricsTrackRef ref = resolved.lyricsRef;
+      if (!resolved.isLocalLibraryTrack || !ref.isLocalFile) {
         throw const CtlFailure.rejected('这首不是本机文件（网络 / 插件 / 光盘曲目），没有「文件旁边」');
       }
       final String? written;

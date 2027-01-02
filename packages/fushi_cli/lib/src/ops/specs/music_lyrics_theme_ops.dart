@@ -12,7 +12,8 @@ abstract final class MusicLyricsThemeOps {
 
   static const OpParam trackUid = OpParam.string(
     'uid',
-    description: 'Track uid (see `music tracks`).',
+    description:
+        'Track uid (see `music tracks`, `music now`, or `music playlist-tracks`).',
     required: true,
     inPath: true,
   );

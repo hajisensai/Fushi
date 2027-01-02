@@ -7,7 +7,6 @@ import 'package:fushi/src/media/playback/starts_playback.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/music/library/music_playlist_sort.dart';
-import 'package:fushi_engine/media/music/music_plugin_identity.dart';
 import 'package:fushi_engine/media/metadata/dlsite/dlsite_client.dart'
     show DlsiteException;
 
@@ -22,7 +21,6 @@ import 'package:fushi/src/media/music/music_library_data.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi/src/media/music/music_player_engine.dart';
 import 'package:fushi/src/media/privacy/media_visibility.dart';
-import 'package:fushi/src/media/privacy/music_track_privacy.dart';
 import 'package:fushi/src/media/source_library/add_local_folder_source.dart';
 import 'package:fushi/src/media/source_library/source_library_removal.dart';
 import 'package:fushi/src/media/source_library/source_library_scanner.dart';
@@ -268,18 +266,12 @@ List<CtlRoute> buildMusicCtlRoutesFor({
     );
     final MediaVisibility visibility = await MediaVisibility.load(db);
     bool visible(MusicPlayItem item) {
-      // 凭别的设备的口令临时放的：不给控制通道 / AI 看（那边会留对话存档）。
-      if (!MusicTrackPrivacy.pathMayLeaveTrace(item.path)) return false;
-      final String? plugin = parseMusicPluginTrackPath(item.path)?.pluginId;
-      if (visibility.hidesMusicTrack(item.trackUid) ||
-          (item.albumUid != null &&
-              visibility.hidesMusicAlbum(item.albumUid!))) {
-        return false;
-      }
-      if (plugin != null) return !visibility.hidesMusicPlugin(plugin);
-      if (item.serverTrack != null) return true;
       final MusicTrackRow? track = tracks[item.trackUid];
-      return track != null && track.deletedAt == null;
+      return ctlMusicPlayItemVisible(
+        item,
+        visibility: visibility,
+        isVisibleLocal: track != null && track.deletedAt == null,
+      );
     }
 
     return (p.current == null || visible(p.current!)) && p.queue.every(visible);
