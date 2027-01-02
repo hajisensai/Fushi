@@ -142,11 +142,12 @@ while [ -n "$pending" ] && [ "$(date +%s)" -lt "$deadline" ]; do
   sleep 10
   still=""
   for id in $pending; do
-    [ "$(gh api "repos/$REPO/actions/runs/$id" --jq .status)" = "completed" ] || still="$still $id"
+    [ "$(gh api "repos/$REPO/actions/runs/$id" --jq .status 2>/dev/null || true)" = "completed" ] || still="$still $id"
   done
   pending="$still"
 done
 for id in $pending; do
+  [ "$(gh api "repos/$REPO/actions/runs/$id" --jq .status 2>/dev/null || true)" = "completed" ] && continue
   if gh api -X POST "repos/$REPO/actions/runs/$id/force-cancel" >/dev/null; then
     echo "::notice title=Superseded run force-cancelled::run $id ignored the plain cancel for ${force_after}s (always() jobs)"
   else
