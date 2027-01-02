@@ -377,6 +377,7 @@ kUnscopedListings = <String, UnscopedListing>{
     sites: 1,
     reason: _toolRuntime,
   ),
+  'fushi/tool/sched/sched_cloud_box.dart': (sites: 2, reason: _toolRuntime),
   'fushi/tool/sched/sched_remote_claims.dart': (sites: 1, reason: _toolRuntime),
   'fushi/tool/cloud_handoff.dart': (sites: 3, reason: _toolRuntime),
   'fushi/tool/cloud_worker.dart': (sites: 3, reason: _toolRuntime),

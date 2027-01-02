@@ -715,6 +715,321 @@ void main() {
       );
     });
 
+    test('同一份信箱仓库的写入互斥，别的进程占着锁时等它、到时限就放弃（#6336）', () async {
+      final CloudBox cloud = end('cloud');
+      final String out = cloudBranch(1, CloudLeg.outbox);
+      await cloud.publish(out, <String, String>{
+        'beat': await cloud.store('v1'),
+      });
+      final CloudBox pc = end('pc');
+      await pc.fetch(out);
+      final File script = File('${tmp.path}/hold_lock.dart')
+        ..writeAsStringSync(_holdRepoLockScript);
+      final Process holder = await Process.start(_dartExecutable(), <String>[
+        script.path,
+        '${tmp.path}/pc.git/$kCloudBoxRepoLockName',
+      ]);
+      addTearDown(holder.kill);
+      expect(
+        await holder.stdout
+            .transform(utf8.decoder)
+            .transform(const LineSplitter())
+            .first,
+        'locked',
+      );
+
+      // Whatever is written here waits for it; nothing else does.
+      await cloud.publish(out, <String, String>{
+        'beat': await cloud.store('v2'),
+      });
+      await pc.tips();
+      Matcher gaveUp({required bool ranOut}) => throwsA(
+        isA<CloudBoxGaveUp>().having(
+          (CloudBoxGaveUp e) => e.ranOut,
+          'ranOut',
+          ranOut,
+        ),
+      );
+      // Another process's: it looks again and again, and listens once.
+      final _Heard never = _Heard();
+      final CloudBox other = end('pc');
+      await expectLater(
+        other.git(
+          <String>['hash-object', '-w', '--stdin'],
+          input: 'y',
+          within: const Duration(seconds: 1),
+          stop: never,
+        ),
+        gaveUp(ranOut: true),
+      );
+      expect(never.listeners, 1);
+      bool stored = false, fetched = false;
+      final Future<String> store = pc.store('x').whenComplete(() {
+        stored = true;
+      });
+      final Future<String> fetch = end('pc')
+          .fetch(out)
+          .then((Map<String, String> f) => pc.read(f['beat']!))
+          .whenComplete(() => fetched = true);
+      // Behind [store] in this process, and not past its turn.
+      final Completer<void> stop = Completer<void>();
+      final Future<String> stopped = pc.git(
+        <String>['hash-object', '-w', '--stdin'],
+        input: 'z',
+        stop: stop.future,
+      );
+      stop.complete();
+      await expectLater(stopped, gaveUp(ranOut: false));
+      expect(stored, isFalse);
+      expect(fetched, isFalse);
+
+      await holder.stdin.close();
+      expect(await holder.exitCode, 0);
+      await store;
+      expect(await fetch, 'v2');
+    });
+
+    test('锁不上不是「别人占着」：马上说原因，不等到时限（#6336）', () async {
+      final CloudBox pc = end('pc');
+      await pc.store('x');
+      File('${tmp.path}/pc.git/$kCloudBoxRepoLockName').deleteSync();
+      Directory('${tmp.path}/pc.git/$kCloudBoxRepoLockName').createSync();
+      await expectLater(
+        pc.store('y'),
+        throwsA(
+          isA<CloudBoxError>()
+              .having(
+                (CloudBoxError e) => e.message,
+                'message',
+                contains('could not lock'),
+              )
+              .having(
+                (CloudBoxError e) => e is CloudBoxGaveUp,
+                'gave up',
+                isFalse,
+              ),
+        ),
+      );
+    });
+
+    // A cloud machine has one repository: its heartbeat goes out while the
+    // libraries of the others come in.
+    test('取一份还没取完、加一份还没加完：同一仓库的心跳照样出得去（#6336）', () async {
+      final CloudBox cloud = end('cloud');
+      final String code = cloudBranch(1, CloudLeg.code);
+      final String out = cloudBranch(1, CloudLeg.outbox);
+      await cloud.publish(code, <String, String>{
+        'lib': await cloud.store('slow'),
+      });
+      final CloudBox pc = end('pc');
+      await pc.store('x');
+      final String repo = '${tmp.path}/pc.git';
+
+      /// Runs [slow], which writes `<name>.at` once it is at it and goes on
+      /// when `<name>.go` is there, and the heartbeat of another one meanwhile.
+      Future<T> during<T>(String name, Future<T> Function() slow) async {
+        bool over = false;
+        final Future<T> ended = slow().whenComplete(() => over = true);
+        unawaited(ended.then<void>((_) {}, onError: (Object _) {}));
+        while (!File('${tmp.path}/$name.at').existsSync()) {
+          if (over) await ended;
+          expect(over, isFalse, reason: '$name was not held up');
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+        }
+        final CloudBox beat = CloudBox(
+          repo: repo,
+          remote: mailbox(),
+          scratch: tmp,
+          ceiling: const Duration(seconds: 20),
+        );
+        await beat.publish(out, <String, String>{
+          'beat': await beat.store('during $name'),
+        });
+        expect(
+          await beat.read((await beat.fetch(out))['beat']!),
+          'during $name',
+        );
+        expect(over, isFalse, reason: '$name ended before the heartbeat');
+        File('${tmp.path}/$name.go').writeAsStringSync('');
+        return ended;
+      }
+
+      // The mailbox takes its time to answer.
+      gitAt(<String>['config', 'remote.origin.url', mailbox()], at: repo);
+      gitAt(<String>[
+        'config',
+        'remote.origin.uploadpack',
+        r'f() { touch "$1/../fetch.at"; while [ ! -e "$1/../fetch.go" ]; do sleep 0.1; done; git-upload-pack "$@"; }; f',
+      ], at: repo);
+      final CloudBox slow = CloudBox(
+        repo: repo,
+        remote: 'origin',
+        scratch: tmp,
+      );
+      final Map<String, String> files = await during(
+        'fetch',
+        () => slow.fetch(code),
+      );
+      expect(await pc.read(files['lib']!), 'slow');
+
+      // So do the files that are read.
+      final Directory work = Directory('${tmp.path}/work')..createSync();
+      File('${work.path}/a.slow').writeAsStringSync('added');
+      File(
+        '${work.path}/.gitattributes',
+      ).writeAsStringSync('*.slow filter=slow\n');
+      gitAt(<String>[
+        'config',
+        'filter.slow.clean',
+        'touch ../add.at; while [ ! -e ../add.go ]; do sleep 0.1; done; cat',
+      ], at: repo);
+      final String index = '${tmp.path}/slow.index';
+      await during(
+        'add',
+        () => pc.git(
+          <String>['--git-dir=$repo', '--work-tree=.', 'add', '--', 'a.slow'],
+          at: work.path,
+          index: index,
+        ),
+      );
+      final String tree = (await pc.git(<String>[
+        'write-tree',
+      ], index: index)).trim();
+      expect(await pc.read('$tree:a.slow'), 'added');
+      expect(
+        Directory(
+          '$repo/objects',
+        ).listSync().where((FileSystemEntity e) => e.path.contains('incoming')),
+        isEmpty,
+      );
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test('取到一半失败：仓库里什么都不留（BUG-6948）', () async {
+      final CloudBox pc = end('pc');
+      await pc.store('x');
+      await expectLater(
+        pc.fetch('claude/cloud-9-out'),
+        throwsA(
+          isA<CloudBoxError>().having(
+            (CloudBoxError e) => e.message,
+            'message',
+            startsWith('git fetch failed (128): '),
+          ),
+        ),
+      );
+      expect(
+        Directory(
+          '${tmp.path}/pc.git/objects',
+        ).listSync().where((FileSystemEntity e) => e.path.contains('incoming')),
+        isEmpty,
+      );
+    });
+
+    test('取来的攒多了照样会收拾：信箱仓库自己 gc（#6336）', () async {
+      final CloudBox cloud = end('cloud');
+      final String out = cloudBranch(1, CloudLeg.outbox);
+      final CloudBox pc = CloudBox(
+        repo: '${tmp.path}/pc.git',
+        remote: mailbox(),
+        scratch: tmp,
+        tidyEvery: Duration.zero,
+      );
+      addTearDown(pc.close);
+      await pc.store('x');
+      // Every fetch is a pack here, and more than two are too many.
+      gitAt(<String>[
+        'config',
+        'fetch.unpackLimit',
+        '1',
+      ], at: '${tmp.path}/pc.git');
+      gitAt(<String>[
+        'config',
+        'gc.autoPackLimit',
+        '2',
+      ], at: '${tmp.path}/pc.git');
+      int packs() => Directory('${tmp.path}/pc.git/objects/pack')
+          .listSync()
+          .where((FileSystemEntity e) => e.path.endsWith('.pack'))
+          .length;
+      for (int i = 0; i < 40; i++) {
+        final String blob = await cloud.store('$i');
+        await cloud.publish(out, <String, String>{'beat': blob});
+        expect((await pc.fetch(out))['beat'], blob);
+        if (packs() <= i) return;
+      }
+      fail('40 fetches, and all ${packs()} packs are still there');
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test('每次取件都是新实例、取完就关：到点照样收拾（#6336）', () async {
+      final CloudBox cloud = end('cloud');
+      final String out = cloudBranch(1, CloudLeg.outbox);
+      final String repo = '${tmp.path}/pc.git';
+      CloudBox once() => CloudBox(repo: repo, remote: mailbox(), scratch: tmp);
+      Future<void> take(int i) async {
+        final String blob = await cloud.store('$i');
+        await cloud.publish(out, <String, String>{'beat': blob});
+        final CloudBox pc = once();
+        expect((await pc.fetch(out))['beat'], blob);
+        await pc.tidied;
+        await pc.close();
+      }
+
+      int packs() => Directory('$repo/objects/pack')
+          .listSync()
+          .where((FileSystemEntity e) => e.path.endsWith('.pack'))
+          .length;
+      final CloudBox first = once();
+      await first.store('x');
+      await first.close();
+      gitAt(<String>['config', 'fetch.unpackLimit', '1'], at: repo);
+      gitAt(<String>['config', 'gc.autoPackLimit', '2'], at: repo);
+      // The first one packs what there is, and says so for the rest.
+      final File mark = File('$repo/$kCloudTidied');
+      for (int i = 0; i < 5; i++) {
+        await take(i);
+      }
+      expect(mark.existsSync(), isTrue);
+      expect(packs(), 5, reason: '不到一小时，不收拾');
+
+      mark.setLastModifiedSync(
+        DateTime.now().subtract(const Duration(hours: 2)),
+      );
+      await take(5);
+      expect(packs(), lessThan(5));
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test('同一份信箱仓库几个调度器同时取连跑 50 轮不失败（#6336）', () async {
+      final CloudBox cloud = end('cloud');
+      final String out = cloudBranch(1, CloudLeg.outbox);
+      final List<CloudBox> boxes = <CloudBox>[
+        for (int i = 0; i < 4; i++) end('pc'),
+      ];
+      for (int round = 0; round < 50; round++) {
+        final String blob = await cloud.store('round-$round');
+        await cloud.publish(out, <String, String>{'beat': blob});
+        final List<Map<String, String>> fetched = await Future.wait(
+          <Future<Map<String, String>>>[
+            for (final CloudBox b in boxes) b.fetch(out),
+          ],
+        );
+        for (final Map<String, String> files in fetched) {
+          expect(files['beat'], blob, reason: 'round $round');
+        }
+        expect(
+          await boxes[round % boxes.length].read(blob),
+          'round-$round',
+          reason: 'round $round',
+        );
+      }
+      expect(
+        gitAt(<String>[
+          'for-each-ref',
+          '--format=%(refname)',
+        ], at: '${tmp.path}/pc.git'),
+        'refs/cloud/$out',
+      );
+    }, timeout: const Timeout(Duration(minutes: 5)));
+
     test('它又说了话、只是本机读不出来：机器还在，进行中的步骤不断（BUG-7016）', () async {
       final CloudBox cloud = end('cloud');
       await say(cloud, machine());
@@ -722,14 +1037,18 @@ void main() {
       final CloudSchedRemote node = over(l, _Machine());
       expect((await node.probe()).reachable, isTrue);
       final Future<({int code, String err, String out})> step = call(l, 'true');
-      // No git can write a ref under a file of that name.
-      final Directory refs = Directory('${tmp.path}/pc.git/refs/cloud-take');
-      if (refs.existsSync()) refs.deleteSync(recursive: true);
-      File(refs.path).writeAsStringSync('');
+      // The mailbox has the word, but cannot hand out what is in it.
       await say(cloud, machine());
+      final String blob = gitAt(<String>[
+        'rev-parse',
+        '${cloudBranch(1, CloudLeg.outbox)}:$kCloudStateFile',
+      ], at: mailbox());
+      final String word =
+          '${mailbox()}/objects/${blob.substring(0, 2)}/${blob.substring(2)}';
+      File(word).renameSync('${tmp.path}/word');
       await expectLater(l.look(), throwsA(isA<CloudUnread>()));
       expect((await node.probe()).reachable, isTrue);
-      File(refs.path).deleteSync();
+      File('${tmp.path}/word').renameSync(word);
       bool over_ = false;
       unawaited(step.whenComplete(() => over_ = true));
       await l.look();
@@ -2891,3 +3210,52 @@ class _WakeLink extends CloudLink {
     void Function(Map<int, CloudWanted> others)? asked,
   }) async => true;
 }
+
+/// Nobody stops it; how many wait for that.
+class _Heard implements Future<void> {
+  final Future<void> _never = Completer<void>().future;
+  int listeners = 0;
+
+  @override
+  Future<R> then<R>(
+    FutureOr<R> Function(void value) onValue, {
+    Function? onError,
+  }) {
+    listeners++;
+    return _never.then<R>(onValue, onError: onError);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+String _dartExecutable() {
+  final String resolved = Platform.resolvedExecutable;
+  final String base = resolved
+      .replaceAll(r'\', '/')
+      .split('/')
+      .last
+      .toLowerCase();
+  if (base == 'dart' || base == 'dart.exe') return resolved;
+  final String? root = Platform.environment['FLUTTER_ROOT'];
+  final String exe = Platform.isWindows ? 'dart.exe' : 'dart';
+  final File f = File('$root/bin/cache/dart-sdk/bin/$exe');
+  if (root == null || !f.existsSync()) {
+    fail('no dart next to FLUTTER_ROOT ($root) to hold a lock in a child');
+  }
+  return f.path;
+}
+
+const String _holdRepoLockScript = '''
+import 'dart:io';
+
+void main(List<String> args) {
+  final RandomAccessFile f = File(args[0]).openSync(mode: FileMode.append);
+  f.lockSync(FileLock.exclusive);
+  stdout.writeln('locked');
+  stdin.listen((_) {}, onDone: () {
+    f.closeSync();
+    exit(0);
+  });
+}
+''';

@@ -2399,6 +2399,8 @@ class SchedCloudNativeMirror {
             // Should [from] have moved on meanwhile, the next look sees it.
             _there['${to.box} $as'] = e.value;
           }
+          await target.tidied;
+          await origin.tidied;
         } finally {
           await target.close();
           await origin.close();
