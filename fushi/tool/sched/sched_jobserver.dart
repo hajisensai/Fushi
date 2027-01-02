@@ -50,6 +50,8 @@ Map<String, String> _cargoFlags(String auth) => <String, String>{
   'CARGO_MAKEFLAGS': '-j --jobserver-fds=$auth --jobserver-auth=$auth',
 };
 
+const int _kRdOnly = 0;
+const int _kWrOnly = 1;
 const int _kRdWr = 2;
 
 final RegExp _fifoAuth = RegExp(r'--jobserver-auth=fifo:(\S+)');
@@ -104,6 +106,9 @@ void schedClearJobservers(Directory dir, bool Function(String tag) alive) {
 Directory _pipesIn(Directory dir) =>
     dir.absolute.path.contains(RegExp(r'\s')) ? Directory.systemTemp : dir;
 
+/// Its two ends are files of their own: of one that is open for both, macOS
+/// counts (FIONREAD) what waits at the writing end, which is always nothing,
+/// and every token looked taken (BUG-7115).
 class _Fifo implements SchedJobserver {
   _Fifo(Directory dir, String id) {
     dir.createSync(recursive: true);
@@ -120,8 +125,13 @@ class _Fifo implements SchedJobserver {
       final (int nonBlock, int cloExec) = Platform.isMacOS
           ? (0x4, 0x1000000)
           : (0x800, 0x80000);
-      _fd = _open(p, _kRdWr | nonBlock | cloExec, 0);
-      if (_fd < 0) throw FileSystemException('open failed', _path);
+      // The reader first: a writer that does not wait for one needs it there.
+      _readEnd = _open(p, _kRdOnly | nonBlock | cloExec, 0);
+      _writeEnd = _open(p, _kWrOnly | nonBlock | cloExec, 0);
+      if (_readEnd < 0 || _writeEnd < 0) {
+        close();
+        throw FileSystemException('open failed', _path);
+      }
     } finally {
       malloc.free(p);
     }
@@ -157,7 +167,8 @@ class _Fifo implements SchedJobserver {
       .lookupFunction<Int32 Function(Int32), int Function(int)>('close');
 
   late final String _path;
-  int _fd = -1;
+  int _readEnd = -1;
+  int _writeEnd = -1;
 
   @override
   Map<String, String> get environment => _cargoFlags('fifo:$_path');
@@ -170,7 +181,7 @@ class _Fifo implements SchedJobserver {
       const int fionreadLinux = 0x541B;
       const int fionreadMac = 0x4004667F;
       final int rc = _ioctl(
-        _fd,
+        _readEnd,
         Platform.isMacOS ? fionreadMac : fionreadLinux,
         n,
       );
@@ -187,7 +198,7 @@ class _Fifo implements SchedJobserver {
     final Pointer<Uint8> b = malloc<Uint8>(n);
     try {
       b.asTypedListOutOfLine(n).fillRange(0, n, 0x2b);
-      if (_write(_fd, b, n) != n) {
+      if (_write(_writeEnd, b, n) != n) {
         throw FileSystemException('write failed', _path);
       }
     } finally {
@@ -200,7 +211,7 @@ class _Fifo implements SchedJobserver {
     if (n <= 0) return 0;
     final Pointer<Uint8> b = malloc<Uint8>(n);
     try {
-      final int got = _read(_fd, b, n);
+      final int got = _read(_readEnd, b, n);
       return got < 0 ? 0 : got; // EAGAIN: none left.
     } finally {
       malloc.free(b);
@@ -209,9 +220,10 @@ class _Fifo implements SchedJobserver {
 
   @override
   void close() {
-    if (_fd < 0) return;
-    _close(_fd);
-    _fd = -1;
+    if (_readEnd < 0 && _writeEnd < 0) return;
+    if (_readEnd >= 0) _close(_readEnd);
+    if (_writeEnd >= 0) _close(_writeEnd);
+    _readEnd = _writeEnd = -1;
     try {
       File(_path).deleteSync();
     } on FileSystemException {

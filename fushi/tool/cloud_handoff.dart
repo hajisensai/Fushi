@@ -1318,7 +1318,7 @@ Future<void> main(List<String> argv) async {
       'release',
     }.contains(args.first)) {
       repo ??= handoffRepoOf(
-        '${Process.runSync('git', <String>['remote', 'get-url', 'origin']).stdout}',
+        '${Process.runSync('git', <String>['remote', 'get-url', 'origin'], stdoutEncoding: utf8, stderrEncoding: utf8).stdout}',
       );
       if (repo == null) _usage('not in a repository of those: say --repo=');
       rest.insert(0, repo);

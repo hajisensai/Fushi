@@ -1370,11 +1370,13 @@ Future<AutoGateRelease> autoGateReleaseWaiting(AutoGateConfig c) async {
 /// [AutoGateCommonDirFn] over git.
 String? autoGateCommonDir(String checkout) {
   try {
-    final ProcessResult r = Process.runSync('git', <String>[
-      'rev-parse',
-      '--path-format=absolute',
-      '--git-common-dir',
-    ], workingDirectory: checkout);
+    final ProcessResult r = Process.runSync(
+      'git',
+      <String>['rev-parse', '--path-format=absolute', '--git-common-dir'],
+      workingDirectory: checkout,
+      stdoutEncoding: utf8,
+      stderrEncoding: utf8,
+    );
     final String out = '${r.stdout}'.trim();
     return r.exitCode == 0 && out.isNotEmpty ? out : null;
   } on ProcessException {

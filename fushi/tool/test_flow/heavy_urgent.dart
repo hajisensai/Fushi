@@ -9,6 +9,7 @@
 //  - By itself: a checkout whose change is mostly to the tools everybody's
 //    runs go through ([kHeavyToolingPaths]). A large branch that touches a
 //    few of them is not one.
+import 'dart:convert';
 import 'dart:io';
 
 import '../sched/sched_launch.dart' show kSchedReleasedRef;
@@ -92,11 +93,13 @@ String? heavyToolingWhy(Iterable<String> changed) {
 /// tracked is not found.
 String? heavyCheckoutUrgentWhy(String root) {
   try {
-    final ProcessResult base = Process.runSync('git', <String>[
-      'merge-base',
-      kSchedReleasedRef,
-      'HEAD',
-    ], workingDirectory: root);
+    final ProcessResult base = Process.runSync(
+      'git',
+      <String>['merge-base', kSchedReleasedRef, 'HEAD'],
+      workingDirectory: root,
+      stdoutEncoding: utf8,
+      stderrEncoding: utf8,
+    );
     if (base.exitCode != 0) return null;
     final String from = '${base.stdout}'.trim();
     if (gitChangedPathsBetween(root, from, null, kHeavyToolingPaths).isEmpty) {

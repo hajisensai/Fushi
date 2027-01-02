@@ -415,6 +415,7 @@ Future<String> schedPubWarmKey(String repoRoot, String tree) async {
     <String>['-C', repoRoot, ...args],
     environment: environment,
     stdoutEncoding: null,
+    stderrEncoding: utf8,
   );
   String text(Object? bytes) => utf8.decode(bytes! as List<int>);
 
@@ -706,14 +707,12 @@ DistEntryScan schedEntryScan(String repoRoot) => DistEntryScan((String path) {
 /// What the shell scripts git tracks under [repoRoot] need of the host
 /// (dist_plan.dart distScriptCapabilities); none where git lists none.
 Map<String, Set<String>> schedRepoScripts(String repoRoot) {
-  final ProcessResult r = Process.runSync('git', <String>[
-    '-C',
-    repoRoot,
-    'ls-files',
-    '-z',
-    '--',
-    '*.sh',
-  ], stdoutEncoding: utf8);
+  final ProcessResult r = Process.runSync(
+    'git',
+    <String>['-C', repoRoot, 'ls-files', '-z', '--', '*.sh'],
+    stdoutEncoding: utf8,
+    stderrEncoding: utf8,
+  );
   if (r.exitCode != 0) return const <String, Set<String>>{};
   return distScriptCapabilities(<String, String>{
     for (final String p in '${r.stdout}'.split('\x00'))

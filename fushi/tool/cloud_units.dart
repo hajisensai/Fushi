@@ -345,12 +345,13 @@ List<String> cloudUnitCommand({required int index, required int total}) =>
 Future<String> _commit(CloudUnitsOptions o, String root) async {
   final String? ref = o.ref;
   if (ref != null) {
-    final ProcessResult r = await Process.run('git', <String>[
-      'ls-remote',
-      '--exit-code',
-      'origin',
-      'refs/heads/$ref',
-    ], workingDirectory: root);
+    final ProcessResult r = await Process.run(
+      'git',
+      <String>['ls-remote', '--exit-code', 'origin', 'refs/heads/$ref'],
+      workingDirectory: root,
+      stdoutEncoding: utf8,
+      stderrEncoding: utf8,
+    );
     final String sha = '${r.stdout}'.split(RegExp(r'\s')).first;
     if (r.exitCode != 0 || !RegExp(r'^[0-9a-f]{40}$').hasMatch(sha)) {
       throw _Stop('no branch $ref in ${o.repo}');

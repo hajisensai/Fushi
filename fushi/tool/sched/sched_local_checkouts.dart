@@ -324,11 +324,12 @@ Future<Directory> schedCheckoutPool(Directory heavyDir, String repoRoot) async {
 }
 
 Future<String> _git(String root, List<String> args) async {
-  final ProcessResult r = await Process.run('git', <String>[
-    '-C',
-    root,
-    ...args,
-  ], stdoutEncoding: utf8);
+  final ProcessResult r = await Process.run(
+    'git',
+    <String>['-C', root, ...args],
+    stdoutEncoding: utf8,
+    stderrEncoding: utf8,
+  );
   if (r.exitCode != 0) {
     throw SchedCheckoutError(
       'git ${args.join(' ')} in $root: ${'${r.stderr}'.trim()}',
@@ -355,13 +356,18 @@ Future<void> schedMakeCheckout(String repoRoot, String root) async {
   File('$root/.git/objects/info/alternates')
     ..parent.createSync(recursive: true)
     ..writeAsStringSync('$objects\n');
-  final ProcessResult settings = await Process.run('git', <String>[
-    '-C',
-    repoRoot,
-    'config',
-    '--get-regexp',
-    r'^(remote\.origin\.(url|promisor|partialclonefilter)|core\.(longpaths|symlinks|autocrlf))$',
-  ], stdoutEncoding: utf8);
+  final ProcessResult settings = await Process.run(
+    'git',
+    <String>[
+      '-C',
+      repoRoot,
+      'config',
+      '--get-regexp',
+      r'^(remote\.origin\.(url|promisor|partialclonefilter)|core\.(longpaths|symlinks|autocrlf))$',
+    ],
+    stdoutEncoding: utf8,
+    stderrEncoding: utf8,
+  );
   final Map<String, String> has = <String, String>{
     for (final String line in const LineSplitter().convert(
       '${settings.stdout}',
@@ -487,12 +493,12 @@ const Set<String> _notInherited = <String>{
 /// Whether no file of the checkout [root] differs from its commit, nor any
 /// was added, but for what git ignores.
 Future<bool> schedCheckoutClean(String root) async {
-  final ProcessResult r = await Process.run('git', <String>[
-    '-C',
-    root,
-    'status',
-    '--porcelain',
-  ]);
+  final ProcessResult r = await Process.run(
+    'git',
+    <String>['-C', root, 'status', '--porcelain'],
+    stdoutEncoding: utf8,
+    stderrEncoding: utf8,
+  );
   return r.exitCode == 0 && '${r.stdout}'.trim().isEmpty;
 }
 

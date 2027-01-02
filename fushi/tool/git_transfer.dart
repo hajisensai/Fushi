@@ -101,8 +101,12 @@ Future<GitTransfer> runTransfer(
   );
 });
 
-ProcessResult _git(String root, List<String> args) =>
-    Process.runSync('git', <String>['-C', root, ...args]);
+ProcessResult _git(String root, List<String> args) => Process.runSync(
+  'git',
+  <String>['-C', root, ...args],
+  stdoutEncoding: utf8,
+  stderrEncoding: utf8,
+);
 
 String? _gitSaid(String root, List<String> args) {
   final ProcessResult r = _git(root, args);
@@ -338,9 +342,12 @@ String _halfWay(String from, String to, String why) =>
 
 /// The names a git command says, NUL after each; throws when it fails.
 Set<String> _gitNames(String root, List<String> args) {
-  final ProcessResult r = Process.runSync('git', <String>[
-    '-C', root, ...args, //
-  ], stdoutEncoding: utf8);
+  final ProcessResult r = Process.runSync(
+    'git',
+    <String>['-C', root, ...args],
+    stdoutEncoding: utf8,
+    stderrEncoding: utf8,
+  );
   if (r.exitCode != 0) {
     throw ProcessException(
       'git',
@@ -491,9 +498,12 @@ bool _beginsLike(String root, String name, String commit) {
   if (type != FileSystemEntityType.file && type != FileSystemEntityType.link) {
     return false;
   }
-  final ProcessResult r = Process.runSync('git', <String>[
-    '-C', root, 'cat-file', '--filters', '$commit:$name', //
-  ], stdoutEncoding: null);
+  final ProcessResult r = Process.runSync(
+    'git',
+    <String>['-C', root, 'cat-file', '--filters', '$commit:$name'],
+    stdoutEncoding: null,
+    stderrEncoding: utf8,
+  );
   if (r.exitCode != 0) {
     throw FileSystemException('git cat-file: exit ${r.exitCode}', name);
   }

@@ -45,14 +45,12 @@ Map<String, Map<String, dynamic>> readLegacyI18nTables(
   String repoRoot,
   String ref,
 ) {
-  final ProcessResult ls = Process.runSync('git', <String>[
-    '-C',
-    repoRoot,
-    'ls-tree',
-    '--name-only',
-    ref,
-    'fushi/lib/i18n/',
-  ], stdoutEncoding: utf8);
+  final ProcessResult ls = Process.runSync(
+    'git',
+    <String>['-C', repoRoot, 'ls-tree', '--name-only', ref, 'fushi/lib/i18n/'],
+    stdoutEncoding: utf8,
+    stderrEncoding: utf8,
+  );
   if (ls.exitCode != 0) {
     throw I18nSourceError('git ls-tree $ref failed: ${ls.stderr}');
   }
@@ -61,12 +59,12 @@ Map<String, Map<String, dynamic>> readLegacyI18nTables(
   for (final String path in const LineSplitter().convert(ls.stdout as String)) {
     final String? locale = legacyI18nLocale(path.split('/').last);
     if (locale == null) continue;
-    final ProcessResult show = Process.runSync('git', <String>[
-      '-C',
-      repoRoot,
-      'show',
-      '$ref:$path',
-    ], stdoutEncoding: utf8);
+    final ProcessResult show = Process.runSync(
+      'git',
+      <String>['-C', repoRoot, 'show', '$ref:$path'],
+      stdoutEncoding: utf8,
+      stderrEncoding: utf8,
+    );
     if (show.exitCode != 0) {
       throw I18nSourceError('git show $ref:$path failed: ${show.stderr}');
     }
