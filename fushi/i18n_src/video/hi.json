@@ -1452,7 +1452,7 @@
   "video_subtitle_color_note": "उपशीर्षक के रंग वीडियो प्लेयर के अंदर सेट किए जाते हैं।",
   "video_subtitle_delay_osd": "उपशीर्षक सिंक: ${ms} ms",
   "video_subtitle_delete": "उपशीर्षक फ़ाइल हटाएं",
-  "video_subtitle_delete_confirm": "क्या इस उपशीर्षक फ़ाइल को डिस्क से हटाएं? इसे पूर्ववत नहीं किया जा सकता।\\\\n${path}",
+  "video_subtitle_delete_confirm": "क्या इस उपशीर्षक फ़ाइल को डिस्क से हटाएं? इसे पूर्ववत नहीं किया जा सकता।\\n${path}",
   "video_subtitle_delete_failed": "उपशीर्षक फ़ाइल हटाने में विफल: ${label}",
   "video_subtitle_deleted": "उपशीर्षक फ़ाइल हटाई गई: ${label}",
   "video_subtitle_drag_adjust_hint": "स्थिति बदलने के लिए उपशीर्षक को ऊपर या नीचे खींचें",

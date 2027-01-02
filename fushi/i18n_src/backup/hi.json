@@ -47,7 +47,7 @@
   "backup_exporting": "बैकअप बनाया जा रहा है…",
   "backup_format_newer": "यह बैकअप ऐप के नए संस्करण द्वारा बनाया गया था (बैकअप फ़ॉर्मैट $version)। कृपया पहले अपडेट करें।",
   "backup_import": "बैकअप आयात करें",
-  "backup_import_confirm": "इससे वर्तमान सभी डेटा ${date} के बैकअप से बदल जाएगा।\\\\n\\\\n${bookCount} पुस्तकें, ${statsCount} आँकड़ा रिकॉर्ड।\\\\n\\\\nपुनर्स्थापना के बाद ऐप पुनः प्रारंभ होगा।",
+  "backup_import_confirm": "इससे वर्तमान सभी डेटा ${date} के बैकअप से बदल जाएगा।\\n\\n${bookCount} पुस्तकें, ${statsCount} आँकड़ा रिकॉर्ड।\\n\\nपुनर्स्थापना के बाद ऐप पुनः प्रारंभ होगा।",
   "backup_import_confirm_title": "बैकअप पुनर्स्थापित करें?",
   "backup_import_contents_hint": "छोड़ने के लिए किसी आइटम को अनचेक करें।",
   "backup_import_contents_title": "इस बैकअप में शामिल है",

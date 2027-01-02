@@ -222,7 +222,10 @@ double? _computeFitTitleFontSize({
   bool fits(double size, {required bool keepWords}) {
     final TextPainter painter = _layoutFitTitle(
       text,
-      style.copyWith(fontSize: size, letterSpacing: -0.04 * size),
+      style.copyWith(
+        fontSize: size,
+        letterSpacing: fushiTypeDisablesTracking(style) ? 0 : -0.04 * size,
+      ),
       box.width,
       direction,
     );
