@@ -320,9 +320,12 @@ function __fushiMeasureEntryHead(header) {
     }
     // 词头放不下就缩字号（下限在 .expression 的样式里），到下限还放不下才横滚。
     const room = Math.max(0, plan.left + reserve);
-    const fit = natural > room ? Math.floor((room / natural) * 50) / 50 : 1;
+    const raw = natural > room ? Math.floor((room / natural) * 50) / 50 : 1;
+    // 上次按实际排版收过、算出来的又没变，就沿用收好的，不再试一遍。
+    const settled = head.settled && head.settled.raw === raw && head.settled.natural === natural ? head.settled : null;
+    const fit = settled ? settled.fit : raw;
     return { header, head, headword, parked: new Set(plan.parked), pinned: optional, wrap, more, inline, fit,
-        stuckFit: Math.min(1, fit / head.compact),
+        raw, natural, settled, binding: natural * 1.03 > room, stuckFit: Math.min(1, fit / head.compact),
         tight: room - natural * Math.min(head.compact, fit) < FUSHI_HEAD_READING_MIN_PX };
 }
 
@@ -352,6 +355,33 @@ function __fushiHeadwordScale(headword) {
     const base = __fushiHeadwordBaseSize(headword);
     const now = parseFloat(getComputedStyle(expression).fontSize);
     return base > 0 && now > 0 ? now / base : 1;
+}
+
+// 字宽不随字号严格等比（字形微调、取整），按比例算出的字号可能还宽出一两像素：词头占满这一行时按
+// 实际排出来的宽再收，一次一档，直到放得下或到了样式里的字号下限。吸住时字号另有一份，不在这里量。
+function __fushiSettleHeadwordFit({ header, head, headword, fit, raw, natural, settled, binding }) {
+    if (!binding || (settled && settled.floor) || header.classList.contains('is-stuck')) return;
+    const write = (value) => headword.style.setProperty('--fushi-headword-fit', String(value));
+    let now = fit;
+    let scale = __fushiHeadwordScale(headword);
+    let floor = false;
+    while (headword.scrollWidth > headword.clientWidth) {
+        const next = (Math.round(now * 50) - 1) / 50;
+        write(next);
+        const smaller = __fushiHeadwordScale(headword);
+        if (smaller >= scale) {
+            write(now);
+            floor = true;
+            break;
+        }
+        now = next;
+        scale = smaller;
+    }
+    head.settled = { raw, natural, fit: now, floor };
+    if (now === fit) return;
+    head.fit = now;
+    head.stuckFit = Math.min(1, now / head.compact);
+    headword.style.setProperty('--fushi-headword-stuck-fit', String(head.stuckFit));
 }
 
 // 右边还有没露出来的字时边缘淡出，提示可以横滚；滚到头就不淡。
@@ -398,7 +428,11 @@ function __fushiLayoutEntryHeads(headers) {
         }
         __fushiSyncHeadOverflow(header, head, wrap ? pinned.filter((node) => parked.has(node)) : []);
     }
-    for (const { headword } of plans) if (headword) __fushiMarkHeadwordClip(headword);
+    for (const plan of plans) {
+        if (!plan.headword) continue;
+        __fushiSettleHeadwordFit(plan);
+        __fushiMarkHeadwordClip(plan.headword);
+    }
 }
 
 function __fushiScheduleHeadLayout(node) {
