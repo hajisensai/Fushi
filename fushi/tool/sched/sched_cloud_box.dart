@@ -890,6 +890,9 @@ void _moveObjects(String from, String to) {
   }
 }
 
+/// In a repository's git directory: written when [CloudBox] last packed it.
+const String kCloudTidied = 'fushi-cloud-tidied';
+
 /// One end of the mailbox: a local repository for the objects ([repo]) and
 /// where the mailbox is ([remote]: a URL, or a remote's name in [repo]).
 class CloudBox {
@@ -1399,7 +1402,7 @@ class CloudBox {
     } finally {
       aside.drop();
     }
-    _tidy(target, partial: partial);
+    _tidy(target, common, partial: partial);
     return found;
   }
 
@@ -1412,13 +1415,34 @@ class CloudBox {
   /// use, when git finds it worth it: a fetch does so by itself only in the
   /// repository it writes to. Beside whatever else runs here, and without the
   /// lock: a gc has one of its own, and nobody waits for it.
-  void _tidy(String at, {required bool partial}) {
-    final String key = _pathKey(at);
-    final Stopwatch since = _tidied[key] ??= Stopwatch()..start();
-    if (since.elapsed < tidyEvery) return;
-    since.reset();
-    unawaited(_gc(at, partial: partial));
+  ///
+  /// When it was last done is kept in the repository ([common] is its git
+  /// directory), not here: most of those who fetch are gone long before
+  /// [tidyEvery] is over, and then none of them would ever do it.
+  void _tidy(String at, String common, {required bool partial}) {
+    final File mark = File('$common/$kCloudTidied');
+    try {
+      if (mark.existsSync()) {
+        final Duration since = DateTime.now().difference(
+          mark.lastModifiedSync(),
+        );
+        // One in the future is of a clock that was wrong.
+        if (!since.isNegative && since < tidyEvery) return;
+      }
+      mark.writeAsStringSync('');
+    } on FileSystemException {
+      // Another process writes it just now, and does it.
+      return;
+    }
+    final Future<void> before = _tidying;
+    final Future<void> mine = _gc(at, partial: partial);
+    _tidying = before.then((_) => mine);
   }
+
+  /// Once the packing that fetches of this box began is over. Who has fetched
+  /// and [close]s the box right after waits for it first: closing ends it.
+  Future<void> get tidied => _tidying;
+  Future<void> _tidying = Future<void>.value();
 
   Future<void> _gc(String at, {required bool partial}) async {
     try {
@@ -1451,8 +1475,6 @@ class CloudBox {
       // Another one is at it, or this box was closed: the next one does.
     }
   }
-
-  final Map<String, Stopwatch> _tidied = <String, Stopwatch>{};
 
   /// Notes that the [tips] of an [open] are here, which the next need not be
   /// sent again, and forgets those that are gone.

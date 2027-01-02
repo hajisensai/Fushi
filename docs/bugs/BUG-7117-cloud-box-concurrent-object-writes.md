@@ -6,7 +6,7 @@
   - 耗时的写入（`fetch`、`add`）先写进只属于这一次的对象目录 `objects/tmp_objdir-incoming-*`（git 收推送时的同一做法、同一名字，被杀留下的由 `git prune` 和磁盘清理收走），写完才持锁把新对象搬进仓库；已有的同名对象不动，所以既没有两个进程写同一个文件，也不会顶掉别人正在读的文件。
   - 锁（同进程排队 + `fushi-cloud-box.lock` 系统文件锁）只包 `hash-object -w` / `write-tree` / `mktree` / `commit-tree` / `update-ref` 和搬对象这些本地短写入。
   - 取到的提交从这次取件自己的 `FETCH_HEAD` 读，不再往共用仓库写只供一次的 `refs/cloud-take/*`（BUG-7016）；对象没到位之前，别的 git 也看不到指向它们的 ref。
-  - `git fetch` 自带的自动整理在自己的对象目录里没有意义，改由信箱每小时在仓库里起一次 `git gc --auto`，不挡任何人。
+  - `git fetch` 自带的自动整理在自己的对象目录里没有意义，改由信箱每小时在仓库里起一次 `git gc --auto`，不挡任何人。上次整理的时间记在仓库里（`fushi-cloud-tidied` 的修改时间），不记在实例里：`cloud-native.git` 每次拷贝都新开实例、用完就关，按实例计时就永远轮不到；这类调用方关之前先等整理做完（`CloudBox.tidied`）。
   - 锁不上的真实原因（不支持文件锁、没有权限）照抛，不再当成「别的进程占着」等满时限：判据收进 `fushi/tool/disk/file_lock.dart`，`git_transfer.dart` 与 `disk/room.dart` 里同样写法的等锁循环一起改用。等锁时的停止信号只监听一次。
 - **[x] ② 已加自动化测试** — `fushi/test/tools/sched_cloud_test.dart`：「取一份还没取完、加一份还没加完：同一仓库的心跳照样出得去」（真的卡住 upload-pack 与 clean 过滤器）、「同一份信箱仓库的写入互斥…」（另一进程持锁）、「锁不上不是『别人占着』…」、「取到一半失败：仓库里什么都不留」、「取来的攒多了照样会收拾…」、「…连跑 50 轮不失败」；`fushi/test/tools/file_lock_test.dart`（锁冲突与别的锁不上分得开）。
 - **备注**：并发失败只在 Windows 上出现，测试节点多为 Linux / macOS，「连跑 50 轮」在那些机器上变不红；Windows 真机对照见 ① 的数字。

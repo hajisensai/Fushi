@@ -1357,6 +1357,7 @@ Future<void> main(List<String> argv) async {
     stderr.writeln('$e');
     code = 1;
   } finally {
+    await box.tidied;
     await box.close();
   }
   exit(code);

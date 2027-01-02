@@ -960,6 +960,44 @@ void main() {
       fail('40 fetches, and all ${packs()} packs are still there');
     }, timeout: const Timeout(Duration(minutes: 2)));
 
+    test('每次取件都是新实例、取完就关：到点照样收拾（#6336）', () async {
+      final CloudBox cloud = end('cloud');
+      final String out = cloudBranch(1, CloudLeg.outbox);
+      final String repo = '${tmp.path}/pc.git';
+      CloudBox once() => CloudBox(repo: repo, remote: mailbox(), scratch: tmp);
+      Future<void> take(int i) async {
+        final String blob = await cloud.store('$i');
+        await cloud.publish(out, <String, String>{'beat': blob});
+        final CloudBox pc = once();
+        expect((await pc.fetch(out))['beat'], blob);
+        await pc.tidied;
+        await pc.close();
+      }
+
+      int packs() => Directory('$repo/objects/pack')
+          .listSync()
+          .where((FileSystemEntity e) => e.path.endsWith('.pack'))
+          .length;
+      final CloudBox first = once();
+      await first.store('x');
+      await first.close();
+      gitAt(<String>['config', 'fetch.unpackLimit', '1'], at: repo);
+      gitAt(<String>['config', 'gc.autoPackLimit', '2'], at: repo);
+      // The first one packs what there is, and says so for the rest.
+      final File mark = File('$repo/$kCloudTidied');
+      for (int i = 0; i < 5; i++) {
+        await take(i);
+      }
+      expect(mark.existsSync(), isTrue);
+      expect(packs(), 5, reason: '不到一小时，不收拾');
+
+      mark.setLastModifiedSync(
+        DateTime.now().subtract(const Duration(hours: 2)),
+      );
+      await take(5);
+      expect(packs(), lessThan(5));
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
     test('同一份信箱仓库几个调度器同时取连跑 50 轮不失败（#6336）', () async {
       final CloudBox cloud = end('cloud');
       final String out = cloudBranch(1, CloudLeg.outbox);
