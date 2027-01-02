@@ -3,9 +3,11 @@ library;
 export 'package:fushi_engine/media/video/metadata/video_local_extra_classifier.dart';
 
 import 'dart:async';
+import 'dart:io' show Platform;
 import 'dart:math' show min;
 
-import 'package:drift/drift.dart' show Value;
+import 'package:drift/drift.dart'
+    show ResultSetImplementation, TableUpdate, TableUpdateQuery, Value;
 import 'package:fushi_engine/foundation/isolating_commit.dart';
 import 'package:fushi_engine/media/collections/shelf_sort.dart'
     show naturalCompare;
@@ -13,6 +15,8 @@ import 'package:fushi_engine/media/video/bluray/bluray_disc_extras.dart';
 import 'package:fushi_engine/media/video/bluray/bluray_library_title.dart';
 import 'package:fushi_engine/media/video/bluray/bluray_source.dart'
     show blurayDiscRootForPlaylistPath, isBlurayPlaylistPath;
+import 'package:fushi_engine/media/video/disc/disc_format.dart'
+    show isDiscMemberPath;
 import 'package:fushi_engine/media/video/external_video.dart'
     show normalizeVideoPath;
 import 'package:fushi_engine/media/source_library/source_library_row.dart';
@@ -27,9 +31,203 @@ import 'package:fushi_engine/media/video/metadata/video_scrape_scope.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_work_planner.dart';
 import 'package:fushi_engine/media/video/scraper/title_normalizer.dart';
 import 'package:fushi_engine/media/video/video_filename_parser.dart'
-    show parseVideoFilename;
+    show
+        VideoNameInfo,
+        directorySeasonOfVideoPath,
+        parseVideoFilename,
+        parseVideoFilenames;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
+
+/// NFO 探测 / XML 解析 / 占位分集批量解析切入后台 isolate（`computeWithRoots`）的路径数门槛。
+const int _kBackgroundWorkThreshold = 32;
+
+typedef _NfoProbeTarget = ({String sourceRoot, List<String> videoPaths});
+
+typedef _NfoProbeInput = ({
+  List<_NfoProbeTarget> works,
+  List<String>? knownExistingNfoPaths,
+});
+
+typedef _NfoProbeOutput = ({
+  List<int?> newestModifiedMs,
+  List<String> existingNfoPaths,
+});
+
+_NfoProbeOutput _probeWorksNfoState(_NfoProbeInput input) =>
+    VideoNfoReader.probeWorksNfoStateSync(
+      input.works,
+      knownExistingNfoPaths: input.knownExistingNfoPaths,
+    );
+
+typedef _NfoReadWorkInput = ({
+  String sourceRoot,
+  String fallbackTitle,
+  List<String> videoPaths,
+  Map<String, int> assignedSeasonByPath,
+});
+
+typedef _NfoReadBatchInput = ({
+  List<_NfoReadWorkInput> works,
+  Map<String, String> generatedSha256ByKey,
+});
+
+List<VideoMetadataWork?> _readWorksNfoBatch(_NfoReadBatchInput input) =>
+    <VideoMetadataWork?>[
+      for (final _NfoReadWorkInput work in input.works)
+        VideoNfoReader.readForPathsSync(
+          sourceRoot: work.sourceRoot,
+          fallbackTitle: work.fallbackTitle,
+          videoPaths: work.videoPaths,
+          assignedSeasonByPath: work.assignedSeasonByPath,
+          generatedSha256ByKey: input.generatedSha256ByKey,
+        ),
+    ];
+
+typedef _ProvisionalMemberInput = ({
+  String bookUid,
+  String namingText,
+  int? directorySeason,
+});
+
+String _decodedNamingBasename(String path) {
+  final List<String> segments = path
+      .split(RegExp(r'[\\/]+'))
+      .map((String s) => s.trim())
+      .where((String s) => s.isNotEmpty)
+      .toList(growable: false);
+  final String last = segments.isEmpty ? path : segments.last;
+  if (!path.startsWith('http://') && !path.startsWith('https://')) {
+    return last;
+  }
+  try {
+    return Uri.decodeComponent(last);
+  } catch (_) {
+    return last;
+  }
+}
+
+/// 顶层纯函数：为占位作品成员批量计算 `(season, episode)?`，与 [localEpisodeKeyFor]
+/// 在无单集 pin 时的口径完全等价，且把文件名规则解析合并成一次 FFI 调用（大库跑在后台 isolate）。
+Map<String, (int, int)?> _computeProvisionalEpisodeKeys(
+  List<_ProvisionalMemberInput> members,
+) {
+  if (members.isEmpty) return const <String, (int, int)?>{};
+  final List<String> basenames = <String>[
+    for (final _ProvisionalMemberInput member in members)
+      _decodedNamingBasename(member.namingText),
+  ];
+  final List<VideoNameInfo> parsed = parseVideoFilenames(basenames);
+  final Map<String, (int, int)?> result = <String, (int, int)?>{};
+  for (int i = 0; i < members.length; i++) {
+    final _ProvisionalMemberInput member = members[i];
+    final VideoNameInfo info = parsed[i];
+    final int? episode = info.episode;
+    if (episode == null) {
+      result[member.bookUid] = null;
+      continue;
+    }
+    if (member.directorySeason case final int dirSeason) {
+      result[member.bookUid] = (dirSeason, episode);
+      continue;
+    }
+    if (info.season case final int fileSeason) {
+      result[member.bookUid] = (fileSeason, episode);
+      continue;
+    }
+    final int season = directorySeasonOfVideoPath(member.namingText) ?? 1;
+    result[member.bookUid] = (season, episode);
+  }
+  return result;
+}
+
+typedef _SettledNfoCheck = ({
+  String sourceRoot,
+  List<String> videoPaths,
+  int updatedAt,
+});
+
+/// 某个来源（或无来源范围）最近一次收敛无写入时的稳态快照。
+class _SettledVideoIndexScope {
+  const _SettledVideoIndexScope({
+    required this.dbGeneration,
+    required this.dataVersion,
+    required this.rootPath,
+    required this.videoGroupingMode,
+    required this.nfoChecks,
+    required this.totalVideoPaths,
+  });
+
+  final int dbGeneration;
+  final int dataVersion;
+  final String rootPath;
+  final String videoGroupingMode;
+  final List<_SettledNfoCheck> nfoChecks;
+  final int totalVideoPaths;
+}
+
+/// 按 [FushiDatabase] 实例跟踪与本地视频作品索引相关的表写入代次：
+/// - 只要相关表未变、外部 SQLite 连接未推进 `PRAGMA data_version`、来源根与分组模式
+///   未变、且磁盘上没有比作品 `updatedAt` 更新的 NFO，即可直接跳过全表读取、作品规划与
+///   NFO 解析。
+/// - 刻意不监听 `media_sources`（扫描收尾会写 `lastScannedAt` / `mediaCount`，与索引
+///   结果无关）；`rootPath` 与 `videoGroupingMode` 直接同传入的 `source` 核对。
+class _VideoMetadataIndexTracker {
+  _VideoMetadataIndexTracker._(this._database) {
+    _database
+        .tableUpdates(
+          TableUpdateQuery.onAllTables(
+            <ResultSetImplementation<dynamic, dynamic>>[
+              _database.videoBooks,
+              _database.mediaCollections,
+              _database.mediaCollectionItems,
+              _database.videoMetadataWorks,
+              _database.videoMetadataSeasons,
+              _database.videoMetadataEpisodes,
+              _database.videoMetadataProviderIdentities,
+              _database.videoMetadataExtras,
+              _database.videoScrapeMeta,
+              _database.collectionScrapeMeta,
+              _database.videoDirectorySeasons,
+              _database.videoEpisodeBindingOverrides,
+              _database.videoSidecarArtifacts,
+            ],
+          ),
+        )
+        .listen((Set<TableUpdate> _) => _dbGeneration++);
+  }
+
+  static final Expando<_VideoMetadataIndexTracker> _byDatabase =
+      Expando<_VideoMetadataIndexTracker>('VideoMetadataIndexTracker');
+
+  static _VideoMetadataIndexTracker of(FushiDatabase database) =>
+      _byDatabase[database] ??= _VideoMetadataIndexTracker._(database);
+
+  final FushiDatabase _database;
+  int _dbGeneration = 0;
+  final Map<int, _SettledVideoIndexScope> _settled =
+      <int, _SettledVideoIndexScope>{};
+
+  int get dbGeneration => _dbGeneration;
+
+  _SettledVideoIndexScope? settledFor(int scopeId) => _settled[scopeId];
+
+  void markSettled(int scopeId, _SettledVideoIndexScope state) {
+    _settled[scopeId] = state;
+  }
+
+  void invalidate(int scopeId) {
+    _settled.remove(scopeId);
+  }
+
+  Future<int> readDataVersion() async =>
+      (await _database
+              .customSelect(
+                'SELECT data_version AS v FROM pragma_data_version()',
+              )
+              .getSingle())
+          .read<int>('v');
+}
 
 /// 扫描完成后的本地作品索引：即使尚未联网刮削，也建立可展示的规范作品；同时绑定
 /// 唯一可判定归属的本地预告/花絮。
@@ -51,7 +249,11 @@ class VideoSourceMetadataIndexer {
   /// 零 NFO 解析：旧实现对每个带 NFO 的已有作品都整部 `apply` 重写、对每个特典
   /// 都删一次插一次，调用方再无条件整页刷新视频库——每次打开 app 都像在重新
   /// 加载资料。
-  Future<bool> index(SourceLibraryRow source) {
+  ///
+  /// [scannedNfoPaths]：调用方（如刚完整递归列完本机目录树的 `SourceLibraryScanner`）
+  /// 已掌握来源根目录下的全部 `.nfo` 路径时传入；空列表表示盘上无任何 NFO，可完全跳过
+  /// NFO stat / 列目录。省略（null）时按目录探测磁盘 NFO。
+  Future<bool> index(SourceLibraryRow source, {List<String>? scannedNfoPaths}) {
     if (source.mediaKind != SourceLibraryKind.video.dbValue ||
         source.transport != 'local' ||
         source.videoGroupingMode == 'folder' ||
@@ -65,21 +267,151 @@ class VideoSourceMetadataIndexer {
     if (lease == null) return Future<bool>.value(false);
     // 门只挡 maintenance：在线刮削、别端同步、删视频都能与本轮并行改作品行。判「还没
     // 建档」因此一律在写入的那个事务里现读（[_settle]）。
-    return _indexUnlocked(source).whenComplete(lease.release);
+    return _indexUnlocked(
+      source,
+      scannedNfoPaths: scannedNfoPaths,
+    ).whenComplete(lease.release);
   }
 
   /// 一次建档 / 取作品行的作品部数。
   static const int _blockSize = 100;
 
-  Future<bool> _indexUnlocked(SourceLibraryRow source) async {
+  static Future<_NfoProbeOutput> _probeNfoState(
+    List<_NfoProbeTarget> targets, {
+    required int totalVideoPaths,
+    List<String>? scannedNfoPaths,
+  }) async {
+    if (targets.isEmpty) {
+      return (
+        newestModifiedMs: const <int?>[],
+        existingNfoPaths: const <String>[],
+      );
+    }
+    if (scannedNfoPaths != null && scannedNfoPaths.isEmpty) {
+      return (
+        newestModifiedMs: List<int?>.filled(targets.length, null),
+        existingNfoPaths: const <String>[],
+      );
+    }
+    final _NfoProbeInput input = (
+      works: targets,
+      knownExistingNfoPaths: scannedNfoPaths,
+    );
+    if (totalVideoPaths >= _kBackgroundWorkThreshold ||
+        scannedNfoPaths == null) {
+      return computeWithRoots(
+        _probeWorksNfoState,
+        input,
+        debugName: 'video-nfo-probe',
+      );
+    }
+    return _probeWorksNfoState(input);
+  }
+
+  Future<bool> _indexUnlocked(
+    SourceLibraryRow source, {
+    List<String>? scannedNfoPaths,
+  }) async {
+    final _VideoMetadataIndexTracker tracker = _VideoMetadataIndexTracker.of(
+      database,
+    );
+    // 先 await 一次 data_version 查询，确保前面紧挨着执行的写库产生的 Drift tableUpdates
+    // 微任务已完成投递，再读取 dbGeneration。
+    final int startDataVersion = await tracker.readDataVersion();
+    final int startGen = tracker.dbGeneration;
+    final _SettledVideoIndexScope? settled = tracker.settledFor(source.id);
+    if (settled != null &&
+        settled.dbGeneration == startGen &&
+        settled.dataVersion == startDataVersion &&
+        settled.rootPath == source.rootPath &&
+        settled.videoGroupingMode == source.videoGroupingMode) {
+      if (settled.nfoChecks.isEmpty ||
+          (scannedNfoPaths != null && scannedNfoPaths.isEmpty)) {
+        return false;
+      }
+      final _NfoProbeOutput probe = await _probeNfoState(
+        <_NfoProbeTarget>[
+          for (final _SettledNfoCheck check in settled.nfoChecks)
+            (sourceRoot: check.sourceRoot, videoPaths: check.videoPaths),
+        ],
+        totalVideoPaths: settled.totalVideoPaths,
+        scannedNfoPaths: scannedNfoPaths,
+      );
+      bool hasNewerNfo = false;
+      for (int i = 0; i < settled.nfoChecks.length; i++) {
+        final int? newestMs = probe.newestModifiedMs[i];
+        if (newestMs != null && newestMs > settled.nfoChecks[i].updatedAt) {
+          hasNewerNfo = true;
+          break;
+        }
+      }
+      if (!hasNewerNfo && tracker.dbGeneration == startGen) {
+        return false;
+      }
+      tracker.invalidate(source.id);
+    } else if (settled != null) {
+      tracker.invalidate(source.id);
+    }
+
     // 认领孤儿蓝光标题要把它们挂到一个真实来源行上；无来源范围没有扫描根、也没有
     // 可写的来源 id，不认领（它们本身就落在无来源范围里，下面照常索引）。
     bool changed =
         !isSourcelessVideoScrapeScope(source) &&
         await _adoptOrphanBlurayTitles(source);
-    final List<VideoSourceScrapeWork> allWorks = await VideoSourceWorkPlanner(
-      database,
-    ).plan(source);
+    bool hadUnsettled = false;
+
+    final VideoLibraryPlanSnapshot snapshot =
+        await VideoLibraryPlanSnapshot.load(database);
+    final List<VideoBookRow> sourceBooks = snapshot.books
+        .where((VideoBookRow row) => videoBookInScrapeScope(row, source))
+        .toList(growable: false);
+    final AssignedDirectorySeasons directorySeasons =
+        await AssignedDirectorySeasons.load(database);
+    final Map<String, (int, int?)> assignedDirectories;
+    if (directorySeasons.isEmpty || sourceBooks.isEmpty) {
+      assignedDirectories = const <String, (int, int?)>{};
+    } else {
+      final Map<String, int> seasons = directorySeasons.seasonsOf(sourceBooks);
+      if (seasons.isEmpty) {
+        assignedDirectories = const <String, (int, int?)>{};
+      } else {
+        final Map<String, (int, int)> pins = await database
+            .getPinnedVideoEpisodes(seasons.keys);
+        assignedDirectories = <String, (int, int?)>{
+          for (final MapEntry<String, int> entry in seasons.entries)
+            entry.key: pins[entry.key] ?? (entry.value, null),
+        };
+      }
+    }
+
+    bool hasDiscMembers = false;
+    bool hasUnresolvedPaths = false;
+    final List<String> sourceBookPaths = List<String>.filled(
+      sourceBooks.length,
+      '',
+    );
+    for (int i = 0; i < sourceBooks.length; i++) {
+      final String localPath = rootRegistry.localPathOrEmpty(
+        sourceBooks[i].videoPath,
+      );
+      sourceBookPaths[i] = localPath;
+      if (localPath.isEmpty) {
+        hasUnresolvedPaths = true;
+      } else if (isDiscMemberPath(localPath)) {
+        hasDiscMembers = true;
+      }
+    }
+    final Map<String, String> discExtras = hasDiscMembers
+        ? await discMemberExtras(sourceBookPaths)
+        : const <String, String>{};
+
+    final List<VideoSourceScrapeWork> allWorks =
+        await VideoSourceWorkPlanner(database).plan(
+          source,
+          snapshot: snapshot,
+          discExtras: discExtras,
+          assignedDirectories: assignedDirectories,
+        );
     final List<VideoSourceScrapeWork> works = <VideoSourceScrapeWork>[
       for (final VideoSourceScrapeWork work in allWorks)
         if (work.members.any(
@@ -94,65 +426,195 @@ class VideoSourceMetadataIndexer {
     final VideoMetadataDatabaseStore store = VideoMetadataDatabaseStore(
       database,
     );
-    final VideoNfoReader nfoReader = VideoNfoReader(
-      generatedArtifactChecker: DatabaseSidecarGeneratedArtifactChecker(
-        database,
-      ),
-    );
     final Map<int, _IndexedWorkRoot> indexed = <int, _IndexedWorkRoot>{};
+    final List<_SettledNfoCheck> settledNfoChecks = <_SettledNfoCheck>[];
+    int totalSettledVideoPaths = 0;
     for (int start = 0; start < works.length; start += _blockSize) {
       final List<VideoSourceScrapeWork> block = works.sublist(
         start,
         min(start + _blockSize, works.length),
       );
       final _KnownWorks known = await _knownWorks(block);
-      final AssignedDirectorySeasons directorySeasons =
-          await AssignedDirectorySeasons.load(database);
-      final List<_WorkToSettle> unsettled = <_WorkToSettle>[];
+      final List<List<String>> blockVideoPaths = <List<String>>[];
+      final List<String> blockScopeRoots = <String>[];
+      final List<_NfoProbeTarget> probeTargets = <_NfoProbeTarget>[];
+      int totalBlockPaths = 0;
       for (final VideoSourceScrapeWork work in block) {
-        final VideoMetadataWorkRow? existing = known.of(work);
         final List<String> videoPaths = <String>[
           for (final VideoBookRow member in work.members)
             rootRegistry.localPathOrEmpty(member.videoPath),
         ];
         final String scopeRoot = videoScrapeRootFor(source, videoPaths);
-        DateTime? nfoModifiedAt;
+        blockVideoPaths.add(videoPaths);
+        blockScopeRoots.add(scopeRoot);
+        probeTargets.add((sourceRoot: scopeRoot, videoPaths: videoPaths));
+        totalBlockPaths += videoPaths.length;
+      }
+
+      final _NfoProbeOutput probe = await _probeNfoState(
+        probeTargets,
+        totalVideoPaths: totalBlockPaths,
+        scannedNfoPaths: scannedNfoPaths,
+      );
+
+      final List<
+        ({
+          VideoSourceScrapeWork work,
+          String scopeRoot,
+          List<String> videoPaths,
+          DateTime? nfoModifiedAt,
+          bool needsNfoRead,
+        })
+      >
+      pendingUnsettled =
+          <
+            ({
+              VideoSourceScrapeWork work,
+              String scopeRoot,
+              List<String> videoPaths,
+              DateTime? nfoModifiedAt,
+              bool needsNfoRead,
+            })
+          >[];
+      final List<_NfoReadWorkInput> nfoReadInputs = <_NfoReadWorkInput>[];
+      final List<int> nfoReadPendingIndices = <int>[];
+      int totalNfoReadPaths = 0;
+
+      for (int i = 0; i < block.length; i++) {
+        final VideoSourceScrapeWork work = block[i];
+        final VideoMetadataWorkRow? existing = known.of(work);
+        final List<String> videoPaths = blockVideoPaths[i];
+        final String scopeRoot = blockScopeRoots[i];
+        final int? nfoModifiedMs = probe.newestModifiedMs[i];
         if (existing != null) {
           // 已建档作品：NFO 自作品行上次落库后没改过（或根本没有 NFO），这次读到的
           // 内容上次已经吃进去了（在线刮削也经 mergeNfoAuthority 合并过），下面的
-          // 分支必然保留现行——只 stat 不解析，直接跳过。
-          nfoModifiedAt = await nfoReader.newestModifiedAt(
-            sourceRoot: scopeRoot,
-            videoPaths: videoPaths,
-          );
-          if (nfoModifiedAt == null ||
-              nfoModifiedAt.millisecondsSinceEpoch <= existing.updatedAt) {
+          // 分支必然保留现行——直接跳过，不解析 NFO。
+          if (nfoModifiedMs == null || nfoModifiedMs <= existing.updatedAt) {
             indexed[existing.id] = _indexedRoot(existing.id, work, scopeRoot);
+            settledNfoChecks.add((
+              sourceRoot: scopeRoot,
+              videoPaths: videoPaths,
+              updatedAt: existing.updatedAt,
+            ));
+            totalSettledVideoPaths += videoPaths.length;
             continue;
           }
         }
-        unsettled.add(
-          _WorkToSettle(
-            work: work,
-            scopeRoot: scopeRoot,
-            nfoModifiedAt: nfoModifiedAt,
-            nfoMetadata: await nfoReader.readForPaths(
-              sourceRoot: scopeRoot,
-              fallbackTitle: work.title,
-              videoPaths: videoPaths,
-              directorySeasons: directorySeasons,
-            ),
-          ),
-        );
+        hadUnsettled = true;
+        final bool needsNfoRead = nfoModifiedMs != null;
+        final int pendingIndex = pendingUnsettled.length;
+        pendingUnsettled.add((
+          work: work,
+          scopeRoot: scopeRoot,
+          videoPaths: videoPaths,
+          nfoModifiedAt: existing != null && nfoModifiedMs != null
+              ? DateTime.fromMillisecondsSinceEpoch(nfoModifiedMs)
+              : null,
+          needsNfoRead: needsNfoRead,
+        ));
+        if (needsNfoRead) {
+          final Map<String, int> assignedSeasonByPath = <String, int>{};
+          if (!directorySeasons.isEmpty) {
+            for (final String path in videoPaths) {
+              final int? season = directorySeasons.seasonOfLocal(path);
+              if (season != null) assignedSeasonByPath[path] = season;
+            }
+          }
+          nfoReadInputs.add((
+            sourceRoot: scopeRoot,
+            fallbackTitle: work.title,
+            videoPaths: videoPaths,
+            assignedSeasonByPath: assignedSeasonByPath,
+          ));
+          nfoReadPendingIndices.add(pendingIndex);
+          totalNfoReadPaths += videoPaths.length;
+        }
       }
-      final List<({int workId, bool written})> settled = await commitInBlocks(
-        unsettled,
-        commit: (List<_WorkToSettle> part) =>
-            database.transaction(() => _settle(part, store)),
-        blockSize: _blockSize,
-      );
+
+      if (pendingUnsettled.isEmpty) continue;
+
+      final List<VideoMetadataWork?> nfoMetadataByPending =
+          List<VideoMetadataWork?>.filled(pendingUnsettled.length, null);
+      if (nfoReadInputs.isNotEmpty) {
+        final Map<String, String> generatedSha256ByKey = <String, String>{};
+        for (final String nfoPath in probe.existingNfoPaths) {
+          final String norm = p.normalize(p.absolute(nfoPath));
+          final VideoSidecarArtifactRow? artifact = await database
+              .getVideoSidecarArtifactByPath(rootRegistry.toStored(norm));
+          if (artifact != null) {
+            final String key = Platform.isWindows ? norm.toLowerCase() : norm;
+            generatedSha256ByKey[key] = artifact.sha256.toLowerCase();
+          }
+        }
+        final _NfoReadBatchInput readInput = (
+          works: nfoReadInputs,
+          generatedSha256ByKey: generatedSha256ByKey,
+        );
+        final List<VideoMetadataWork?> readResults =
+            totalNfoReadPaths >= _kBackgroundWorkThreshold
+            ? await computeWithRoots(
+                _readWorksNfoBatch,
+                readInput,
+                debugName: 'video-nfo-read',
+              )
+            : _readWorksNfoBatch(readInput);
+        for (int k = 0; k < nfoReadPendingIndices.length; k++) {
+          nfoMetadataByPending[nfoReadPendingIndices[k]] = readResults[k];
+        }
+      }
+
+      final List<_WorkToSettle> unsettled = <_WorkToSettle>[
+        for (int i = 0; i < pendingUnsettled.length; i++)
+          _WorkToSettle(
+            work: pendingUnsettled[i].work,
+            scopeRoot: pendingUnsettled[i].scopeRoot,
+            nfoModifiedAt: pendingUnsettled[i].nfoModifiedAt,
+            nfoMetadata: nfoMetadataByPending[i],
+          ),
+      ];
+
+      // 占位作品的成员 (季, 集) 键批量在后台 isolate 算好，避免写事务里逐文件跨 FFI。
+      final List<_ProvisionalMemberInput> provisionalMembers =
+          <_ProvisionalMemberInput>[];
+      final Set<String> seenProvisionalUids = <String>{};
+      for (final _WorkToSettle item in unsettled) {
+        if (item.nfoMetadata != null) continue;
+        for (final VideoBookRow member in item.work.members) {
+          if (!seenProvisionalUids.add(member.bookUid)) continue;
+          provisionalMembers.add((
+            bookUid: member.bookUid,
+            namingText: storedPathNamingText(member.videoPath),
+            directorySeason: directorySeasons.seasonOf(member.videoPath),
+          ));
+        }
+      }
+      final Map<String, (int, int)?> precomputedLocalKeys =
+          provisionalMembers.isEmpty
+          ? const <String, (int, int)?>{}
+          : provisionalMembers.length >= _kBackgroundWorkThreshold
+          ? await computeWithRoots(
+              _computeProvisionalEpisodeKeys,
+              provisionalMembers,
+              debugName: 'video-provisional-keys',
+            )
+          : _computeProvisionalEpisodeKeys(provisionalMembers);
+
+      final List<({int workId, bool written})> settledBlock =
+          await commitInBlocks(
+            unsettled,
+            commit: (List<_WorkToSettle> part) => database.transaction(
+              () => _settle(
+                part,
+                store,
+                snapshotDirectorySeasons: directorySeasons,
+                precomputedLocalKeys: precomputedLocalKeys,
+              ),
+            ),
+            blockSize: _blockSize,
+          );
       for (int i = 0; i < unsettled.length; i++) {
-        final (:int workId, :bool written) = settled[i];
+        final (:int workId, :bool written) = settledBlock[i];
         if (written) changed = true;
         indexed[workId] = _indexedRoot(
           workId,
@@ -162,31 +624,19 @@ class VideoSourceMetadataIndexer {
       }
     }
 
-    final List<VideoBookRow> books = (await database.allVideoBooks())
-        .where((VideoBookRow row) => videoBookInScrapeScope(row, source))
-        .toList(growable: false);
-    final Map<String, String> discExtras = await discMemberExtras(
-      books.map(
-        (VideoBookRow row) => rootRegistry.localPathOrEmpty(row.videoPath),
-      ),
-    );
     final Set<String> discExtraUids = <String>{};
     final List<({VideoBookRow book, _IndexedWorkRoot owner, String kind})>
     bindings = <({VideoBookRow book, _IndexedWorkRoot owner, String kind})>[];
-    for (final VideoBookRow book in books) {
-      final VideoLocalExtraMatch? match = classifyLocalVideoExtra(
-        rootRegistry.localPathOrEmpty(book.videoPath),
-      );
-      final String? discMain =
-          discExtras[normalizeVideoPath(
-            rootRegistry.localPathOrEmpty(book.videoPath),
-          )];
+    for (int i = 0; i < sourceBooks.length; i++) {
+      final VideoBookRow book = sourceBooks[i];
+      final String localPath = sourceBookPaths[i];
+      final VideoLocalExtraMatch? match = classifyLocalVideoExtra(localPath);
+      final String? discMain = discExtras.isEmpty
+          ? null
+          : discExtras[normalizeVideoPath(localPath)];
       final _IndexedWorkRoot? owner;
       if (match != null) {
-        owner = _ownerByDirectory(
-          indexed.values,
-          rootRegistry.localPathOrEmpty(book.videoPath),
-        );
+        owner = _ownerByDirectory(indexed.values, localPath);
       } else if (discMain != null) {
         discExtraUids.add(book.bookUid);
         // 蓝光特典挂在同盘父标题的作品下：同一个 PLAYLIST 目录里可能并排着几条
@@ -211,6 +661,24 @@ class VideoSourceMetadataIndexer {
     }
     if (await _dropStaleDiscExtraEpisodes(discExtraUids)) changed = true;
     if (await _bindLocalExtras(bindings)) changed = true;
+
+    if (!changed && !hadUnsettled && !hasDiscMembers && !hasUnresolvedPaths) {
+      final int endDataVersion = await tracker.readDataVersion();
+      if (tracker.dbGeneration == startGen &&
+          endDataVersion == startDataVersion) {
+        tracker.markSettled(
+          source.id,
+          _SettledVideoIndexScope(
+            dbGeneration: startGen,
+            dataVersion: startDataVersion,
+            rootPath: source.rootPath,
+            videoGroupingMode: source.videoGroupingMode,
+            nfoChecks: settledNfoChecks,
+            totalVideoPaths: totalSettledVideoPaths,
+          ),
+        );
+      }
+    }
     return changed;
   }
 
@@ -286,8 +754,10 @@ class VideoSourceMetadataIndexer {
   /// 刮好的作品不会被占位资料顶掉。
   Future<List<({int workId, bool written})>> _settle(
     List<_WorkToSettle> works,
-    VideoMetadataDatabaseStore store,
-  ) async {
+    VideoMetadataDatabaseStore store, {
+    AssignedDirectorySeasons? snapshotDirectorySeasons,
+    Map<String, (int, int)?>? precomputedLocalKeys,
+  }) async {
     final _KnownWorks known = await _knownWorks(<VideoSourceScrapeWork>[
       for (final _WorkToSettle w in works) w.work,
     ]);
@@ -321,14 +791,32 @@ class VideoSourceMetadataIndexer {
     if (placeholders.isNotEmpty) {
       final AssignedDirectorySeasons directorySeasons =
           await AssignedDirectorySeasons.load(database);
+      final bool precomputedValid =
+          precomputedLocalKeys != null &&
+          snapshotDirectorySeasons != null &&
+          !placeholders.any(
+            (int i) => works[i].work.members.any(
+              (VideoBookRow member) =>
+                  directorySeasons.seasonOf(member.videoPath) !=
+                  snapshotDirectorySeasons.seasonOf(member.videoPath),
+            ),
+          );
+      final Map<String, (int, int)?>? usableKeys = precomputedValid
+          ? precomputedLocalKeys
+          : null;
       final List<int> ids = await store.applyPlaceholders(
         <({VideoSourceScrapeWork work, VideoMetadataWork metadata})>[
           for (final int i in placeholders)
             (
               work: works[i].work,
-              metadata: _provisional(works[i].work, directorySeasons),
+              metadata: _provisional(
+                works[i].work,
+                directorySeasons,
+                precomputedLocalKeys: usableKeys,
+              ),
             ),
         ],
+        precomputedLocalKeys: usableKeys,
       );
       for (int k = 0; k < placeholders.length; k++) {
         settled[placeholders[k]] = (workId: ids[k], written: true);
@@ -522,15 +1010,20 @@ class VideoSourceMetadataIndexer {
     VideoSourceScrapeWork work,
     AssignedDirectorySeasons directorySeasons, {
     Map<String, (int, int)> pins = const <String, (int, int)>{},
+    Map<String, (int, int)?>? precomputedLocalKeys,
   }) {
     final Map<int, List<VideoMetadataEpisode>> episodes =
         <int, List<VideoMetadataEpisode>>{};
     for (final VideoBookRow member in work.members) {
-      final (int, int)? key = localEpisodeKeyFor(
-        member,
-        pins,
-        directorySeasons,
-      )?.key;
+      final (int, int)? key;
+      if (pins.containsKey(member.bookUid)) {
+        key = pins[member.bookUid];
+      } else if (precomputedLocalKeys != null &&
+          precomputedLocalKeys.containsKey(member.bookUid)) {
+        key = precomputedLocalKeys[member.bookUid];
+      } else {
+        key = localEpisodeKeyFor(member, pins, directorySeasons)?.key;
+      }
       if (key == null) continue;
       final (int season, int episode) = key;
       episodes

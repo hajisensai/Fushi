@@ -12,6 +12,8 @@ import 'package:fushi_engine/media/video/metadata/video_scrape_scope.dart';
 import 'package:fushi_engine/media/video/metadata/video_web_download_classifier.dart';
 import 'package:fushi_engine/media/video/scraper/collection_member_policy.dart'
     show multiMemberCollectionIdByVideoUid;
+import 'package:fushi_engine/media/video/scraper/filename_parser.dart';
+import 'package:fushi_engine/media/video/scraper/scraper_types.dart';
 import 'package:fushi_engine/media/video/video_filename_parser.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
@@ -137,6 +139,202 @@ Future<Map<String, int>> primaryVideoWorkCollections(FushiDatabase db) async {
   ]);
 }
 
+/// 规划时达到该视频数即转入后台 isolate（`computeWithRoots`），避免大库文件名规则解析阻塞 UI。
+const int _kBackgroundPlanBookThreshold = 32;
+
+/// 传给后台 isolate 的纯数据规划输入（不含 Drift 行与数据库句柄）。
+typedef _PlannerBookInput = ({
+  int index,
+  String bookUid,
+  String localPath,
+  String namingText,
+  int? collectionId,
+  int? assignedSeason,
+  int? assignedEpisode,
+});
+
+typedef _PlannerInput = ({
+  List<_PlannerBookInput> books,
+  Set<String> discExtraPaths,
+  Set<String> archivedExtras,
+});
+
+typedef _PlannerOutput = ({
+  List<int> standaloneIndices,
+  Map<int, List<int>> groupedByCollection,
+  Set<int> mixedCandidateCollectionIds,
+});
+
+/// 顶层纯函数：在后台 isolate（或小库就地）完成过滤、整批 FFI 文件名解析与混装清单结构判定。
+_PlannerOutput _computeVideoSourceWorkPlan(_PlannerInput input) {
+  final List<_PlannerBookInput> joining = <_PlannerBookInput>[];
+  for (final _PlannerBookInput book in input.books) {
+    if (isAudioOnlyMediaPath(book.localPath) ||
+        classifyLocalVideoExtra(book.localPath) != null ||
+        isYtDlpYoutubeDownloadPath(book.localPath) ||
+        isDiscStreamFilePath(book.localPath)) {
+      continue;
+    }
+    if (input.discExtraPaths.contains(normalizeVideoPath(book.localPath))) {
+      continue;
+    }
+    if (input.archivedExtras.contains(book.bookUid)) continue;
+    joining.add(book);
+  }
+
+  // 合集成员「是否解得出集号」整批跨一次 FFI，避免逐文件调用 parseVideoFilename。
+  final List<int> toParsePositions = <int>[];
+  final List<String> toParseBasenames = <String>[];
+  for (int i = 0; i < joining.length; i++) {
+    final _PlannerBookInput book = joining[i];
+    if (book.collectionId == null || isDiscMemberPath(book.localPath)) continue;
+    toParsePositions.add(i);
+    toParseBasenames.add(p.basename(book.namingText));
+  }
+  final List<bool> belongsToCollection = List<bool>.filled(
+    joining.length,
+    false,
+  );
+  if (toParseBasenames.isNotEmpty) {
+    final List<VideoNameInfo> parsed = parseVideoFilenames(toParseBasenames);
+    for (int k = 0; k < toParsePositions.length; k++) {
+      belongsToCollection[toParsePositions[k]] = parsed[k].episode != null;
+    }
+  }
+
+  final List<int> standalone = <int>[];
+  final Map<int, List<int>> grouped = <int, List<int>>{};
+  for (int i = 0; i < joining.length; i++) {
+    final _PlannerBookInput book = joining[i];
+    final int? collectionId = book.collectionId;
+    if (collectionId == null ||
+        (!isDiscMemberPath(book.localPath) && !belongsToCollection[i])) {
+      standalone.add(book.index);
+      continue;
+    }
+    grouped.putIfAbsent(collectionId, () => <int>[]).add(book.index);
+  }
+
+  // 批量解析所有非原盘多成员合集里可能用到的父目录名，用于 `_workRootDirectoryOf`。
+  final List<int> nonDiscMultiCollections = <int>[];
+  final Set<String> candidateSeasonDirs = <String>{};
+  for (final MapEntry<int, List<int>> entry in grouped.entries) {
+    if (entry.value.length < 2) continue;
+    final bool hasDiscMember = entry.value.any(
+      (int idx) => isDiscMemberPath(input.books[idx].localPath),
+    );
+    if (hasDiscMember) continue;
+    nonDiscMultiCollections.add(entry.key);
+    for (final int idx in entry.value) {
+      final String? parentDir = _candidateSeasonParentSegment(
+        input.books[idx].localPath,
+      );
+      if (parentDir != null) candidateSeasonDirs.add(parentDir);
+    }
+  }
+
+  final Map<String, bool> pureSeasonDirByName = <String, bool>{};
+  if (candidateSeasonDirs.isNotEmpty) {
+    final List<String> names = candidateSeasonDirs.toList(growable: false);
+    final List<ParsedMediaName> parsedDirs = FilenameParser.parseAll(names);
+    for (int i = 0; i < names.length; i++) {
+      pureSeasonDirByName[names[i]] =
+          parsedDirs[i].season != null && parsedDirs[i].title.trim().isEmpty;
+    }
+  }
+
+  final Set<int> mixedCandidates = <int>{};
+  for (final int collectionId in nonDiscMultiCollections) {
+    final List<int> memberIndices = grouped[collectionId]!;
+    if (_membersAreDifferentWorksFast(
+      memberIndices,
+      input.books,
+      pureSeasonDirByName,
+    )) {
+      mixedCandidates.add(collectionId);
+    }
+  }
+
+  return (
+    standaloneIndices: standalone,
+    groupedByCollection: grouped,
+    mixedCandidateCollectionIds: mixedCandidates,
+  );
+}
+
+List<String> _splitPathSegments(String path) => path
+    .split(RegExp(r'[\\/]+'))
+    .map((String s) => s.trim())
+    .where((String s) => s.isNotEmpty)
+    .toList(growable: false);
+
+String _decodePathSegment(String path, String segment) {
+  if (!path.startsWith('http://') && !path.startsWith('https://')) {
+    return segment;
+  }
+  try {
+    return Uri.decodeComponent(segment);
+  } catch (_) {
+    return segment;
+  }
+}
+
+/// 当路径至少有 3 段时，返回待判定「是否纯季目录」的父目录名（与 [videoWorkRootDirectory] 同口径）。
+String? _candidateSeasonParentSegment(String path) {
+  final List<String> segments = _splitPathSegments(path);
+  if (segments.length < 3) return null;
+  return _decodePathSegment(path, segments[segments.length - 2]);
+}
+
+String _workRootDirectoryWithCache(
+  String path,
+  Map<String, bool> pureSeasonDirByName,
+) {
+  final List<String> segments = _splitPathSegments(path);
+  if (segments.length < 2) return '';
+  int end = segments.length - 1;
+  if (end >= 2) {
+    final String parent = _decodePathSegment(path, segments[end - 1]);
+    if (pureSeasonDirByName[parent] ?? false) end -= 1;
+  }
+  return segments
+      .sublist(0, end)
+      .map((String s) => _decodePathSegment(path, s))
+      .join('/')
+      .toLowerCase();
+}
+
+/// 与旧 [_membersAreDifferentWorks] 同判据：先检查全部成员是否根目录两两不同（同根直接早退，
+/// 无需解析集位），全不同再检查是否存在 (季, 集) 冲突。
+bool _membersAreDifferentWorksFast(
+  List<int> memberIndices,
+  List<_PlannerBookInput> books,
+  Map<String, bool> pureSeasonDirByName,
+) {
+  if (memberIndices.length < 2) return false;
+  final Set<String> roots = <String>{};
+  for (final int idx in memberIndices) {
+    if (!roots.add(
+      _workRootDirectoryWithCache(books[idx].localPath, pureSeasonDirByName),
+    )) {
+      return false;
+    }
+  }
+  final Set<(int, int)> slots = <(int, int)>{};
+  for (final int idx in memberIndices) {
+    final _PlannerBookInput member = books[idx];
+    final VideoNameInfo info = parseVideoPath(
+      member.localPath,
+      directorySeason: member.assignedSeason,
+    );
+    final int? episode = member.assignedEpisode ?? info.episode;
+    if (episode == null) continue;
+    final int season = member.assignedSeason ?? info.season ?? 1;
+    if (!slots.add((season, episode))) return true;
+  }
+  return false;
+}
+
 /// 从已入库的 `sourceId` 与合集成员关系生成按作品去重的刮削计划。
 class VideoSourceWorkPlanner {
   const VideoSourceWorkPlanner(this._database);
@@ -170,9 +368,12 @@ class VideoSourceWorkPlanner {
   /// `sourceId` 为 NULL 的本机视频。
   ///
   /// [snapshot] 省略时自己读三张表（单来源调用方）；传入时不再读这三张表。
+  /// [discExtras] / [assignedDirectories] 同样支持调用方复用已读快照，避免重复 IO / SQL。
   Future<List<VideoSourceScrapeWork>> plan(
     SourceLibraryRow source, {
     VideoLibraryPlanSnapshot? snapshot,
+    Map<String, String>? discExtras,
+    Map<String, (int, int?)>? assignedDirectories,
   }) async {
     if (!videoSourcePlansScrapeWorks(source)) {
       return const <VideoSourceScrapeWork>[];
@@ -181,22 +382,25 @@ class VideoSourceWorkPlanner {
     final List<VideoBookRow> sourceBooks =
         (snapshot?.books ?? await _database.allVideoBooks())
             .where((VideoBookRow row) => videoBookInScrapeScope(row, source))
-            .toList();
+            .toList(growable: false);
     if (sourceBooks.isEmpty) return const <VideoSourceScrapeWork>[];
     final Map<String, (int, int?)> assigned =
+        assignedDirectories ??
         await episodesInAssignedDirectories(_database, sourceBooks);
     // 蓝光盘的特典（正片集合之外、远短于正片的标题，以及没被选成标题的播放
     // 列表）：盘名就是片名，各自拿去识别只会把制作特辑认成整部电影。正片不在库时
     // 最长的那条特典顶上、照常进计划（[discMemberExtras]）。
-    final Map<String, String> discExtras = await discMemberExtras(
-      sourceBooks.map(
-        (VideoBookRow row) => rootRegistry.localPathOrEmpty(row.videoPath),
-      ),
-    );
+    final Map<String, String> resolvedDiscExtras =
+        discExtras ??
+        await discMemberExtras(
+          sourceBooks.map(
+            (VideoBookRow row) => rootRegistry.localPathOrEmpty(row.videoPath),
+          ),
+        );
 
     final Set<String> archivedExtras = await _archivedDiscExtras(
       sourceBooks,
-      discExtras,
+      resolvedDiscExtras,
     );
 
     final List<MediaCollectionItemRow> allItems =
@@ -214,58 +418,72 @@ class VideoSourceWorkPlanner {
           for (final MediaCollectionItemRow item in allItems)
             if (collections[item.collectionId]?.sourceFolderPath == null) item,
         ]);
-    final Map<int, List<VideoBookRow>> grouped = <int, List<VideoBookRow>>{};
-    final List<VideoSourceScrapeWork> result = <VideoSourceScrapeWork>[];
 
-    for (final VideoBookRow book in sourceBooks) {
-      // NCOP/NCED/预告/花絮仍是 VideoBook，继续出现在“全部视频”；但它们不是
-      // 可独立识别的作品，不能让一次来源刮削多出四个必失败任务。
-      if (!videoBookJoinsScrapePlan(book)) continue;
-      if (discExtras.containsKey(
-        normalizeVideoPath(rootRegistry.localPathOrEmpty(book.videoPath)),
-      )) {
-        continue;
-      }
-      if (archivedExtras.contains(book.bookUid)) continue;
-      final int? collectionId = primaryCollections[book.bookUid];
-      if (collectionId == null ||
-          collections[collectionId] == null ||
-          !videoBookBelongsToCollectionWork(book)) {
-        result.add(
-          VideoSourceScrapeWork(
-            source: source,
-            title: book.title,
-            members: <VideoBookRow>[book],
+    final _PlannerInput input = (
+      books: <_PlannerBookInput>[
+        for (int i = 0; i < sourceBooks.length; i++)
+          (
+            index: i,
+            bookUid: sourceBooks[i].bookUid,
+            localPath: rootRegistry.localPathOrEmpty(sourceBooks[i].videoPath),
+            namingText: storedPathNamingText(sourceBooks[i].videoPath),
+            collectionId: switch (primaryCollections[sourceBooks[i].bookUid]) {
+              final int cid when collections.containsKey(cid) => cid,
+              _ => null,
+            },
+            assignedSeason: assigned[sourceBooks[i].bookUid]?.$1,
+            assignedEpisode: assigned[sourceBooks[i].bookUid]?.$2,
           ),
-        );
-        continue;
-      }
-      grouped.putIfAbsent(collectionId, () => <VideoBookRow>[]).add(book);
-    }
+      ],
+      discExtraPaths: resolvedDiscExtras.keys.toSet(),
+      archivedExtras: archivedExtras,
+    );
+
+    final _PlannerOutput planned =
+        sourceBooks.length >= _kBackgroundPlanBookThreshold
+        ? await computeWithRoots(
+            _computeVideoSourceWorkPlan,
+            input,
+            debugName: 'video-work-plan',
+          )
+        : _computeVideoSourceWorkPlan(input);
+
+    final List<VideoSourceScrapeWork> result = <VideoSourceScrapeWork>[
+      for (final int idx in planned.standaloneIndices)
+        VideoSourceScrapeWork(
+          source: source,
+          title: sourceBooks[idx].title,
+          members: <VideoBookRow>[sourceBooks[idx]],
+        ),
+    ];
 
     final Map<(int, String), int> sortIndex = <(int, String), int>{
       for (final MediaCollectionItemRow item in allItems)
         (item.collectionId, item.entryKey): item.sortIndex,
     };
-    for (final MapEntry<int, List<VideoBookRow>> entry in grouped.entries) {
+    for (final MapEntry<int, List<int>> entry
+        in planned.groupedByCollection.entries) {
       final MediaCollectionRow collection = collections[entry.key]!;
+      final List<VideoBookRow> members = <VideoBookRow>[
+        for (final int idx in entry.value) sourceBooks[idx],
+      ];
       // 盘合集按盘上的标题顺序（入库时就按标题序写进合集，见
       // `DiscLibraryImporter`），不按路径字典序（`MYGO_10` 会排到 `MYGO_2` 前面）；
       // 其余合集沿用路径序。
-      final bool discWork = entry.value.every(
+      final bool discWork = members.every(
         (VideoBookRow book) =>
             isDiscMemberPath(rootRegistry.localPathOrEmpty(book.videoPath)),
       );
       // 盘合集里混着用户自己加进来的普通视频（BUG-5391）：仍是这部作品，按合集顺序
       // 排、不按「装着不同作品的清单」拆开。
-      final bool hasDiscMember = entry.value.any(
+      final bool hasDiscMember = members.any(
         (VideoBookRow book) =>
             isDiscMemberPath(rootRegistry.localPathOrEmpty(book.videoPath)),
       );
-      if (discWork && entry.value.length == 1) {
+      if (discWork && members.length == 1) {
         // 电影盘：盘合集里除正片外的标题都是特典（[discMemberExtras] 已剔除），
         // 剩下的唯一正片就是这部电影本身，与修前同形（书作品），特典挂在它下面。
-        final VideoBookRow book = entry.value.single;
+        final VideoBookRow book = members.single;
         result.add(
           VideoSourceScrapeWork(
             source: source,
@@ -276,14 +494,14 @@ class VideoSourceWorkPlanner {
         continue;
       }
       if (!hasDiscMember &&
-          _membersAreDifferentWorks(entry.value, assigned) &&
+          planned.mixedCandidateCollectionIds.contains(collection.id) &&
           !await _collectionHasIdentity(collection.id)) {
         // 清单合集装的是几部不同的作品（「剧场版合集」「观看顺序」这类 m3u8：
         // 成员各在自己的作品目录、集位撞车）。把整个合集当一部作品去认，只能
         // 得到「候选都不像」的待确认；各成员各自识别才对得上（BUG-4696）。合集
         // 本身不动，它仍是用户的播放清单。合集上已记着作品身份（用户确认 / 已
         // 刮过）时那份身份优先，不按推断拆开绕过它。
-        for (final VideoBookRow book in entry.value) {
+        for (final VideoBookRow book in members) {
           result.add(
             VideoSourceScrapeWork(
               source: source,
@@ -294,7 +512,7 @@ class VideoSourceWorkPlanner {
         }
         continue;
       }
-      entry.value.sort((VideoBookRow a, VideoBookRow b) {
+      members.sort((VideoBookRow a, VideoBookRow b) {
         if (hasDiscMember) {
           final int byIndex = (sortIndex[(entry.key, a.bookUid)] ?? 0)
               .compareTo(sortIndex[(entry.key, b.bookUid)] ?? 0);
@@ -312,7 +530,7 @@ class VideoSourceWorkPlanner {
           source: source,
           collection: collection,
           title: collection.name,
-          members: List<VideoBookRow>.unmodifiable(entry.value),
+          members: List<VideoBookRow>.unmodifiable(members),
         ),
       );
     }
@@ -325,44 +543,6 @@ class VideoSourceWorkPlanner {
       return a.stableKey.compareTo(b.stableKey);
     });
     return List<VideoSourceScrapeWork>.unmodifiable(result);
-  }
-
-  /// 合集是不是一份装着不同作品的清单（而不是一部作品的各集），只看结构证据，
-  /// 两条同时成立才算：
-  ///
-  /// - **集位冲突**：有两个成员解出同一个（季, 集）（[parseVideoPath]，季号回落
-  ///   父目录的季目录）。一部作品的集位不会重复；混装的剧场版个个都是 `S00E01`。
-  /// - **作品根目录两两不同**（[videoWorkRootDirectory]，剥掉纯季目录那层）：每个
-  ///   成员各在自己的作品目录里。有两个成员同根就不算——那种部分混装靠文件哈希
-  ///   按作品拆（`_splitByAnidbWork`），这里不猜归属。
-  ///
-  /// 不拿文件名解出的作品名文本当判据：`01.mkv`、`第01集.mp4`、`S01E01 - Pilot`、
-  /// `第01話 旅立ち` 这类「作品名只在目录上」的集文件，解出的「作品名」是集号或
-  /// 集标题，整部剧会两两不同。
-  static bool _membersAreDifferentWorks(
-    List<VideoBookRow> members,
-    Map<String, (int, int?)> assigned,
-  ) {
-    if (members.length < 2) return false;
-    final Set<String> roots = <String>{};
-    final Set<(int, int)> slots = <(int, int)>{};
-    bool slotConflict = false;
-    for (final VideoBookRow member in members) {
-      if (!roots.add(
-        videoWorkRootDirectory(rootRegistry.localPathOrEmpty(member.videoPath)),
-      )) {
-        return false;
-      }
-      final VideoNameInfo info = parseVideoPath(
-        rootRegistry.localPathOrEmpty(member.videoPath),
-        directorySeason: assigned[member.bookUid]?.$1,
-      );
-      final int? episode = assigned[member.bookUid]?.$2 ?? info.episode;
-      if (episode == null) continue;
-      final int season = assigned[member.bookUid]?.$1 ?? info.season ?? 1;
-      if (!slots.add((season, episode))) slotConflict = true;
-    }
-    return slotConflict;
   }
 
   /// 合集上是否已记着作品身份（用户确认过、或刮削写下的资料源 id）。
