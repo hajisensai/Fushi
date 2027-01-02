@@ -2494,17 +2494,20 @@ class NativeLibsShTest(FixtureTest):
     do, copy from a sibling worktree instead of building, and `--check` is `host-stale`. The build script
     is a fake that only writes the files (and counts its runs): no Rust is compiled."""
 
+    # Where tool/native_libs.sh looks for what was built on this host.
+    PREBUILT = "macos" if sys.platform == "darwin" else "linux-x64"
+
     BUILD_SH = """#!/usr/bin/env bash
 set -eu
 here="$(cd "$(dirname "$0")" && pwd)"
 crate="$(basename "$here")"
 echo x >> "$here/../../builds.log"
-mkdir -p "$here/prebuilt/linux-x64/id_audit"
-printf 'lib %s %s\\n' "$crate" "$(cat "$here/src/lib.rs")" > "$here/prebuilt/linux-x64/lib$crate.so"
+mkdir -p "$here/prebuilt/@PREBUILT@/id_audit"
+printf 'lib %s %s\\n' "$crate" "$(cat "$here/src/lib.rs")" > "$here/prebuilt/@PREBUILT@/lib$crate.so"
 if [ "${FUSHI_B_ID_AUDIT_VARIANT:-}" = 1 ] && [ "$crate" = fushi_b ]; then
-  cp "$here/prebuilt/linux-x64/lib$crate.so" "$here/prebuilt/linux-x64/id_audit/lib$crate.so"
+  cp "$here/prebuilt/@PREBUILT@/lib$crate.so" "$here/prebuilt/@PREBUILT@/id_audit/lib$crate.so"
 fi
-"""
+""".replace("@PREBUILT@", PREBUILT)
 
     def setUp(self) -> None:
         super().setUp()
@@ -2546,12 +2549,6 @@ fi
         return len(log.read_text().split()) if log.exists() else 0
 
     def test_build_skip_rebuild_and_sibling_copy(self) -> None:
-        if sys.platform == "darwin":
-            prebuilt = "macos"
-        else:
-            prebuilt = "linux-x64"
-        if prebuilt != "linux-x64":
-            self.skipTest("the fake build writes linux-x64")
         if sys.platform == "win32":
             # CreateProcess looks in System32 (where WSL puts a bash.exe) and the working directory before PATH.
             # A machine without WSL finds this one instead: the script must start the bash it runs in, by its path.
@@ -2587,7 +2584,7 @@ fi
         self.assertEqual(self.sh(self.tmp).returncode, 0)
         self.assertEqual(self.builds(self.tmp), 3)
         self.assertEqual(self.check(self.tmp), "fresh")
-        self.assertIn(b"kernel change", (self.tmp / "native/fushi_b/prebuilt/linux-x64/id_audit/libfushi_b.so").read_bytes())
+        self.assertIn(b"kernel change", (self.tmp / f"native/fushi_b/prebuilt/{self.PREBUILT}/id_audit/libfushi_b.so").read_bytes())
 
     def test_release_omits_audit_and_clears_both_test_stamps(self) -> None:
         # A release consumes the plain library only. A following test run
@@ -2613,7 +2610,7 @@ test -z "$FUSHI_B_FEATURES" && test -z "$FUSHI_B_ID_AUDIT_VARIANT" || exit 9
                      self.tmp, check=False, env=env)
         self.assertEqual(result.returncode, 0, result.stdout.decode() + result.stderr.decode())
         self.assertEqual(self.builds(self.tmp), 1)
-        outputs = self.tmp / "native/fushi_b/prebuilt/linux-x64"
+        outputs = self.tmp / f"native/fushi_b/prebuilt/{self.PREBUILT}"
         self.assertTrue((outputs / "libfushi_b.so").exists())
         self.assertFalse((outputs / "id_audit/libfushi_b.so").exists())
         self.assertFalse(any(stamp.exists() for stamp in stamps))
@@ -2645,7 +2642,7 @@ test -z "$FUSHI_B_FEATURES" && test -z "$FUSHI_B_ID_AUDIT_VARIANT" || exit 9
         self.assertEqual(done.returncode, 0, done.stdout.decode() + done.stderr.decode())
         self.assertIn(b"not a git work tree", done.stdout)
         self.assertEqual(self.builds(self.tmp), 2)
-        self.assertFalse((self.tmp / "native/fushi_a/prebuilt/linux-x64/libfushi_a.so.source").exists())
+        self.assertFalse((self.tmp / f"native/fushi_a/prebuilt/{self.PREBUILT}/libfushi_a.so.source").exists())
 
     def test_key_failure_other_than_dirty_fails(self) -> None:
         # `key --require-clean` exits 3 only for uncommitted changes (build from the work tree, unstamped);
@@ -2661,12 +2658,10 @@ test -z "$FUSHI_B_FEATURES" && test -z "$FUSHI_B_ID_AUDIT_VARIANT" || exit 9
     def test_sibling_copy_skips_self_through_symlink(self) -> None:
         # Path alias regression (same class as BUG-6898): copy_from_sibling must exclude $ROOT_DIR
         # even when invoked through a symlink pointing at the same worktree.
-        platform = "macos" if sys.platform == "darwin" else "linux"
-        prebuilt = "macos" if platform == "macos" else "linux-x64"
         self.write(
             "native/fushi_a/b.sh",
-            f"#!/usr/bin/env bash\nset -eu\nmkdir -p \"$(dirname \"$0\")/prebuilt/{prebuilt}\"\n"
-            f"printf 'fresh' > \"$(dirname \"$0\")/prebuilt/{prebuilt}/libfushi_a.so\"\n",
+            f"#!/usr/bin/env bash\nset -eu\nmkdir -p \"$(dirname \"$0\")/prebuilt/{self.PREBUILT}\"\n"
+            f"printf 'fresh' > \"$(dirname \"$0\")/prebuilt/{self.PREBUILT}/libfushi_a.so\"\n",
         )
         self.commit("portable fake build")
         alias = Path(tempfile.mkdtemp(prefix="native-libs-sh-alias-")) / "wt-link"
@@ -2675,7 +2670,7 @@ test -z "$FUSHI_B_FEATURES" && test -z "$FUSHI_B_ID_AUDIT_VARIANT" || exit 9
             os.symlink(self.tmp, alias, target_is_directory=True)
         except OSError:
             self.skipTest("symlinks unavailable on this host")
-        rel = f"native/fushi_a/prebuilt/{prebuilt}/libfushi_a.so"
+        rel = f"native/fushi_a/prebuilt/{self.PREBUILT}/libfushi_a.so"
         lib = self.tmp / rel
         lib.parent.mkdir(parents=True, exist_ok=True)
         lib.write_bytes(b"self-lib")
