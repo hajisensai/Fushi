@@ -1071,7 +1071,7 @@ class _Resolver {
         }
       }
       for (final SimpleIdentifier tearOff in calls.bareTearOffs) {
-        for (final _Callable c in _resolveBareCallable(tearOff, tearOff.name)) {
+        for (final _Callable c in _possibleBareTargets(tearOff, tearOff.name)) {
           if (identical(c.node, target)) return true;
           todo.add(c.node);
         }
@@ -1112,26 +1112,29 @@ class _Resolver {
   List<_Callable> _possibleCallTargets(MethodInvocation call) {
     final Expression? recv = call.realTarget;
     final String name = call.methodName.name;
-    if (recv == null) {
-      final List<_Callable> direct = _resolveBareCallable(call, name);
-      final AstNode? enc = _enclosingTypeDecl(call);
-      if (enc == null || _resolveLocalDecl(call, name) != null) return direct;
-      // 隐式 this：解析到实例方法，或在类型体里谁也没解析到（extension 体里调被扩展类型的
-      // 成员、类体里调适用于自己的 extension）。
-      final bool onThis = direct.isEmpty
-          ? !_inStaticMember(call)
-          : direct.any((_Callable c) {
-              final AstNode n = c.node;
-              return n is MethodDeclaration && !n.isStatic;
-            });
-      return onThis
-          ? <_Callable>[...direct, ..._dispatchOn(_thisType(enc), name, call)]
-          : direct;
-    }
+    if (recv == null) return _possibleBareTargets(call, name);
     if (recv is SuperExpression || _isStaticQualifier(recv, call)) {
       return _resolveCallTargets(call);
     }
     return _dispatchTargets(recv, name, call);
+  }
+
+  /// [at] 处不带接收者的 [name]（调用或 tear-off）可能走到的全部声明。隐式 this 有两种：
+  /// 解析到实例方法，或在类型体里谁也没解析到（extension 体里用被扩展类型的成员、类体里用
+  /// 适用于自己的 extension），都再按动态分派展开。
+  List<_Callable> _possibleBareTargets(AstNode at, String name) {
+    final List<_Callable> direct = _resolveBareCallable(at, name);
+    final AstNode? enc = _enclosingTypeDecl(at);
+    if (enc == null || _resolveLocalDecl(at, name) != null) return direct;
+    final bool onThis = direct.isEmpty
+        ? !_inStaticMember(at)
+        : direct.any((_Callable c) {
+            final AstNode n = c.node;
+            return n is MethodDeclaration && !n.isStatic;
+          });
+    return onThis
+        ? <_Callable>[...direct, ..._dispatchOn(_thisType(enc), name, at)]
+        : direct;
   }
 
   /// 实例接收者 [recv] 上名为 [name] 的方法的全部可能目标。接收者类型已知：该类型（含继承链）

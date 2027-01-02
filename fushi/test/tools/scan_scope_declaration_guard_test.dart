@@ -1567,48 +1567,38 @@ void siblingRun() {
       },
     );
 
-    test('patched_pub.dart 与 tool/bug.dart 共处闭包时不串根且各自保持账本处数', () {
-      const String syntheticTest =
-          'fushi/test/tools/_bug_patched_repro_test.dart';
-      final Map<String, String> overlay = <String, String>{
-        syntheticTest: '''
-import '../../../tool/bug.dart' as bug;
-import '../../tool/patched_pub.dart' show deleteTree;
-void main() {
-  bug.walkFallback;
-  deleteTree;
-}
-''',
-      };
-      String? read(String p) => overlay[p] ?? repo.read(p);
-      final List<DirectoryScan> scans = repoDirectoryScans(
-        syntheticTest,
-        read: read,
-        isDir: repo.isDir,
+    test('patched_pub.dart 与 tool/bug.dart 共处闭包时追出的根与各自单独引入时相同', () {
+      const String bug = "import '../../../tool/bug.dart' as bug;";
+      const String patched =
+          "import '../../tool/patched_pub.dart' show deleteTree;";
+      const String useBug = 'bug.walkFallback;';
+      const String usePatched = 'deleteTree;';
+      Set<DirectoryScan> scansOf(String imports, String body) {
+        const String path = 'fushi/test/tools/_bug_patched_repro_test.dart';
+        return repoDirectoryScans(
+          path,
+          read: (String p) =>
+              p == path ? '$imports\nvoid main() { $body }\n' : repo.read(p),
+          isDir: repo.isDir,
+        ).toSet();
+      }
+
+      final Set<DirectoryScan> bugAlone = scansOf(bug, useBug);
+      final Set<DirectoryScan> patchedAlone = scansOf(patched, usePatched);
+      expect(
+        bugAlone.where((DirectoryScan s) => s.file == 'tool/bug.dart'),
+        isNotEmpty,
       );
-      final List<DirectoryScan> patchedMisattributed = scans
-          .where(
-            (DirectoryScan s) =>
-                s.file == 'fushi/tool/patched_pub.dart' &&
-                (s.root == 'fushi' || (s.root?.startsWith('fushi/') ?? false)),
-          )
-          .toList();
-      expect(patchedMisattributed, isEmpty);
-      final ScanScopeReport report = checkScanScopes(
-        tests: <String>[syntheticTest],
-        read: read,
-        isDir: repo.isDir,
-        filesUnder: gitFilesUnder(repo.root),
-        unscoped: <String, UnscopedListing>{
-          for (final String f in <String>{
-            for (final DirectoryScan s in scans)
-              if (s.root == null) s.file,
-          })
-            if (kUnscopedListings.containsKey(f)) f: kUnscopedListings[f]!,
-        },
-        broad: const <String, BroadScope>{},
+      expect(
+        patchedAlone.where(
+          (DirectoryScan s) => s.file == 'fushi/tool/patched_pub.dart',
+        ),
+        isNotEmpty,
       );
-      expect(report.problems, isEmpty);
+      expect(
+        scansOf('$bug\n$patched', '$useBug $usePatched'),
+        bugAlone.union(patchedAlone),
+      );
     });
 
     test('disk_room_test.dart 中 patched_pub.dart gcStore 的非递归列目录不误判成递归', () {
