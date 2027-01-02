@@ -46,10 +46,11 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 6092 条。点号进各自文件。
+> 共 6093 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-7133](bugs/BUG-7133-gal-dom-voice-write-index-lag.md) | ✅ | ✅ | TyranoScript DOM 语音写盘后，语音索引要等系统通知才看得到它 |
 | [BUG-7132](bugs/BUG-7132-windows-wheel-starved-during-glide.md) | ✅ | ✅ | Windows 滚轮滑行期间输入被引擎唤醒饿死，拨了没反应、随后猛跳一段 |
 | [BUG-7131](bugs/BUG-7131-sync-exit-warning-inner-pop-scope.md) | ✅ | ✅ | 同步进行中从内层页面返回误弹退出警告 |
 | [BUG-7130](bugs/BUG-7130-popup-stuck-dict-label-not-full-width.md) | ✅ | ✅ | 查词弹窗词典名吸顶后，变色的底没铺满整行 |
