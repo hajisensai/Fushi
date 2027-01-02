@@ -92,6 +92,29 @@ void main() {
       }
     });
 
+    test('the check before a release takes a commit and nothing else', () {
+      final LocalGateOptions o = LocalGateOptions.parse(<String>[
+        '--release-static=develop',
+        '--repo=o/n',
+      ]);
+      expect(o.releaseStatic, 'develop');
+      expect(o.postStatus, isTrue);
+      expect(o.repo, 'o/n');
+      expect(o.assistRelease, isFalse);
+      for (final List<String> bad in <List<String>>[
+        <String>['--release-static='],
+        <String>['--release-static=HEAD'],
+        <String>['--release-static=develop', '--pr=7'],
+        <String>['--release-static=develop', '--assist-release'],
+      ]) {
+        expect(
+          () => LocalGateOptions.parse(bad),
+          throwsFormatException,
+          reason: '$bad',
+        );
+      }
+    });
+
     test('manual and automatic assistance never claim merge priority', () {
       final assist = LocalGateOptions.parse(['--pr=7', '--assist-hosted']);
       final gate = LocalGateOptions.parse(['--pr=7']);

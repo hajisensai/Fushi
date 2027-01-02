@@ -31,6 +31,52 @@ void main() {
     expect(seal['run'], contains(r'/statuses/$GITHUB_SHA"'));
   });
 
+  test('手动发的版：静态检查最先跑，红一片就停掉整次发版，push 不停', () {
+    final YamlMap jobs = workflowYaml('release.yml')['jobs'] as YamlMap;
+    final YamlMap strategy = jobs['tests']['strategy'] as YamlMap;
+    expect(strategy['matrix']['part'], contains('\'["checks","packages-'));
+    const String byHand =
+        "github.event_name == 'workflow_dispatch' && "
+        "github.event.inputs.channel != 'debug' && "
+        "github.event.inputs.build_only != 'true'";
+    expect(strategy['fail-fast'], '\${{ $byHand }}');
+    final YamlMap stop = jobs['stop-release'] as YamlMap;
+    // 只等测试：等安卓包编完就没有可停的了。
+    expect(stop['needs'], <String>['tests']);
+    expect(
+      stop['if'],
+      allOf(
+        startsWith(r"${{ failure() && needs.tests.result == 'failure' && "),
+        contains(' && $byHand && '),
+      ),
+    );
+    expect(stop['permissions'], <String, String>{
+      'contents': 'read',
+      'actions': 'write',
+    });
+    final YamlMap step = (stop['steps'] as YamlList).last as YamlMap;
+    expect(step['run'], 'python3 tool/release_stop.py');
+    // 脚本按这个名字认出同一次发版的桌面 run。
+    expect(
+      step['env']['RELEASE_TITLE'],
+      r'Release ${{ github.event.inputs.channel }}',
+    );
+    for (final String file in <String>['release.yml', 'release-desktop.yml']) {
+      expect(
+        workflowYaml(file)['run-name'],
+        contains("format('Release {0}', github.event.inputs.channel)"),
+      );
+    }
+    // 停下来不是过门：章与发布照旧要 tests 全绿，也没有谁等 stop-release。
+    for (final MapEntry<dynamic, dynamic> e in jobs.entries) {
+      expect(
+        '${(e.value as YamlMap)['needs']}',
+        isNot(contains('stop-release')),
+        reason: '${e.key}',
+      );
+    }
+  });
+
   test('只有 release.yml 写 release-gate', () {
     final List<String> writers = <String>[
       for (final String path in ciYamlFiles())

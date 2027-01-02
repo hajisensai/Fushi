@@ -102,6 +102,11 @@ on:
       - 'tool/native_release_store.py'
       # suite-timings-pick 用它判定这次 push 能不能沿用 PR 的绿结果。
       - 'tool/ci_reuse_pr_results.py'
+      - 'tool/release_stop.py'
+      # 桌面构建的输入（release_desktop_start.py 的 DESKTOP_INPUTS）：iOS 归档的瘦身、签名与扫描。
+      - 'tool/ios_strip_local_symbols.sh'
+      - 'tool/ios_sign_archive.py'
+      - 'tool/ios_store_scan.py'
       - '!packages/fushi_server/**'
   release:
     types: [published]
@@ -723,8 +728,9 @@ jobs:
       env:
         GH_TOKEN: ${{ github.token }}
       run: bash tool/test_flow/suite_timings_ci.sh pick
-    # 合并提交的内容与 PR 头完全相同、且托管 main.yml 已在那个头上跑绿的部分不再跑第二遍
-    # （一次合并约省 3.5 小时 runner）。判据与保守口径见脚本文件头；判不出来就照跑。
+    # 同一内容已经跑绿的部分不再跑第二遍（一次约省 3.5 小时 runner）：合并提交的内容与 PR 头完全相同、
+    # 托管 main.yml 已在那个头上跑绿；或本提交的另一轮 release.yml 跑绿（调试版暂停时 push 那轮不写
+    # release-gate，手动发测试版以前就从头再跑一遍）。判据与保守口径见脚本文件头；判不出来就照跑。
     - name: Reuse the green results of the merged PR
       if: ${{ success() }}
       id: reuse
@@ -800,17 +806,19 @@ jobs:
       # native-artifact-store 按名字查 / 下载本仓历史 run 的产物。
       actions: read
     # 九片主应用单测、三片包测试（最大的包 / 第二大的包 / 其余，与 main.yml 的 package-tests 同一分法）、
-    # 一片静态检查，互不依赖。优先列出包测试，避免最后才开始长批次。
+    # 一片静态检查，互不依赖。静态检查几分钟就出红，排第一个；包测试在单测前面，避免最后才开始长批次。
     # 修改单测片数时同步更新下面的分母和矩阵覆盖守卫。
     # 分片按实测 suite 耗时均衡（表由 suite-timings-pick 选定、各片同一份），Rust 测试库由
     # host-test-libs 只编一次；faster-testing 的参数见 main.yml 的 unit-tests 步骤注释。
     timeout-minutes: 60
     strategy:
-      fail-fast: false
+      # 手动发的测试版 / 正式版红一片就发不出去：其余的片立刻停，机器让给修好后的下一次。push 要看全
+      # 所有的红，照跑完。剩下的安卓和桌面构建由 stop-release 停。没有片被当成绿：停掉的不是 success。
+      fail-fast: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.channel != 'debug' && github.event.inputs.build_only != 'true' }}
       matrix:
         # full == 'true'：同一内容的 9 片单测与包测试已在 PR 上由托管 CI 跑绿，只留 checks（它要导出设置目录）。
         # parts：去掉了已验过签名的单测分片，三片包测试与 checks 总在。
-        part: ${{ fromJSON(needs.suite-timings-pick.outputs.full == 'true' && '["checks"]' || needs.suite-timings-pick.outputs.parts || '["packages-largest","packages-second","packages-rest","0","1","2","3","4","5","6","7","8","checks"]') }}
+        part: ${{ fromJSON(needs.suite-timings-pick.outputs.full == 'true' && '["checks"]' || needs.suite-timings-pick.outputs.parts || '["checks","packages-largest","packages-second","packages-rest","0","1","2","3","4","5","6","7","8"]') }}
     name: tests (${{ matrix.part }})
     needs: [host-test-libs, suite-timings-pick]
     # 只有 checks 分片会上传设置项目录；别的分片这个值是空串，runner 不设空输出
@@ -1056,6 +1064,36 @@ jobs:
         path: ${{ runner.temp }}/settings-catalog/settings-catalog.*
         if-no-files-found: error
         retention-days: 7
+
+  # 手动发的测试版 / 正式版测试红了：点名红在哪，撤掉同一次发版的桌面构建和本 run 还在编的安卓包
+  # （2027-01-01 一轮静态检查 20:04 就红，四个桌面平台照编到 20:46）。这两个 run 因此记成「取消」，
+  # 红的 job 仍是红的。不碰发包门：章只由 mark-publishable 在全绿后写。
+  stop-release:
+    needs: [tests]
+    if: ${{ failure() && needs.tests.result == 'failure' && github.event_name == 'workflow_dispatch' && github.event.inputs.channel != 'debug' && github.event.inputs.build_only != 'true' && (github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v0') || startsWith(github.event.release.tag_name, 'v1') || startsWith(github.event.release.tag_name, 'v2') || startsWith(github.event.release.tag_name, 'v3') || startsWith(github.event.release.tag_name, 'v4') || startsWith(github.event.release.tag_name, 'v5') || startsWith(github.event.release.tag_name, 'v6') || startsWith(github.event.release.tag_name, 'v7') || startsWith(github.event.release.tag_name, 'v8') || startsWith(github.event.release.tag_name, 'v9')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      # 撤 run。本 job 不编译、不跑测试。
+      actions: write
+    steps:
+    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      env:
+        FUSHI_CI_EFFECT: none
+      with:
+        sparse-checkout: |
+          tool/release_stop.py
+          tool/ci_reuse_pr_results.py
+        sparse-checkout-cone-mode: false
+        persist-credentials: false
+    - name: Name what is red and cancel the rest of this release
+      if: ${{ success() }}
+      env:
+        FUSHI_CI_EFFECT: store
+        GH_TOKEN: ${{ github.token }}
+        RELEASE_TITLE: Release ${{ github.event.inputs.channel }}
+      run: python3 tool/release_stop.py
 
   # 发包门的章（2026-12-30）：合并不再等 CI，改在发包前强制。tests 全绿就给这个提交写
   # commit status `release-gate`=success；release-desktop.yml（桌面 / iOS / TestFlight）与
