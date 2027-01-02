@@ -865,6 +865,15 @@ class _MangaSourceIdentity {
     _log('SourceLibraryScanner dropped non-manga placeholder $bookKey ($path)');
   }
 
+  /// 滚回本批尚未提交事务的索引与待落盘集合（事务失败时调用，避免外层 finally
+  /// 把已回滚批次的认领写进 `source_entries`）。
+  void rollbackRecorded(Iterable<String> rels) {
+    for (final String rel in rels) {
+      index.remove(rel);
+      _unsavedRels.remove(rel);
+    }
+  }
+
   /// 内存里的索引里**丢了就找不回来**的未落盘改动涉及的源：新导入的卷（[record]）
   /// 与「不是漫画」的结论（[reject]）。
   ///
@@ -2343,6 +2352,26 @@ class _BookSourceIdentity {
   Future<void> persistRecorded(String path) =>
       index.persist(db, <String>[relOf(path)]);
 
+  /// 批量持久化一批 [record] 记下的认领 / 关联（与批量写书同一事务提交）。
+  Future<void> persistRecordedBatch(Iterable<String> paths) {
+    final List<String> rels = <String>[
+      for (final String path in paths) relOf(path),
+    ];
+    if (rels.isEmpty) return Future<void>.value();
+    return index.persist(db, rels);
+  }
+
+  /// 滚回本批未提交事务在内存中记下的认领与标题/uid 索引。
+  void rollbackRecorded(
+    Iterable<({String rel, String titleKey, String uid})> entries,
+  ) {
+    for (final ({String rel, String titleKey, String uid}) e in entries) {
+      index.remove(e.rel);
+      _rowByTitleKey.remove(e.titleKey);
+      if (e.uid.isNotEmpty) _rowByUid.remove(e.uid);
+    }
+  }
+
   /// 撞上的同名行 [row] 没有来源、且宿主认这类行是早年扫描进来的旧行
   /// （[claimUnsourcedRows]）：按引擎 [adoptExistingBookForSource] 的保守判据（格式一致、
   /// EPUB 源文件名一致）回填本来源，返回回填后的行；认领不了原样返回。
@@ -2509,6 +2538,12 @@ MangaFolderPlan _planMangaVolumes({
   );
 }
 
+/// 书籍来源首次扫描默认每批原子提交的书本数（#5558 第二步 ④）。
+const int kScanBookCommitBatchSize = 20;
+
+/// 漫画来源首次扫描默认每批原子提交的卷数（#5558 第二步 ④）。
+const int kScanMangaCommitBatchSize = 10;
+
 /// Source-library scanner: scans one [SourceLibraryRow] root, inserts the media
 /// owned by this source, and writes back the scan result.
 class SourceLibraryScanner {
@@ -2518,13 +2553,29 @@ class SourceLibraryScanner {
     required BookAudiobookTranscribePort? transcribeAudiobook,
     MangaSevenZipExtractor? mangaSevenZipExtractor,
     void Function()? requestVideoContentFullHash,
+    int bookCommitBatchSize = kScanBookCommitBatchSize,
+    int mangaCommitBatchSize = kScanMangaCommitBatchSize,
+    @visibleForTesting
+    Future<void> Function(int batchIndex)? onBeforeBookBatchCommit,
+    @visibleForTesting
+    Future<void> Function(int batchIndex)? onBeforeMangaBatchCommit,
   }) : _host = host,
        _transcribeAudiobook = transcribeAudiobook,
        _videoRepo = VideoBookRepository(_db),
        _requestVideoContentFullHashOverride = requestVideoContentFullHash,
-       _mangaSevenZipExtractor = mangaSevenZipExtractor;
+       _mangaSevenZipExtractor = mangaSevenZipExtractor,
+       _bookCommitBatchSize = bookCommitBatchSize < 1 ? 1 : bookCommitBatchSize,
+       _mangaCommitBatchSize = mangaCommitBatchSize < 1
+           ? 1
+           : mangaCommitBatchSize,
+       _onBeforeBookBatchCommit = onBeforeBookBatchCommit,
+       _onBeforeMangaBatchCommit = onBeforeMangaBatchCommit;
 
   final FushiDatabase _db;
+  final int _bookCommitBatchSize;
+  final int _mangaCommitBatchSize;
+  final Future<void> Function(int batchIndex)? _onBeforeBookBatchCommit;
+  final Future<void> Function(int batchIndex)? _onBeforeMangaBatchCommit;
 
   /// 宿主端口：传输、锁与进度、PDF、音乐 / 游戏、缺失对账的护栏（见 [LibraryScanHost]）。
   final LibraryScanHost _host;
@@ -3920,113 +3971,259 @@ class SourceLibraryScanner {
         );
     // R5 候选：导入（或重复跳过）后仍没配上音频的非 PDF 书 → 它在库里的 bookKey。
     final Map<String, String> r5BookKeys = <String, String>{};
-    for (final ScanBookItem item in plan.books) {
-      _host.activity.reportImportItem(source.id, item.bookPath);
-      // 一本书的失败只作废这本书（与视频 BUG-2570、漫画逐卷记账同语义）。此前循环
-      // 只接重复信号，任何别的异常（坏 EPUB、下载中断）直接跳出：后面的书全不导，
-      // 远端来源的临时目录也不删。
+    // 分批写库队列（#5558 第二步 ④）：新 EPUB 先在锁外解压暂存，满批后在单事务内
+    // 原子落位并写 `epub_books` + `activity_events` + `source_entries`。
+    final List<({ScanBookItem item, StagedEpubImport staged})> pendingBatch =
+        <({ScanBookItem item, StagedEpubImport staged})>[];
+    int bookBatchIndex = 0;
+
+    Future<void> postCommitBook(ScanBookItem item, String bookKey) async {
+      if (item.audioPaths.isEmpty) {
+        if (!item.isPdf && !ambiguous.contains(item.bookPath)) {
+          r5BookKeys[item.bookPath] = bookKey;
+        }
+        return;
+      }
+      await _attachAudiobook(
+        item,
+        bookKey: bookKey,
+        fs: fs,
+        hasBookmark: hasBookmark,
+        referenceAudio: referenceAudio,
+        tally: tally,
+      );
+    }
+
+    Future<void> flushBookBatch() async {
+      if (pendingBatch.isEmpty) return;
+      final List<({ScanBookItem item, StagedEpubImport staged})> batch =
+          List<({ScanBookItem item, StagedEpubImport staged})>.of(pendingBatch);
+      pendingBatch.clear();
+      final Map<StagedEpubImport, ScanBookItem> itemByStaged =
+          <StagedEpubImport, ScanBookItem>{
+            for (final ({ScanBookItem item, StagedEpubImport staged}) entry
+                in batch)
+              entry.staged: entry.item,
+          };
+      final List<({String rel, String titleKey, String uid})> recordedForUndo =
+          <({String rel, String titleKey, String uid})>[];
+      final List<({ScanBookItem item, String bookKey})> committedBooks =
+          <({ScanBookItem item, String bookKey})>[];
+      final List<String> changedInBatch = <String>[];
+      int importedInBatch = 0;
+      final int currentBatchIdx = bookBatchIndex++;
+
       try {
-        String? bookKey;
-        final BookSourceRow? known = identity.knownRow(item.bookPath);
-        if (known != null) {
-          bookKey = known.bookKey;
-          // BUG-5569：认出是已入库的书不等于它的受管内容还在。
-          await _repairBookContent(
-            item,
-            known,
-            fs,
-            tally,
-            sourceChanged: false,
-          );
-          // 指纹与入库时一致：上一轮标过「原件已变更」的（原件又换回去了）撤掉。
-          identity.index.setChanged(
-            identity.relOf(item.bookPath),
-            changed: false,
-          );
-        } else if (identity.changedRow(item.bookPath, item)
-            case final BookSourceRow changed) {
-          // 原件已变更（拍板台 1DaVBFXQEIb）：仍是这本书，保留原指纹，等用户
-          // 手动刷新。受管内容丢了的照 BUG-5569 拿（变更后的）原件重建，重建了标记随之撤掉。
-          bookKey = changed.bookKey;
-          final bool rebuilt = await _repairBookContent(
-            item,
-            changed,
-            fs,
-            tally,
-            sourceChanged: identity.fingerprintChanged(item.bookPath),
-          );
-          if (identity.record(
-            item.bookPath,
-            item,
-            changed,
-            contentCurrent: rebuilt,
-          )) {
-            tally.changedPaths.add(item.bookPath);
-          }
-        } else {
-          final String? title = await _BookSourceIdentity.predictTitle(
-            item,
-            fs.isLocal,
-          );
-          BookSourceRow? taken = title == null
-              ? null
-              : identity.rowForTitle(title);
-          if (taken != null) taken = await identity.adoptUnsourced(item, taken);
-          if (taken != null) {
-            // 导入器用 DuplicatePolicy.skip() 也会判它重复：结论一样，不开包。
-            // 重建排在 [record] 之前：它要看的是「这份原件与入库时那份是否同一份」，
-            // record 会把索引里的指纹换成现在的；重建失败时也不记，下一轮重试。
-            final bool rebuilt =
-                identity.canRebuild(item.bookPath, item, taken) &&
-                await _repairBookContent(
-                  item,
-                  taken,
-                  fs,
-                  tally,
-                  sourceChanged: identity.fingerprintChanged(item.bookPath),
-                );
+        await EpubImporter.commitStagedBatch(
+          db: _db,
+          batch: <StagedEpubImport>[
+            for (final ({ScanBookItem item, StagedEpubImport staged}) entry
+                in batch)
+              entry.staged,
+          ],
+          onBeforeTransactionCommit:
+              (List<StagedEpubCommitOutcome> outcomes) async {
+                final List<String> pathsToPersist = <String>[];
+                for (final StagedEpubCommitOutcome outcome in outcomes) {
+                  final ScanBookItem item = itemByStaged[outcome.item]!;
+                  switch (outcome) {
+                    case StagedEpubImported(:final String bookKey):
+                      importedInBatch++;
+                      final BookSourceRow? row = await identity.rowOf(bookKey);
+                      if (row != null) {
+                        identity.record(
+                          item.bookPath,
+                          item,
+                          row,
+                          contentCurrent: true,
+                        );
+                        recordedForUndo.add((
+                          rel: identity.relOf(item.bookPath),
+                          titleKey: sanitizeTtuFilename(row.title),
+                          uid: row.uid,
+                        ));
+                        pathsToPersist.add(item.bookPath);
+                      }
+                      committedBooks.add((item: item, bookKey: bookKey));
+                    case StagedEpubSkippedDuplicate(
+                      :final String existingTitle,
+                    ):
+                      final String existingKey = sanitizeTtuFilename(
+                        existingTitle,
+                      );
+                      final BookSourceRow? existing = await identity.rowOf(
+                        existingKey,
+                      );
+                      if (existing != null) {
+                        final bool changed = identity.record(
+                          item.bookPath,
+                          item,
+                          existing,
+                          contentCurrent: false,
+                        );
+                        if (changed) changedInBatch.add(item.bookPath);
+                        recordedForUndo.add((
+                          rel: identity.relOf(item.bookPath),
+                          titleKey: sanitizeTtuFilename(existing.title),
+                          uid: existing.uid,
+                        ));
+                        pathsToPersist.add(item.bookPath);
+                        committedBooks.add((item: item, bookKey: existingKey));
+                      }
+                      _log(
+                        'SourceLibraryScanner skip duplicate book '
+                        '$existingTitle (${item.bookPath})',
+                      );
+                  }
+                }
+                await identity.persistRecordedBatch(pathsToPersist);
+                await _onBeforeBookBatchCommit?.call(currentBatchIdx);
+              },
+        );
+      } catch (_) {
+        identity.rollbackRecorded(recordedForUndo);
+        rethrow;
+      }
+
+      tally.imported += importedInBatch;
+      tally.changedPaths.addAll(changedInBatch);
+      for (final ({ScanBookItem item, String bookKey}) done in committedBooks) {
+        try {
+          await postCommitBook(done.item, done.bookKey);
+        } on NativeLibraryUnavailableError {
+          rethrow;
+        } catch (e, stack) {
+          if (e is DatabaseWorkCancelledException) rethrow;
+          tally.fail(done.item.bookPath, e, stack);
+          if (!await _sourceStillReachable(fs, source.rootPath)) rethrow;
+        }
+      }
+    }
+
+    try {
+      for (final ScanBookItem item in plan.books) {
+        _host.activity.reportImportItem(source.id, item.bookPath);
+        // 一本书的失败只作废这本书（与视频 BUG-2570、漫画逐卷记账同语义）。此前循环
+        // 只接重复信号，任何别的异常（坏 EPUB、下载中断）直接跳出：后面的书全不导，
+        // 远端来源的临时目录也不删。
+        try {
+          String? bookKey;
+          final BookSourceRow? known = identity.knownRow(item.bookPath);
+          if (known != null) {
+            bookKey = known.bookKey;
+            // BUG-5569：认出是已入库的书不等于它的受管内容还在。
+            await _repairBookContent(
+              item,
+              known,
+              fs,
+              tally,
+              sourceChanged: false,
+            );
+            // 指纹与入库时一致：上一轮标过「原件已变更」的（原件又换回去了）撤掉。
+            identity.index.setChanged(
+              identity.relOf(item.bookPath),
+              changed: false,
+            );
+          } else if (identity.changedRow(item.bookPath, item)
+              case final BookSourceRow changed) {
+            // 原件已变更（拍板台 1DaVBFXQEIb）：仍是这本书，保留原指纹，等用户
+            // 手动刷新。受管内容丢了的照 BUG-5569 拿（变更后的）原件重建，重建了标记随之撤掉。
+            bookKey = changed.bookKey;
+            final bool rebuilt = await _repairBookContent(
+              item,
+              changed,
+              fs,
+              tally,
+              sourceChanged: identity.fingerprintChanged(item.bookPath),
+            );
             if (identity.record(
               item.bookPath,
               item,
-              taken,
+              changed,
               contentCurrent: rebuilt,
             )) {
               tally.changedPaths.add(item.bookPath);
             }
-            await identity.persistRecorded(item.bookPath);
-            bookKey = taken.bookKey;
-            _log(
-              'SourceLibraryScanner skip duplicate book '
-              '${taken.title} (${item.bookPath})',
+          } else {
+            final String? title = await _BookSourceIdentity.predictTitle(
+              item,
+              fs.isLocal,
             );
+            BookSourceRow? taken = title == null
+                ? null
+                : identity.rowForTitle(title);
+            if (taken != null) {
+              taken = await identity.adoptUnsourced(item, taken);
+            }
+            if (taken != null) {
+              // 导入器用 DuplicatePolicy.skip() 也会判它重复：结论一样，不开包。
+              // 重建排在 [record] 之前：它要看的是「这份原件与入库时那份是否同一份」，
+              // record 会把索引里的指纹换成现在的；重建失败时也不记，下一轮重试。
+              final bool rebuilt =
+                  identity.canRebuild(item.bookPath, item, taken) &&
+                  await _repairBookContent(
+                    item,
+                    taken,
+                    fs,
+                    tally,
+                    sourceChanged: identity.fingerprintChanged(item.bookPath),
+                  );
+              if (identity.record(
+                item.bookPath,
+                item,
+                taken,
+                contentCurrent: rebuilt,
+              )) {
+                tally.changedPaths.add(item.bookPath);
+              }
+              await identity.persistRecorded(item.bookPath);
+              bookKey = taken.bookKey;
+              _log(
+                'SourceLibraryScanner skip duplicate book '
+                '${taken.title} (${item.bookPath})',
+              );
+            }
           }
-        }
-        bookKey ??= await _importOneBook(item, source, fs, identity, tally);
-        if (bookKey == null) continue;
-        if (item.audioPaths.isEmpty) {
-          if (!item.isPdf && !ambiguous.contains(item.bookPath)) {
-            r5BookKeys[item.bookPath] = bookKey;
+          if (bookKey != null) {
+            await postCommitBook(item, bookKey);
+            continue;
           }
-          continue;
+          if (item.isPdf) {
+            // PDF 走宿主栅格化端口，先提交前面攒好的 EPUB 批以保持顺序。
+            await flushBookBatch();
+            bookKey = await _importOneBook(item, source, fs, identity, tally);
+            if (bookKey != null) {
+              await postCommitBook(item, bookKey);
+            }
+            continue;
+          }
+          // 新 EPUB：锁外下载（若远端）并解压暂存，下载临时目录用完即删；满批后在
+          // 单书 try/catch 之外单事务原子写库。
+          final StagedEpubImport staged = await _stageOneEpub(item, source, fs);
+          pendingBatch.add((item: item, staged: staged));
+        } on NativeLibraryUnavailableError {
+          rethrow;
+        } catch (e, stack) {
+          // BUG-5387：库要关（换库）了，整次扫描停下，不当成单个文件失败接着扫。
+          if (e is DatabaseWorkCancelledException) rethrow;
+          tally.fail(item.bookPath, e, stack);
+          // 「这一本坏」才逐本隔离；连接断了就整轮结束——否则剩下的每本书都要各自
+          // 等一次下载失败，期间来源锁一直占着。
+          if (!await _sourceStillReachable(fs, source.rootPath)) rethrow;
         }
-        await _attachAudiobook(
-          item,
-          bookKey: bookKey,
-          fs: fs,
-          hasBookmark: hasBookmark,
-          referenceAudio: referenceAudio,
-          tally: tally,
-        );
-      } on NativeLibraryUnavailableError {
-        rethrow;
-      } catch (e, stack) {
-        // BUG-5387：库要关（换库）了，整次扫描停下，不当成单个文件失败接着扫。
-        if (e is DatabaseWorkCancelledException) rethrow;
-        tally.fail(item.bookPath, e, stack);
-        // 「这一本坏」才逐本隔离；连接断了就整轮结束——否则剩下的每本书都要各自
-        // 等一次下载失败，期间来源锁一直占着。
-        if (!await _sourceStillReachable(fs, source.rootPath)) rethrow;
+        // 整批事务写库在单书 try/catch 之外：事务失败直接中止本轮并由 finally 清理
+        // 未提交暂存，已提交的更早批次完好保留供下次断点续扫。
+        if (pendingBatch.length >= _bookCommitBatchSize) {
+          await flushBookBatch();
+        }
       }
+      await flushBookBatch();
+    } finally {
+      for (final ({ScanBookItem item, StagedEpubImport staged}) leftover
+          in pendingBatch) {
+        leftover.staged.disposeStaging();
+      }
+      pendingBatch.clear();
     }
 
     // R5：全部书导入完后统一按 EPUB 元数据标题配一次（结果与处理顺序无关；冲突的
@@ -4069,6 +4266,32 @@ class SourceLibraryScanner {
           if (!await _sourceStillReachable(fs, source.rootPath)) rethrow;
         }
       }
+    }
+  }
+
+  /// 锁外下载（若远端）并解压暂存一本 EPUB；下载临时目录用完即删。
+  Future<StagedEpubImport> _stageOneEpub(
+    ScanBookItem item,
+    SourceLibraryRow source,
+    SourceFileSystem fs,
+  ) async {
+    Directory? bookTmp;
+    String localBook = item.bookPath;
+    try {
+      if (!fs.isLocal) {
+        bookTmp = createScratchTempSync('m1c_scan_books_');
+        localBook = await fs.copyToLocal(item.bookPath, bookTmp.path);
+      }
+      return await EpubImporter.stageFromPath(
+        db: _db,
+        filePath: localBook,
+        fileName: p.basename(item.bookPath),
+        sourceFilePath: item.bookPath,
+        sourceId: source.id,
+        policy: _scanBookDuplicatePolicy,
+      );
+    } finally {
+      _deleteScanTempDir(bookTmp);
     }
   }
 
@@ -4753,7 +4976,63 @@ class SourceLibraryScanner {
     }
   }
 
-  /// 本地漫画来源逐卷导入（判据见 [_importManga]）。
+  /// 把一批已暂存的漫画卷在单事务内原子落位并写 `epub_books` + `activity_events`
+  /// + `source_entries`（#5558 第二步 ④）。本地与远端漫画首扫共用同一提交路径。
+  Future<void> _flushMangaBatch({
+    required List<({String path, StagedMangaImport staged})> pending,
+    required _MangaSourceIdentity id,
+    required _MangaVolumeTally tally,
+    required int batchIndex,
+  }) async {
+    if (pending.isEmpty) return;
+    final List<({String path, StagedMangaImport staged})> batch =
+        List<({String path, StagedMangaImport staged})>.of(pending);
+    pending.clear();
+    final Map<StagedMangaImport, String> pathByStaged =
+        <StagedMangaImport, String>{
+          for (final ({String path, StagedMangaImport staged}) entry in batch)
+            entry.staged: entry.path,
+        };
+    final List<String> recordedRels = <String>[];
+    int importedInBatch = 0;
+
+    try {
+      await MangaImporter.commitStagedBatch(
+        db: _db,
+        batch: <StagedMangaImport>[
+          for (final ({String path, StagedMangaImport staged}) entry in batch)
+            entry.staged,
+        ],
+        onBeforeTransactionCommit:
+            (List<StagedMangaCommitOutcome> outcomes) async {
+              for (final StagedMangaCommitOutcome outcome in outcomes) {
+                final String path = pathByStaged[outcome.item]!;
+                switch (outcome) {
+                  case StagedMangaImported(:final String bookKey):
+                    final bool counted = await id.finish(path, bookKey, null);
+                    recordedRels.add(id.relOf(path));
+                    if (counted) importedInBatch++;
+                  case StagedMangaSkippedDuplicate(:final String existingTitle):
+                    _log(
+                      'SourceLibraryScanner skip duplicate manga '
+                      '$existingTitle ($path)',
+                    );
+                }
+              }
+              await id.checkpoint();
+              await _onBeforeMangaBatchCommit?.call(batchIndex);
+            },
+      );
+    } catch (_) {
+      id.rollbackRecorded(recordedRels);
+      rethrow;
+    }
+
+    tally.imported += importedInBatch;
+  }
+
+  /// 本地漫画来源分批导入（判据见 [_importManga]）：新卷先在锁外拷图暂存，
+  /// 满批后单事务原子写库；就地重建与压缩包卷先提交已攒批次再走原路。
   Future<void> _importMangaLocal(
     ScanPlan plan,
     _MangaSourceIdentity id,
@@ -4768,87 +5047,148 @@ class SourceLibraryScanner {
       for (final ScanMangaFolderItem item in plan.mangaFolders)
         _MangaVolumeUnit.folder(item),
     ]);
-    for (final ScanMangaItem item in plan.mangas) {
-      final String path = item.mokuroPath;
-      await tally.attempt(path, () async {
-        final ({MangaRebuildTarget target, int pageCount})? repair = await id
-            .rebuildFor(_MangaVolumeUnit.manifest(item), fs);
-        if (repair == null && id.isIndexed(path)) return false;
-        // 标题与导入器同一派生（mokuro 顶层 title/volume，再退化文件名），显式传给
-        // 导入器，判据与落库用的是同一个标题。
-        // mokuro 旧版 `.html` manifest 没有 JSON 顶层，元数据按路径派生（与导入器
-        // 拼回的 `.mokuro` 顶层同一个函数）。
-        final String title = MangaImporter.deriveMokuroTitle(
-          isMokuroLegacyHtmlPath(path)
-              ? legacyMokuroRoot(path)
-              : _decodeMokuroRoot(await File(path).readAsString()),
-          p.basename(path),
-        );
-        final DuplicatePolicy? policy = repair != null
-            ? const DuplicatePolicy.skip()
-            : await id.policyFor(path, title);
-        if (policy == null) return false;
-        final String bookKey = await MangaImporter.importFromMokuroPath(
-          db: _db,
-          mokuroPath: path,
-          title: title,
-          sourceId: id.sourceId,
-          policy: policy,
-          rebuildInto: repair?.target,
-        );
-        return await id.finish(path, bookKey, repair);
-      });
+    final List<({String path, StagedMangaImport staged})> pendingBatch =
+        <({String path, StagedMangaImport staged})>[];
+    int mangaBatchIndex = 0;
+
+    Future<void> flush() async {
+      if (pendingBatch.isEmpty) return;
+      final int idx = mangaBatchIndex++;
+      await _flushMangaBatch(
+        pending: pendingBatch,
+        id: id,
+        tally: tally,
+        batchIndex: idx,
+      );
     }
-    for (final ScanMangaArchiveItem item in plan.mangaArchives) {
-      final String path = item.archivePath;
-      await tally.attempt(path, () async {
-        // 先查索引 / 负向表 / 重复判据（都只读库），全部放行才开包：已在库的卷每次
-        // 重扫都整包解压一遍、文字 EPUB 每次整本解析一遍，正是这几步要挡掉的。
-        final ({MangaRebuildTarget target, int pageCount})? repair = await id
-            .rebuildFor(_MangaVolumeUnit.archive(item), fs);
-        if (repair == null && (id.isIndexed(path) || id.isRejected(path))) {
+
+    try {
+      for (final ScanMangaItem item in plan.mangas) {
+        final String path = item.mokuroPath;
+        await tally.attempt(path, () async {
+          final ({MangaRebuildTarget target, int pageCount})? repair = await id
+              .rebuildFor(_MangaVolumeUnit.manifest(item), fs);
+          if (repair == null && id.isIndexed(path)) return false;
+          // 标题与导入器同一派生（mokuro 顶层 title/volume，再退化文件名），显式传给
+          // 导入器，判据与落库用的是同一个标题。
+          // mokuro 旧版 `.html` manifest 没有 JSON 顶层，元数据按路径派生（与导入器
+          // 拼回的 `.mokuro` 顶层同一个函数）。
+          final String title = MangaImporter.deriveMokuroTitle(
+            isMokuroLegacyHtmlPath(path)
+                ? legacyMokuroRoot(path)
+                : _decodeMokuroRoot(await File(path).readAsString()),
+            p.basename(path),
+          );
+          final DuplicatePolicy? policy = repair != null
+              ? const DuplicatePolicy.skip()
+              : await id.policyFor(path, title);
+          if (policy == null) return false;
+          if (repair != null) {
+            await flush();
+            final String bookKey = await MangaImporter.importFromMokuroPath(
+              db: _db,
+              mokuroPath: path,
+              title: title,
+              sourceId: id.sourceId,
+              policy: policy,
+              rebuildInto: repair.target,
+            );
+            return await id.finish(path, bookKey, repair);
+          }
+          final StagedMangaImport staged =
+              await MangaImporter.stageFromMokuroPath(
+                db: _db,
+                mokuroPath: path,
+                sourceFilePath: path,
+                title: title,
+                sourceId: id.sourceId,
+                policy: policy,
+              );
+          pendingBatch.add((path: path, staged: staged));
           return false;
+        });
+        if (pendingBatch.length >= _mangaCommitBatchSize) {
+          await flush();
         }
-        final String title = p.basenameWithoutExtension(path);
-        final DuplicatePolicy? policy = repair != null
-            ? const DuplicatePolicy.skip()
-            : await id.policyFor(path, title);
-        if (policy == null) return false;
-        final String? bookKey = await _importMangaCarrierFile(
-          localPath: path,
-          title: title,
-          sourceId: id.sourceId,
-          policy: policy,
-          rebuildInto: repair?.target,
-        );
-        if (bookKey == null) {
-          await id.rejectVolume(path, repair);
+      }
+      if (plan.mangaArchives.isNotEmpty) {
+        await flush();
+      }
+      for (final ScanMangaArchiveItem item in plan.mangaArchives) {
+        final String path = item.archivePath;
+        await tally.attempt(path, () async {
+          // 先查索引 / 负向表 / 重复判据（都只读库），全部放行才开包：已在库的卷每次
+          // 重扫都整包解压一遍、文字 EPUB 每次整本解析一遍，正是这几步要挡掉的。
+          final ({MangaRebuildTarget target, int pageCount})? repair = await id
+              .rebuildFor(_MangaVolumeUnit.archive(item), fs);
+          if (repair == null && (id.isIndexed(path) || id.isRejected(path))) {
+            return false;
+          }
+          final String title = p.basenameWithoutExtension(path);
+          final DuplicatePolicy? policy = repair != null
+              ? const DuplicatePolicy.skip()
+              : await id.policyFor(path, title);
+          if (policy == null) return false;
+          final String? bookKey = await _importMangaCarrierFile(
+            localPath: path,
+            title: title,
+            sourceId: id.sourceId,
+            policy: policy,
+            rebuildInto: repair?.target,
+          );
+          if (bookKey == null) {
+            await id.rejectVolume(path, repair);
+            return false;
+          }
+          return await id.finish(path, bookKey, repair);
+        });
+      }
+      for (final ScanMangaFolderItem item in plan.mangaFolders) {
+        final String path = item.folderPath;
+        await tally.attempt(path, () async {
+          final ({MangaRebuildTarget target, int pageCount})? repair = await id
+              .rebuildFor(_MangaVolumeUnit.folder(item), fs);
+          if (repair == null && id.isIndexed(path)) return false;
+          final String title = item.series?.title ?? p.basename(path);
+          final DuplicatePolicy? policy = repair != null
+              ? const DuplicatePolicy.skip()
+              : await id.policyFor(path, title);
+          if (policy == null) return false;
+          if (repair != null) {
+            await flush();
+            final String bookKey = await MangaImporter.importFromImageFolder(
+              db: _db,
+              imageDirPath: path,
+              title: title,
+              sourceId: id.sourceId,
+              policy: policy,
+              rebuildInto: repair.target,
+            );
+            return await id.finish(path, bookKey, repair);
+          }
+          final StagedMangaImport staged =
+              await MangaImporter.stageFromImageFolder(
+                db: _db,
+                imageDirPath: path,
+                sourceFilePath: path,
+                title: title,
+                sourceId: id.sourceId,
+                policy: policy,
+              );
+          pendingBatch.add((path: path, staged: staged));
           return false;
+        });
+        if (pendingBatch.length >= _mangaCommitBatchSize) {
+          await flush();
         }
-        return await id.finish(path, bookKey, repair);
-      });
-    }
-    for (final ScanMangaFolderItem item in plan.mangaFolders) {
-      final String path = item.folderPath;
-      await tally.attempt(path, () async {
-        final ({MangaRebuildTarget target, int pageCount})? repair = await id
-            .rebuildFor(_MangaVolumeUnit.folder(item), fs);
-        if (repair == null && id.isIndexed(path)) return false;
-        final String title = item.series?.title ?? p.basename(path);
-        final DuplicatePolicy? policy = repair != null
-            ? const DuplicatePolicy.skip()
-            : await id.policyFor(path, title);
-        if (policy == null) return false;
-        final String bookKey = await MangaImporter.importFromImageFolder(
-          db: _db,
-          imageDirPath: path,
-          title: title,
-          sourceId: id.sourceId,
-          policy: policy,
-          rebuildInto: repair?.target,
-        );
-        return await id.finish(path, bookKey, repair);
-      });
+      }
+      await flush();
+    } finally {
+      for (final ({String path, StagedMangaImport staged}) leftover
+          in pendingBatch) {
+        leftover.staged.disposeStaging();
+      }
+      pendingBatch.clear();
     }
   }
 
@@ -4958,32 +5298,79 @@ class SourceLibraryScanner {
     SourceFileSystem fs,
     _MangaVolumeTally tally,
   ) async {
-    for (final ScanMangaItem item in plan.mangas) {
-      await tally.attempt(
-        item.mokuroPath,
-        () => _importRemoteMokuroVolume(item: item, id: id, fs: fs),
+    final List<({String path, StagedMangaImport staged})> pendingBatch =
+        <({String path, StagedMangaImport staged})>[];
+    int mangaBatchIndex = 0;
+
+    Future<void> flush() async {
+      if (pendingBatch.isEmpty) return;
+      final int idx = mangaBatchIndex++;
+      await _flushMangaBatch(
+        pending: pendingBatch,
+        id: id,
+        tally: tally,
+        batchIndex: idx,
       );
     }
-    for (final ScanMangaArchiveItem item in plan.mangaArchives) {
-      await tally.attempt(
-        item.archivePath,
-        () => _importRemoteMangaCarrier(item: item, id: id, fs: fs),
-      );
-    }
-    for (final ScanMangaFolderItem item in plan.mangaFolders) {
-      await tally.attempt(
-        item.folderPath,
-        () => _importRemoteMangaFolder(item: item, id: id, fs: fs),
-      );
+
+    try {
+      for (final ScanMangaItem item in plan.mangas) {
+        await tally.attempt(
+          item.mokuroPath,
+          () => _importRemoteMokuroVolume(
+            item: item,
+            id: id,
+            fs: fs,
+            pendingBatch: pendingBatch,
+            flushBeforeRepair: flush,
+          ),
+        );
+        if (pendingBatch.length >= _mangaCommitBatchSize) {
+          await flush();
+        }
+      }
+      if (plan.mangaArchives.isNotEmpty) {
+        await flush();
+      }
+      for (final ScanMangaArchiveItem item in plan.mangaArchives) {
+        await tally.attempt(
+          item.archivePath,
+          () => _importRemoteMangaCarrier(item: item, id: id, fs: fs),
+        );
+      }
+      for (final ScanMangaFolderItem item in plan.mangaFolders) {
+        await tally.attempt(
+          item.folderPath,
+          () => _importRemoteMangaFolder(
+            item: item,
+            id: id,
+            fs: fs,
+            pendingBatch: pendingBatch,
+            flushBeforeRepair: flush,
+          ),
+        );
+        if (pendingBatch.length >= _mangaCommitBatchSize) {
+          await flush();
+        }
+      }
+      await flush();
+    } finally {
+      for (final ({String path, StagedMangaImport staged}) leftover
+          in pendingBatch) {
+        leftover.staged.disposeStaging();
+      }
+      pendingBatch.clear();
     }
   }
 
   /// 远端一卷 `.mokuro`：先过判据，放行才镜像页图并交本地导入器。
-  /// 返回 false = 已在库 / 按重复跳过，未下载页图。
+  /// 返回 false = 已在库 / 按重复跳过 / 已入批暂存，未立刻计数。
   Future<bool> _importRemoteMokuroVolume({
     required ScanMangaItem item,
     required _MangaSourceIdentity id,
     required SourceFileSystem fs,
+    List<({String path, StagedMangaImport staged})>? pendingBatch,
+    Future<void> Function()? flushBeforeRepair,
   }) async {
     final ({MangaRebuildTarget target, int pageCount})? repair = await id
         .rebuildFor(_MangaVolumeUnit.manifest(item), fs);
@@ -4994,6 +5381,8 @@ class SourceLibraryScanner {
         id: id,
         fs: fs,
         repair: repair,
+        pendingBatch: pendingBatch,
+        flushBeforeRepair: flushBeforeRepair,
       );
     }
     final String mokuroName = sourceEntryBasename(item.mokuroPath);
@@ -5090,17 +5479,31 @@ class SourceLibraryScanner {
       }
       final String localMokuro = p.join(tmp.path, mokuroName);
       await File(localMokuro).writeAsString(jsonStr, flush: true);
-      final String bookKey = await MangaImporter.importFromMokuroPath(
+      if (repair != null || pendingBatch == null) {
+        if (repair != null) await flushBeforeRepair?.call();
+        final String bookKey = await MangaImporter.importFromMokuroPath(
+          db: _db,
+          mokuroPath: localMokuro,
+          title: title,
+          sourceId: id.sourceId,
+          policy: policy,
+          // 远端镜像临时目录，finally 里整个删掉：页图直接移进书目录。
+          pageSource: MangaPageSource.disposable,
+          rebuildInto: repair?.target,
+        );
+        return await id.finish(item.mokuroPath, bookKey, repair);
+      }
+      final StagedMangaImport staged = await MangaImporter.stageFromMokuroPath(
         db: _db,
         mokuroPath: localMokuro,
+        sourceFilePath: item.mokuroPath,
         title: title,
         sourceId: id.sourceId,
         policy: policy,
-        // 远端镜像临时目录，finally 里整个删掉：页图直接移进书目录。
         pageSource: MangaPageSource.disposable,
-        rebuildInto: repair?.target,
       );
-      return await id.finish(item.mokuroPath, bookKey, repair);
+      pendingBatch.add((path: item.mokuroPath, staged: staged));
+      return false;
     } finally {
       try {
         tmp.deleteSync(recursive: true);
@@ -5117,6 +5520,8 @@ class SourceLibraryScanner {
     required _MangaSourceIdentity id,
     required SourceFileSystem fs,
     ({MangaRebuildTarget target, int pageCount})? repair,
+    List<({String path, StagedMangaImport staged})>? pendingBatch,
+    Future<void> Function()? flushBeforeRepair,
   }) async {
     final String htmlName = sourceEntryBasename(item.mokuroPath);
     final String parentDir = _remoteParentDir(item.mokuroPath);
@@ -5150,17 +5555,31 @@ class SourceLibraryScanner {
       );
       final String localHtml = p.join(root.path, htmlName);
       File(localHtml).writeAsStringSync('');
-      final String bookKey = await MangaImporter.importFromMokuroPath(
+      if (repair != null || pendingBatch == null) {
+        if (repair != null) await flushBeforeRepair?.call();
+        final String bookKey = await MangaImporter.importFromMokuroPath(
+          db: _db,
+          mokuroPath: localHtml,
+          title: title,
+          sourceId: id.sourceId,
+          policy: policy,
+          // 远端镜像临时目录，finally 里整个删掉：页图直接移进书目录。
+          pageSource: MangaPageSource.disposable,
+          rebuildInto: repair?.target,
+        );
+        return await id.finish(item.mokuroPath, bookKey, repair);
+      }
+      final StagedMangaImport staged = await MangaImporter.stageFromMokuroPath(
         db: _db,
         mokuroPath: localHtml,
+        sourceFilePath: item.mokuroPath,
         title: title,
         sourceId: id.sourceId,
         policy: policy,
-        // 远端镜像临时目录，finally 里整个删掉：页图直接移进书目录。
         pageSource: MangaPageSource.disposable,
-        rebuildInto: repair?.target,
       );
-      return await id.finish(item.mokuroPath, bookKey, repair);
+      pendingBatch.add((path: item.mokuroPath, staged: staged));
+      return false;
     } finally {
       try {
         tmp.deleteSync(recursive: true);
@@ -5224,6 +5643,8 @@ class SourceLibraryScanner {
     required ScanMangaFolderItem item,
     required _MangaSourceIdentity id,
     required SourceFileSystem fs,
+    List<({String path, StagedMangaImport staged})>? pendingBatch,
+    Future<void> Function()? flushBeforeRepair,
   }) async {
     final ({MangaRebuildTarget target, int pageCount})? repair = await id
         .rebuildFor(_MangaVolumeUnit.folder(item), fs);
@@ -5241,17 +5662,31 @@ class SourceLibraryScanner {
       await _mirrorRemoteMangaPages(fs, id, item.folderPath, volumeDir);
       // 页序 / 宽高 / 缺页判据全部交给本地导入器对镜像目录再枚举一次
       // （enumerateMangaPages），与本地散图卷同一口径，不另写一套。
-      final String bookKey = await MangaImporter.importFromImageFolder(
+      if (repair != null || pendingBatch == null) {
+        if (repair != null) await flushBeforeRepair?.call();
+        final String bookKey = await MangaImporter.importFromImageFolder(
+          db: _db,
+          imageDirPath: volumeDir.path,
+          title: title,
+          sourceId: id.sourceId,
+          policy: policy,
+          // 远端镜像临时目录，finally 里整个删掉：页图直接移进书目录。
+          pageSource: MangaPageSource.disposable,
+          rebuildInto: repair?.target,
+        );
+        return await id.finish(item.folderPath, bookKey, repair);
+      }
+      final StagedMangaImport staged = await MangaImporter.stageFromImageFolder(
         db: _db,
         imageDirPath: volumeDir.path,
+        sourceFilePath: item.folderPath,
         title: title,
         sourceId: id.sourceId,
         policy: policy,
-        // 远端镜像临时目录，finally 里整个删掉：页图直接移进书目录。
         pageSource: MangaPageSource.disposable,
-        rebuildInto: repair?.target,
       );
-      return await id.finish(item.folderPath, bookKey, repair);
+      pendingBatch.add((path: item.folderPath, staged: staged));
+      return false;
     } finally {
       try {
         tmp.deleteSync(recursive: true);
