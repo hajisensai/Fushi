@@ -2788,6 +2788,19 @@ final Map<String, Map<String, RegExp>> _reviewedNonCommandWrites =
       'fushi/test/tools/git_objects_test.dart': <String, RegExp>{
         'alias.hang': RegExp(r'^!sleep \d+$'),
       },
+      // 临时仓库里的信箱与过滤器：写一个标记文件、等到另一个出现再照常做，用来造
+      // 「取到一半、加到一半」；不碰 Dart。
+      'fushi/test/tools/sched_cloud_test.dart': <String, RegExp>{
+        'remote.origin.uploadpack': RegExp(
+          r'^f\(\) \{ touch "\$1/\.\./fetch\.at"; while \[ ! -e '
+          r'"\$1/\.\./fetch\.go" \]; do sleep 0\.1; done; '
+          r'git-upload-pack "\$@"; \}; f$',
+        ),
+        'filter.slow.clean': RegExp(
+          r'^touch \.\./add\.at; while \[ ! -e \.\./add\.go \]; '
+          r'do sleep 0\.1; done; cat$',
+        ),
+      },
       // 临时仓库夹具：驱动注册成 `sh "$entry" %O %A %B`，`entry` 是本仓
       // tool/git_hooks/bugs_index_merge_driver.sh 的绝对路径——经的正是本文件
       // 实跑场景覆盖的入口脚本，只是路径换成绝对路径。

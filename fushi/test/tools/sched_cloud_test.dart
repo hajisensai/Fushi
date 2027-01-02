@@ -743,6 +743,26 @@ void main() {
         'beat': await cloud.store('v2'),
       });
       await pc.tips();
+      Matcher gaveUp({required bool ranOut}) => throwsA(
+        isA<CloudBoxGaveUp>().having(
+          (CloudBoxGaveUp e) => e.ranOut,
+          'ranOut',
+          ranOut,
+        ),
+      );
+      // Another process's: it looks again and again, and listens once.
+      final _Heard never = _Heard();
+      final CloudBox other = end('pc');
+      await expectLater(
+        other.git(
+          <String>['hash-object', '-w', '--stdin'],
+          input: 'y',
+          within: const Duration(seconds: 1),
+          stop: never,
+        ),
+        gaveUp(ranOut: true),
+      );
+      expect(never.listeners, 1);
       bool stored = false, fetched = false;
       final Future<String> store = pc.store('x').whenComplete(() {
         stored = true;
@@ -751,21 +771,6 @@ void main() {
           .fetch(out)
           .then((Map<String, String> f) => pc.read(f['beat']!))
           .whenComplete(() => fetched = true);
-      Matcher gaveUp({required bool ranOut}) => throwsA(
-        isA<CloudBoxGaveUp>().having(
-          (CloudBoxGaveUp e) => e.ranOut,
-          'ranOut',
-          ranOut,
-        ),
-      );
-      await expectLater(
-        pc.git(
-          <String>['hash-object', '-w', '--stdin'],
-          input: 'y',
-          within: const Duration(milliseconds: 300),
-        ),
-        gaveUp(ranOut: true),
-      );
       // Behind [store] in this process, and not past its turn.
       final Completer<void> stop = Completer<void>();
       final Future<String> stopped = pc.git(
@@ -937,15 +942,13 @@ void main() {
           .listSync()
           .where((FileSystemEntity e) => e.path.endsWith('.pack'))
           .length;
-      int most = 0;
       for (int i = 0; i < 40; i++) {
         final String blob = await cloud.store('$i');
         await cloud.publish(out, <String, String>{'beat': blob});
         expect((await pc.fetch(out))['beat'], blob);
-        if (packs() > most) most = packs();
-        if (packs() < most) return;
+        if (packs() <= i) return;
       }
-      fail('40 fetches, and all $most packs are still there');
+      fail('40 fetches, and all ${packs()} packs are still there');
     }, timeout: const Timeout(Duration(minutes: 2)));
 
     test('同一份信箱仓库几个调度器同时取连跑 50 轮不失败（#6336）', () async {
@@ -3159,6 +3162,24 @@ class _WakeLink extends CloudLink {
   Future<bool> offer({
     void Function(Map<int, CloudWanted> others)? asked,
   }) async => true;
+}
+
+/// Nobody stops it; how many wait for that.
+class _Heard implements Future<void> {
+  final Future<void> _never = Completer<void>().future;
+  int listeners = 0;
+
+  @override
+  Future<R> then<R>(
+    FutureOr<R> Function(void value) onValue, {
+    Function? onError,
+  }) {
+    listeners++;
+    return _never.then<R>(onValue, onError: onError);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 String _dartExecutable() {
