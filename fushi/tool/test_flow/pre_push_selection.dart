@@ -165,6 +165,9 @@ Set<String> directImpactTests({
       sameNameTests.add('${base.substring(0, base.length - 5)}_test.dart');
     }
   }
+  if (sameNameTests.isEmpty && helperNames.isEmpty && importKeys.isEmpty) {
+    return out;
+  }
   for (final MapEntry<String, String> t in testSources.entries) {
     final String src = t.value;
     if (sameNameTests.contains(t.key.split('/').last) ||

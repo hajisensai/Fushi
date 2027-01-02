@@ -4980,6 +4980,44 @@ void main() {
       expect(place(kSchedReserveAfter.inMicroseconds - _sec).single.job, 'S');
     });
 
+    // 2027-01-02: with a round worked out again for every job in the line, two
+    // thirds of a day played with urgent work was this question.
+    test('what each of a line waits for is what it is told by itself, and the '
+        'daemon asks for the whole line at once', () {
+      final SchedWorld world = _world(
+        <SchedNode>[_local(), _remote('mac', slots: 1)],
+        <SchedJob>[
+          for (int i = 0; i < 6; i++)
+            _job(
+              'J$i',
+              submittedUs: i,
+              remoteAllowed: i.isEven,
+              memMb: 3000 + 2500 * i,
+              pending: _units(3, 60000),
+            ),
+        ],
+        running: <SchedRunning>[
+          _run('t1', 'other', kSchedLocalNode, 0, estMs: 60000),
+        ],
+      );
+      final List<SchedNodeWait> Function(String job) line = schedWaitsIn(world);
+      List<String> told(List<SchedNodeWait> waits) => <String>[
+        for (final SchedNodeWait w in waits)
+          '${w.node} ${w.kind.name} ${w.why}',
+      ];
+      for (int round = 0; round < 2; round++) {
+        for (final SchedJob j in world.jobs) {
+          expect(told(line(j.id)), told(schedWaits(world, j.id)));
+        }
+      }
+      expect(world.jobs.expand((SchedJob j) => line(j.id)), isNotEmpty);
+      expect(line('gone'), isEmpty);
+      expect(
+        File('tool/sched/sched_daemon.dart').readAsStringSync(),
+        isNot(contains('schedWaits(')),
+      );
+    });
+
     test('the clock starts at the first memory block and runs on', () {
       expect(
         schedBlockedSince(previousUs: null, memoryBlocked: false, nowUs: _now),

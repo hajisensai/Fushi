@@ -18,7 +18,7 @@ import 'package:path/path.dart' as p;
 /// 至少有一份逐字节完整的；目标位置原有的内容原样不动。
 ///
 /// 计划形状 × 搬法 × 搬移阶段的第 k 步失败 × 回滚阶段的第 k 步失败，逐一跑完后逐文件核对。
-enum _Shape {
+enum DataRootPlanShape {
   /// 自定义专属根：documents 整树一次改名。
   wholeTree,
 
@@ -86,11 +86,11 @@ class _World {
     _write(oldSupport, 'fushi.db', List<int>.filled(2048, 5));
     _write(oldSupport, 'local_audio_1.db', <int>[9, 9, 9]);
     _write(oldSupport, 'sub/x.bin', <int>[8]);
-    if (shape == _Shape.sharedDocuments) {
+    if (shape == DataRootPlanShape.sharedDocuments) {
       _write(oldDocs, 'my_notes.txt', utf8.encode('user file'));
     }
 
-    if (shape == _Shape.mergeSupport) {
+    if (shape == DataRootPlanShape.mergeSupport) {
       final Directory docs = Directory(p.join(tmp.path, 'default', 'data'));
       final Directory support = Directory(p.join(tmp.path, 'platform'));
       target = DataRootMigrationTarget.defaultLocation(
@@ -111,7 +111,7 @@ class _World {
     if (platformFixed) {
       for (final Directory support in <Directory>[
         oldSupport,
-        if (shape == _Shape.mergeSupport) target.supportRoot,
+        if (shape == DataRootPlanShape.mergeSupport) target.supportRoot,
       ]) {
         for (final String rel in const <String>[
           'browser_extension_crx.key',
@@ -130,7 +130,7 @@ class _World {
     };
   }
 
-  final _Shape shape;
+  final DataRootPlanShape shape;
   late final Directory tmp;
   late final Directory oldDocs;
   late final Directory oldSupport;
@@ -166,7 +166,7 @@ class _World {
     oldSupportRoot: oldSupport,
     target: target,
     closeResources: closeResources,
-    documentsTopLevelIncludeNames: shape == _Shape.sharedDocuments
+    documentsTopLevelIncludeNames: shape == DataRootPlanShape.sharedDocuments
         ? _owned
         : null,
     commitLocation: (DataRootMigrationTarget _) => commit(),
@@ -247,7 +247,7 @@ class _World {
 
 /// 跑一次并核对。返回本次所有指定的故障是否都真的触发了（没触发 = k 已越过末尾）。
 Future<bool> _run({
-  required _Shape shape,
+  required DataRootPlanShape shape,
   required _Mode mode,
   _LateFailure late = _LateFailure.none,
   _Fault? move,
@@ -335,7 +335,7 @@ const _Fault _allDiscards = _Fault(DataRootMigrationStep.discardCopy, null);
 /// 收集一组故障的结果：跑完整组再一起报，不在第一个上停下。
 class _Sweep {
   _Sweep(this.shape, this.mode);
-  final _Shape shape;
+  final DataRootPlanShape shape;
   final _Mode mode;
   final List<String> problems = <String>[];
   int runs = 0;
@@ -369,79 +369,79 @@ class _Sweep {
   );
 }
 
-void main() {
-  for (final _Shape shape in _Shape.values) {
-    for (final _Mode mode in _Mode.values) {
-      final String name = '${shape.name} × ${mode.name}';
-      // 搬移的第 k 步失败；回滚正常 / 整批改名搬不回 / 完全搬不回 / 副本删不掉。
-      for (final DataRootMigrationStep step in <DataRootMigrationStep>[
-        if (mode != _Mode.copy) DataRootMigrationStep.moveRename,
-        if (mode != _Mode.rename) DataRootMigrationStep.moveCopy,
-        if (mode != _Mode.rename) DataRootMigrationStep.moveFlush,
-      ]) {
-        test('$name：第 k 次 ${step.name} 失败不丢数据', () async {
+/// 落盘、校验、清旧位置、链接与进程消失。
+void main() => dataRootMigrationFailureTests();
+
+/// 故障矩阵按计划形状各扫一遍（搬法 × 第 k 步失败），每种形状半分钟上下，各放一个测试文件。
+void dataRootRollbackFaultSweep(DataRootPlanShape shape) {
+  for (final _Mode mode in _Mode.values) {
+    final String name = '${shape.name} × ${mode.name}';
+    // 搬移的第 k 步失败；回滚正常 / 整批改名搬不回 / 完全搬不回 / 副本删不掉。
+    for (final DataRootMigrationStep step in <DataRootMigrationStep>[
+      if (mode != _Mode.copy) DataRootMigrationStep.moveRename,
+      if (mode != _Mode.rename) DataRootMigrationStep.moveCopy,
+      if (mode != _Mode.rename) DataRootMigrationStep.moveFlush,
+    ]) {
+      test('$name：第 k 次 ${step.name} 失败不丢数据', () async {
+        final _Sweep sweep = _Sweep(shape, mode);
+        int k = 1;
+        while (await sweep.run(move: _Fault(step, k))) {
+          final _Fault move = _Fault(step, k++);
+          await sweep.run(move: move, rollback: <_Fault>[_allRenamesBack]);
+          await sweep.run(
+            move: move,
+            rollback: <_Fault>[_allRenamesBack, _allCopiesBack],
+            passes: 2,
+          );
+          await sweep.run(move: move, rollback: <_Fault>[_allDiscards]);
+        }
+        expect(k, greaterThan(1), reason: '一次都没注入成功');
+        sweep.finish();
+      });
+    }
+    // 续传改写 / 提交失败；回滚的第 k 步再失败，回滚跑一遍与两遍。
+    for (final _LateFailure late in <_LateFailure>[
+      _LateFailure.rebase,
+      _LateFailure.commit,
+    ]) {
+      for (final int passes in <int>[1, 2]) {
+        test('$name：${late.name} 失败后回滚也出错，不丢数据（回滚 $passes 遍）', () async {
           final _Sweep sweep = _Sweep(shape, mode);
-          int k = 1;
-          while (await sweep.run(move: _Fault(step, k))) {
-            final _Fault move = _Fault(step, k++);
-            await sweep.run(move: move, rollback: <_Fault>[_allRenamesBack]);
-            await sweep.run(
-              move: move,
-              rollback: <_Fault>[_allRenamesBack, _allCopiesBack],
-              passes: 2,
-            );
-            await sweep.run(move: move, rollback: <_Fault>[_allDiscards]);
+          for (final List<_Fault> rollback in <List<_Fault>>[
+            <_Fault>[],
+            <_Fault>[_allRenamesBack, _allCopiesBack],
+            <_Fault>[_allDiscards],
+          ]) {
+            await sweep.run(late: late, rollback: rollback, passes: passes);
           }
-          expect(k, greaterThan(1), reason: '一次都没注入成功');
+          for (final (DataRootMigrationStep step, List<_Fault> also)
+              in <(DataRootMigrationStep, List<_Fault>)>[
+                (DataRootMigrationStep.restoreRename, <_Fault>[]),
+                (DataRootMigrationStep.restoreCopy, <_Fault>[_allRenamesBack]),
+                (DataRootMigrationStep.restoreFlush, <_Fault>[_allRenamesBack]),
+                (DataRootMigrationStep.discardCopy, <_Fault>[]),
+              ]) {
+            int k = 1;
+            while (await sweep.run(
+              late: late,
+              rollback: <_Fault>[...also, _Fault(step, k)],
+              passes: passes,
+            )) {
+              k++;
+            }
+          }
           sweep.finish();
         });
       }
-      // 续传改写 / 提交失败；回滚的第 k 步再失败，回滚跑一遍与两遍。
-      for (final _LateFailure late in <_LateFailure>[
-        _LateFailure.rebase,
-        _LateFailure.commit,
-      ]) {
-        for (final int passes in <int>[1, 2]) {
-          test('$name：${late.name} 失败后回滚也出错，不丢数据（回滚 $passes 遍）', () async {
-            final _Sweep sweep = _Sweep(shape, mode);
-            for (final List<_Fault> rollback in <List<_Fault>>[
-              <_Fault>[],
-              <_Fault>[_allRenamesBack, _allCopiesBack],
-              <_Fault>[_allDiscards],
-            ]) {
-              await sweep.run(late: late, rollback: rollback, passes: passes);
-            }
-            for (final (DataRootMigrationStep step, List<_Fault> also)
-                in <(DataRootMigrationStep, List<_Fault>)>[
-                  (DataRootMigrationStep.restoreRename, <_Fault>[]),
-                  (
-                    DataRootMigrationStep.restoreCopy,
-                    <_Fault>[_allRenamesBack],
-                  ),
-                  (
-                    DataRootMigrationStep.restoreFlush,
-                    <_Fault>[_allRenamesBack],
-                  ),
-                  (DataRootMigrationStep.discardCopy, <_Fault>[]),
-                ]) {
-              int k = 1;
-              while (await sweep.run(
-                late: late,
-                rollback: <_Fault>[...also, _Fault(step, k)],
-                passes: passes,
-              )) {
-                k++;
-              }
-            }
-            sweep.finish();
-          });
-        }
-      }
     }
   }
+}
 
+/// 矩阵之外的：落盘、校验、清旧位置、链接与进程消失。建链接的只有这里，单独成函数，扫故障矩阵
+/// 的测试文件就不必派给走得通目录链接的节点（dist_plan.dart 的 DistEntryScan 按声明认）。
+void dataRootMigrationFailureTests() {
   // BUG-6404：提交之后就会删源，断电时系统缓存里没写下去的内容就没了。
-  for (final _Shape shape in _Shape.values) {
+  for (final DataRootPlanShape shape in DataRootPlanShape.values) {
     test('${shape.name}：提交之前每个复制出的文件都已落盘', () async {
       final _World world = _World(shape);
       addTearDown(world.dispose);
@@ -479,7 +479,7 @@ void main() {
 
   // 校验通过之后、搬移之前，目标位置冒出同名内容（别的进程写的）。
   for (final _Mode mode in _Mode.values) {
-    for (final _Shape shape in _Shape.values) {
+    for (final DataRootPlanShape shape in DataRootPlanShape.values) {
       test('${shape.name} × ${mode.name}：目标位置原有的同名内容不被覆盖、不被删', () async {
         for (final String rel in <String>[
           'documents/fushi_books/B/a.html',
@@ -542,7 +542,7 @@ void main() {
   }
 
   test('搬走之后旧位置又被写了新内容：不删新内容，搬不回的留在新位置并告诉用户', () async {
-    final _World world = _World(_Shape.wholeTree);
+    final _World world = _World(DataRootPlanShape.wholeTree);
     addTearDown(world.dispose);
     final File late = File(p.join(world.oldDocs.path, 'late.log'));
     final File conflict = File(
@@ -593,7 +593,7 @@ void main() {
     );
   });
 
-  for (final _Shape shape in _Shape.values) {
+  for (final DataRootPlanShape shape in DataRootPlanShape.values) {
     test('${shape.name}：搬回时有文件正被占用（真句柄），其余照常搬回，被占用的那个不丢', () async {
       final _World world = _World(shape);
       RandomAccessFile? handle;
@@ -632,7 +632,7 @@ void main() {
   }
 
   test('改名报错但其实已经生效：照样算搬走了，失败后搬得回来', () async {
-    final _World world = _World(_Shape.sharedDocuments);
+    final _World world = _World(DataRootPlanShape.sharedDocuments);
     addTearDown(world.dispose);
     final DataRootMigrator migrator = DataRootMigrator(
       testHooks: DataRootMigratorTestHooks(
@@ -662,7 +662,7 @@ void main() {
   });
 
   test('回滚后换个时机重试迁移：能正常完成', () async {
-    for (final _Shape shape in _Shape.values) {
+    for (final DataRootPlanShape shape in DataRootPlanShape.values) {
       final _World world = _World(shape);
       await expectLater(
         const DataRootMigrator().migrate(
@@ -682,7 +682,7 @@ void main() {
   });
 
   group('复制期间别的程序动了新位置', () {
-    for (final _Shape shape in _Shape.values) {
+    for (final DataRootPlanShape shape in DataRootPlanShape.values) {
       test('${shape.name}：它放进来的文件、它改过的副本都不删', () async {
         final _World world = _World(shape);
         addTearDown(world.dispose);
@@ -720,7 +720,7 @@ void main() {
   });
 
   group('迁移成功后清旧位置', () {
-    for (final _Shape shape in _Shape.values) {
+    for (final DataRootPlanShape shape in DataRootPlanShape.values) {
       for (final _Mode mode in <_Mode>[_Mode.rename, _Mode.copy]) {
         test('${shape.name} × ${mode.name}：搬走之后写进旧位置的内容保留并回报', () async {
           final _World world = _World(shape);
@@ -793,7 +793,10 @@ void main() {
           );
           expect(reported, isFalse);
           expect(world.oldSupport.existsSync(), isFalse);
-          expect(world.oldDocs.existsSync(), shape == _Shape.sharedDocuments);
+          expect(
+            world.oldDocs.existsSync(),
+            shape == DataRootPlanShape.sharedDocuments,
+          );
         });
       }
     }
@@ -805,7 +808,7 @@ void main() {
       Link(path).createSync(target);
     }
 
-    for (final _Shape shape in _Shape.values) {
+    for (final DataRootPlanShape shape in DataRootPlanShape.values) {
       test('${shape.name}：在新位置建出同样的链接，指向搬走内容的改指新位置', () async {
         final _World world = _World(shape);
         addTearDown(world.dispose);
@@ -930,7 +933,7 @@ void main() {
   });
 
   test('目标位置的空目录删不掉（只读）：说清是哪个目录，不说成文件被占用', () async {
-    final _World world = _World(_Shape.mergeSupport);
+    final _World world = _World(DataRootPlanShape.mergeSupport);
     addTearDown(world.dispose);
     DataRootMigrationException? error;
     try {
@@ -958,7 +961,7 @@ void main() {
   });
 
   group('BUG-6371：每一步之后进程消失（断电/强杀），只靠磁盘账本启动恢复', () {
-    for (final _Shape shape in _Shape.values) {
+    for (final DataRootPlanShape shape in DataRootPlanShape.values) {
       for (final _Mode mode in <_Mode>[_Mode.rename, _Mode.copy]) {
         test('${shape.name} × ${mode.name}：第 k 次账本落盘后强杀，启动恢复完整且不建空库', () async {
           int k = 1;
@@ -989,7 +992,8 @@ void main() {
                   oldSupportRoot: world.oldSupport,
                   target: world.target,
                   journalFile: journal,
-                  documentsTopLevelIncludeNames: shape == _Shape.sharedDocuments
+                  documentsTopLevelIncludeNames:
+                      shape == DataRootPlanShape.sharedDocuments
                       ? _owned
                       : null,
                   commitLocation: (DataRootMigrationTarget _) async {
@@ -1096,7 +1100,7 @@ void main() {
     }
 
     test('账本末尾被断电截断半行时仍能安全恢复，头行损坏则拒绝启动且保留账本', () async {
-      final _World world = _World(_Shape.wholeTree);
+      final _World world = _World(DataRootPlanShape.wholeTree);
       addTearDown(world.dispose);
       final File journal = File(p.join(world.tmp.path, 'data_root_move.json'));
       try {
@@ -1181,7 +1185,7 @@ void main() {
     test('末行截在多字节字符的每一个字节上都能恢复；坏字节在中间行仍算损坏', () async {
       final List<int> line = utf8.encode('{"t":"unit","p":0,"u":1,"src":"D:/書');
       for (int cut = 1; cut <= 3; cut++) {
-        final _World world = _World(_Shape.wholeTree);
+        final _World world = _World(DataRootPlanShape.wholeTree);
         final File journal = await crashAt(world, 'unit');
         await journal.writeAsBytes(
           line.sublist(0, line.length - cut),
@@ -1203,7 +1207,7 @@ void main() {
         world.dispose();
       }
 
-      final _World world = _World(_Shape.wholeTree);
+      final _World world = _World(DataRootPlanShape.wholeTree);
       addTearDown(world.dispose);
       final File journal = await crashAt(world, 'unit');
       await journal.writeAsBytes(<int>[
@@ -1221,7 +1225,7 @@ void main() {
     });
 
     test('同一份账本并发恢复只跑一次，两边拿到同一个结果；跑完后再调重新读账本', () async {
-      final _World world = _World(_Shape.wholeTree);
+      final _World world = _World(DataRootPlanShape.wholeTree);
       addTearDown(world.dispose);
       final File journal = await crashAt(world, 'phase:committing', copy: true);
       final Completer<bool> gate = Completer<bool>();
@@ -1247,7 +1251,7 @@ void main() {
     });
 
     test('复制完成不单独占一行（不单独刷盘），提交前全部落盘：新位置被别的程序改过的副本不删', () async {
-      final _World world = _World(_Shape.wholeTree);
+      final _World world = _World(DataRootPlanShape.wholeTree);
       addTearDown(world.dispose);
       final File journal = await crashAt(world, 'phase:committing', copy: true);
       final List<Map<String, Object?>> records = <Map<String, Object?>>[
@@ -1288,7 +1292,7 @@ void main() {
     });
 
     test('恢复时旧位置被新文件占住：抛恢复失败异常、写明数据位置并保留账本，不建空库', () async {
-      final _World world = _World(_Shape.wholeTree);
+      final _World world = _World(DataRootPlanShape.wholeTree);
       addTearDown(world.dispose);
       final File journal = File(p.join(world.tmp.path, 'data_root_move.json'));
       try {
@@ -1338,7 +1342,7 @@ void main() {
     });
 
     test('崩在 committing 窗口且 prefs 已提交时，启动恢复补完清理而不回滚', () async {
-      final _World world = _World(_Shape.wholeTree);
+      final _World world = _World(DataRootPlanShape.wholeTree);
       addTearDown(world.dispose);
       final File journal = File(p.join(world.tmp.path, 'data_root_move.json'));
       try {

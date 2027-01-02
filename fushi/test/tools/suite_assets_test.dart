@@ -32,6 +32,45 @@ void main() {
     );
   }
 
+  test('a directory is looked through for variants once, however many files '
+      'of it a pubspec names', () {
+    final Set<String> files = <String>{
+      for (int i = 0; i < 40; i++) 'fushi/assets/$i.png',
+      'fushi/assets/2.0x/7.png',
+      'fushi/assets/notes/7.png',
+    };
+    final BundleRules real = rulesFor(files);
+    final Map<String, int> asked = <String, int>{};
+    final BundleRules counted = BundleRules(
+      isFile: real.isFile,
+      isDirectory: real.isDirectory,
+      namesIn: (String dir) {
+        asked[dir] = (asked[dir] ?? 0) + 1;
+        return real.namesIn(dir);
+      },
+      libOf: real.libOf,
+      isOutside: real.isOutside,
+    );
+    final List<PlacedAsset> placed = counted.place(
+      'fushi',
+      DeclaredAssets(
+        assets: <DeclaredAsset>[
+          DeclaredAsset(Uri.parse('assets/'), AssetKind.asset),
+        ],
+      ),
+    );
+    expect(placed, hasLength(41));
+    expect(
+      placed.singleWhere((PlacedAsset p) => p.name == 'assets/7.png').variants,
+      <String, String>{
+        'assets/7.png': 'fushi/assets/7.png',
+        'assets/2.0x/7.png': 'fushi/assets/2.0x/7.png',
+      },
+    );
+    // Once for its files, once for its variants.
+    expect(asked['fushi/assets'], 2);
+  });
+
   group('PlannedBundle duplicate asset names', () {
     test('first entry wins for the same bundle name', () {
       const String key = 'packages/eng/own/o.txt';
