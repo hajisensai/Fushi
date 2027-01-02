@@ -1,6 +1,7 @@
+import 'dart:math' as math;
 import 'dart:ui' show Color;
 
-import 'package:drift/drift.dart' hide isNull;
+import 'package:drift/drift.dart' hide isNotNull, isNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/lyrics_mode_html.dart';
@@ -8,6 +9,7 @@ import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_player_contract.d
 import 'package:fushi/src/reader/audio_highlight_style.dart';
 import 'package:fushi/src/reader/reader_content_styles.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 
@@ -121,6 +123,70 @@ void main() {
       expect(s.background, hl);
       expect(s.text, const Color(0xFFB00020));
     });
+
+    double contrastRatio(Color a, Color b) {
+      final double la = a.computeLuminance();
+      final double lb = b.computeLuminance();
+      return (math.max(la, lb) + 0.05) / (math.min(la, lb) + 0.05);
+    }
+
+    test('带纸色时，关底色退回字色把低对比度底色调整到 ≥ 4.5:1（浅纸变深、深纸变亮）', () {
+      // M3E 浅纸淡底色
+      final AudioHighlightStyle light = resolveAudioHighlightStyle(
+        highlight: const Color(0xA6D4E3FF),
+        showBackground: false,
+        customTextColor: 0,
+        pageBackground: const Color(0xFFF6FAFD),
+      );
+      expect(light.background.a, 0);
+      expect(light.text!.a, 1);
+      expect(
+        contrastRatio(light.text!, const Color(0xFFF6FAFD)),
+        greaterThanOrEqualTo(4.5),
+      );
+
+      // M3E 深纸暗底色
+      final AudioHighlightStyle dark = resolveAudioHighlightStyle(
+        highlight: const Color(0x99344862),
+        showBackground: false,
+        customTextColor: 0,
+        pageBackground: const Color(0xFF0F1417),
+      );
+      expect(dark.background.a, 0);
+      expect(dark.text!.a, 1);
+      expect(
+        contrastRatio(dark.text!, const Color(0xFF0F1417)),
+        greaterThanOrEqualTo(4.5),
+      );
+    });
+
+    test('带纸色时，高对比度高亮色原样沿用；无彩色高亮色借用 fallbackAccent', () {
+      // 已经高对比度且高彩度的蓝色
+      final AudioHighlightStyle vivid = resolveAudioHighlightStyle(
+        highlight: const Color(0x661565C0),
+        showBackground: false,
+        customTextColor: 0,
+        pageBackground: const Color(0xFFFFFFFF),
+      );
+      expect(vivid.text, const Color(0xFF1565C0));
+
+      // 无彩色灰高亮色：改借强调色相，避免与中性黑字撞色
+      final AudioHighlightStyle gray = resolveAudioHighlightStyle(
+        highlight: const Color(0x66808080),
+        showBackground: false,
+        customTextColor: 0,
+        pageBackground: const Color(0xFFFFFFFF),
+        fallbackAccent: const Color(0xFF006A6A),
+      );
+      expect(gray.text, isNotNull);
+      expect(
+        contrastRatio(gray.text!, const Color(0xFFFFFFFF)),
+        greaterThanOrEqualTo(4.5),
+      );
+      // 借用青色强调色后不再是 R==G==B 的中性灰
+      final Color c = gray.text!;
+      expect((c.r - c.g).abs() + (c.g - c.b).abs(), greaterThan(0.05));
+    });
   });
 
   group('ReaderSettings 高亮样式偏好', () {
@@ -217,6 +283,48 @@ void main() {
         einkMode: true,
       );
       expect(plainCueRule(eink), isNull);
+      expect(eink, contains('--fushi-sentence-audio-recolor: 0;'));
+      expect(eink, isNot(contains(':not(#fushi-hl):not(#fushi-hl-s)')));
+    });
+
+    test('三种模式 × 四组合：::highlight 写字面量色、高特异性覆盖压过书内与链接色', () async {
+      final ReaderSettings settings = await _settings();
+      for (final ReaderViewMode mode in ReaderViewMode.values) {
+        await settings.setViewMode(mode);
+
+        // 背景开、字色关：不改字色，::highlight 不写 color，不发高特异性换色块
+        final String bgOnly = ReaderContentStyles.css(
+          settings: settings,
+          sentenceAudioHighlightColor: 'rgba(135,206,235,0.40)',
+        );
+        expect(bgOnly, contains('--fushi-sentence-audio-recolor: 0;'));
+        final RegExpMatch? hlOff = RegExp(
+          r'::highlight\(fushi-sentence-audio\)\s*\{([^{}]*)\}',
+        ).firstMatch(bgOnly);
+        expect(hlOff, isNotNull);
+        expect(hlOff!.group(1), isNot(contains(RegExp(r'(?:^|\s)color:'))));
+        expect(bgOnly, isNot(contains(':not(#fushi-hl):not(#fushi-hl-s)')));
+
+        // 换字色（关底色或底色+自定义字色）：::highlight 写字面量色，高特异性块在 a 之后
+        final String recolored = ReaderContentStyles.css(
+          settings: settings,
+          sentenceAudioHighlightColor: 'rgba(0,0,0,0.00)',
+          sentenceAudioTextColor: 'rgba(211,47,47,1.00)',
+        );
+        expect(recolored, contains('--fushi-sentence-audio-recolor: 1;'));
+        final RegExpMatch? hlOn = RegExp(
+          r'::highlight\(fushi-sentence-audio\)\s*\{([^{}]*)\}',
+        ).firstMatch(recolored);
+        expect(hlOn, isNotNull);
+        expect(hlOn!.group(1), contains('color: rgba(211,47,47,1.00);'));
+        expect(hlOn.group(1), isNot(contains('var(--')));
+        final int linkIdx = recolored.indexOf('\na {\n');
+        final int recolorIdx = recolored.indexOf(
+          '.fushi-sentence-audio-cue.fushi-sentence-audio-active:not(#fushi-hl):not(#fushi-hl-s)',
+        );
+        expect(linkIdx, isNonNegative);
+        expect(recolorIdx, greaterThan(linkIdx));
+      }
     });
   });
 

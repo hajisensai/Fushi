@@ -692,6 +692,22 @@ body::after {
     final String selectionTextImportant = selectionText == null
         ? 'inherit'
         : '$selectionText !important';
+    // 有声书当前句字色（resolveAudioHighlightStyle 的 text）：设了（关底色默认改字色
+    // 或用户自定义字色）就让当前句的全部绘制路径（::highlight、wrapper span、ruby 分流
+    // class、SRT .fushi-active 及其带色后代）换成这个字色；没设时沿用正文 / 书本原色，
+    // 墨水屏用下划线标当前句、不换字色。
+    final String? sentenceAudioText = einkMode ? null : sentenceAudioTextColor;
+    final String sentenceAudioHighlightCss = sentenceAudioText == null
+        ? '::highlight(fushi-sentence-audio) {\n'
+              '  background-color: transparent;\n'
+              '}'
+        : '::highlight(fushi-sentence-audio) {\n'
+              '  color: $sentenceAudioText;\n'
+              '  background-color: transparent;\n'
+              '}';
+    final String sentenceAudioElementColor = sentenceAudioText == null
+        ? 'inherit'
+        : 'var(--fushi-sentence-audio-text-color) !important';
     // 振假名不在窄条底色上（窄条只按基字画，BUG-110）：换了字色的查词 ruby 里 rt 留在
     // 注音 / 正文原色，否则反色时白字落在白纸上。
     final String selectionRubyTextCss = selectionText == null
@@ -1103,6 +1119,7 @@ $pageBreakCss
 :root {
   --fushi-sentence-audio-text-color: ${sentenceAudioTextColor ?? colors.textColor};
   --fushi-sentence-audio-background-color: ${sentenceAudioHighlightColor ?? colors.sentenceAudioHighlightColor};
+  --fushi-sentence-audio-recolor: ${sentenceAudioText != null ? 1 : 0};
 ${highlightStrokeCssVariables(settings.highlightStrokeConfigs, einkMode: einkMode, darkBackground: isDarkBackground(colors.backgroundColor), paperColor: colors.backgroundColor, inkColor: colors.textColor, motionEnabled: motionEnabled)}}
 ${_authorTypeCss(settings, userFontFamily)}
 html {
@@ -1354,13 +1371,10 @@ ${favoriteHighlightUnderlineOverrideCss(settings.highlightStrokeConfig(Highlight
   background-color: transparent !important;
   color: $selectionTextImportant;
 }
-::highlight(fushi-sentence-audio) {
-  color: var(--fushi-sentence-audio-text-color);
-  background-color: transparent;
-}
+$sentenceAudioHighlightCss
 /* BUG-110：sentenceAudioHighlight 跟随高亮里 <ruby> 元素用 class（不走 ::highlight，避免竖排双绘）。 */
 ruby.fushi-sentence-audio-ruby-active {
-  color: var(--fushi-sentence-audio-text-color) !important;
+  color: $sentenceAudioElementColor;
   background-color: transparent !important;
 }
 /* BUG-125：同一 <ruby> 同时带查词+音频两个 class 时，振假名字也只显示查词层（查词优先）。 */
@@ -1376,7 +1390,7 @@ ruby.fushi-selection-ruby-active.fushi-sentence-audio-ruby-active {
 /* 有声书当前句：wrapper 只管字色，底色由窄条层画（整句同一行的片段并成一条圆角窄条，
    被振假名拆开的 wrapper 之间不留缝、不叠色，BUG-2780 / 2806 / 3326 的缝与接头一并消失）。 */
 .fushi-sentence-audio-cue.fushi-sentence-audio-active {
-  color: var(--fushi-sentence-audio-text-color) !important;
+  color: $sentenceAudioElementColor;
   background-color: transparent !important;
 }
 /* BUG-2806 起基字 wrapper 在 <ruby> 里面：查词 ruby 里的 wrapper 让出字色（BUG-125 查词优先）。 */
@@ -1447,7 +1461,7 @@ ${einkMode ? '' : _plainCueActiveCss(customText: sentenceAudioTextColor != null)
 a {
   color: ${linkColor ?? colors.linkColor} !important;
 }
-${einkMode ? _einkOverrideCss(einkDark: einkDark) : ''}
+${_sentenceAudioRecolorCss(textColor: sentenceAudioText, selectionTextValue: selectionTextValue)}${einkMode ? _einkOverrideCss(einkDark: einkDark) : ''}
 ''';
   }
 
@@ -1507,6 +1521,37 @@ ruby.fushi-hl-$color-ruby-active {
         '$color'
         '  background-color: transparent !important;\n'
         '}';
+  }
+
+  /// 当前句换字色（关底色默认改字色或用户自定义字色，且非墨水屏）时的高特异性覆盖规则。
+  ///
+  /// 排在 `a { color !important }` 之后并以双 `:not(#…)`（特异性 `(2, *, *)`）压过书内
+  /// id + `!important`、内联 `style="color:…"`、以及 `author_styles.js` 的 `(1, 5, 0)`
+  /// 换色规则，同时覆盖当前句内部的带色后代（`<span>`/`<rb>`/`<a>`/`<font>`）；注音
+  /// `<rt>`/`<rtc>`/`<rp>` 与查词选区（BUG-125 查词优先）显式让位。
+  static String _sentenceAudioRecolorCss({
+    required String? textColor,
+    required String selectionTextValue,
+  }) {
+    if (textColor == null) return '';
+    return '''
+.fushi-sentence-audio-cue.fushi-sentence-audio-active:not(#fushi-hl):not(#fushi-hl-s),
+.fushi-sentence-audio-cue.fushi-sentence-audio-active:not(#fushi-hl):not(#fushi-hl-s) *:not(rt):not(rtc):not(rp):not(.fushi-dict-highlight):not(.fushi-selection-ruby-active),
+ruby.fushi-sentence-audio-ruby-active:not(#fushi-hl):not(#fushi-hl-s),
+ruby.fushi-sentence-audio-ruby-active:not(#fushi-hl):not(#fushi-hl-s) *:not(rt):not(rtc):not(rp):not(.fushi-dict-highlight):not(.fushi-selection-ruby-active),
+.fushi-active:not(#fushi-hl):not(#fushi-hl-s),
+.fushi-active:not(#fushi-hl):not(#fushi-hl-s) *:not(rt):not(rtc):not(rp):not(.fushi-dict-highlight):not(.fushi-selection-ruby-active) {
+  color: var(--fushi-sentence-audio-text-color) !important;
+}
+ruby.fushi-selection-ruby-active.fushi-sentence-audio-ruby-active:not(#fushi-hl):not(#fushi-hl-s),
+ruby.fushi-selection-ruby-active.fushi-sentence-audio-ruby-active:not(#fushi-hl):not(#fushi-hl-s) *:not(rt):not(rtc):not(rp),
+ruby.fushi-selection-ruby-active .fushi-sentence-audio-cue.fushi-sentence-audio-active:not(#fushi-hl):not(#fushi-hl-s),
+ruby.fushi-selection-ruby-active .fushi-sentence-audio-cue.fushi-sentence-audio-active:not(#fushi-hl):not(#fushi-hl-s) *,
+.fushi-active .fushi-selection-ruby-active:not(#fushi-hl):not(#fushi-hl-s) *:not(rt):not(rtc):not(rp),
+.fushi-active .fushi-dict-highlight:not(#fushi-hl):not(#fushi-hl-s) {
+  color: $selectionTextValue !important;
+}
+''';
   }
 
   /// 墨水屏模式覆盖块（追加在正文 CSS 最末尾，级联优先级最高）。

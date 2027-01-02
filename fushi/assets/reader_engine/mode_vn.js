@@ -794,6 +794,7 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
   initialHighlights: [],
   nativeSelectionActive: false,
   activeCueId: null,
+  activeSelectorCue: null,
   sentenceAudioCues: [],
   sentenceAudioCueMap: new Map(),
   // cue id → 在源章节里按原文重定位后的 {start, len}（见 resolveSentenceAudioCueSpans）。
@@ -2997,6 +2998,7 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
     if (window.__fushiLanes) window.__fushiLanes.repaint();
     if (this.revealComplete) this.applyCurrentScreenHighlights();
     if (this.revealComplete) this.refreshSentenceAudioCuePresentation();
+    if (this.revealComplete) this.applyActiveSelectorCue();
     // 文字领读：新屏的句子首尾报给宿主（宿主侧没开文字领读时直接丢弃）。
     this.reportTextLeadsScreenCues(false);
   },
@@ -3245,6 +3247,7 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
     if (window.__fushiLanes) window.__fushiLanes.repaint();
     this.applyCurrentScreenHighlights();
     this.refreshSentenceAudioCuePresentation();
+    this.applyActiveSelectorCue();
   },
   patchHighlightsForVisualNovel: function() {
     var highlights = window.fushiHighlights;
@@ -3723,6 +3726,8 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
   clearSentenceAudioCue: function() {
     this.clearSentenceAudioCuePresentation();
     this.activeCueId = null;
+    this.activeSelectorCue = null;
+    this.applyActiveSelectorCue();
   },
   refreshSentenceAudioCuePresentation: function() {
     if (!this.activeCueId) return;
@@ -3737,6 +3742,8 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
     this.clearSentenceAudioTargets();
     this.setSentenceAudioCueData([]);
     this.activeCueId = null;
+    this.activeSelectorCue = null;
+    this.applyActiveSelectorCue();
   },
   // BUG-3328：拆包裹与合并文本节点都经 __fushiLiveRanges（定义在选区脚本），查词选区的
   // 「节点 + 偏移」与 live Range 换算到合并后的节点，不随被并掉的节点一起失效。
@@ -4143,8 +4150,25 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
   // screenIndexForCharOffset 判成 -1、静默丢弃——正是 BUG-1742 本身的形状。
   // 宿主（audiobook_bridge.dart）是 fire-and-forget 的 evaluateJavascript，不消费
   // 返回值，改成 Promise 对调用方零影响。
+  applyActiveSelectorCue: function() {
+    try {
+      var scope = this.screen;
+      if (!scope || !scope.querySelectorAll) return;
+      Array.prototype.forEach.call(
+        scope.querySelectorAll('.fushi-active'),
+        function(el) { el.classList.remove('fushi-active'); }
+      );
+      if (!this.activeSelectorCue || !this.revealComplete) return;
+      var clone = scope.querySelector(this.activeSelectorCue);
+      if (clone && clone.classList) clone.classList.add('fushi-active');
+    } catch (_ignored) {}
+  },
   highlightSelectorCue: async function(selector, reveal, pauseEnabled, fromChapterStart) {
-    if (!selector) return null;
+    if (!selector) {
+      this.activeSelectorCue = null;
+      this.applyActiveSelectorCue();
+      return null;
+    }
     await this.ensureReady();
     var root = this.contentRoot();
     var node = (root && root.querySelector) ? root.querySelector(selector) : null;
@@ -4155,20 +4179,7 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
     var locate = () => this.screenIndexForCharOffset(position ? position.startChar : -1);
     var index = locate();
     if (index < 0) return null;
-    var markActive = (function() {
-      // 当前屏是克隆出来的，class 每次 renderScreen 都会重建——所以只能在
-      // 渲染之后打，且不必清理旧的（下一次渲染自然没有）。
-      try {
-        var scope = this.screen;
-        if (!scope || !scope.querySelectorAll) return;
-        Array.prototype.forEach.call(
-          scope.querySelectorAll('.fushi-active'),
-          function(el) { el.classList.remove('fushi-active'); }
-        );
-        var clone = scope.querySelector(selector);
-        if (clone && clone.classList) clone.classList.add('fushi-active');
-      } catch (_ignored) {}
-    }).bind(this);
+    this.activeSelectorCue = selector;
     if (reveal && this.pauseAtCrossedMediaScreen(index, pauseEnabled, fromChapterStart)) {
       return this.calculateProgress();
     }
@@ -4176,11 +4187,11 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
       // reveal=false 是「别打断用户当前阅读位置」的显式请求，不许翻屏。
       if (!reveal) return null;
       this.renderScreen(index, true, locate);
-      markActive();
+      this.applyActiveSelectorCue();
       return this.calculateProgress();
     }
     if (reveal && !this.revealComplete) this.completeCurrentReveal();
-    markActive();
+    this.applyActiveSelectorCue();
     return null;
   },
   // BUG-1743：VN 此前完全没有 scrollToSearchMatch，而宿主是裸调
