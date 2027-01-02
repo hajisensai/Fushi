@@ -4744,6 +4744,8 @@ final RegExp _inertKey = RegExp(
   r'|push\.negotiate'
   // 收到多少个对象以内就地解开而不存成包，只是个数目。
   r'|fetch\.unpacklimit'
+  // 包攒到几个就值得整理，也只是个数目。
+  r'|gc\.autopacklimit'
   // 单个传输的开关（always / never / user）；`ext` 传输会执行命令，开它不算无害
   // （只认关掉，见 [_inertOnlyAs]）。
   r'|protocol\.(?!ext\.)[\w+-]+\.allow|fetch\.negotiationalgorithm'

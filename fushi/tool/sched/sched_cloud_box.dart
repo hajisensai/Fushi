@@ -1030,12 +1030,6 @@ class CloudBox {
           // two seconds. Only a push reads it.
           '-c',
           'push.negotiate=false',
-          // It would pack the directory of this one fetch ([_Aside]), not the
-          // repository: [_tidy] does that.
-          '-c',
-          'maintenance.auto=false',
-          '-c',
-          'gc.auto=0',
           ...args,
         ],
         workingDirectory: at ?? repo,
@@ -1340,7 +1334,8 @@ class CloudBox {
       // leave out. `refs/worktree/` is [aside]'s own, and a pattern has to have
       // somewhere to go. Nor the refs the repository's own configuration names
       // (`--refmap=`). What makes it a partial clone is said here: written to
-      // the configuration, two at once would fail over that file.
+      // the configuration, two at once would fail over that file. And no gc
+      // after it: that would be of [aside]'s objects ([_tidy]).
       if (partial) {
         await git(
           <String>[
@@ -1350,6 +1345,10 @@ class CloudBox {
             'remote.origin.promisor=true',
             '-c',
             'remote.origin.partialclonefilter=blob:none',
+            '-c',
+            'maintenance.auto=false',
+            '-c',
+            'gc.auto=0',
             'fetch',
             '--quiet',
             '--no-tags',
@@ -1368,6 +1367,10 @@ class CloudBox {
       } else {
         await git(
           <String>[
+            '-c',
+            'maintenance.auto=false',
+            '-c',
+            'gc.auto=0',
             'fetch',
             '--quiet',
             '--no-tags',
@@ -1418,8 +1421,8 @@ class CloudBox {
 
   Future<void> _gc(String at, {required bool partial}) async {
     try {
-      // `gc.auto` as git has it: [_gitNow] turns it off. Of a partial
-      // repository git has to know that, or what was left out is missing.
+      // Of a partial repository git has to know that, or what was left out is
+      // missing.
       if (partial) {
         await git(
           <String>[
@@ -1427,8 +1430,6 @@ class CloudBox {
             'remote.origin.promisor=true',
             '-c',
             'remote.origin.partialclonefilter=blob:none',
-            '-c',
-            'gc.auto=6700',
             '-c',
             'gc.autoDetach=false',
             'gc',
@@ -1440,15 +1441,7 @@ class CloudBox {
         );
       } else {
         await git(
-          <String>[
-            '-c',
-            'gc.auto=6700',
-            '-c',
-            'gc.autoDetach=false',
-            'gc',
-            '--auto',
-            '--quiet',
-          ],
+          <String>['-c', 'gc.autoDetach=false', 'gc', '--auto', '--quiet'],
           at: at,
           within: const Duration(minutes: 10),
         );
@@ -2090,6 +2083,10 @@ class CloudBox {
           <String>[
             '-c',
             'fetch.negotiationAlgorithm=noop',
+            '-c',
+            'maintenance.auto=false',
+            '-c',
+            'gc.auto=0',
             'fetch',
             '--progress',
             '--no-tags',
