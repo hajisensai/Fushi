@@ -656,7 +656,7 @@ Future<SchedClient> _connectScope({
 }) async {
   final Directory state = scope.stateDir;
   if (scope.shared && !scope.leads && toolDir != null) {
-    return _connectAsClient(
+    return schedConnectAsClient(
       state: state,
       scope: scope,
       toolDir: toolDir,
@@ -733,10 +733,25 @@ Future<SchedClient> _connectScope({
   throw StateError('sched: could not connect to the scheduler: $lastProblem');
 }
 
+/// Why the shared daemon at [ep] should be checked or replaced by the released
+/// code ([rel]) before a non-leading client uses it; null when [ep] already
+/// says it is released and is at least [rel]'s generation.
+String? _sharedUpgradeWhy(SchedEndpoint ep, SchedReleased rel) {
+  if (!ep.released) {
+    return 'the shared scheduler does not say that it is released';
+  }
+  if (ep.generation < rel.generation) {
+    return 'the shared scheduler (generation ${ep.generation}) is older than '
+        'the released generation ${rel.generation} ($kSchedReleasedRef)';
+  }
+  return null;
+}
+
 /// Connects to the shared daemon from a checkout that may not start it
-/// ([SchedScope.leads]): the released code does, when none answers, or an
-/// older one than this client, or one that is not released.
-Future<SchedClient> _connectAsClient({
+/// ([SchedScope.leads]): the released code does, when none answers, when the
+/// running one is older than the released generation or this client, or when
+/// it does not say that it is released.
+Future<SchedClient> schedConnectAsClient({
   required Directory state,
   required SchedScope scope,
   required String toolDir,
@@ -744,26 +759,65 @@ Future<SchedClient> _connectAsClient({
   required Map<String, String> env,
   required String? distConfig,
   void Function(String line)? log,
+  SchedReleased? Function(String toolDir)? released,
+  SchedEnsureReleasedFn ensureReleased = schedEnsureReleased,
 }) async {
+  final SchedReleased? rel = released != null
+      ? released(toolDir)
+      : (scope.released ?? schedReadReleased(toolDir, environment: env));
   Object? problem = 'no scheduler answers in ${state.path}';
+  Object? ensureError;
   for (final bool again in <bool>[false, true]) {
     final SchedEndpoint? ep = SchedEndpoint.read(state);
-    // Not released, and the released code left it: that is older than this
-    // rule, and what the machine has.
-    if (ep != null && (ep.released || again)) {
+    final String? upgradeWhy = !again && ep != null && rel != null
+        ? _sharedUpgradeWhy(ep, rel)
+        : null;
+    // Before trying [ep]: if it is unreleased or behind the registered
+    // released generation, let the released code retire it and start the new
+    // generation first. On the second pass (after ensureReleased ran once),
+    // accept whatever compatible daemon is there (e.g. a released daemon older
+    // than the `released` flag, or the previous generation if the new one
+    // could not start).
+    if (ep != null && upgradeWhy == null && (ep.released || again)) {
       final _Hello h = await _hello(ep, purpose, distConfig);
-      if (h.client case final SchedClient client) return client;
-      if (h.newer case final String newer) throw StateError(newer);
-      problem = h.older ? 'it is an older generation' : h.problem;
+      if (h.client case final SchedClient client) {
+        if (again ||
+            rel == null ||
+            (h.generation ?? rel.generation) >= rel.generation) {
+          return client;
+        }
+        await client.close();
+        problem =
+            'the shared scheduler (generation ${h.generation}) is older than '
+            'the released generation ${rel.generation}';
+      } else {
+        if (h.newer case final String newer) throw StateError(newer);
+        problem = h.older ? 'it is an older generation' : h.problem;
+      }
     }
     if (again) break;
-    log?.call('sched: ${scope.why}; starting the released scheduler');
-    await schedEnsureReleased(
-      toolDir: toolDir,
-      heavyDir: scope.heavyDir,
-      environment: env,
-      distConfig: distConfig,
-      log: log,
+    log?.call(
+      upgradeWhy == null
+          ? 'sched: ${scope.why}; starting the released scheduler'
+          : 'sched: $upgradeWhy; starting the released scheduler',
+    );
+    try {
+      await ensureReleased(
+        toolDir: toolDir,
+        heavyDir: scope.heavyDir,
+        environment: env,
+        distConfig: distConfig,
+        log: log,
+      );
+    } on Object catch (e) {
+      ensureError = e;
+      log?.call('sched: the released scheduler did not start: $e');
+    }
+  }
+  if (ensureError != null) {
+    throw StateError(
+      'sched: could not connect to the scheduler: '
+      'the released scheduler did not start ($ensureError); $problem',
     );
   }
   throw StateError('sched: could not connect to the scheduler: $problem');
@@ -994,7 +1048,9 @@ class SchedDelegateLink {
     this.log,
     SchedReleased? Function(String toolDir)? released,
     SchedEnsureReleasedFn? ensureReleased,
-  }) : _released = released ?? schedReadReleased,
+  }) : _released =
+           released ??
+           ((String dir) => schedReadReleased(dir, environment: environment)),
        _ensureReleased = ensureReleased ?? schedEnsureReleased;
 
   /// The machine's heavy directory: the shared daemon's state is its
@@ -1029,67 +1085,80 @@ class SchedDelegateLink {
   Future<SchedDelegateHello> _open() async {
     final String? tool = toolDir;
     final SchedReleased? rel = tool == null ? null : _released(tool);
-    // Where the released code itself is older than that word, it leaves the
-    // daemon as it is.
-    final bool unsaid =
-        rel != null && SchedEndpoint.read(_sharedState)?.released == false;
-    if (unsaid) {
+    Object? ensureError;
+    for (final bool again in <bool>[false, true]) {
+      final SchedEndpoint? ep = SchedEndpoint.read(_sharedState);
+      // Where the released code itself is older than the `released` flag, it
+      // leaves the daemon as it is.
+      final String? upgradeWhy = !again && ep != null && rel != null
+          ? _sharedUpgradeWhy(ep, rel)
+          : null;
+      SchedDelegateHello? hello;
+      if (upgradeWhy == null) {
+        hello = await _hello(ep);
+        final SchedClient? client = hello.client;
+        if (client != null) {
+          final int? answered = hello.generation;
+          if (again ||
+              tool == null ||
+              rel == null ||
+              answered == null ||
+              answered >= rel.generation) {
+            return hello;
+          }
+          await client.close();
+        }
+      }
+      if (again) {
+        if (ensureError != null) {
+          return (
+            client: null,
+            generation: hello?.generation,
+            why: 'the released scheduler did not start: $ensureError',
+          );
+        }
+        return hello!;
+      }
+      final int? answered = hello?.generation;
+      final bool start =
+          upgradeWhy != null ||
+          answered == null ||
+          (rel != null && answered < rel.generation);
+      if (!start) return hello!;
+      if (tool == null || rel == null) {
+        return (
+          client: null,
+          generation: answered,
+          why:
+              '${hello!.why}; the released scheduler cannot be started from '
+              'here ($kSchedReleasedRef:$kSchedGenerationFile cannot be read)',
+        );
+      }
       log?.call(
-        'sched: the shared scheduler does not say that it is released: the '
-        'released one takes its place if it is not',
+        upgradeWhy != null
+            ? 'sched: $upgradeWhy; starting the released scheduler '
+                  '(generation ${rel.generation}, $kSchedReleasedRef)'
+            : 'sched: starting the released scheduler (generation '
+                  '${rel.generation}, $kSchedReleasedRef) for the jobs that '
+                  'may go to other machines',
       );
       try {
         await _ensureReleased(
-          toolDir: tool!,
+          toolDir: tool,
           heavyDir: heavyDir,
           environment: environment,
           distConfig: distConfig,
           log: log,
         );
       } on Object catch (e) {
+        ensureError = e;
         log?.call('sched: the released scheduler did not start: $e');
       }
     }
-    final SchedDelegateHello first = await _hello();
-    if (first.client != null) return first;
-    final int? answered = first.generation;
-    final bool start =
-        answered == null || (rel != null && answered < rel.generation);
-    if (!start) return first;
-    if (tool == null || rel == null) {
-      return (
-        client: null,
-        generation: answered,
-        why:
-            '${first.why}; the released scheduler cannot be started from '
-            'here ($kSchedReleasedRef:$kSchedGenerationFile cannot be read)',
-      );
-    }
-    log?.call(
-      'sched: starting the released scheduler (generation '
-      '${rel.generation}, $kSchedReleasedRef) for the jobs that may go to '
-      'other machines',
-    );
-    try {
-      await _ensureReleased(
-        toolDir: tool,
-        heavyDir: heavyDir,
-        environment: environment,
-        distConfig: distConfig,
-        log: log,
-      );
-    } on Object catch (e) {
-      return (
-        client: null,
-        generation: answered,
-        why: 'the released scheduler did not start: $e',
-      );
-    }
-    return _hello();
+    throw StateError('unreachable');
   }
 
-  Future<SchedDelegateHello> _hello() async {
-    final SchedEndpoint? ep = SchedEndpoint.read(_sharedState);
+  Future<SchedDelegateHello> _hello(SchedEndpoint? ep) async {
     if (ep == null) {
       return (client: null, generation: null, why: 'no shared scheduler runs');
     }
@@ -1206,8 +1275,17 @@ Future<({SchedDelegateHello hello, bool understood})> _helloDelegate(
 
 /// What a hello came to: a [client], or why not.
 class _Hello {
-  const _Hello({this.client, this.older = false, this.newer, this.problem});
+  const _Hello({
+    this.client,
+    this.generation,
+    this.older = false,
+    this.newer,
+    this.problem,
+  });
   final SchedClient? client;
+
+  /// The answering daemon's generation, when [client] is non-null.
+  final int? generation;
 
   /// The daemon is an older generation: retire it.
   final bool older;
@@ -1286,7 +1364,7 @@ Future<_Hello> _hello(
       parent: parent,
     );
     router.onMessage = client._onMessage;
-    return _Hello(client: client);
+    return _Hello(client: client, generation: generation);
   }
   await wire.close();
   final int generation = first['generation'] as int? ?? 0;

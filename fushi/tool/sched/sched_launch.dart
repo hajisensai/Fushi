@@ -281,8 +281,12 @@ String schedAbsolutePackageConfig(File config) {
 
 /// The released scheduler as this machine knows it: the newest of
 /// [schedReleasedSources]. Null when nothing here shows one.
-SchedReleased? schedReadReleased(String toolDir) =>
-    schedNewestReleased(schedReleasedSources(toolDir))?.record;
+SchedReleased? schedReadReleased(
+  String toolDir, {
+  Map<String, String>? environment,
+}) => schedNewestReleased(
+  schedReleasedSources(toolDir, environment: environment),
+)?.record;
 
 /// What shows the released scheduler to the checkout whose tool/ is [toolDir]:
 ///
@@ -486,6 +490,7 @@ class SchedScope {
     required this.shared,
     required this.why,
     this.leads = false,
+    this.released,
   });
 
   /// The daemon's state (endpoint.json, daemon.lock, tasks.jsonl ...).
@@ -503,6 +508,9 @@ class SchedScope {
   /// the released code starts what is missing ([schedEnsureReleased]).
   final bool leads;
   final String why;
+
+  /// The newest released scheduler seen when computing this scope, if any.
+  final SchedReleased? released;
 }
 
 /// The scope of the checkout whose tool/ is [toolDir] (see the top of this
@@ -537,12 +545,17 @@ SchedScope schedScope({
 }) {
   final Map<String, String> env = environment ?? Platform.environment;
   final Directory heavy = heavyStateDir(env);
-  SchedScope shared(String why, {bool leads = false}) => SchedScope(
+  SchedScope shared(
+    String why, {
+    bool leads = false,
+    SchedReleased? released,
+  }) => SchedScope(
     stateDir: Directory('${heavy.path}/sched'),
     heavyDir: heavy,
     shared: true,
     leads: leads,
     why: why,
+    released: released,
   );
   final String asked = env[kSchedScopeEnv] ?? '';
   final bool private = asked == 'private';
@@ -551,11 +564,12 @@ SchedScope schedScope({
   }
   if (toolDir == null) return shared('no tool/sched.dart to build from');
   String whyPrivate = '$kSchedScopeEnv=private';
+  SchedReleased? newest;
   if (!private) {
     final List<SchedReleasedSource> sources =
         (released ??
         (String dir) => schedReleasedSources(dir, environment: env))(toolDir);
-    final SchedReleased? newest = schedNewestReleased(sources)?.record;
+    newest = schedNewestReleased(sources)?.record;
     if (newest == null) {
       whyPrivate =
           '$kSchedReleasedRef:$kSchedGenerationFile cannot be read, so nothing '
@@ -586,12 +600,14 @@ SchedScope schedScope({
                     '${newest.generation}, behaviour '
                     '${newest.behaviourHash}'}',
           leads: leads,
+          released: newest,
         );
       }
       if (asked == 'shared' && kSchedGeneration < newest.generation) {
         return shared(
           '$kSchedScopeEnv=shared: a client of generation $kSchedGeneration of '
           'the released scheduler (generation ${newest.generation})',
+          released: newest,
         );
       }
       whyPrivate =
@@ -622,6 +638,7 @@ SchedScope schedScope({
     heavyDir: heavy,
     shared: false,
     why: '$whyPrivate: a private scheduler for this checkout',
+    released: newest,
   );
 }
 
