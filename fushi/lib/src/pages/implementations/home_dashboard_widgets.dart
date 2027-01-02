@@ -1268,7 +1268,8 @@ class HomeRecentTile extends StatelessWidget {
 /// 首页「今日」格的目标翻页：每个目标一页，左右滑（触屏 / 触控板 / 鼠标拖）或点
 /// 下方圆点切换；切到哪页由 [onPageChanged] 记下。
 ///
-/// **受控组件**：显示哪一页由 [page] 决定（调用方传当前页目标在列表里的位置），页序
+/// 当天明细只在本地记页码，不写偏好。
+/// 目标翻页由 [page] 控制（调用方传当前页目标在列表里的位置），页序
 /// 与页集合固定（不随滑动重排或增减，否则一滑就把页换了位置）。用户滑到第 i 页 →
 /// [onPageChanged] 写当前页（不改主目标）→ 调用方用新的 [page] 重建，与当前页相同、
 /// 不再跳；主目标在别处被改（设置里换主目标）或目标增删让当前页挪了位置 → [page] 与
@@ -1281,9 +1282,10 @@ class HomeTodayGoalPager extends StatefulWidget {
   const HomeTodayGoalPager({
     super.key,
     required this.count,
-    required this.page,
+    this.page,
     required this.pageBuilder,
-    required this.onPageChanged,
+    this.onPageChanged,
+    this.dotKeyPrefix = 'home-today-goal-dot',
     required this.dotLabel,
     required this.dotColor,
   });
@@ -1291,9 +1293,15 @@ class HomeTodayGoalPager extends StatefulWidget {
   final int count;
 
   /// 该显示的页（夹进 0..count-1）。
-  final int page;
+  final int? page;
   final IndexedWidgetBuilder pageBuilder;
-  final ValueChanged<int> onPageChanged;
+  final ValueChanged<int>? onPageChanged;
+  final String dotKeyPrefix;
+
+  // 明细按扣除圆点后的实际空间分页。极窄、极矮时圆点也等比缩小。
+  static Size pageSize(Size size) => size.height < _kGoalPagerSideDotsBelow
+      ? Size(size.width - math.min(20, size.width / 2), size.height)
+      : Size(size.width, size.height - 16);
 
   /// 第 i 个圆点的读屏 / tooltip 文案（「显示 阅读时长」）。
   final String Function(int index) dotLabel;
@@ -1308,11 +1316,12 @@ class _HomeTodayGoalPagerState extends State<HomeTodayGoalPager>
   late int _page = _wanted;
   late final PageController _controller = PageController(initialPage: _page);
 
-  int get _wanted => widget.page.clamp(0, math.max(0, widget.count - 1));
+  int get _wanted => (widget.page ?? 0).clamp(0, math.max(0, widget.count - 1));
 
   @override
   void didUpdateWidget(HomeTodayGoalPager old) {
     super.didUpdateWidget(old);
+    if (widget.page == null && _page < widget.count) return;
     final int wanted = _wanted;
     if (wanted == _page) return;
     _page = wanted;
@@ -1352,7 +1361,7 @@ class _HomeTodayGoalPagerState extends State<HomeTodayGoalPager>
         itemCount: widget.count,
         onPageChanged: (int i) {
           setState(() => _page = i);
-          widget.onPageChanged(i);
+          widget.onPageChanged?.call(i);
         },
         itemBuilder: widget.pageBuilder,
       ),
@@ -1373,7 +1382,7 @@ class _HomeTodayGoalPagerState extends State<HomeTodayGoalPager>
                 label: widget.dotLabel(i),
                 excludeSemantics: true,
                 child: InkResponse(
-                  key: ValueKey<String>('home-today-goal-dot-$i'),
+                  key: ValueKey<String>('${widget.dotKeyPrefix}-$i'),
                   onTap: () => _goTo(i),
                   radius: 12,
                   child: SizedBox(
@@ -1399,23 +1408,27 @@ class _HomeTodayGoalPagerState extends State<HomeTodayGoalPager>
               ),
             ),
         ];
-        if (side) {
-          return Row(
-            children: <Widget>[
-              Expanded(child: pages),
-              // 页内容写满宽度时（一行高的「语言目标」格）别和圆点贴在一起。
-              const SizedBox(width: 6),
-              FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Column(mainAxisSize: MainAxisSize.min, children: dots),
-              ),
-            ],
-          );
-        }
-        return Column(
+        final Size page = HomeTodayGoalPager.pageSize(box.biggest);
+        return Flex(
+          direction: side ? Axis.horizontal : Axis.vertical,
           children: <Widget>[
             Expanded(child: pages),
-            Row(mainAxisAlignment: MainAxisAlignment.center, children: dots),
+            SizedBox(
+              width: side ? box.maxWidth - page.width : null,
+              height: side ? null : box.maxHeight - page.height,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: side
+                    ? Padding(
+                        padding: const EdgeInsetsDirectional.only(start: 6),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: dots,
+                        ),
+                      )
+                    : Row(mainAxisSize: MainAxisSize.min, children: dots),
+              ),
+            ),
           ],
         );
       },

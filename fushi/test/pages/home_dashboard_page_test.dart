@@ -95,6 +95,7 @@ import '../helpers/pump_real_until.dart';
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/fushi_icon_fonts.dart';
 import '../helpers/home_widget_gallery.dart';
+import '../helpers/home_widget_stat.dart';
 import '../helpers/test_platform_services.dart';
 
 import '../helpers/video_progress_seed.dart';
@@ -1289,6 +1290,52 @@ void main() {
       find.descendant(of: details, matching: find.byType(HomeWidgetStat)),
       findsAtLeastNWidgets(5),
     );
+  });
+
+  testWidgets('Week and Today stats keep German durations and nonzero order', (
+    WidgetTester tester,
+  ) async {
+    LocaleSettings.setLocale(AppLocale.de);
+    useSize(tester, const Size(1080, 900));
+    await storeHomeLayout(
+      wide: const <HomeWidgetItem>[
+        HomeWidgetItem(HomeWidgetKind.week, HomeWidgetSize(2, 2)),
+        HomeWidgetItem(HomeWidgetKind.today, HomeWidgetSize(3, 2)),
+      ],
+    );
+    const int time = (12 * 60 + 34) * 60000;
+    await seedLegacyReading(
+      title: 'Buch',
+      dateKey: FushiTimeFormat.dayKey(DateTime.now()),
+      charsRead: 7000,
+      timeMs: time,
+    );
+    await tester.pumpWidget(buildApp());
+    await pumpDashboard(tester);
+    expect(tester.takeException(), isNull);
+
+    final Finder week = find.byKey(const ValueKey<String>('home-week-card'));
+    final Finder total = find.byKey(const ValueKey<String>('home-week-total'));
+    expect(tester.getSize(total).width, greaterThan(0));
+    for (final String key in <String>['home-week-average', 'home-week-time']) {
+      final Finder cell = find.byKey(ValueKey<String>(key));
+      expectWholeStat(tester, cell, week);
+      expect(
+        tester.getRect(cell).left,
+        greaterThanOrEqualTo(tester.getRect(total).right - 0.5),
+      );
+    }
+    final Finder details = find.byKey(
+      const ValueKey<String>('home-today-details'),
+    );
+    final HomeWidgetStatGrid grid = tester.widget<HomeWidgetStatGrid>(details);
+    expect(grid.stats.first.value, formatStatTime(time));
+    expect(grid.stats[1].label, t.stat_streak);
+    final Finder first = find
+        .descendant(of: details, matching: find.byType(HomeWidgetStat))
+        .first;
+    expect(tester.widget<HomeWidgetStat>(first).value, formatStatTime(time));
+    expectWholeStat(tester, first, details);
   });
 
   testWidgets('关掉视频模块后，「今日」明细不再列观看时长', (WidgetTester tester) async {

@@ -9,6 +9,8 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/pages/implementations/home_dashboard_widgets.dart'
+    show HomeTodayGoalPager;
 import 'package:fushi/src/pages/implementations/home_widget_frame.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart'
     show FushiBorderRadius;
@@ -266,7 +268,7 @@ class HomeWidgetEmpty extends StatelessWidget {
   );
 }
 
-/// 一格小统计：上面数字、下面说明。
+/// 一格小统计：上面数字、下面说明。三套外观共用内容排版。
 class HomeWidgetStat extends StatelessWidget {
   const HomeWidgetStat({
     super.key,
@@ -279,88 +281,181 @@ class HomeWidgetStat extends StatelessWidget {
   final String label;
   final Color? color;
 
-  /// 默认字号下的高度。
+  /// 默认字号下保留原来的行间留白。
   static const double extent = 42;
 
-  @override
-  Widget build(BuildContext context) {
-    final HomeWidgetStyle style = HomeWidgetStyle.of(context);
-    final FushiTypography type = context.fushiType;
-    return MergeSemantics(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Text(
-            value,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: type.titleMedium.copyWith(
-              height: 1.2,
-              fontWeight: FontWeight.w700,
-              color: color ?? style.foreground,
-              fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+  TextStyle _valueStyle(BuildContext context) =>
+      context.fushiType.titleMedium.copyWith(
+        height: 1.2,
+        fontWeight: FontWeight.w700,
+        color: color ?? HomeWidgetStyle.of(context).foreground,
+        fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+      );
+
+  TextStyle _labelStyle(BuildContext context) => context.fushiType.bodySmall
+      .copyWith(height: 1.3, color: HomeWidgetStyle.of(context).muted);
+
+  /// 两行都按 Text 的实际字阶、字体链和系统无障碍设置测量。非线性缩放
+  /// 下不能把 scale(1) 当成全局倍数。
+  Size measure(BuildContext context) {
+    final DefaultTextStyle defaults = DefaultTextStyle.of(context);
+    final TextPainter painter = TextPainter(
+      maxLines: 1,
+      textDirection: Directionality.of(context),
+      locale: Localizations.maybeLocaleOf(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      textHeightBehavior:
+          defaults.textHeightBehavior ??
+          DefaultTextHeightBehavior.maybeOf(context),
+    );
+    Size line(String text, TextStyle style) {
+      painter.text = TextSpan(
+        text: text,
+        style: defaults.style
+            .merge(style)
+            .copyWith(
+              fontWeight: MediaQuery.boldTextOf(context)
+                  ? FontWeight.bold
+                  : null,
+              height: MediaQuery.maybeLineHeightScaleFactorOverrideOf(context),
+              letterSpacing: MediaQuery.maybeLetterSpacingOverrideOf(context),
+              wordSpacing: MediaQuery.maybeWordSpacingOverrideOf(context),
             ),
-          ),
-          Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: type.bodySmall.copyWith(height: 1.3, color: style.muted),
-          ),
-        ],
-      ),
+      );
+      painter.layout();
+      return painter.size;
+    }
+
+    final Size number = line(value, _valueStyle(context));
+    final Size caption = line(label, _labelStyle(context));
+    painter.dispose();
+    return Size(
+      math.max(number.width, caption.width).ceilToDouble(),
+      math.max(extent, number.height + caption.height),
     );
   }
+
+  @override
+  Widget build(BuildContext context) => MergeSemantics(
+    child: LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints box) {
+        // 单列仍放不下、或复习格固定三列时，各行单独缩小。
+        // 说明文字再长，也不把本来放得下的数字一起缩小。
+        Widget line(String text, TextStyle style) => FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(text, maxLines: 1, style: style),
+        );
+        // 只有两行加起来太高时才整体缩小。
+        return FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: AlignmentDirectional.centerStart,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: box.maxWidth),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                line(value, _valueStyle(context)),
+                line(label, _labelStyle(context)),
+              ],
+            ),
+          ),
+        );
+      },
+    ),
+  );
 }
 
-/// 小统计铺满给定区域：按宽高决定几列几行，列数取刚好放完的最少列（不留半空的末行），
-/// 放不下的从末尾省掉。
+typedef _StatPage = ({int start, int end, int columns});
+
+/// 保持传入顺序。优先减少列数，省去末尾的零值后仍摆不下才翻页。
 class HomeWidgetStatGrid extends StatelessWidget {
-  const HomeWidgetStatGrid({super.key, required this.stats});
+  const HomeWidgetStatGrid({super.key, required this.stats, this.nonZeroCount})
+    : assert(nonZeroCount == null || nonZeroCount >= 0);
 
   final List<({String value, String label})> stats;
 
-  static const double _columnMin = 72;
+  /// 前面有数的项都要能看到。未指定时保留全部，不从本地化文案猜数值。
+  final int? nonZeroCount;
+
   static const double _gap = 12;
+
+  // 每增加一项，所需列数和最小列宽都只会增加。单列再窄也保留。
+  static _StatPage _fit(List<Size> sizes, Size space, int start, int limit) {
+    double width = 0;
+    double height = 0;
+    int columns = 1;
+    int end = start;
+    while (end < limit) {
+      width = math.max(width, sizes[end].width);
+      height = math.max(height, sizes[end].height);
+      final int rows = math.max(1, (space.height / height).floor());
+      final int needed = ((end + 1 - start) / rows).ceil();
+      if (needed > 1 && needed * width + (needed - 1) * _gap > space.width) {
+        break;
+      }
+      columns = needed;
+      end++;
+    }
+    return (start: start, end: end, columns: columns);
+  }
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (BuildContext context, BoxConstraints box) {
-      final double scale = MediaQuery.textScalerOf(context).scale(1);
-      final int fitRows = (box.maxHeight / (HomeWidgetStat.extent * scale))
-          .floor();
-      if (stats.isEmpty || fitRows < 1) return const SizedBox.shrink();
-      final int fitColumns = math.max(
-        1,
-        ((box.maxWidth + _gap) / (_columnMin * scale + _gap)).floor(),
-      );
-      final int count = math.min(stats.length, fitRows * fitColumns);
-      final int columns = (count / fitRows).ceil();
-      final int rows = (count / columns).ceil();
-      return Column(
+      if (stats.isEmpty || box.biggest.isEmpty) return const SizedBox.shrink();
+      final List<HomeWidgetStat> cells = <HomeWidgetStat>[
+        for (final ({String value, String label}) stat in stats)
+          HomeWidgetStat(value: stat.value, label: stat.label),
+      ];
+      final List<Size> sizes = <Size>[
+        for (final HomeWidgetStat cell in cells) cell.measure(context),
+      ];
+      Widget grid(_StatPage page) => Column(
         children: <Widget>[
-          for (int row = 0; row < rows; row++)
+          for (int i = page.start; i < page.end; i += page.columns)
             Expanded(
               child: Row(
                 spacing: _gap,
                 children: <Widget>[
-                  for (int column = 0; column < columns; column++)
+                  for (int j = i; j < i + page.columns; j++)
                     Expanded(
-                      child: row * columns + column >= count
+                      child: j >= page.end
                           ? const SizedBox.shrink()
                           : FushiStaggeredEntrance(
-                              index: row * columns + column,
-                              child: HomeWidgetStat(
-                                value: stats[row * columns + column].value,
-                                label: stats[row * columns + column].label,
-                              ),
+                              index: j - page.start,
+                              child: cells[j],
                             ),
                     ),
                 ],
               ),
             ),
         ],
+      );
+      final _StatPage first = _fit(sizes, box.biggest, 0, stats.length);
+      final int requiredCount = math.min(
+        nonZeroCount ?? stats.length,
+        stats.length,
+      );
+      if (first.end >= requiredCount) return grid(first);
+
+      final Size space = HomeTodayGoalPager.pageSize(box.biggest);
+      final List<_StatPage> pages = <_StatPage>[];
+      int start = 0;
+      while (start < requiredCount) {
+        final _StatPage page = _fit(sizes, space, start, requiredCount);
+        pages.add(page);
+        start = page.end;
+      }
+      return HomeTodayGoalPager(
+        count: pages.length,
+        dotKeyPrefix: 'home-today-stat-dot',
+        dotColor: HomeWidgetStyle.of(context).foreground,
+        dotLabel: (int i) => stats
+            .getRange(pages[i].start, pages[i].end)
+            .map((({String value, String label}) stat) => stat.label)
+            .join(' · '),
+        pageBuilder: (BuildContext context, int i) => grid(pages[i]),
       );
     },
   );
