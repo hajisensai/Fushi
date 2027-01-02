@@ -6,7 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { actionsQueue, checksOf, describe, IDLE_LIMIT_MS, isOurs, isTrusted, lookAtNotes, newOnDevelop, noteForWaiter, noteToWait, onRed, OWNERS, redNow, resolveTarget, schedHealth, sweepPlan, targetsOf, turnEnded, wanted, withHook } from './ci_red_watch.mjs';
+import { actionsQueue, checksOf, describe, failuresIn, IDLE_LIMIT_MS, isOurs, isTrusted, lookAtNotes, newInPull, newOnDevelop, noteForWaiter, noteToWait, onRed, OWNERS, redNow, resolveTarget, schedHealth, sweepPlan, targetsOf, turnEnded, wanted, withHook } from './ci_red_watch.mjs';
 
 const CWD = path.resolve('/work');
 const pull = 'https://github.com/hajisensai/Fushi/pull/42';
@@ -81,6 +81,60 @@ test('a merge is not blamed for what was red on develop before it', async () => 
   const red = (jobs) => ({ name: 'w1', url: '', jobs, at: 0, workflow: 1, created: '2026-12-30T01:00:00Z' });
   assert.equal((await newOnDevelop(api, [red(['a'])])).length, 0);
   assert.equal((await newOnDevelop(api, [red(['a', 'b'])])).length, 1);
+});
+
+const STAMP = '2027-01-01T08:00:00.1234567Z ';
+const logOf = (...lines) => lines.map((line) => `${STAMP}${line}`).join('\n');
+/** What flutter_test_failures.dart prints. */
+const flutterLog = (...tests) => logOf('Flutter test failures:', '- The Flutter test harness reported failures; see above', ...tests.flatMap(([suite, name]) => [`- ${name}`, `  suite: ${suite}`, '  error: x']));
+
+test('a log names its failing tests alike on every runner and for every commit', () => {
+  const here = failuresIn(flutterLog(['/home/runner/work/Fushi/Fushi/fushi/test/a_test.dart', 'keeps a (since 1a2b3c4d5e)']));
+  assert.deepEqual([...here], ['test/a_test.dart: keeps a (since #)']);
+  assert.deepEqual(failuresIn(flutterLog(['D:\\a\\Fushi\\Fushi\\fushi\\test\\a_test.dart', 'keeps a (since ffff0000)'])), here);
+  assert.deepEqual(failuresIn(flutterLog(['test/a_test.dart', 'keeps a (since 9999999)'])), here);
+  const group = '##[group]❌ /home/runner/work/Fushi/Fushi/fushi/test/b_test.dart: b holds (failed)';
+  assert.deepEqual([...failuresIn(logOf(group, '##[error]11 tests passed, 1 failed.'))], ['test/b_test.dart: b holds']);
+  assert.equal(failuresIn(logOf(group, '##[error]11 tests passed, 2 failed.')), null, 'one is not named');
+  assert.deepEqual([...failuresIn(logOf('- 放行面只减不增（相对 0123abcd）', 'fushi_lints gate: 1 problem(s)'))], ['fushi_lints: - 放行面只减不增（相对 #）']);
+  assert.equal(failuresIn(logOf('error: Undefined name', '##[error]Process completed with exit code 1.')), null);
+});
+
+test('a PR is called only for what it broke itself: failing tests that develop has too are not its own (BUG-7095)', async () => {
+  const failed = (id, name, more = {}) => ({ ...job(name, 'failure'), id, steps: [{ conclusion: 'success' }, { conclusion: 'failure' }], ...more });
+  const old = ['/home/runner/work/Fushi/Fushi/fushi/test/old_test.dart', 'was red'];
+  const before = { created_at: '2026-12-30T00:10:00Z' };
+  const look = async (jobs, logs, more = {}) => {
+    const api = fake({
+      'compare/develop...P': { merge_base_commit: { commit: { committer: { date: '2026-12-30T00:30:00Z' } } } },
+      'actions/runs?branch=develop&event=push&status=failure': { workflow_runs: [run(9, 'failure', before)] },
+      'actions/workflows/9/runs': { workflow_runs: [run(9, 'failure', before), run(9, 'cancelled', { id: 90, created_at: '2026-12-30T00:30:05Z' })] },
+      'actions/runs/9/jobs': { jobs: [failed(nextJob + 900, 'tests (3)')] },
+      [`actions/jobs/${nextJob + 900}/logs`]: flutterLog(old),
+      ...Object.fromEntries(Object.entries(logs).map(([id, log]) => [`actions/jobs/${id}/logs`, log])),
+      ...more,
+    });
+    const red = { name: 'main', url: 'u', jobs: jobs.map((it) => it.name), failed: jobs, at: 0 };
+    return (await newInPull(api, [red], 'P')).map((it) => it.jobs);
+  };
+  let nextJob = 0;
+  const ids = () => (nextJob += 10); // what a job's log said is kept by its number
+  const here = flutterLog(['test/old_test.dart', 'was red']);
+
+  let n = ids();
+  assert.deepEqual(await look([failed(n, 'affected'), failed(n + 1, 'ci-failure')], { [n]: here }), []);
+  n = ids();
+  assert.deepEqual(await look([failed(n, 'affected'), failed(n + 1, 'package'), failed(n + 2, 'ci-failure')],
+    { [n]: here, [n + 1]: flutterLog(old, ['test/new_test.dart', 'is red now']) }), [['package']]);
+  n = ids();
+  assert.deepEqual(await look([failed(n, 'analysis'), failed(n + 1, 'affected')], { [n]: logOf('error - undefined'), [n + 1]: here }), [['analysis']],
+    'no tests named');
+  n = ids();
+  const two = failed(n, 'affected', { steps: [{ conclusion: 'failure' }, { conclusion: 'failure' }] });
+  assert.deepEqual(await look([two], {}), [['affected']], 'a second step failed as well');
+  n = ids();
+  const since = { 'actions/workflows/9/runs': { workflow_runs: [run(9, 'failure', before), run(9, 'success', { id: 91, created_at: '2026-12-30T00:20:00Z' })] } };
+  assert.deepEqual(await look([failed(n, 'affected')], { [n]: here }, since), [['affected']], 'green again when the PR started');
 });
 
 test('the sweep looks at develop and at the PRs of the two maintainers', async () => {

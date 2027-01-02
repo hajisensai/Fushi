@@ -26,6 +26,10 @@
 //     No PR subscription, no Auto-fix: those wake the session for every bot comment. tool/cloud_session/session.mjs
 //     registers the hook there. With nothing noted, --wait looks at the newest commit of develop. 2. covers those PRs like any other.
 //
+// Only what the change itself broke counts. A PR has the tests of the develop it started from, so whatever is red there
+// is red here too: failing tests that develop has as well are left to whoever follows develop ([newInPull]; 2027-01-02,
+// BUG-7095). What a log does not say in the form of failing tests always counts.
+//
 // Node built-ins only: --install copies this file and shell_segments.mjs to ~/.claude/hooks/.
 
 import { execFile, execFileSync } from 'node:child_process';
@@ -40,7 +44,7 @@ import { baseName, segmentSpans, wordSpans } from './shell_segments.mjs';
 
 const HOOK_FILE = 'ci_red_watch.mjs';
 /** Raise it with every change of this file: an older checkout's setup never replaces a newer installed copy. */
-const VERSION = 9;
+const VERSION = 10;
 const REPO = 'hajisensai/Fushi';
 /** Whose PRs the sweep follows: the merge allowlist of .github/workflows/pr-merge-gate.yml. */
 export const OWNERS = ['hajisensai', 'w1ght'];
@@ -57,10 +61,11 @@ const STATE_DIR = path.join(os.homedir(), '.claude', 'state', 'ci_red_watch');
 const WAIT_LIMIT_MS = 115 * 60_000;
 const BAD = new Set(['failure', 'timed_out', 'startup_failure']);
 
-/** @typedef {{ name: string, url: string, jobs: string[], at: number, workflow?: number, created?: string }} Red */
+/** @typedef {{ id?: number, name: string, steps?: { conclusion: string | null }[] }} Job */
+/** @typedef {{ name: string, url: string, jobs: string[], at: number, workflow?: number, created?: string, failed?: Job[] }} Red */
 /** @typedef {(path: string) => Promise<any>} Api */
 
-/** @type {Api} A route below the repository, or `graphql:<query>`. */
+/** @type {Api} A route below the repository, or `graphql:<query>`; a job's log comes as text. */
 async function gh(route) {
   const args = route.startsWith('graphql:') ? ['graphql', '-f', `query=${route.slice(8)}`] : [`repos/${REPO}${route && `/${route}`}`];
   for (let attempt = 1; ; attempt++) {
@@ -69,7 +74,7 @@ async function gh(route) {
         execFile('gh', ['api', ...args], { windowsHide: true, timeout: 60_000, maxBuffer: 64 << 20 },
           (error, stdout) => (error ? reject(error) : resolve(stdout)));
       });
-      return JSON.parse(out);
+      return route.endsWith('/logs') ? out : JSON.parse(out);
     } catch (error) {
       if (attempt === 3) throw error;
       await sleep(5000 * attempt);
@@ -213,7 +218,7 @@ export async function checksOf(api, sha) {
     const jobs = (await api(`actions/runs/${run.id}/jobs?per_page=100`)).jobs.filter((job) => BAD.has(job.conclusion));
     if (!done && jobs.length === 0) continue;
     reds.push({
-      name: run.name, url: run.html_url, jobs: jobs.map((job) => job.name), workflow: run.workflow_id, created: run.created_at,
+      name: run.name, url: run.html_url, jobs: jobs.map((job) => job.name), failed: jobs, workflow: run.workflow_id, created: run.created_at,
       at: Date.parse(done ? run.updated_at : jobs[0].completed_at),
     });
   }
@@ -249,6 +254,132 @@ export async function newOnDevelop(api, reds) {
     out.push(red);
   }
   return out;
+}
+
+/** The job that only repeats that others failed (.github/workflows/main.yml, release.yml). */
+const ECHO = 'ci-failure';
+
+/**
+ * The failing tests a job's log names, each in the same words wherever and for whichever commit it ran; null when it
+ * does not name all that failed.
+ * @param {string} log
+ * @returns {Set<string> | null}
+ */
+export function failuresIn(log) {
+  const lines = log.split('\n').map((line) => line.replace(/^\uFEFF?\d{4}-\d\d-\d\dT[\d:.]+Z /, '').replace(/\u001b\[[\d;]*m/g, '').trimEnd());
+  const same = (text) => text.replace(/\\/g, '/')
+    // A checkout of its own on every runner, and the package is the working directory in some jobs.
+    .replace(/(?:[A-Za-z]:)?\/?(?:[^\s/:]+\/)*((?:integration_)?test\/[^\s:]+_test\.dart)/g, '$1')
+    .replace(/\b(?=[0-9a-f]*\d)[0-9a-f]{7,40}\b/g, '#').trim();
+  const found = new Set();
+  let grouped = 0;
+  for (let i = 0; i < lines.length; i++) {
+    // tool/test_flow/flutter_test_failures.dart: "- <name>", then "  suite: <path>".
+    const suite = /^ {2}suite: (.+)$/.exec(lines[i])?.[1];
+    if (suite) {
+      for (let j = i - 1; j >= Math.max(0, i - 4); j--) {
+        const name = /^- (.+)$/.exec(lines[j])?.[1];
+        if (name) {
+          found.add(same(`${suite}: ${name}`));
+          break;
+        }
+      }
+    }
+    // The GitHub reporter of package:test.
+    const group = /^##\[group\]❌ (.+) \(failed\)$/.exec(lines[i])?.[1];
+    if (group) {
+      grouped++;
+      found.add(same(group));
+    }
+    const count = /(?:^|[\s\]])\d+ tests? passed, (\d+) failed/.exec(lines[i])?.[1];
+    if (count !== undefined) {
+      if (Number(count) !== grouped) return null;
+      grouped = 0;
+    }
+    // packages/fushi_lints/tool/gate.dart: its problems, then how many.
+    const gate = /^fushi_lints gate: (\d+) problem/.exec(lines[i])?.[1];
+    if (gate) {
+      const problems = lines.slice(Math.max(0, i - 80), i).filter((line) => line.startsWith('- ')).slice(-Number(gate));
+      if (problems.length !== Number(gate)) return null;
+      for (const problem of problems) found.add(same(`fushi_lints: ${problem}`));
+    }
+  }
+  return found.size > 0 ? found : null;
+}
+
+/** What a finished job's log said: it does not change any more. @type {Map<number, Set<string> | null>} */
+const judged = new Map();
+
+/** [failuresIn] of a failed job. Two failed steps: the log names the tests of one of them only. @param {Api} api @param {Job} job */
+async function failuresOf(api, job) {
+  if (job.id === undefined || (job.steps ?? []).filter((step) => BAD.has(step.conclusion ?? '')).length > 1) return null;
+  if (!judged.has(job.id)) {
+    try {
+      judged.set(job.id, failuresIn(await api(`actions/jobs/${job.id}/logs`)));
+    } catch {
+      return null; // not there yet, or gone: then it counts
+    }
+  }
+  return judged.get(job.id);
+}
+
+/**
+ * The tests that fail on develop around [since], when the commit a PR started from came to be: in each workflow, in
+ * the last run before it and the first after it that came to an end (the one of the commit itself is often cancelled
+ * by the next push).
+ * @param {Api} api @param {string} since
+ */
+async function failingOnDevelop(api, since) {
+  const day = new Date(Date.parse(since) - 24 * 3600_000).toISOString().slice(0, 19);
+  const list = (route) => api(`${route}?branch=develop&event=push&created=${encodeURIComponent(`>=${day}Z`)}&per_page=100`);
+  const red = new Set((await api(`actions/runs?branch=develop&event=push&status=failure&created=${encodeURIComponent(`>=${day}Z`)}&per_page=100`)).workflow_runs
+    .map((run) => run.workflow_id));
+  const failing = new Set();
+  await each([...red], async (workflow) => {
+    const runs = (await list(`actions/workflows/${workflow}/runs`)).workflow_runs
+      .filter((run) => run.status === 'completed' && (run.conclusion === 'success' || BAD.has(run.conclusion)))
+      .sort((a, b) => (a.created_at < b.created_at ? -1 : 1));
+    const around = [runs.filter((run) => run.created_at < since).at(-1), runs.find((run) => run.created_at >= since)];
+    for (const run of around) {
+      if (!run || run.conclusion === 'success') continue;
+      const { jobs } = await api(`actions/runs/${run.id}/jobs?per_page=100`);
+      await each(jobs.filter((job) => BAD.has(job.conclusion)), async (job) => {
+        for (const it of await failuresOf(api, job) ?? []) failing.add(it);
+      });
+    }
+  });
+  return failing;
+}
+
+/**
+ * The reds of a PR's commit without the jobs in which only tests fail that fail on develop too. By the tests and not
+ * by the jobs: a PR runs others than develop does.
+ * @param {Api} api @param {Red[]} reds @param {string} sha
+ * @returns {Promise<Red[]>}
+ */
+export async function newInPull(api, reds, sha) {
+  const named = new Map();
+  await each(reds.flatMap((red) => red.failed ?? []), async (job) => {
+    if (job.name !== ECHO) named.set(job, await failuresOf(api, job));
+  });
+  if (![...named.values()].some(Boolean)) return reds;
+  let failing;
+  try {
+    const base = (await api(`compare/develop...${sha}`)).merge_base_commit;
+    failing = await failingOnDevelop(api, base.commit.committer.date);
+  } catch {
+    return reds; // better called once too often
+  }
+  return reds.flatMap((red) => {
+    if (!red.failed?.length) return [red];
+    const real = red.failed.filter((job) => job.name !== ECHO);
+    if (real.length === 0) return [red];
+    const own = real.filter((job) => {
+      const tests = named.get(job);
+      return !tests || [...tests].some((it) => !failing.has(it));
+    });
+    return own.length === 0 ? [] : [{ ...red, failed: own, jobs: own.map((job) => job.name) }];
+  });
 }
 
 /** A name out of GitHub as one short line of plain text. */
@@ -378,7 +509,7 @@ async function verdictOf(api, it) {
       checks = await checksOf(api, tip.sha);
     }
   }
-  return { ...checks, at, mine: at.develop ? await newOnDevelop(api, checks.reds) : checks.reds };
+  return { ...checks, at, mine: at.develop ? await newOnDevelop(api, checks.reds) : await newInPull(api, checks.reds, at.sha) };
 }
 
 /** @returns {Promise<string | null>} What to tell the conversation, or null. */
@@ -528,7 +659,7 @@ export async function lookAtNotes(api, stateDir, now = Date.now()) {
     try {
       const state = path.join(stateDir, `${it.key}.json`);
       const before = readJson(state);
-      const { mine, active, any, at } = await verdictOf(api, it);
+      const { mine, reds, active, any, at } = await verdictOf(api, it);
       if (mine.length > 0) {
         if (before?.sha === at.sha && (before.told || before.feedback)) {
           left++; // said already; the next push changes the commit
@@ -543,7 +674,8 @@ export async function lookAtNotes(api, stateDir, now = Date.now()) {
       } else if (!active && (any ? age > 60_000 : age > SETTLE_MS)) {
         notes.forEach(drop);
         rmSync(state, { force: true });
-        if (green) reports.push(any ? `${placeOf(at)} CI 全绿。` : `${placeOf(at)} 没有任何检查在跑。`);
+        if (green) reports.push(!any ? `${placeOf(at)} 没有任何检查在跑。`
+          : reds.length > 0 ? `${placeOf(at)} 没有新的红；红着的在 develop 上本来就红：\n${describe(reds)}` : `${placeOf(at)} CI 全绿。`);
       } else {
         left++;
       }
@@ -639,7 +771,7 @@ export async function redNow(api) {
   const suspects = pulls.filter((pull) => !pull.isDraft && OWNERS.includes(pull.author?.login.toLowerCase()) &&
     ['FAILURE', 'ERROR'].includes(pull.commits.nodes[0]?.commit.statusCheckRollup?.state));
   await each(suspects, async (pull) => {
-    const { reds } = await checksOf(api, pull.headRefOid);
+    const reds = await newInPull(api, (await checksOf(api, pull.headRefOid)).reds, pull.headRefOid);
     if (reds.length === 0) return;
     out.set(`pr:${pull.number}`, {
       title: `[CI 红] PR #${pull.number}`, where: `PR #${pull.number}（作者 ${pull.author.login}，分支 ${pull.headRefName}）${pull.headRefOid}`,
@@ -702,7 +834,7 @@ async function sweep(checkout, dryRun) {
     const { id } = state.open[key];
     // Someone may have settled it already; never reopen or overwrite that.
     if (new RegExp(`(?<![\\w-])${id}(?![\\w-])`).test(feedback('list', '--status', 'active'))) {
-      feedback('status', id, 'closed', '--text', 'CI 已不再是红的（变绿、换了新提交或 PR 已关闭），自动结案。', '--as', REPORTER);
+      feedback('status', id, 'closed', '--text', 'CI 已不再是红的（变绿、换了新提交、PR 已关闭，或剩下的红 develop 上本来就有），自动结案。', '--as', REPORTER);
     }
     delete state.open[key];
     writeJson(stateFile, state);
