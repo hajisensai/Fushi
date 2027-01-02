@@ -384,14 +384,28 @@ class CheckoutContent {
 /// every key ([SuiteInputs.common]) and not repeated here.
 typedef DerivedFrom = List<String> Function(SuiteInputs i, String path);
 
+/// One line of [kDerivedFiles].
+///
+/// `renewed`: the runner itself (`dart test` and the Flutter tool, which run
+/// inside what is recorded) holds what it finds there against its inputs before
+/// a suite starts, and makes it anew when they differ. That it was there first,
+/// or was not, says how warm the checkout was and nothing of the tree
+/// ([SuiteInputs.observe]). What anybody else makes anew is not of this kind: a
+/// suite that reads a stale one and then writes it over has read something no
+/// tree says.
+typedef DerivedFile = ({RegExp path, DerivedFrom from, bool renewed});
+
+/// A directory of a pub package, as the start of a path in it.
+const String _inPubPackage =
+    r'^((?:packages|third_party|tool)/(?:[^/]+/)+|fushi/)?';
+
 /// The untracked files a suite may read, and where each comes from. A look at
 /// any other untracked file makes the suite unrememberable: whoever adds a
 /// generated file adds its line here. A suite that found one missing asks the
 /// same questions, and that it is missing still ([SuiteInputs._absent]).
 ///
 /// The questions are [SuiteObservation]'s.
-final List<({RegExp path, DerivedFrom from})>
-kDerivedFiles = <({RegExp path, DerivedFrom from})>[
+final List<DerivedFile> kDerivedFiles = <DerivedFile>[
   // tool/gen_i18n.dart (its stamp names the same inputs).
   (
     path: RegExp(r'^fushi/lib/i18n(/strings\.g\.dart)?$'),
@@ -400,6 +414,7 @@ kDerivedFiles = <({RegExp path, DerivedFrom from})>[
       for (final String f in kI18nGeneratorInputs)
         'b:${SuiteInputs._fold('fushi/$f')}',
     ],
+    renewed: false,
   ),
   // tool/baked_secrets.dart: from the template beside it.
   (
@@ -409,19 +424,26 @@ kDerivedFiles = <({RegExp path, DerivedFrom from})>[
           '$bakedSecretTemplateSuffix',
       'b:fushi/tool/baked_secrets.dart',
     ],
+    renewed: false,
   ),
   // tool/native_libs.*: built from what tool/native_crates.py says goes into
   // the crate's key.
-  (path: RegExp(r'^native/[^/]+/prebuilt(/|$)'), from: _crateSources),
+  (
+    path: RegExp(r'^native/[^/]+/prebuilt(/|$)'),
+    from: _crateSources,
+    renewed: false,
+  ),
   // What pub get, the patch linker and the SDK entry leave: the lock files,
-  // pubspecs and patches of every key.
+  // pubspecs and patches.
   (
     path: RegExp(
-      r'^((packages|third_party)/([^/]+/)+|fushi/)?\.dart_tool'
+      '$_inPubPackage'
+      r'\.dart_tool'
       r'(/(package_config\.json|package_graph\.json|version|'
       r'fushi_flutter_root|fushi_patched(/.*)?|pub(/.*)?))?$',
     ),
-    from: (SuiteInputs i, String p) => const <String>[],
+    from: _resolution,
+    renewed: false,
   ),
   // What pub get and the Flutter tool write into a platform's project from the
   // pubspecs; a link among them leads to a file that is asked for as well.
@@ -432,22 +454,101 @@ kDerivedFiles = <({RegExp path, DerivedFrom from})>[
       r'|/flutter_export_environment\.sh|/android/local\.properties)$',
     ),
     from: (SuiteInputs i, String p) => const <String>[],
+    renewed: false,
   ),
-  // Build hooks: the app's own is in every key, a hosted package's is in the
-  // lock file.
+  // Build hooks, whoever ran them (`dart test` for its whole workspace, the
+  // Flutter tool in the package it tests): one of this repository is in every
+  // key with what it reads ([kHookInputs]), a hosted package's is in the lock
+  // file.
   (
     path: RegExp(
-      r'^(fushi/)?(\.dart_tool/(hooks_runner|lib|native_assets\.yaml)'
+      '$_inPubPackage'
+      r'(\.dart_tool/(hooks_runner|lib|native_assets\.yaml)'
       r'|build/(native_assets|shaderbundles))(/|$)',
     ),
-    from: (SuiteInputs i, String p) => const <String>[],
+    from: _resolution,
+    renewed: true,
+  ),
+  // `dart test` and `dart run`: the program they run, compiled, and what the
+  // compiler of an earlier run left to start the next one from.
+  (
+    path: RegExp(
+      '$_inPubPackage'
+      r'\.dart_tool/(dartdev(/(bin|tmp)(/.*)?)?|test(/incremental_kernel\..*)?)$',
+    ),
+    from: _compiledByDart,
+    renewed: true,
+  ),
+  // Where the Flutter tool keeps the like: the directories, for who walks the
+  // tree and sees their names. The files in them nobody reads but the tool.
+  (
+    path: RegExp(
+      '$_inPubPackage'
+      r'(\.dart_tool/flutter_build|build/test_cache(/build)?)$',
+    ),
+    from: _resolution,
+    renewed: true,
   ),
   // The bundle `flutter test` makes of the declared assets.
   (
     path: RegExp(r'^(fushi|packages/[^/]+)/build(/unit_test_assets(/.*)?)?$'),
     from: _bundledAsset,
+    renewed: false,
   ),
 ];
+
+/// The resolution of the pub package [path] is in. Those of the workspace are
+/// in every key; any other's are asked for.
+List<String> _resolution(SuiteInputs i, String path) {
+  final int at = path.indexOf(RegExp(r'(?<=^|/)(\.dart_tool|build)(/|$)'));
+  final String dir = path.substring(0, at);
+  if (dir.isEmpty || SuiteInputs._pubspec.hasMatch('${dir}pubspec.yaml')) {
+    return const <String>[];
+  }
+  return <String>['b:${dir}pubspec.yaml', 'b:${dir}pubspec.lock'];
+}
+
+final RegExp _program = RegExp(r'/\.dart_tool/dartdev/bin/([^/]+)(/|$)');
+
+/// A program of a hosted package is what the lock file says. One of this
+/// repository is made of its sources, and nothing here says which.
+List<String> _compiledByDart(SuiteInputs i, String path) {
+  final String? package = _program.firstMatch('/$path')?.group(1);
+  if (i._inRepo.containsKey(package)) {
+    throw SuiteUnkeyed('untracked', '$path: a program of this repository');
+  }
+  return _resolution(i, path);
+}
+
+/// What the build hook of a package reads beyond what it imports. The Flutter
+/// tool runs the hooks outside what is recorded, so a hook that is not here
+/// leaves every suite without a key ([SuiteInputs.common]).
+const Map<String, List<String>> kHookInputs = <String, List<String>>{
+  // Compiled and listed by the app's hook.
+  'fushi': <String>['t:fushi/shaders'],
+};
+
+/// Where the prebuilt binaries that are not in git are, and what each is.
+const String _vendoredManifest = 'tool/vendored_binaries.json';
+
+/// The binaries [manifest] (tool/vendored_binaries.json) names, and every
+/// directory they make: tool/vendored_binaries.py puts there what has the hash
+/// it says.
+Set<String> _readVendored(String? manifest) {
+  if (manifest == null) return const <String>{};
+  final Object? j = jsonDecode(manifest);
+  return <String>{
+    for (final Object? f
+        in (j! as Map<String, Object?>)['files']! as List<Object?>)
+      if ((f! as Map<String, Object?>)['path'] case final String path)
+        for (
+          String p = path;
+          p.contains('/');
+          p = p.substring(0, p.lastIndexOf('/'))
+        )
+          p,
+  };
+}
 
 List<String> _crateSources(SuiteInputs i, String path) {
   final String name = path.split('/')[1];
@@ -615,12 +716,22 @@ class SuiteInputs {
     this._crates,
     this._assets,
     this._dependencies,
+    this._inRepo,
+    this._vendored,
   );
 
   final CheckoutContent content;
 
   /// Package -> its lib directory in the checkout; none for one outside.
   final Map<String, String> _packages;
+
+  /// Every package the tree has a pubspec of, by name -> its lib directory:
+  /// also those with a resolution of their own (`packages/fushi_lints`), which
+  /// [_packages] does not know. Null: more than one has the name.
+  final Map<String, String?> _inRepo;
+
+  /// The binaries of tool/vendored_binaries.json and the directories they make.
+  final Set<String> _vendored;
 
   /// The packages whose lock entry or patch says it all.
   final Set<String> _outside;
@@ -669,6 +780,8 @@ class SuiteInputs {
     _crates,
     _assets,
     _dependencies,
+    _inRepo,
+    _vendored,
   );
 
   /// Workspace packages inside the checkout: package name -> lib directory
@@ -710,8 +823,28 @@ class SuiteInputs {
         if (lib.contains('/'))
           '${lib.substring(0, lib.lastIndexOf('/'))}/pubspec.yaml',
     }.where(c.files.containsKey).toList();
+    final List<String> everyPubspec = <String>[
+      for (final MapEntry<String, String> f in c.files.entries)
+        if (f.key.endsWith('/pubspec.yaml') && f.value.startsWith('100')) f.key,
+    ];
+    final Map<String, String> texts = await c.texts(
+      <String>{
+        ...pubspecs,
+        ...everyPubspec,
+        if (c.files.containsKey(_vendoredManifest)) _vendoredManifest,
+      }.toList(),
+    );
+    final Map<String, String?> inRepo = <String, String?>{};
+    for (final String path in everyPubspec) {
+      final String? name = _packageName.firstMatch(texts[path]!)?.group(1);
+      if (name == null) continue;
+      inRepo[name] = inRepo.containsKey(name)
+          ? null
+          : '${path.substring(0, path.lastIndexOf('/'))}/lib';
+    }
     final Map<String, DeclaredAssets?> assets = <String, DeclaredAssets?>{};
-    (await c.texts(pubspecs)).forEach((String path, String text) {
+    for (final String path in pubspecs) {
+      final String text = texts[path]!;
       final String root = path.substring(0, path.lastIndexOf('/'));
       try {
         assets[root] = DeclaredAssets.parse(text);
@@ -719,7 +852,7 @@ class SuiteInputs {
         // Of a kind not known, or no yaml.
         assets[root] = null;
       }
-    });
+    }
     return SuiteInputs._(
       c,
       inside,
@@ -733,8 +866,12 @@ class SuiteInputs {
       ),
       assets,
       _readGraph(File('${table.workspace}/.dart_tool/package_graph.json')),
+      inRepo,
+      _readVendored(texts[_vendoredManifest]),
     );
   }
+
+  static final RegExp _packageName = RegExp(r'^name:\s*(\w+)', multiLine: true);
 
   /// pub's package graph, which follows from the pubspecs and the lock file.
   static Map<String, ({List<String> all, List<String> dev})>? _readGraph(
@@ -910,16 +1047,21 @@ class SuiteInputs {
     if (uri.startsWith('dart:')) return true;
     if (!uri.startsWith('package:')) return false;
     final int slash = uri.indexOf('/');
+    if (slash < 0) return false;
+    final String package = uri.substring('package:'.length, slash);
     // One nobody knows does not compile; when it comes, a pubspec changed.
-    return slash > 0 &&
-        !_packages.containsKey(uri.substring('package:'.length, slash));
+    return !_packages.containsKey(package) &&
+        // Of several with the name, a resolution that knows it means none.
+        (_inRepo[package] == null &&
+            (_outside.contains(package) || !_inRepo.containsKey(package)));
   }
 
   String? _resolve(String from, String uri) {
     if (uri.startsWith('package:')) {
       final int slash = uri.indexOf('/');
       if (slash < 0 || uri.contains('%')) return null;
-      final String? lib = _packages[uri.substring('package:'.length, slash)];
+      final String package = uri.substring('package:'.length, slash);
+      final String? lib = _packages[package] ?? _inRepo[package];
       return lib == null ? null : _fold('$lib/${uri.substring(slash + 1)}');
     }
     if (uri.contains(RegExp(r'[:%\\]')) || uri.startsWith('/')) return null;
@@ -951,10 +1093,8 @@ class SuiteInputs {
     }
     final String? entry = content.files[path];
     if (entry != null) return (value: entry, unknown: null);
-    for (final ({RegExp path, DerivedFrom from}) d in kDerivedFiles) {
-      if (d.path.hasMatch(path)) {
-        return (value: digest(d.from(this, path)), unknown: null);
-      }
+    if (_isDerived(path)) {
+      return (value: digest(_derived(path)), unknown: null);
     }
     return (value: '-', unknown: answer('m:$path') == '-' ? null : path);
   }
@@ -1039,8 +1179,12 @@ class SuiteInputs {
     'b:pubspec.lock',
     'b:pubspec.yaml',
     'b:dart_test.yaml',
-    // Compiled and listed by the app's hook.
-    't:fushi/shaders',
+    for (final String root in _hookPackages)
+      ...kHookInputs[root] ??
+          (throw SuiteUnkeyed(
+            'hook',
+            '$root/hook: kHookInputs does not say what it reads',
+          )),
     'b:$kSuiteReadsScript',
     'b:fushi/tool/test_flow/suite_reads.c',
     for (final String f in content.files.keys)
@@ -1048,12 +1192,18 @@ class SuiteInputs {
     ..._bundleParts,
   ];
 
-  List<String> get _hookRoots => <String>[
-    for (final String root in _assets.keys)
-      for (final String hook in const <String>['build', 'link'])
-        if (content.files.containsKey('$root/hook/$hook.dart'))
-          '$root/hook/$hook.dart',
-  ];
+  static final RegExp _hook = RegExp(r'^(.+)/hook/(build|link)\.dart$');
+
+  late final List<String> _hookRoots = <String>[
+    for (final String f in content.files.keys)
+      if (_hook.firstMatch(f)?.group(1) case final String root
+          when content.files.containsKey('$root/pubspec.yaml'))
+        f,
+  ]..sort();
+
+  Set<String> get _hookPackages => <String>{
+    for (final String f in _hookRoots) _hook.firstMatch(f)!.group(1)!,
+  };
 
   /// What every suite of a run depends on that no single one shows: the SDK
   /// and its patches, the resolved packages, what the hooks and the asset
@@ -1133,13 +1283,10 @@ class SuiteInputs {
         continue;
       }
       if (beforeEntry == null) {
-        bool derived = false;
-        for (final ({RegExp path, DerivedFrom from}) d in kDerivedFiles) {
-          if (!d.path.hasMatch(path)) continue;
-          derived = true;
+        if (_isDerived(path)) {
           final Set<String> qs = <String>{
-            ...d.from(this, path),
-            ...d.from(other, path),
+            ..._derived(path),
+            ...other._derived(path),
           };
           final int beforeCount = into.length;
           _diffQuestions(other, qs, into: into);
@@ -1147,9 +1294,7 @@ class SuiteInputs {
               !_sameStrings(_urisOf(path), other._urisOf(path))) {
             into.add(path);
           }
-          break;
-        }
-        if (!derived && answer('m:$path') != other.answer('m:$path')) {
+        } else if (answer('m:$path') != other.answer('m:$path')) {
           into.add(path);
         }
       }
@@ -1607,7 +1752,7 @@ class SuiteInputs {
     // What it saw there first was not its own: in another checkout it sees
     // something else.
     for (final String path in reads.of(SuiteLook.found)) {
-      if (!content.has(path)) {
+      if (!content.has(path) && !_isRenewed(path)) {
         throw SuiteUnkeyed('untracked', '$path, which it made anew');
       }
     }
@@ -1636,6 +1781,8 @@ class SuiteInputs {
       } else if (path.contains('/') &&
           own(path.substring(0, path.lastIndexOf('/')))) {
         continue;
+      } else if (_isRenewed(path)) {
+        q.addAll(_derived(path));
       } else {
         q.addAll(_absent(path));
       }
@@ -1724,6 +1871,8 @@ class SuiteInputs {
       // Below a missing directory nothing is.
       final int slash = path.lastIndexOf('/');
       if (slash > 0 && own(path.substring(0, slash))) continue;
+      // The runner found none and made it: accounted for above.
+      if (made.contains(path) && _isRenewed(path)) continue;
       q.addAll(_absent(path));
     }
     final List<String> asked = _collapsed(q)..sort();
@@ -1759,15 +1908,22 @@ class SuiteInputs {
     return <String>[if (_isDerived(path)) ..._derived(path), 'm:$path'];
   }
 
+  static DerivedFile? _derivedFile(String path) {
+    for (final DerivedFile d in kDerivedFiles) {
+      if (d.path.hasMatch(path)) return d;
+    }
+    return null;
+  }
+
   bool _isDerived(String path) =>
-      kDerivedFiles.any((({RegExp path, DerivedFrom from}) d) {
-        return d.path.hasMatch(path);
-      });
+      _vendored.contains(path) || _derivedFile(path) != null;
+
+  /// Whether the runner keeps [path] up to date by itself ([kDerivedFiles]).
+  bool _isRenewed(String path) => _derivedFile(path)?.renewed ?? false;
 
   List<String> _derived(String path) {
-    for (final ({RegExp path, DerivedFrom from}) d in kDerivedFiles) {
-      if (d.path.hasMatch(path)) return d.from(this, path);
-    }
+    if (_vendored.contains(path)) return const <String>['b:$_vendoredManifest'];
+    if (_derivedFile(path) case final DerivedFile d) return d.from(this, path);
     throw SuiteUnkeyed('untracked', path);
   }
 
