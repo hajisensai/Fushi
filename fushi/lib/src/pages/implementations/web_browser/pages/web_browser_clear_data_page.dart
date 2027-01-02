@@ -2,8 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
-import 'package:flutter_inappwebview_platform_interface/flutter_inappwebview_platform_interface.dart'
-    show PlatformInAppWebViewController, PlatformWebViewEnvironment;
 import 'package:flutter_inappwebview_windows/flutter_inappwebview_windows.dart'
     show WindowsInAppWebViewController, WindowsWebViewEnvironment;
 import 'package:material_ui/material_ui.dart';
