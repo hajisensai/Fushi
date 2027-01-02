@@ -44,10 +44,7 @@ void main() {
     ];
     expect(crates, contains('fushi_compute'));
     final DerivedFrom from = kDerivedFiles
-        .singleWhere(
-          (({RegExp path, DerivedFrom from}) d) =>
-              d.path.hasMatch('native/x/prebuilt'),
-        )
+        .singleWhere((DerivedFile d) => d.path.hasMatch('native/x/prebuilt'))
         .from;
     for (final String c in crates) {
       final ProcessResult r = Process.runSync('python3', <String>[

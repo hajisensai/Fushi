@@ -110,6 +110,40 @@ void main() {
       await changes(() => c.write('fushi/tool/hook_help.dart', '2'));
     });
 
+    test('a hook of a package nobody says the inputs of: no key', () async {
+      c.write('packages/eng/hook/build.dart', '// builds native/x.c\n');
+      await expectLater(
+        key(),
+        throwsA(
+          isA<SuiteUnkeyed>().having(
+            (SuiteUnkeyed u) => u.what,
+            'what',
+            contains('packages/eng/hook'),
+          ),
+        ),
+      );
+    });
+
+    test('a package with a resolution of its own: its sources too', () async {
+      c
+        ..write('packages/alone/pubspec.yaml', 'name: alone\n')
+        ..write('packages/alone/pubspec.lock', 'packages:\n')
+        ..write('packages/alone/lib/alone.dart', "export 'src/in.dart';\n")
+        ..write('packages/alone/lib/src/in.dart', 'const int n = 1;\n')
+        ..write(
+          'packages/alone/test/a_test.dart',
+          "import 'package:alone/alone.dart';\n",
+        );
+      Future<String> of() async {
+        final SuiteInputs i = await c.inputs();
+        return i.compiled(i.rootsOf('packages/alone', 'test/a_test.dart'));
+      }
+
+      final String before = await of();
+      c.write('packages/alone/lib/src/in.dart', 'const int n = 2;\n');
+      expect(await of(), isNot(before));
+    });
+
     // The bundle is made before any test runs: without one of these there is no
     // green suite, whatever it reads.
     // 一种资源一条用例：每看一次要开好几个 git，全放一条里在慢的机器上跑不进时限。
@@ -943,6 +977,151 @@ flutter:
           ),
           throwsA(isA<SuiteUnkeyed>()),
           reason: saw,
+        );
+      }
+    });
+
+    group('what the runner left in the checkout and makes anew', () {
+      // As a recorded `dart test` of a package with build hooks says it.
+      const List<String> renewed = <String>[
+        '.dart_tool/hooks_runner/sqlite3/6b4e/output.json',
+        '.dart_tool/native_assets.yaml',
+        '.dart_tool/dartdev/bin/test/bin/test.dart.snapshot',
+        '.dart_tool/dartdev/tmp/tmpABC/out.dill',
+        'packages/eng/.dart_tool/test/incremental_kernel.Ly9AZGFydD0z',
+        'packages/eng/build/native_assets/linux/libsqlite3.so',
+      ];
+
+      SuiteReads looks(String path, List<SuiteLook> how) => suiteLooks(
+        looks: <SuiteLook, List<String>>{
+          for (final SuiteLook l in how) l: <String>[path],
+        },
+      );
+
+      test('it was there, and was made again', () async {
+        final SuiteInputs i = await c.inputs();
+        for (final String path in renewed) {
+          final SuiteObservation o = i.observe(
+            looks(path, <SuiteLook>[
+              SuiteLook.read,
+              SuiteLook.made,
+              SuiteLook.found,
+            ]),
+          );
+          expect(o.questions, isEmpty, reason: path);
+        }
+      });
+
+      test('a cold checkout and a warm one answer alike', () async {
+        final SuiteReads cold = suiteLooks(
+          looks: <SuiteLook, List<String>>{
+            SuiteLook.missing: renewed,
+            SuiteLook.made: renewed,
+            SuiteLook.read: renewed,
+          },
+        );
+        expect(
+          await holds(cold, () {
+            for (final String path in renewed) {
+              c.write(path, 'of a run here');
+            }
+          }),
+          isTrue,
+        );
+      });
+
+      test('one that was not there and nobody made: that it is not', () async {
+        const String path = 'packages/eng/.dart_tool/native_assets.yaml';
+        expect(
+          await holds(
+            looks(path, <SuiteLook>[SuiteLook.missing]),
+            () => c.write(path, 'x'),
+          ),
+          isFalse,
+        );
+      });
+
+      test('of a resolution no key has: its lock file', () async {
+        c
+          ..write('tool/own/pubspec.yaml', 'name: own\n')
+          ..write('tool/own/pubspec.lock', 'packages:\n');
+        expect(
+          await holds(
+            looks('tool/own/.dart_tool/hooks_runner/x/output.json', <SuiteLook>[
+              SuiteLook.read,
+            ]),
+            () => c.write('tool/own/pubspec.lock', 'packages: {}\n'),
+          ),
+          isFalse,
+        );
+      });
+
+      test('what nobody knows, or is made of sources here: none', () async {
+        final SuiteInputs i = await c.inputs();
+        for (final String path in <String>[
+          '.dart_tool/dartdev/bin/eng/bin/tool.dart.snapshot',
+          'packages/eng/.dart_tool/test/something_new',
+          'packages/eng/.dart_tool/new_product',
+          'packages/eng/build/new_product',
+          'packages/eng/build/test_cache/build/x.cache.dill.track.dill',
+        ]) {
+          expect(
+            () => i.observe(looks(path, <SuiteLook>[SuiteLook.read])),
+            throwsA(
+              isA<SuiteUnkeyed>().having(
+                (SuiteUnkeyed u) => u.what,
+                'what',
+                startsWith(path),
+              ),
+            ),
+          );
+        }
+      });
+
+      test('a library a suite reads and then builds again: none', () async {
+        c.addCrates();
+        final SuiteInputs i = await c.inputs();
+        expect(
+          () => i.observe(
+            looks('native/fushi_rwkv/prebuilt/linux-x64/x.so', <SuiteLook>[
+              SuiteLook.read,
+              SuiteLook.made,
+              SuiteLook.found,
+            ]),
+          ),
+          throwsA(isA<SuiteUnkeyed>()),
+        );
+      });
+    });
+
+    test('a vendored binary is what its manifest says', () async {
+      void manifest(String hash) => c.write(
+        'tool/vendored_binaries.json',
+        jsonEncode(<String, Object?>{
+          'files': <Object?>[
+            <String, String>{
+              'path': 'third_party/k/libs/k.aar',
+              'sha256': hash,
+            },
+          ],
+        }),
+      );
+      for (final String path in <String>[
+        'third_party/k/libs/k.aar',
+        'third_party/k/libs',
+      ]) {
+        expect(
+          await holds(
+            suiteLooks(
+              looks: <SuiteLook, List<String>>{
+                SuiteLook.asked: <String>[path],
+              },
+            ),
+            () => manifest('2'),
+            before: () => manifest('1'),
+          ),
+          isFalse,
+          reason: path,
         );
       }
     });
