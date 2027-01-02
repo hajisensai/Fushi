@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:fushi_engine/media/video/youtube_subscription_feed.dart';
@@ -154,7 +155,22 @@ void main() {
           ),
         ),
       ),
-      throwsA(isA<http.ClientException>()),
+      throwsA(
+        allOf(
+          isA<http.ClientException>(),
+          isA<YoutubeSubscriptionFeedException>()
+              .having(
+                (YoutubeSubscriptionFeedException e) => e.kind,
+                'kind',
+                YoutubeSubscriptionFeedErrorKind.invalidResponse,
+              )
+              .having(
+                (YoutubeSubscriptionFeedException e) => e.statusCode,
+                'statusCode',
+                302,
+              ),
+        ),
+      ),
     );
     await expectLater(
       YoutubeSubscriptionFeed.load(
@@ -166,7 +182,198 @@ void main() {
           ),
         ),
       ),
-      throwsA(isA<http.ClientException>()),
+      throwsA(
+        isA<YoutubeSubscriptionFeedException>()
+            .having(
+              (YoutubeSubscriptionFeedException e) => e.kind,
+              'kind',
+              YoutubeSubscriptionFeedErrorKind.invalidResponse,
+            )
+            .having(
+              (YoutubeSubscriptionFeedException e) => e.statusCode,
+              'statusCode',
+              isNull,
+            ),
+      ),
     );
   });
+
+  test(
+    'classifies HTTP 5xx and 429 as serviceUnavailable with status code',
+    () async {
+      for (final int status in <int>[500, 502, 503, 504, 429]) {
+        await expectLater(
+          YoutubeSubscriptionFeed.load(
+            _canonical,
+            transport: MockClient(
+              (http.Request _) async => http.Response('unavailable', status),
+            ),
+          ),
+          throwsA(
+            isA<YoutubeSubscriptionFeedException>()
+                .having(
+                  (YoutubeSubscriptionFeedException e) => e.kind,
+                  'kind',
+                  YoutubeSubscriptionFeedErrorKind.serviceUnavailable,
+                )
+                .having(
+                  (YoutubeSubscriptionFeedException e) => e.statusCode,
+                  'statusCode',
+                  status,
+                ),
+          ),
+        );
+      }
+
+      // 频道页 @handle 解析阶段遇到 503 同样归类为服务暂不可用并保留状态码。
+      await expectLater(
+        YoutubeSubscriptionFeed.load(
+          'https://www.youtube.com/@sample',
+          transport: MockClient(
+            (http.Request _) async => http.Response('', 503),
+          ),
+        ),
+        throwsA(
+          isA<YoutubeSubscriptionFeedException>()
+              .having(
+                (YoutubeSubscriptionFeedException e) => e.kind,
+                'kind',
+                YoutubeSubscriptionFeedErrorKind.serviceUnavailable,
+              )
+              .having(
+                (YoutubeSubscriptionFeedException e) => e.statusCode,
+                'statusCode',
+                503,
+              ),
+        ),
+      );
+    },
+  );
+
+  test(
+    'classifies HTTP 400/404/410 and missing channel metadata as invalidLink',
+    () async {
+      for (final int status in <int>[400, 404, 410]) {
+        await expectLater(
+          YoutubeSubscriptionFeed.load(
+            _canonical,
+            transport: MockClient(
+              (http.Request _) async => http.Response('', status),
+            ),
+          ),
+          throwsA(
+            isA<YoutubeSubscriptionFeedException>()
+                .having(
+                  (YoutubeSubscriptionFeedException e) => e.kind,
+                  'kind',
+                  YoutubeSubscriptionFeedErrorKind.invalidLink,
+                )
+                .having(
+                  (YoutubeSubscriptionFeedException e) => e.statusCode,
+                  'statusCode',
+                  status,
+                ),
+          ),
+        );
+      }
+
+      await expectLater(
+        YoutubeSubscriptionFeed.load(
+          '@sample',
+          transport: MockClient(
+            (http.Request _) async =>
+                http.Response('<html><body></body></html>', 200),
+          ),
+        ),
+        throwsA(
+          isA<YoutubeSubscriptionFeedException>()
+              .having(
+                (YoutubeSubscriptionFeedException e) => e.kind,
+                'kind',
+                YoutubeSubscriptionFeedErrorKind.invalidLink,
+              )
+              .having(
+                (YoutubeSubscriptionFeedException e) => e.statusCode,
+                'statusCode',
+                isNull,
+              ),
+        ),
+      );
+    },
+  );
+
+  test(
+    'classifies HTTP 408 and load timeout as timeout; malformed XML as invalidResponse',
+    () async {
+      await expectLater(
+        YoutubeSubscriptionFeed.load(
+          _canonical,
+          transport: MockClient(
+            (http.Request _) async => http.Response('', 408),
+          ),
+        ),
+        throwsA(
+          isA<YoutubeSubscriptionFeedException>()
+              .having(
+                (YoutubeSubscriptionFeedException e) => e.kind,
+                'kind',
+                YoutubeSubscriptionFeedErrorKind.timeout,
+              )
+              .having(
+                (YoutubeSubscriptionFeedException e) => e.statusCode,
+                'statusCode',
+                408,
+              ),
+        ),
+      );
+
+      final Completer<http.Response> stalled = Completer<http.Response>();
+      await expectLater(
+        YoutubeSubscriptionFeed.load(
+          _canonical,
+          transport: MockClient((http.Request _) => stalled.future),
+          timeout: const Duration(milliseconds: 20),
+        ),
+        throwsA(isA<TimeoutException>()),
+      );
+
+      await expectLater(
+        YoutubeSubscriptionFeed.load(
+          _canonical,
+          transport: MockClient(
+            (http.Request _) async => http.Response('<feed><entry', 200),
+          ),
+        ),
+        throwsA(
+          isA<YoutubeSubscriptionFeedException>().having(
+            (YoutubeSubscriptionFeedException e) => e.kind,
+            'kind',
+            YoutubeSubscriptionFeedErrorKind.invalidResponse,
+          ),
+        ),
+      );
+
+      await expectLater(
+        YoutubeSubscriptionFeed.load(
+          _canonical,
+          transport: MockClient(
+            (http.Request _) async => http.Response('', 403),
+          ),
+        ),
+        throwsA(
+          isA<YoutubeSubscriptionFeedException>()
+              .having(
+                (YoutubeSubscriptionFeedException e) => e.kind,
+                'kind',
+                YoutubeSubscriptionFeedErrorKind.invalidResponse,
+              )
+              .having(
+                (YoutubeSubscriptionFeedException e) => e.statusCode,
+                'statusCode',
+                403,
+              ),
+        ),
+      );
+    },
+  );
 }

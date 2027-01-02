@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
@@ -20,6 +21,43 @@ const String _path = '/feeds/videos.xml';
 const String _atom = 'http://www.w3.org/2005/Atom';
 const String _yt = 'http://www.youtube.com/xml/schemas/2015';
 const int _limit = 15;
+
+/// YouTube 订阅拉取或解析失败的分类。
+enum YoutubeSubscriptionFeedErrorKind {
+  /// 服务端暂不可用（HTTP 5xx 或 429），附带 [YoutubeSubscriptionFeedException.statusCode]。
+  serviceUnavailable,
+
+  /// 链接指向的频道或播放列表不存在或无法解析（HTTP 400 / 404 / 410 或频道页缺少频道元数据）。
+  invalidLink,
+
+  /// 请求超时（HTTP 408 或底层超时）。
+  timeout,
+
+  /// 非预期响应（重定向、其他非 200 状态码、畸形 XML 或无效的订阅源内容）。
+  invalidResponse,
+}
+
+/// YouTube 订阅拉取或解析失败的结构化异常。
+///
+/// 继承自 [http.ClientException]，与既有按 [http.ClientException] / [Exception]
+/// 捕获网络或响应错误的调用点兼容，同时提供故障分类与 HTTP 状态码。
+class YoutubeSubscriptionFeedException extends http.ClientException {
+  YoutubeSubscriptionFeedException(
+    this.kind,
+    String message, {
+    Uri? uri,
+    this.statusCode,
+  }) : super(message, uri);
+
+  final YoutubeSubscriptionFeedErrorKind kind;
+  final int? statusCode;
+
+  @override
+  String toString() {
+    final String status = statusCode == null ? '' : ' ($statusCode)';
+    return 'YoutubeSubscriptionFeedException(${kind.name}$status): $message';
+  }
+}
 
 @immutable
 class YoutubeSubscriptionVideo {
@@ -93,19 +131,36 @@ class YoutubeSubscriptionFeed {
     );
   }
 
-  /// 频道、@handle 或含 list 的播放列表分享链接。仅输入不合法时抛 FormatException。
+  /// 频道、@handle 或含 list 的播放列表分享链接。仅输入不合法时抛 [FormatException]；
+  /// HTTP 状态错误、频道不存在、非预期响应抛 [YoutubeSubscriptionFeedException]；
+  /// 超时抛 [TimeoutException]。
   static Future<YoutubeSubscriptionFeed> load(
     String input, {
     @visibleForTesting http.Client? transport,
+    @visibleForTesting Duration timeout = const Duration(seconds: 25),
   }) async {
     final Uri target = _target(input.trim());
     final http.Client client =
         transport ??
         createAppHttpIoClient(connectionTimeout: kYoutubeConnectTimeout);
     try {
-      return await _load(client, target).timeout(const Duration(seconds: 25));
+      return await _load(client, target).timeout(timeout);
+    } on YoutubeSubscriptionFeedException {
+      rethrow;
+    } on TimeoutException {
+      rethrow;
     } on FormatException {
-      throw http.ClientException('Invalid YouTube feed response', target);
+      throw YoutubeSubscriptionFeedException(
+        YoutubeSubscriptionFeedErrorKind.invalidResponse,
+        'Invalid YouTube feed response',
+        uri: target,
+      );
+    } on XmlException {
+      throw YoutubeSubscriptionFeedException(
+        YoutubeSubscriptionFeedErrorKind.invalidResponse,
+        'Invalid YouTube feed XML',
+        uri: target,
+      );
     } finally {
       if (transport == null) client.close();
     }
@@ -165,6 +220,19 @@ Uri _target(String input) {
   throw const FormatException('Expected a YouTube channel or playlist');
 }
 
+YoutubeSubscriptionFeedErrorKind _classifyHttpStatus(int statusCode) {
+  if ((statusCode >= 500 && statusCode <= 599) || statusCode == 429) {
+    return YoutubeSubscriptionFeedErrorKind.serviceUnavailable;
+  }
+  if (statusCode == 408) {
+    return YoutubeSubscriptionFeedErrorKind.timeout;
+  }
+  if (statusCode == 400 || statusCode == 404 || statusCode == 410) {
+    return YoutubeSubscriptionFeedErrorKind.invalidLink;
+  }
+  return YoutubeSubscriptionFeedErrorKind.invalidResponse;
+}
+
 Future<String> _fetch(http.Client client, Uri uri) async {
   final http.Request request = http.Request('GET', uri)
     ..followRedirects = false
@@ -172,7 +240,12 @@ Future<String> _fetch(http.Client client, Uri uri) async {
   final http.StreamedResponse response = await client.send(request);
   if (response.statusCode != 200) {
     await response.stream.listen(null).cancel();
-    throw http.ClientException('YouTube HTTP ${response.statusCode}', uri);
+    throw YoutubeSubscriptionFeedException(
+      _classifyHttpStatus(response.statusCode),
+      'YouTube HTTP ${response.statusCode}',
+      uri: uri,
+      statusCode: response.statusCode,
+    );
   }
   final int maxBytes = uri.path == _path ? 1024 * 1024 : 4 * 1024 * 1024;
   return utf8.decode(await readBoundedBytes(response.stream, maxBytes));
@@ -181,11 +254,11 @@ Future<String> _fetch(http.Client client, Uri uri) async {
 Future<YoutubeSubscriptionFeed> _load(http.Client client, Uri uri) async {
   final Uri feed = uri.path == _path
       ? uri
-      : await _resolvePage(await _fetch(client, uri));
+      : await _resolvePage(uri, await _fetch(client, uri));
   return _parseFeed(feed, await _fetch(client, feed));
 }
 
-Future<Uri> _resolvePage(String body) => runIsolateWithRoots(() {
+Future<Uri> _resolvePage(Uri pageUri, String body) => runIsolateWithRoots(() {
   final Document document = html.parse(body);
   final String? id = document
       .querySelector('meta[itemprop="channelId"]')
@@ -202,8 +275,13 @@ Future<Uri> _resolvePage(String body) => runIsolateWithRoots(() {
         target.queryParameters.containsKey('channel_id')) {
       return target;
     }
+    throw const FormatException('Unexpected channel feed link');
   }
-  throw const FormatException('Missing channel metadata');
+  throw YoutubeSubscriptionFeedException(
+    YoutubeSubscriptionFeedErrorKind.invalidLink,
+    'Missing channel metadata',
+    uri: pageUri,
+  );
 });
 
 XmlElement? _child(XmlElement node, String name, [String ns = _atom]) => node
