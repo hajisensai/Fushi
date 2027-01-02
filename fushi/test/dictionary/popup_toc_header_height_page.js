@@ -52,11 +52,40 @@
       glossaries: names.flatMap(senses),
     }];
     window.kanjiResults = [];
+    // 0. 目录空闲时才扫完：扫完前后标题行高度、词典名尺寸、正文位置都不许变。最后一本推不出目录。
+    window.lookupEntries[0].glossaries.push({
+      dictionary: '三省堂国語辞典 第8版', definitionTags: '', termTags: '', content: 'たべること。',
+    });
+    const idle = [];
+    const realIdle = window.requestIdleCallback;
+    window.requestIdleCallback = (fn) => idle.push(fn);
     window.renderPopup();
     const headers = () => Array.from(root.querySelectorAll('.glossary-group > summary'));
-    const crumbs = () => Array.from(root.querySelectorAll('.fushi-toc-crumb'));
+    const crumbs = () => Array.from(root.querySelectorAll('.fushi-toc-crumb:not(.is-reserved)'));
+    const rows = () => headers().map((h) => {
+      const name = h.querySelector('.dict-name').getBoundingClientRect();
+      const body = h.parentElement.querySelector('[data-dictionary]').getBoundingClientRect();
+      return [h.getBoundingClientRect().height, name.width, name.height, body.top].map((v) => v.toFixed(2)).join('x');
+    });
+    const sized = {};
+    const widths = [160, 200, 240, 300, 400];
+    const sweep = () => widths.map((w) => {
+      headers().forEach((h) => h.parentElement.style.setProperty('width', w + 'px', 'important'));
+      const got = rows();
+      headers().forEach((h) => h.parentElement.style.removeProperty('width'));
+      return got;
+    });
+    for (let i = 0; i < 300 && (window._renderInProgress || !idle.length); i++) await frames(1);
+    await frames(10);
+    sized.pending = crumbs().length;
+    sized.before = sweep();
+    window.requestIdleCallback = realIdle;
+    idle.splice(0).forEach((fn) => fn());
     for (let i = 0; i < 300 && (window._renderInProgress || crumbs().length < names.length); i++) await frames(1);
     await frames(10);
+    sized.after = sweep();
+    check(sized.pending === 0 && headers().length === names.length + 1, 'first paint measured before the contents scan', [sized.pending, headers().length]);
+    check(JSON.stringify(sized.before) === JSON.stringify(sized.after), 'the contents scan never moves the title row', [sized.before, sized.after]);
     check(crumbs().length === names.length, 'every dictionary has a position crumb', crumbs().length);
 
     // 1. 真滚动：每停一处，画面与位置条都要立刻稳定（反馈环在不滚动时也会来回抽）。

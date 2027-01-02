@@ -38,7 +38,7 @@
     };
     window.renderPopup();
     const headers = () => Array.from(container.querySelectorAll('.glossary-group > summary'));
-    const crumbs = () => container.querySelectorAll('.fushi-toc-crumb').length;
+    const crumbs = () => container.querySelectorAll('.fushi-toc-crumb:not(.is-reserved)').length;
     for (let i = 0; i < 300 && (window._renderInProgress || headers().length < names.length || (toc && crumbs() < names.length)); i++) await frames(1);
     window.__fushiDecorateBrowseBridges();
     await frames(5);

@@ -2819,7 +2819,13 @@
     cursor: pointer;
     -webkit-user-select: none;
     user-select: none;
-    transition: background-color 0.15s ease, color 0.15s ease;
+    transition: background-color 0.15s ease, color 0.15s ease, opacity 0.15s ease;
+}
+
+/* 目录还没扫出来（或推不出目录）：位置先占着，词典名从第一帧起就是最终版式。 */
+.fushi-toc-crumb.is-reserved {
+    visibility: hidden;
+    opacity: 0;
 }
 
 .fushi-toc-crumb-text {
@@ -2863,7 +2869,6 @@
 :where(#entries-container).fushi-apple:not(.eink) .glossary-group > .dict-label.fushi-toc-labelled > .dict-name {
     flex: 0 1 auto;
     min-width: 0;
-    max-width: 50%;
     /* 不再靠词典名撑满把折叠箭头推到行尾：右侧的命中数 / 位置条 / 箭头整体靠右。 */
     margin-right: auto;
 }

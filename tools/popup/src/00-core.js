@@ -11099,6 +11099,9 @@ function createGlossarySection(dictName, contents, dictIdx, entryIdx, totalDicts
     if (Array.isArray(contents) && contents.some(c => c?.remote === true)) {
         summary.appendChild(__fushiRemoteDictGlyph());
     }
+    if (__fushiIsTocFeatureEnabled()) {
+        __fushiTocReserveCrumb(details, summary, __fushiDictDisplayName(dictName));
+    }
     details.appendChild(summary);
 
     let longPressTimer = null;

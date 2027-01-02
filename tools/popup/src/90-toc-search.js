@@ -1251,40 +1251,51 @@ function __fushiTocNodePath(node) {
     return node.parent ? node.parent.label + ' › ' + node.label : node.label;
 }
 
+// 标题行建出来时就带着位置条的空位（createGlossarySection 调用），词典名从第一帧起就按最终版式
+// 排。目录是首屏之后空闲时才扫出来的：那时才插位置条的话，词典名会当着用户的面从一行折成两行、
+// 正文整体下移。位置条的最小宽与文字无关（见 popup.css），所以填字只占剩余空间，不动词典名。
+function __fushiTocReserveCrumb(groupEl, summary, displayName) {
+    const crumb = el('span', { className: 'fushi-toc-crumb is-reserved' });
+    crumb.setAttribute('role', 'button');
+    crumb.setAttribute('aria-haspopup', 'menu');
+    crumb.setAttribute('aria-expanded', 'false');
+    crumb.title = __fushiTocText('DictMenuTitle', 'Contents of {name}', { name: displayName });
+    crumb.appendChild(el('span', { className: 'fushi-toc-crumb-text' }));
+    crumb.appendChild(el('span', { className: 'fushi-toc-crumb-caret', 'aria-hidden': 'true' }));
+    // 不让按下进入 <summary> 的长按选词典 / 开合，也不让节点拿鼠标焦点（BUG-2447）。
+    const swallow = (e) => { if (e) e.stopPropagation(); };
+    crumb.addEventListener('mousedown', (e) => { swallow(e); if (e && e.button === 0) e.preventDefault(); });
+    crumb.addEventListener('touchstart', swallow, { passive: true });
+    crumb.addEventListener('touchend', swallow);
+    crumb.addEventListener('click', (e) => {
+        if (e) { e.preventDefault(); e.stopPropagation(); }
+        const block = __fushiTocBlocks().find((b) => b.groupEl === groupEl);
+        if (block) __fushiTocOpenDictMenu(block, crumb);
+    });
+    const name = summary.querySelector('.dict-name');
+    if (name && name.nextSibling) summary.insertBefore(crumb, name.nextSibling);
+    else summary.appendChild(crumb);
+    if (__fushiPopupReducedMotion()) crumb.classList.add('no-motion');
+    summary.classList.add('fushi-toc-labelled');
+    return crumb;
+}
+
 function __fushiTocDecorate(block, toc) {
     const summary = block.summaryEl;
     let crumb = summary.querySelector ? summary.querySelector('.fushi-toc-crumb') : null;
     if (!toc.flat.length) {
-        if (crumb) crumb.remove();
+        // 推不出目录：空位留着（不可见、不可点），收掉它词典名又会重排一次。
+        if (crumb) {
+            crumb.classList.add('is-reserved');
+            crumb.__fushiTocCurrent = null;
+            crumb.querySelector('.fushi-toc-crumb-text').textContent = '';
+        }
         return;
     }
-    // 标题行多了位置条：词典名不再折行挤成几截，由位置条先让（见 popup.css）。
-    if (summary.classList) summary.classList.add('fushi-toc-labelled');
-    if (!crumb) {
-        crumb = el('span', { className: 'fushi-toc-crumb' });
-        crumb.setAttribute('role', 'button');
-        crumb.setAttribute('aria-haspopup', 'menu');
-        crumb.setAttribute('aria-expanded', 'false');
-        crumb.title = __fushiTocText('DictMenuTitle', 'Contents of {name}', { name: block.displayName });
-        crumb.appendChild(el('span', { className: 'fushi-toc-crumb-text' }));
-        crumb.appendChild(el('span', { className: 'fushi-toc-crumb-caret', 'aria-hidden': 'true' }));
-        // 不让按下进入 <summary> 的长按选词典 / 开合，也不让节点拿鼠标焦点（BUG-2447）。
-        const swallow = (e) => { if (e) e.stopPropagation(); };
-        crumb.addEventListener('mousedown', (e) => { swallow(e); if (e && e.button === 0) e.preventDefault(); });
-        crumb.addEventListener('touchstart', swallow, { passive: true });
-        crumb.addEventListener('touchend', swallow);
-        crumb.addEventListener('click', (e) => {
-            if (e) { e.preventDefault(); e.stopPropagation(); }
-            const fresh = __fushiTocBlocks().find((b) => b.groupEl === block.groupEl) || block;
-            __fushiTocOpenDictMenu(fresh, crumb);
-        });
-        const name = summary.querySelector('.dict-name');
-        if (name && name.nextSibling) summary.insertBefore(crumb, name.nextSibling);
-        else summary.appendChild(crumb);
-        if (__fushiPopupReducedMotion()) crumb.classList.add('no-motion');
-    }
+    if (!crumb) crumb = __fushiTocReserveCrumb(block.groupEl, summary, block.displayName);
     crumb.__fushiTocCurrent = null;
     __fushiTocSetCrumb(crumb, toc.flat[0]);
+    crumb.classList.remove('is-reserved');
 }
 
 function __fushiTocSetCrumb(crumb, node) {

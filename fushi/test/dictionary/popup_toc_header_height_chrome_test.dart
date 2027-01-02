@@ -33,7 +33,7 @@ void main() {
           _document(design: design, extension: extension),
         );
         expect(report['failures'], isEmpty);
-        expect(report['passed'] as int, 7);
+        expect(report['passed'] as int, 9);
       },
       skip: chrome == null ? 'Chromium required; set CHROME_EXECUTABLE' : false,
       timeout: const Timeout(Duration(seconds: 90)),
