@@ -648,9 +648,8 @@ extension _VideoDiscMenu on _VideoFushiPageState {
     fit: videoFitModeToBoxFit(_videoFitMode),
   );
 
-  /// 把一次点击交给原盘，返回盘是否接收（点中按钮）。第 0 步实测：HDMV 点空白时
-  /// `discnav mouse-click` 返回「未接收」，点中按钮返回成功（见 spec 第 0 步）。
-  Future<bool> _clickDiscMenu(
+  /// 把一次点击交给原盘，返回盘对这次输入的判定（激活 / 动画期间被忽略 / 空白未接收）。
+  Future<VideoDiscInputOutcome> _clickDiscMenu(
     VideoPlayerController controller,
     Offset point,
   ) async {
@@ -662,7 +661,7 @@ extension _VideoDiscMenu on _VideoFushiPageState {
         _showOsd(t.video_disc_navigation_failed, severity: ToastSeverity.error);
       }
       // 报过错了：不再按「点空白」去切控制栏。
-      return true;
+      return VideoDiscInputOutcome.activated;
     }
   }
 
@@ -694,8 +693,16 @@ extension _VideoDiscMenu on _VideoFushiPageState {
         break;
       case DiscSurfaceTapRoute.forwardToDisc:
         if (point == null) return;
-        final bool consumed = await _clickDiscMenu(controller, point);
-        if (consumed || !mounted) return;
+        // 按钮选中动画 / IG 过渡期间激活被 libbluray 忽略（#6299）：不按空白弹控制栏，
+        // 避免控制栏拦住用户紧接着的再次点击。
+        switch (await _clickDiscMenu(controller, point)) {
+          case VideoDiscInputOutcome.activated:
+          case VideoDiscInputOutcome.ignored:
+            return;
+          case VideoDiscInputOutcome.unconsumed:
+            break;
+        }
+        if (!mounted) return;
         switch (resolveUnconsumedDiscClick(
           bdj: bdj,
           discTitle: state?.title ?? 0,

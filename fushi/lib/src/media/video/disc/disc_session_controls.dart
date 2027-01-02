@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
+import 'package:fushi/src/media/video/video_disc_menu.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 
 /// Holding Esc / gamepad B this long leaves the disc session directly.
@@ -88,6 +89,22 @@ DiscUnconsumedClickRoute? resolveUnconsumedDiscClick({
     return DiscUnconsumedClickRoute.closeDiscPopup;
   }
   return DiscUnconsumedClickRoute.showBar;
+}
+
+/// Maps a disc click [outcome] to the page reaction (#6299):
+/// - [VideoDiscInputOutcome.activated]: the disc handled the button.
+/// - [VideoDiscInputOutcome.ignored]: the activation was ignored during a
+///   button animation or IG transition — do not summon the session bar so the
+///   user can immediately click again.
+/// - [VideoDiscInputOutcome.unconsumed]: blank space, delegated to
+///   [resolveUnconsumedDiscClick].
+DiscUnconsumedClickRoute? resolveDiscClickOutcomeRoute({
+  required VideoDiscInputOutcome outcome,
+  required bool bdj,
+  required int discTitle,
+}) {
+  if (outcome != VideoDiscInputOutcome.unconsumed) return null;
+  return resolveUnconsumedDiscClick(bdj: bdj, discTitle: discTitle);
 }
 
 /// Short Esc / Android back / gamepad B / iOS back swipe, after page layers

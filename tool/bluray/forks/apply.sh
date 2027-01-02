@@ -32,6 +32,8 @@ case "${KIND}" in
     mkdir -p "${FORK}/buildscripts/libbluray-patches"
     cp "${ROOT}"/tool/bluray/libbluray/patches/*.patch "${FORK}/buildscripts/libbluray-patches/"
     cp "${NAV}" "${FORK}/buildscripts/patches/mpv/disc-navigation-state.patch"
+    cp "${ROOT}/third_party/media_kit_libs_windows_video/patches/bluray-menu-activation-ignored.patch" \
+      "${FORK}/buildscripts/patches/mpv/bluray-menu-activation-ignored.patch"
     ;;
   darwin)
     # The Darwin archive is verified in this repo (verify_darwin_archive.py
@@ -41,6 +43,8 @@ case "${KIND}" in
     # fushi/cdda branch applies this last and builds -Dcdda=enabled on macOS.
     cp "${ROOT}/third_party/media_kit_libs_windows_video/patches/cdda-seek-sector-offset.patch" \
       "${FORK}/patches/mpv-cdda-seek-sector-offset.patch"
+    cp "${ROOT}/third_party/media_kit_libs_windows_video/patches/bluray-menu-activation-ignored.patch" \
+      "${FORK}/patches/mpv-bluray-menu-activation-ignored.patch"
     ;;
   *) echo "apply.sh: android or darwin" >&2; exit 2 ;;
 esac

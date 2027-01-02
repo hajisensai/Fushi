@@ -433,18 +433,20 @@ extension VideoDiscMenuController on VideoPlayerController {
   /// activate in one native step). There is deliberately no hover counterpart:
   /// see [videoDiscNavigationCommand].
   ///
-  /// Returns whether the disc consumed the click. Measured on a real HDMV disc
-  /// (2026-10-24, handoff step 0): a click on an authored button is consumed,
-  /// a click on blank space is not (libbluray `_mouse_move` reports no valid
-  /// button, so `BD_VK_MOUSE_ACTIVATE` is refused). The page uses this as the
-  /// "clicked blank space" signal for its session bar.
+  /// Returns the [VideoDiscInputOutcome]:
+  /// - [VideoDiscInputOutcome.activated]: the disc executed the button.
+  /// - [VideoDiscInputOutcome.ignored]: libbluray ignored the activation during
+  ///   a button animation or IG transition (#6299); do not treat as blank.
+  /// - [VideoDiscInputOutcome.unconsumed]: click on blank space (the page may
+  ///   toggle its session bar or close a popup menu).
   @startsPlayback
-  Future<bool> clickDiscMenu(double x, double y) =>
+  Future<VideoDiscInputOutcome> clickDiscMenu(double x, double y) =>
       _sendDiscCommand(videoDiscNavigationCommand('mouse-click', x: x, y: y));
 
-  /// Returns false only when the disc did not consume an input command; a stale
-  /// load also reports true (nothing for the caller to act on).
-  Future<bool> _sendDiscCommand(List<String> command) async {
+  /// Sends a disc navigation command and resolves its [VideoDiscInputOutcome].
+  /// A stale load reports [VideoDiscInputOutcome.activated] (nothing for the
+  /// caller to act on).
+  Future<VideoDiscInputOutcome> _sendDiscCommand(List<String> command) async {
     final Player? player = _player;
     final int token = _loadToken;
     if (player == null ||
@@ -458,43 +460,64 @@ extension VideoDiscMenuController on VideoPlayerController {
     }
     final dynamic native = player.platform;
     await native.getPropertyAsync('mpv-version', waitForInitialization: false);
-    if (!_isCurrentLoad(player, token)) return true;
-    bool consumed = true;
+    if (!_isCurrentLoad(player, token)) return VideoDiscInputOutcome.activated;
     if (isVideoDiscInputCommand(command)) {
-      // An unconsumed key/click is the disc's own no-op (see
-      // isVideoDiscInputCommand), not a failure the user must be told about.
-      // mpv reports it with the generic MPV_ERROR_COMMAND, which a stream that is
-      // no longer a navigable disc also returns: keep the evidence in the
-      // diagnostic log, and let the post-command sample below decide the menu
-      // state — an inactive navigation is surfaced there as
-      // 'navigation-open-failed', never inferred from this result.
+      // An unconsumed or animation-ignored key/click is the disc's own no-op
+      // (see isVideoDiscInputCommand), not a failure the user must be told
+      // about. mpv reports both with MPV_ERROR_COMMAND (-12), so sample the
+      // post-command navigation snapshot before classifying the outcome via
+      // last-input-result / last-input-seq (#6299).
       final bool pausedMenuActivation =
           !player.state.playing && isBlurayMenuActivation(_discState, command);
+      final int? previousInputSeq = _discState?.lastInputSeq;
       final int revision = remoteControlRevision;
-      consumed = await runVideoDiscInputCommand(native, command);
-      if (!_isCurrentLoad(player, token)) return consumed;
-      if (consumed &&
+      final bool consumed = await runVideoDiscInputCommand(native, command);
+      if (!_isCurrentLoad(player, token)) {
+        return consumed
+            ? VideoDiscInputOutcome.activated
+            : VideoDiscInputOutcome.unconsumed;
+      }
+      // A disc command can switch streams (menu selection, title jump) or
+      // update last-input-result / last-input-seq.
+      _discTrackRefreshGate.markDirty();
+      await _sampleDiscMenu(player, token);
+      if (!_isCurrentLoad(player, token)) {
+        return consumed
+            ? VideoDiscInputOutcome.activated
+            : VideoDiscInputOutcome.unconsumed;
+      }
+      final VideoDiscInputOutcome outcome = resolveVideoDiscInputOutcome(
+        commandSucceeded: consumed,
+        previousInputSeq: previousInputSeq,
+        postState: _discState,
+      );
+      if (outcome == VideoDiscInputOutcome.activated &&
           pausedMenuActivation &&
           revision == remoteControlRevision &&
           !player.state.playing) {
         await _startPlaybackForDiscActivation();
-        if (!_isCurrentLoad(player, token)) return consumed;
+        if (!_isCurrentLoad(player, token)) return outcome;
       }
-      if (!consumed) {
+      if (outcome == VideoDiscInputOutcome.ignored) {
+        ErrorLogService.instance.logDiagnostic(
+          'VideoDiscMenu.input',
+          'input ignored during menu animation/transition: ${command.join(' ')}',
+        );
+      } else if (outcome == VideoDiscInputOutcome.unconsumed) {
         ErrorLogService.instance.logDiagnostic(
           'VideoDiscMenu.input',
           'input not consumed by disc: ${command.join(' ')}',
         );
       }
-    } else {
-      await runCheckedVideoDiscCommand(native, command);
+      return outcome;
     }
+    await runCheckedVideoDiscCommand(native, command);
     // A disc command can switch streams (menu selection, title jump).
     _discTrackRefreshGate.markDirty();
     // A sampler already in flight may have read the pre-command title; the
     // sampler then reads once more, so completion means a post-command snapshot.
     await _sampleDiscMenu(player, token);
-    return consumed;
+    return VideoDiscInputOutcome.activated;
   }
 
   /// Completes after a snapshot read that started after this call. A request

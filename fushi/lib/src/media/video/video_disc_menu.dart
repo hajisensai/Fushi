@@ -8,6 +8,22 @@ import 'package:fushi_engine/media/video/dvd/dvd_angle.dart'
 /// Which navigation library produced a `disc-navigation-state` snapshot.
 enum VideoDiscType { bluray, dvd }
 
+/// Outcome of an interactive disc input command (`discnav mouse-click`,
+/// `discnav select`, arrows, etc.).
+///
+/// Distinguishes a real button activation ([activated]) from an activation
+/// ignored by libbluray while a button animation or IG transition is running
+/// ([ignored], #6299) and an unconsumed click on blank space or outside any
+/// selectable button ([unconsumed]).
+enum VideoDiscInputOutcome { activated, ignored, unconsumed }
+
+const Map<String, VideoDiscInputOutcome> _discInputOutcomes =
+    <String, VideoDiscInputOutcome>{
+      'activated': VideoDiscInputOutcome.activated,
+      'ignored': VideoDiscInputOutcome.ignored,
+      'unconsumed': VideoDiscInputOutcome.unconsumed,
+    };
+
 /// DVD-Video VM domain (libdvdnav): first play, video manager menu (the disc's
 /// title menu), title set menu (root / chapter / audio ... menus) and title.
 enum VideoDvdDomain { firstPlay, videoManagerMenu, titleSetMenu, title }
@@ -216,6 +232,8 @@ class VideoDiscNavigationState {
     required this.bdjHandled,
     required this.angle,
     required this.menuCallAllowed,
+    this.lastInputResult,
+    this.lastInputSeq = 0,
   });
 
   final VideoDiscType discType;
@@ -236,6 +254,12 @@ class VideoDiscNavigationState {
   /// libbluray angle, zero-based; -1 means no authoritative value yet.
   final int angle;
   final bool menuCallAllowed;
+
+  /// Outcome of the most recent Blu-ray nav input reported by libmpv
+  /// (`last-input-result` / `last-input-seq`, #6299). Null when running on an
+  /// older libmpv build that does not emit these fields or before any input.
+  final VideoDiscInputOutcome? lastInputResult;
+  final int lastInputSeq;
 
   bool get isTitle =>
       navigationActive &&
@@ -288,6 +312,14 @@ class VideoDiscNavigationState {
     final Object? bdjHandled = decoded['bdj-handled'];
     final Object? angle = decoded['angle'];
     final Object? menuCallAllowed = decoded['menu-call-allowed'];
+    final Object? rawInputResult = decoded['last-input-result'];
+    final Object? rawInputSeq = decoded['last-input-seq'];
+    final VideoDiscInputOutcome? lastInputResult = rawInputResult is String
+        ? _discInputOutcomes[rawInputResult]
+        : null;
+    final int lastInputSeq = rawInputSeq is int && rawInputSeq >= 0
+        ? rawInputSeq
+        : 0;
     final VideoDiscType? discType = switch (decoded['version']) {
       1 => VideoDiscType.bluray,
       2 => switch (decoded['disc-type']) {
@@ -339,6 +371,8 @@ class VideoDiscNavigationState {
       bdjHandled: bdjHandled,
       angle: angle,
       menuCallAllowed: menuCallAllowed,
+      lastInputResult: lastInputResult,
+      lastInputSeq: lastInputSeq,
     );
   }
 }
@@ -673,6 +707,30 @@ bool isBlurayMenuActivation(
     state.menuActive &&
     isVideoDiscInputCommand(command) &&
     (command[1] == 'select' || command[1] == 'mouse-click');
+
+/// Resolves the final [VideoDiscInputOutcome] from a `discnav` input command
+/// and the post-command navigation snapshot (#6299).
+///
+/// When libmpv carries `bluray-menu-activation-ignored.patch`, a failed
+/// (`STREAM_ERROR`) command is disambiguated via `last-input-result` +
+/// `last-input-seq` into [VideoDiscInputOutcome.ignored] (animation / IG
+/// transition) vs [VideoDiscInputOutcome.unconsumed] (blank space). Older
+/// runtimes without those fields fall back to [VideoDiscInputOutcome.unconsumed].
+VideoDiscInputOutcome resolveVideoDiscInputOutcome({
+  required bool commandSucceeded,
+  required int? previousInputSeq,
+  required VideoDiscNavigationState? postState,
+}) {
+  if (commandSucceeded) return VideoDiscInputOutcome.activated;
+  final VideoDiscInputOutcome? reported = postState?.lastInputResult;
+  final int postSeq = postState?.lastInputSeq ?? 0;
+  if (reported != null &&
+      postSeq > 0 &&
+      (previousInputSeq == null || postSeq != previousInputSeq)) {
+    return reported;
+  }
+  return VideoDiscInputOutcome.unconsumed;
+}
 
 /// Sends a disc input (see [isVideoDiscInputCommand]) and reports whether the
 /// disc consumed it. An unconsumed key is a normal remote-control outcome, so it
