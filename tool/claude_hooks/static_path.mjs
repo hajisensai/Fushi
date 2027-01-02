@@ -62,6 +62,8 @@ function withValues(command, exported) {
     // And the body of a heredoc with a quoted delimiter. An apostrophe in any body upsets the pairs behind it.
     const heredoc = rest.search(/<<-?\s*[^\s;&|<>()]*['"\\]|<<[^']*'/);
     if (heredoc >= 0 && used(rest.slice(heredoc))) return command;
+    // `$a$J`: a value that goes on like a name would lengthen the one before it (`$aold`), and `$$J` is the PID and a J.
+    if (new RegExp(String.raw`\$${/^\w/.test(value) ? String.raw`\w*` : ''}${uses.source}`).test(rest)) return command;
     rest = rest.replace(uses, () => value);
   }
   return rest;

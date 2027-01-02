@@ -21,6 +21,8 @@ test('path shorthand is written out', () => {
     'python "C:/Users/wrds/scratch/x.py" C:/Users/wrds/scratch/out.txt');
   assert.equal(rewritten('cd /d/APP/vs_claude_code/fushi/.claude/worktrees/x && S=D:/a; cat $S/b'), 'cat D:/a/b');
   assert.equal(rewritten('J=D:/a; echo $J $JX'), 'echo D:/a $JX');
+  assert.equal(rewritten('E=.txt; cat $f$E ${f}$E'), 'cat $f.txt ${f}.txt');
+  assert.equal(rewritten('V=old; cat ${d}$V/$V'), 'cat ${d}old/old');
   assert.equal(rewritten("S=D:/a; cat > $S/b <<'E'\nx\nE"), "cat > D:/a/b <<'E'\nx\nE");
 });
 
@@ -48,6 +50,8 @@ test('what is not equivalent stays', () => {
     'IFS=,; read -r a b < x', 'IFS=:; for p in $LIST; do echo $p$IFS; done', 'LC_ALL=C; sort x', // bash reads it
     'J=D:/a; . ./env.sh $J', 'J=D:/a; cd b && source env.sh; ls $J', 'J=D:/a; eval "$(cat x)"; ls $J', // so may these
     'J=D:/a; make', // nobody in sight reads it
+    'V=old; for d in a b; do rm -rf $d$V/c; done', 'E=_t; echo "$f$E"', 'D=sub; ls $ROOT${D}', // would lengthen the name before it
+    'J=a; echo $$J', // the PID and a J
   ]) assert.equal(rewritten(command), command, command);
   // Inherited, so exported: the program it starts reads the new value.
   const path = 'PATH=/opt/bin; tool $PATH';
