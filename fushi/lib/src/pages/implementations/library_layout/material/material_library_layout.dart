@@ -8,6 +8,7 @@ import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_floating_chrome.dart';
 import 'package:fushi/src/utils/components/library_section_tab.dart';
 import 'package:fushi/src/utils/components/section_swipe_navigator.dart';
+import 'package:fushi/src/utils/components/section_tab_order.dart';
 
 /// M3E 库页外壳（[LibraryChromeSpec] 的 Material 画法）：与 2026-10-30 定版
 /// 完全相同的结构——外壳大字行（页名 + 一级「媒体库 | 在线」按钮组 + 右侧悬浮
@@ -42,17 +43,7 @@ class MaterialLibraryLayout<T extends Object> extends StatelessWidget {
               child: subTabs,
             ),
           );
-    Widget swiped(Widget child) {
-      final LibraryChromeSwipe<T>? swipe = spec.swipe;
-      if (swipe == null) return child;
-      // 触屏横滑切到相邻视图，序即页签的视觉序（宿主给）。
-      return SectionSwipeNavigator<T>(
-        sections: swipe.sections,
-        selected: spec.selected,
-        onSelect: spec.onSelect,
-        child: child,
-      );
-    }
+    Widget swiped(Widget child) => librarySwipeBody(context, spec, child);
 
     // 二级胶囊行叠在页面上、与顶栏同一份显隐（嵌套的
     // [FushiFloatingChromeOverlay] 读同一个作用域，视图的顶部让位自动累加
@@ -155,4 +146,31 @@ class MaterialLibraryLayout<T extends Object> extends StatelessWidget {
       orderKey: group.orderKey,
     );
   }
+}
+
+/// 通用外壳与音乐自带的页头共用。即使另一组的页签没有挂载，也要监听它的顺序。
+Widget librarySwipeBody<T extends Object>(
+  BuildContext context,
+  LibraryChromeSpec<T> spec,
+  Widget child,
+) {
+  final T? selected = spec.swipeSelected;
+  if (selected == null) return child;
+  final SectionTabOrderStore? store = resolveSectionTabOrderStore(context);
+  return SectionTabOrderBuilder(
+    store: store,
+    orderKeys: <String>{
+      for (final LibraryChromeGroup<T> group in spec.groups) ?group.orderKey,
+    },
+    builder: (BuildContext context) => SectionSwipeNavigator<T>(
+      sections: spec.swipeSections((LibraryChromeGroup<T> group) {
+        final String? key = group.orderKey;
+        if (key == null || store == null) return group.members;
+        return orderSectionTabs(group.members, store.read(key));
+      }),
+      selected: selected,
+      onSelect: spec.onSelect,
+      child: child,
+    ),
+  );
 }

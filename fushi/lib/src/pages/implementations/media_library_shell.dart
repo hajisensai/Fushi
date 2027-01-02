@@ -565,18 +565,7 @@ class _MediaLibraryShellState extends State<MediaLibraryShell>
           : null,
       actionsSlot: _actionsSlot,
       chrome: _chromeFor(selected),
-      // 触屏横滑切到相邻视图，序即页签的视觉序：先「我的」组、再「在线」组，组内
-      // 按声明序（与两级页签同一份真相），跨组照样接着滑，首 / 末再往外交给外层
-      // 切模块。导入不是页签，只在停在导入页时排在最后（从它滑回相邻视图）。
-      swipe: LibraryChromeSwipe<MediaLibraryViewKind>(
-        sections: <MediaLibraryViewKind>[
-          for (final LibrarySectionGroup group in LibrarySectionGroup.values)
-            for (final MediaLibraryViewSpec spec in _membersOf(views, group))
-              spec.kind,
-          if (selected == MediaLibraryViewKind.sources)
-            MediaLibraryViewKind.sources,
-        ],
-      ),
+      swipeSelected: selected,
       navigationKey: _navigationKey,
       iconOf: _iconOf,
     );

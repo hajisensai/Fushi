@@ -16,6 +16,8 @@ import 'package:fushi/src/media/music/music_preferences.dart';
 import 'package:fushi_engine/media/music/library/music_library_projection.dart';
 import 'package:fushi_engine/media/music/music_cover_source.dart';
 
+import 'package:fushi/src/utils/components/section_swipe_navigator.dart'
+    show SectionPrimaryScrollScope;
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_corpus/fushi_corpus.dart'
@@ -73,6 +75,8 @@ import 'package:fushi/src/pages/implementations/library_layout/library_chrome_sp
 import 'package:fushi/src/pages/implementations/library_view_options.dart'
     show libraryGridSizeClassOf;
 import 'package:fushi/src/pages/implementations/library_layout/library_layout.dart';
+import 'package:fushi/src/pages/implementations/library_layout/material/material_library_layout.dart'
+    show librarySwipeBody;
 import 'package:fushi/src/pages/implementations/music/music_import_view.dart';
 import 'package:fushi/src/pages/implementations/music/apple/apple_music_browse_widgets.dart'
     show AppleMusicEntityRow;
@@ -150,7 +154,6 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/pages/shared/library_section_tabs.dart';
 import 'package:fushi/src/utils/components/library_section_tab.dart';
-import 'package:fushi/src/utils/components/section_swipe_navigator.dart';
 import 'package:fushi/src/utils/components/shelf_card_widgets.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 
@@ -1481,8 +1484,11 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
 
   /// 当前组的二级胶囊（曲库：歌曲 / 专辑 / 艺人 / 歌单 / 作品；在线：推荐 / 来源 /
   /// 插件）；组内只有一个分区或在导入视图时为空。
-  Widget _buildSubTabs(FushiDesignTokens tokens) {
-    final Widget? tabs = _buildSubTabsBody();
+  Widget _buildSubTabs(
+    FushiDesignTokens tokens,
+    LibraryChromeSpec<MusicLibrarySection> spec,
+  ) {
+    final Widget? tabs = _buildSubTabsBody(spec);
     if (tabs == null) return const SizedBox.shrink();
     return Padding(
       // 与顶栏胶囊、页面内容同一条页边；二级下划线页签贴着顶栏（与书架 / 视频 /
@@ -1494,49 +1500,17 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
 
   /// 当前组的二级页签本体（不带页边 / 对齐）；组内只有一个分区或在导入视图时为
   /// null。页头大字顶栏里交给大字行（[FushiFloatingChromeBar.secondary]）。
-  Widget? _buildSubTabsBody() {
-    // 导入视图不属于任何分区：不画二级页签。
-    if (_importOpen) return null;
-    if (musicLibrarySectionGroupOf(_section) == LibrarySectionGroup.online) {
-      final List<MusicLibrarySection> online = _onlineSections;
-      if (online.length < 2) return null;
-      return LibrarySectionTabs<MusicLibrarySection>(
-        // 换组即换一份页签（段数与段值都变），不复用旧 controller。
-        key: const ValueKey<String>('music-library-online-subtabs'),
-        tabs: <LibrarySectionTab<MusicLibrarySection>>[
-          for (final MusicLibrarySection s in online)
-            LibrarySectionTab<MusicLibrarySection>(
-              value: s,
-              label: musicLibrarySectionLabel(s),
-              labelKey: ValueKey<String>('music-online-tab-${s.name}'),
-            ),
-        ],
-        selected: _section,
-        onChanged: _selectSection,
-        focusIdPrefix: 'music-library-online',
-        secondary: true,
-        // 与库页壳一样，各组的二级页签各自记顺序（反馈 ndQ5eXLcqp）。
-        orderKey: 'music-library-online',
-      );
-    }
+  Widget? _buildSubTabsBody(LibraryChromeSpec<MusicLibrarySection> spec) {
+    final LibraryChromeGroup<MusicLibrarySection>? group = spec.current;
+    if (group == null || group.members.length < 2) return null;
     return LibrarySectionTabs<MusicLibrarySection>(
-      key: const ValueKey<String>('music-library-library-subtabs'),
-      tabs: <LibrarySectionTab<MusicLibrarySection>>[
-        for (final MusicLibrarySection s in MusicLibrarySection.values)
-          if (musicLibrarySectionGroupOf(s) == LibrarySectionGroup.library)
-            LibrarySectionTab<MusicLibrarySection>(
-              value: s,
-              label: musicLibrarySectionLabel(s),
-            ),
-      ],
+      key: ValueKey<String>('music-library-${group.group.name}-subtabs'),
+      tabs: group.members,
       selected: _section,
       onChanged: _selectSection,
-      focusIdPrefix: 'music-library-subview',
+      focusIdPrefix: group.subFocusIdPrefix,
       secondary: true,
-      // 二级用 M3 secondary tabs（文字 + 横贯下划线），不再是第二枚浮动胶囊：
-      // 与一级按钮组胶囊拉开层级（2026-10-30 用户拍板方案 B）。
-      // 反馈 ndQ5eXLcqp：长按 / 右键页签栏自定义曲库分区顺序。
-      orderKey: 'music-library',
+      orderKey: group.orderKey,
     );
   }
 
@@ -1686,7 +1660,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
         : _buildContinueHero(snap);
     final Widget sections = _importOpen
         ? _buildImportView()
-        : _buildSectionsNavigator(
+        : _buildSectionContent(
             context,
             snap,
             // 「继续收听」是当前分区列表的首块、跟着内容一起滚（与书架 / 视频 / 游戏库
@@ -1775,13 +1749,16 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
         ),
       ),
     );
+    final LibraryChromeSpec<MusicLibrarySection> spec = _chromeSpec(
+      accessory: recommendTabs,
+    );
     return LibraryLayout<MusicLibrarySection>(
-      spec: _chromeSpec(accessory: recommendTabs),
+      spec: spec,
       body: body,
       // M3E：音乐自己的页头大字（二级页签与推荐来源页签同排进大字行，不叠嵌套
       // 工具区），与改前逐像素相同。
       materialBuilder: (BuildContext context) {
-        final Widget? groupTabs = _buildSubTabsBody();
+        final Widget? groupTabs = _buildSubTabsBody(spec);
         // 封面网格：在线组的页签与来源下拉并成一排，放得下就跟在「曲库 / 在线」后面
         // （2026-12-25 定稿）；拼贴布局照旧分两行排在大字下面。
         final bool inline =
@@ -1807,7 +1784,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
               secondary: secondary,
               secondaryInline: inline,
             ),
-            child: body,
+            child: librarySwipeBody(context, spec, body),
           ),
         );
       },
@@ -1877,6 +1854,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
             for (final MusicLibrarySection s in online)
               LibrarySectionTab<MusicLibrarySection>(
                 value: s,
+                labelKey: ValueKey<String>('music-online-tab-${s.name}'),
                 label: musicLibrarySectionLabel(s),
               ),
           ],
@@ -1898,6 +1876,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
         focusIdPrefix: 'music-library-view',
       ),
       iconOf: musicLibrarySectionIcon,
+      swipeSelected: _importOpen ? null : _section,
       accessory: accessory,
     );
   }
@@ -1907,6 +1886,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
     required FushiDesignTokens tokens,
     required Widget sections,
   }) {
+    final LibraryChromeSpec<MusicLibrarySection> spec = _chromeSpec();
     // 外壳给库页留的顶部呼吸（[FushiFloatingChromeInset]）由页头上方的
     // 定高空白吃掉：本页工具栏是固定页头、不随滚动收起，下面各分区自己滚。
     // 子树 inset 归零，分区的滚动视图不再重复让位。
@@ -1924,10 +1904,10 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
                 // 与书 / 漫画 / 视频 / 游戏库同一分法）；入库动作收在右端的
                 // 导入视图里（IM12）。
                 _buildChromeBar(),
-                _buildSubTabs(tokens),
+                _buildSubTabs(tokens, spec),
                 SizedBox(height: tokens.spacing.gap),
                 if (_scanning) const FushiLinearProgressIndicator(),
-                Expanded(child: sections),
+                Expanded(child: librarySwipeBody(context, spec, sections)),
               ],
             ),
           ),
@@ -1936,37 +1916,25 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
     );
   }
 
-  /// 分区内容：触屏横滑切相邻分区，序即两级页签的视觉序（曲库各分区 → 推荐 → 来源
-  /// → 插件），跨组照样接着滑；首 / 末再往外交给首页外壳切模块（与书架 / 视频 / 游戏库
-  /// 同一层 [SectionSwipeNavigator]）。
-  Widget _buildSectionsNavigator(
+  Widget _buildSectionContent(
     BuildContext context,
     MusicLibrarySnapshot? snap, {
     Widget? leading,
-  }) => SectionSwipeNavigator<MusicLibrarySection>(
-    sections: <MusicLibrarySection>[
-      for (final MusicLibrarySection s in MusicLibrarySection.values)
-        if (musicLibrarySectionGroupOf(s) == LibrarySectionGroup.library) s,
-      ..._onlineSections,
-    ],
-    selected: _section,
-    onSelect: _selectSection,
-    child: snap == null
-        ? const FushiLoadingView()
-        : AnimatedSwitcher(
-            duration: fushiMotionDuration(context, FushiMotion.medium),
-            // 每个分区一份自己的主滚动控制器：切区淡出期间新旧两个主滚动视图同时在
-            // 树上（tab 被藏起时 ticker 静音、旧子树一直不移除），共用外壳那一个会让
-            // Scrollbar 断言「attached to more than one ScrollPosition」。与视频库
-            // 外壳的保活分区同一套做法。
-            child: KeyedSubtree(
-              key: ValueKey<MusicLibrarySection>(_section),
-              child: SectionPrimaryScrollScope(
-                child: _buildSection(context, snap, leading: leading),
-              ),
+  }) => snap == null
+      ? const FushiLoadingView()
+      : AnimatedSwitcher(
+          duration: fushiMotionDuration(context, FushiMotion.medium),
+          // 每个分区一份自己的主滚动控制器：切区淡出期间新旧两个主滚动视图同时在
+          // 树上（tab 被藏起时 ticker 静音、旧子树一直不移除），共用外壳那一个会让
+          // Scrollbar 断言「attached to more than one ScrollPosition」。与视频库
+          // 外壳的保活分区同一套做法。
+          child: KeyedSubtree(
+            key: ValueKey<MusicLibrarySection>(_section),
+            child: SectionPrimaryScrollScope(
+              child: _buildSection(context, snap, leading: leading),
             ),
           ),
-  );
+        );
 
   int _onlineRevision = 0;
 
