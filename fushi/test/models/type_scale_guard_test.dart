@@ -153,7 +153,7 @@ void main() {
     );
     expect(
       fushiFitTitleStyle(cjk, fontSize: 20, color: Colors.black).letterSpacing,
-      0,
+      closeTo(-0.8, 1e-9),
     );
     expect(
       fushiFitTitleStyle(
@@ -165,98 +165,114 @@ void main() {
     );
   });
 
-  testWidgets('FushiFitTitle 与 FushiFitText 对 Hindi/CJK 按 0 字距测量与绘制', (
-    tester,
-  ) async {
-    const TextStyle hindi = TextStyle(
-      fontFamily: 'GuardFont',
-      locale: Locale('hi'),
-      height: 1.0,
-    );
-    const TextStyle cjkOne = TextStyle(
-      fontFamily: 'GuardFont',
-      locale: Locale('zh', 'CN'),
-      height: 1.0,
-    );
-    const TextStyle latinOne = TextStyle(fontFamily: 'GuardFont', height: 1.0);
-    // Ahem 字体单字宽 = fontSize：10 字在 20px 下 0 字距宽 200px，-0.04em 宽约 192px。
-    // 盒宽 196px：若误用 -0.04em 会返回 20px；按 0 字距测量则必须缩到 < 20px。
-    const String sample = 'ABCDEFGHIJ';
-    const Size tightBox = Size(196, 30);
+  testWidgets(
+    'FushiFitTitle 与 FushiFitText 仅对 Hindi 按 0 字距测量与绘制（CJK/Latin 不变）',
+    (tester) async {
+      const TextStyle hindi = TextStyle(
+        fontFamily: 'GuardFont',
+        locale: Locale('hi'),
+        height: 1.0,
+      );
+      const TextStyle cjkOne = TextStyle(
+        fontFamily: 'GuardFont',
+        locale: Locale('zh', 'CN'),
+        height: 1.0,
+      );
+      const TextStyle latinOne = TextStyle(
+        fontFamily: 'GuardFont',
+        height: 1.0,
+      );
+      // Ahem 字体单字宽 = fontSize：10 字在 20px 下 0 字距宽 200px，-0.04em 宽约 192px。
+      // 盒宽 196px：若误用 -0.04em 会返回 20px；按 0 字距测量则必须缩到 < 20px。
+      const String sample = 'ABCDEFGHIJ';
+      const Size tightBox = Size(196, 30);
 
-    debugFushiFitTitleCacheClear();
-    expect(
-      fushiFitTitleFontSize(
-        text: sample,
-        style: hindi,
-        box: tightBox,
-        minSize: 10,
-        maxSize: 20,
-        direction: TextDirection.ltr,
-      ),
-      lessThan(20),
-    );
-    expect(
-      fushiFitTitleFontSize(
-        text: sample,
-        style: cjkOne,
-        box: tightBox,
-        minSize: 10,
-        maxSize: 20,
-        direction: TextDirection.ltr,
-      ),
-      lessThan(20),
-    );
-    expect(
-      fushiFitTitleFontSize(
-        text: sample,
-        style: latinOne,
-        box: tightBox,
-        minSize: 10,
-        maxSize: 20,
-        direction: TextDirection.ltr,
-      ),
-      20,
-    );
-
-    await tester.pumpWidget(
-      const Directionality(
-        textDirection: TextDirection.ltr,
-        child: Column(
-          children: <Widget>[
-            SizedBox(
-              width: 196,
-              height: 30,
-              child: FushiFitText(
-                text: sample,
-                style: hindi,
-                minSize: 10,
-                maxSize: 20,
-              ),
-            ),
-            SizedBox(
-              width: 196,
-              height: 30,
-              child: FushiFitText(
-                text: sample,
-                style: latinOne,
-                minSize: 10,
-                maxSize: 20,
-              ),
-            ),
-          ],
+      debugFushiFitTitleCacheClear();
+      expect(
+        fushiFitTitleFontSize(
+          text: sample,
+          style: hindi,
+          box: tightBox,
+          minSize: 10,
+          maxSize: 20,
+          direction: TextDirection.ltr,
         ),
-      ),
-    );
-    final List<Text> texts = tester
-        .widgetList<Text>(find.text(sample))
-        .toList();
-    expect(texts, hasLength(2));
-    expect(texts[0].style?.letterSpacing, 0);
-    expect(texts[0].style?.fontSize, lessThan(20));
-    expect(texts[1].style?.letterSpacing, closeTo(-0.8, 1e-9));
-    expect(texts[1].style?.fontSize, 20);
-  });
+        lessThan(20),
+      );
+      expect(
+        fushiFitTitleFontSize(
+          text: sample,
+          style: cjkOne,
+          box: tightBox,
+          minSize: 10,
+          maxSize: 20,
+          direction: TextDirection.ltr,
+        ),
+        20,
+      );
+      expect(
+        fushiFitTitleFontSize(
+          text: sample,
+          style: latinOne,
+          box: tightBox,
+          minSize: 10,
+          maxSize: 20,
+          direction: TextDirection.ltr,
+        ),
+        20,
+      );
+
+      await tester.pumpWidget(
+        const Directionality(
+          textDirection: TextDirection.ltr,
+          child: Column(
+            children: <Widget>[
+              SizedBox(
+                width: 196,
+                height: 30,
+                child: FushiFitText(
+                  text: sample,
+                  style: hindi,
+                  minSize: 10,
+                  maxSize: 20,
+                ),
+              ),
+              SizedBox(
+                width: 196,
+                height: 30,
+                child: FushiFitText(
+                  text: sample,
+                  style: cjkOne,
+                  minSize: 10,
+                  maxSize: 20,
+                ),
+              ),
+              SizedBox(
+                width: 196,
+                height: 30,
+                child: FushiFitText(
+                  text: sample,
+                  style: latinOne,
+                  minSize: 10,
+                  maxSize: 20,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+      final List<Text> texts = tester
+          .widgetList<Text>(find.text(sample))
+          .toList();
+      expect(texts, hasLength(3));
+      expect(texts[0].style?.letterSpacing, 0);
+      expect(texts[0].style?.fontSize, lessThan(20));
+      expect(texts[1].style?.letterSpacing, closeTo(-0.8, 1e-9));
+      expect(texts[1].style?.fontSize, 20);
+      expect(texts[2].style?.letterSpacing, closeTo(-0.8, 1e-9));
+      expect(texts[2].style?.fontSize, 20);
+    },
+  );
 
   test('Windows / Linux：w500 取整到 w600（系统 UI 字体无 Medium 字面）', () {
     for (final TargetPlatform p in <TargetPlatform>[

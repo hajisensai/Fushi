@@ -2,8 +2,6 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
-import 'package:fushi/src/utils/components/fushi_design_tokens.dart'
-    show fushiTypeDisablesTracking;
 import 'package:fushi/src/utils/components/fushi_fit_title.dart';
 
 // =============================================================================
@@ -77,9 +75,7 @@ class FushiFitText extends StatelessWidget {
             text,
             style: resolved.copyWith(
               fontSize: size,
-              letterSpacing: fushiTypeDisablesTracking(resolved)
-                  ? 0
-                  : -0.04 * size,
+              letterSpacing: fushiFitTitleLetterSpacing(resolved, size),
             ),
             textScaler: TextScaler.noScaling,
             maxLines: maxLines,

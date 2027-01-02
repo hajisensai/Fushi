@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart'
-    show fushiTypeDisablesTracking, fushiTypeHasStackedMarks;
+    show fushiTypeHasStackedMarks;
 
 // =============================================================================
 // 装满盒子的标题大字（W 原型 `fit()`）：整段标题按盒子二分取能放下的最大字号，
@@ -32,7 +32,13 @@ const double kFushiFitTitleTopPad = 0.1;
 double fushiFitTitleLineHeight(TextStyle base) =>
     fushiTypeHasStackedMarks(base) ? 1.15 : 0.92;
 
-/// 大字的默认字形：字重 w900、行高 [fushiFitTitleLineHeight]、字距 -0.04em。
+/// 大字的字距（× 字号）：-0.04em（W 原型 `.big`）；天城文（`hi`）加负字距会拉断
+/// shirorekha 连线，因此取 0。排版（[fushiFitTitleStyle]、[FushiFitText]）与
+/// 字号测量（[fushiFitTitleFontSize]）共用本函数，避免测量与绘制字距漂移。
+double fushiFitTitleLetterSpacing(TextStyle base, double fontSize) =>
+    base.locale?.languageCode == 'hi' ? 0 : -0.04 * fontSize;
+
+/// 大字的默认字形：字重 w900、行高 [fushiFitTitleLineHeight]、字距 [fushiFitTitleLetterSpacing]。
 /// [fontSize] 与 [color] 由调用方给；字体继承 [base]。
 TextStyle fushiFitTitleStyle(
   TextStyle base, {
@@ -43,7 +49,7 @@ TextStyle fushiFitTitleStyle(
     fontSize: fontSize,
     fontWeight: FontWeight.w900,
     height: fushiFitTitleLineHeight(base),
-    letterSpacing: fushiTypeDisablesTracking(base) ? 0 : -0.04 * fontSize,
+    letterSpacing: fushiFitTitleLetterSpacing(base, fontSize),
     color: color,
     decoration: TextDecoration.none,
   ),
@@ -224,7 +230,7 @@ double? _computeFitTitleFontSize({
       text,
       style.copyWith(
         fontSize: size,
-        letterSpacing: fushiTypeDisablesTracking(style) ? 0 : -0.04 * size,
+        letterSpacing: fushiFitTitleLetterSpacing(style, size),
       ),
       box.width,
       direction,
