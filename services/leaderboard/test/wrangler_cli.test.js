@@ -158,6 +158,17 @@ try {
 
 const ALL_MIGRATIONS = parseMigrations(MIGRATIONS_DIR).files;
 
+/**
+ * 报错首行点名的迁移恰好是 schema 需要、库里又没有的那些（无关迁移一条不混），条数也对得上。
+ * 期望值由 schema 推出：以后给脚本加列、加迁移，这里跟着变，不写死条数。
+ */
+function expectMissing(message, schema, applied) {
+  const firstLine = message.split('\n')[0];
+  const missing = requiredMigrations(schema).filter((f) => !applied.includes(f));
+  expect(ALL_MIGRATIONS.filter((f) => firstLine.includes(f))).toEqual(missing);
+  expect(firstLine).toContain(`共 ${missing.length} 条未上线`);
+}
+
 describe('wrangler 失败输出原文（stdout + stderr）', () => {
   it('真实子进程：错误只在 stdout（stderr 为空，典型 --json 失败）时完整保留 stdout 原文', () => {
     const serviceDir = makeStubServiceDir(`
@@ -206,6 +217,21 @@ describe('wrangler 失败输出原文（stdout + stderr）', () => {
     expect(() => parseWranglerJsonValue('plain text failure', ['deployments', 'status'])).toThrow(/plain text failure/);
   });
 
+  it('鉴权失败时 wrangler 附带的 whoami（邮箱 / 账户名 / 账户 id）不进报错，错误本身保留', () => {
+    // 输出形状照 wrangler 3.114 main() 的 isAuthenticationError 分支：stderr 报错，stdout 最后是 whoami。
+    const message = formatWranglerError(['deployments', 'status'], {
+      status: 1,
+      stdout: '\n📎 It looks like you are authenticating Wrangler via a custom API token set in an environment variable.\n'
+        + 'Getting User settings...\n👋 You are logged in with an User API Token, associated with the email owner@example.com.\n'
+        + '│ Account Name │ Account ID │\n│ Owner Home │ 0123456789abcdef │\n',
+      stderr: '✘ [ERROR] A request to the Cloudflare API failed. Authentication error [code: 10000]\n',
+    });
+    expect(message).toContain('Authentication error [code: 10000]');
+    expect(message).toContain('custom API token set in an environment variable');
+    expect(message).toContain('账户信息已略去');
+    expect(message).not.toMatch(/owner@example\.com|Owner Home|0123456789abcdef/);
+  });
+
   it('deploy_preflight.mjs 的 wranglerJson 失败时同样保留 stdout 与 stderr 原文', () => {
     const serviceDir = makeStubServiceDir(`
       process.stdout.write('{"error":{"text":"D1_ERROR: authentication failed [code: 10000]"}}');
@@ -235,12 +261,8 @@ describe('脚本用到的迁移没上线时先说明缺哪几条，再附原文'
       caught = e;
     }
     expect(caught).toBeInstanceOf(Error);
-    const firstLine = caught.message.split('\n')[0];
-    expect(firstLine).toContain('0033_decision_blocks.sql');
-    expect(firstLine).toContain('共 1 条未上线');
-    // 无关的 0033_srs_donation_format / 0034..0037 不得混入拍板台缺失清单。
-    expect(caught.message).not.toContain('0033_srs_donation_format.sql');
-    expect(caught.message).not.toContain('0035_srs_donation_content.sql');
+    expect(caught.message.split('\n')[0]).toContain('0033_decision_blocks.sql');
+    expectMissing(caught.message, DECISIONS_SCHEMA, applied);
     expect(caught.message).toContain('wrangler d1 migrations apply fushi-leaderboard --local');
     expect(caught.message).toContain('stdout:');
     expect(caught.message).toContain('no such column: d.blocked_on');
@@ -258,13 +280,10 @@ describe('脚本用到的迁移没上线时先说明缺哪几条，再附原文'
     }
     expect(caught).toBeInstanceOf(Error);
     const firstLine = caught.message.split('\n')[0];
-    expect(firstLine).toContain('共 3 条未上线');
+    expectMissing(caught.message, DECISIONS_SCHEMA, applied);
     expect(firstLine).toContain('0022_decision_original.sql');
     expect(firstLine).toContain('0023_decision_files.sql');
     expect(firstLine).toContain('0033_decision_blocks.sql');
-    expect(firstLine).not.toContain('0022_notices.sql');
-    expect(firstLine).not.toContain('0024_decision_api_keys.sql');
-    expect(firstLine).not.toContain('0028_feedback_repo_bug.sql');
     expect(caught.message).toContain('no such column: d.blocked_on');
   });
 
@@ -305,12 +324,9 @@ describe('脚本用到的迁移没上线时先说明缺哪几条，再附原文'
     }
     expect(caught).toBeInstanceOf(Error);
     const firstLine = caught.message.split('\n')[0];
-    expect(firstLine).toContain('共 2 条未上线');
+    expectMissing(caught.message, FEEDBACK_SCHEMA, applied);
     expect(firstLine).toContain('0028_feedback_repo_bug.sql');
     expect(firstLine).toContain('0033_decision_blocks.sql');
-    expect(firstLine).not.toContain('0029_srs_donation_feeds.sql');
-    expect(firstLine).not.toContain('0030_ai_usage_detail.sql');
-    expect(firstLine).not.toContain('0033_srs_donation_format.sql');
     expect(caught.message).toContain('stdout:');
     expect(caught.message).toContain('SQLITE_ERROR');
   });
@@ -444,6 +460,22 @@ describe('脚本用到的迁移没上线时先说明缺哪几条，再附原文'
     expect(n).toBe(2);
     expect(caught.message).toContain('0033_decision_blocks.sql');
     expect(caught.message).toContain('no such column: d.blocked_on');
+  });
+
+  it('诊断自身抛错（声明的列在迁移里已不存在）时，原始报错照样完整抛出，诊断的错附在后面', () => {
+    const serviceDir = makeStubServiceDir('');
+    const spawn = () => ({ status: 1, stdout: '{"error":{"text":"no such column: d.blocked_on: SQLITE_ERROR"}}', stderr: '' });
+    const opts = { schema: { decisions: ['renamed_away'] }, serviceDir, spawn };
+    for (const call of [() => d1('SELECT d.blocked_on FROM decisions d', '--remote', undefined, opts), () => d1Write('SELECT 1', '--remote', opts)]) {
+      let caught;
+      try {
+        call();
+      } catch (e) {
+        caught = e;
+      }
+      expect(caught.message).toMatch(/^wrangler d1 execute[^]*no such column: d\.blocked_on[^]*\n缺失迁移诊断失败：迁移声明里的列不存在：decisions\.renamed_away$/);
+      expect(caught.status).toBe(1);
+    }
   });
 
   it('d1Write：非 schema 错误同样带出 stdout / stderr 且不额外查库', () => {

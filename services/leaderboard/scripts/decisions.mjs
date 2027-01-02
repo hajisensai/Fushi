@@ -50,7 +50,8 @@
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
+import { runCli } from '../../../tool/env_proxy.mjs';
 import {
   ADD_NOTE_SQL, DECISION_FILE_TYPES, DECISION_ID_RE, DECISION_LIMITS, DECISION_VERDICTS,
   INSERT_DECISION_SQL, DECISIONS_BY_IDS_SQL, NOTES_BY_IDS_SQL, SET_FILES_SQL, SET_VERDICT_SQL, blockDecisionPlan, cleanDecisionText,
@@ -630,9 +631,4 @@ export async function main(argv, out = console.log, deps = {}) {
   out(HELP);
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  main(process.argv.slice(2)).catch((e) => {
-    console.error(`错误：${e.message}`);
-    process.exit(1);
-  });
-}
+await runCli(import.meta.url, () => main(process.argv.slice(2)), (e) => console.error(`错误：${e.message}`));

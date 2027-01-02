@@ -20,6 +20,7 @@ import 'package:fushi_engine/media/book_archive/book_archive_import.dart';
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
 import 'package:fushi_engine/media/import/import_carrier.dart';
 import 'package:fushi_engine/media/manga/manga_archive_probe.dart';
+import 'package:fushi_engine/media/media_extensions.dart';
 import 'package:path/path.dart' as p;
 
 import '../../helpers/dart_decl_ast.dart';
@@ -110,7 +111,7 @@ void main() {
       }
     });
 
-    test('反馈样本文件白名单覆盖全部可导入书籍格式（安全面刻意排除的除外）', () {
+    test('反馈样本文件白名单覆盖全部可导入的媒体格式（安全面刻意排除的除外）', () {
       // 安全面刻意不收：浏览器或系统打开即可能执行脚本的标记类
       // （见 services/leaderboard/src/feedback_files.js 文件头说明）。
       const Set<String> feedbackUnsafeBookExts = <String>{
@@ -119,7 +120,7 @@ void main() {
         'xhtml',
         'xml',
       };
-      final Set<String> allImportableBookExts = <String>{
+      final Set<String> allImportableExts = <String>{
         ...singleFileBookExts,
         ...kScanBookExtensions,
         ...kDragBookExtensions,
@@ -128,9 +129,18 @@ void main() {
         for (final OpdsFileType type in OpdsFileType.values)
           if (type.importable && type.kind == DiscoveryMediaKind.novel)
             type.extension.substring(1),
+        // 漫画、词典、音视频、字幕、播放列表：同一份白名单，同一种漏法。
+        for (final String ext in kMangaCarrierFileExtensions) ext.substring(1),
+        ...kDictionarySurfaceDropExtensions,
+        ...kDragBookArchiveExtensions,
+        ...kDragSubtitleExtensions,
+        ...kDragPlaylistExtensions,
+        ...kDragVideoExtensions,
+        ...kDragAudioExtensions,
+        for (final String ext in kAudioExtensions) ext.substring(1),
       };
       final List<String> missing =
-          allImportableBookExts
+          allImportableExts
               .difference(feedbackUnsafeBookExts)
               .difference(FeedbackLimits.fileExtensions)
               .toList()
@@ -139,7 +149,7 @@ void main() {
         missing,
         isEmpty,
         reason:
-            '新增可导入书籍格式 ${missing.join(', ')} 未纳入应用内反馈白名单：'
+            '可导入的格式 ${missing.join(', ')} 未纳入应用内反馈白名单：'
             '请同步更新 services/leaderboard/contract/feedback_wire.js、'
             'services/leaderboard/src/feedback_files.js，'
             '并运行 node services/leaderboard/scripts/gen_dart_wire.mjs。',
@@ -151,9 +161,9 @@ void main() {
           reason: '安全面排除的标记格式 .$ext 不应进入反馈样本文件白名单。',
         );
         expect(
-          allImportableBookExts,
+          allImportableExts,
           contains(ext),
-          reason: '安全排除列表里的 .$ext 已不在可导入书籍格式中，请清理。',
+          reason: '安全排除列表里的 .$ext 已不在可导入格式中，请清理。',
         );
       }
     });
