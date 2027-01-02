@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -23,6 +24,10 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
     show FushiGlassMaterial, FushiGlassTheme;
+import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart'
+    show FushiAppleColors;
+import 'package:fushi/src/media/import/import_surface_spec.dart'
+    show ImportTone;
 import 'package:fushi/src/utils/components/settings_shared.dart'
     show AdaptiveSettingsSection;
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
@@ -321,6 +326,7 @@ void main() {
     AsrTranscriptionService Function()? cloudService,
     AsrProofreadHost? proofreadHost,
     bool autoProofread = false,
+    ImportTone tone = ImportTone.coral,
   }) {
     return ProviderScope(
       overrides: <Override>[
@@ -354,6 +360,7 @@ void main() {
                       cloudService: cloudService,
                       proofreadHost: proofreadHost,
                       autoProofread: autoProofread,
+                      tone: tone,
                     );
                     onResult(r);
                   },
@@ -1596,6 +1603,353 @@ void main() {
           contains(t.audiobook_transcribe_proofread_unset),
         );
       });
+    });
+  });
+
+  group('受限高度布局与流程步骤对比度 (#6297)', () {
+    AsrProofreadHost dummyProofreadHost() => AsrProofreadHost(
+      providerName: () => 'DeepSeek',
+      run:
+          ({
+            required String srtPath,
+            required String languageTag,
+            required SubtitleCancelToken cancel,
+            void Function(int doneBatches, int totalBatches)? onProgress,
+          }) async => AsrTranscriptProofreadFileOutcome(
+            result: AsrTranscriptProofreadOutcome(
+              cues: const <AsrCue>[],
+              totalBatches: 1,
+              appliedBatches: 1,
+              skippedBatches: 0,
+              changedCues: 1,
+              usage: SubtitleAiUsageTally(),
+            ),
+            tokenSidecarWritten: true,
+          ),
+    );
+
+    Color statusCardBg(WidgetTester tester, ThemeData theme, bool apple) {
+      final Widget card = tester.widget(
+        find.byKey(const ValueKey<String>('asr-transcribe-status-card')),
+      );
+      if (card is AnimatedContainer && card.decoration is ShapeDecoration) {
+        final Color? color = (card.decoration! as ShapeDecoration).color;
+        if (color != null) return color;
+      }
+      if (apple) {
+        return theme.extension<FushiAppleColors>()!.secondaryGroupedBackground;
+      }
+      return theme.colorScheme.surfaceContainerHigh;
+    }
+
+    double wcagContrast(Color fg, Color bg) {
+      final Color effectiveFg = fg.a < 1 ? Color.alphaBlend(fg, bg) : fg;
+      final double l1 = effectiveFg.computeLuminance();
+      final double l2 = bg.computeLuminance();
+      return (math.max(l1, l2) + 0.05) / (math.min(l1, l2) + 0.05);
+    }
+
+    void expectRailContrastAtLeast(
+      WidgetTester tester,
+      Color bg,
+      double minRatio, {
+      required String reasonPrefix,
+    }) {
+      final Finder railTexts = find.descendant(
+        of: find.byKey(const ValueKey<String>('asr-pipeline-rail')),
+        matching: find.byType(Text),
+      );
+      expect(railTexts, findsNWidgets(5));
+      for (final Element el in railTexts.evaluate()) {
+        final Text text = el.widget as Text;
+        final Color fg =
+            text.style?.color ?? DefaultTextStyle.of(el).style.color!;
+        final double ratio = wcagContrast(fg, bg);
+        expect(
+          ratio,
+          greaterThanOrEqualTo(minRatio),
+          reason:
+              '$reasonPrefix 步骤「${text.data}」对比度 '
+              '${ratio.toStringAsFixed(2)}:1 低于 $minRatio:1 '
+              '(fg=#${fg.toARGB32().toRadixString(16)}, '
+              'bg=#${bg.toARGB32().toRadixString(16)})',
+        );
+      }
+    }
+
+    ThemeData makeTheme({required Brightness brightness, required bool apple}) {
+      final ColorScheme scheme = ColorScheme.fromSeed(
+        seedColor: const Color(0xFF6750A4),
+        brightness: brightness,
+      );
+      return ThemeData(
+        useMaterial3: true,
+        colorScheme: scheme,
+        extensions: <ThemeExtension<dynamic>>[
+          FushiGlassTheme(FushiGlassMaterial.off, glassDesign: apple),
+          if (apple) FushiAppleColors.of(brightness, const Color(0xFF007AFF)),
+        ],
+      );
+    }
+
+    for (final ({
+          String label,
+          Size size,
+          Brightness brightness,
+          bool apple,
+          AppLocale locale,
+          bool expectPinned,
+        })
+        c
+        in <
+          ({
+            String label,
+            Size size,
+            Brightness brightness,
+            bool apple,
+            AppLocale locale,
+            bool expectPinned,
+          })
+        >[
+          (
+            label: '800x600 浅色 Fushi (zhCn)',
+            size: const Size(800, 600),
+            brightness: Brightness.light,
+            apple: false,
+            locale: AppLocale.zhCn,
+            expectPinned: true,
+          ),
+          (
+            label: '800x600 深色 Fushi (zhCn)',
+            size: const Size(800, 600),
+            brightness: Brightness.dark,
+            apple: false,
+            locale: AppLocale.zhCn,
+            expectPinned: true,
+          ),
+          (
+            label: '560x600 浅色 Fushi (zhCn)',
+            size: const Size(560, 600),
+            brightness: Brightness.light,
+            apple: false,
+            locale: AppLocale.zhCn,
+            expectPinned: true,
+          ),
+          (
+            label: '800x600 深色 Fushi (en 极限换行)',
+            size: const Size(800, 600),
+            brightness: Brightness.dark,
+            apple: false,
+            locale: AppLocale.en,
+            expectPinned: false,
+          ),
+          (
+            label: '800x720 深色 Fushi (en)',
+            size: const Size(800, 720),
+            brightness: Brightness.dark,
+            apple: false,
+            locale: AppLocale.en,
+            expectPinned: false,
+          ),
+          (
+            label: '800x600 浅色 Apple (zhCn)',
+            size: const Size(800, 600),
+            brightness: Brightness.light,
+            apple: true,
+            locale: AppLocale.zhCn,
+            expectPinned: true,
+          ),
+          (
+            label: '800x600 深色 Apple (zhCn)',
+            size: const Size(800, 600),
+            brightness: Brightness.dark,
+            apple: true,
+            locale: AppLocale.zhCn,
+            expectPinned: true,
+          ),
+        ]) {
+      testWidgets('完成态 ${c.label}：选项区独立滚动、完成面板与操作区不重叠、步骤文字对比度达标', (
+        WidgetTester tester,
+      ) async {
+        LocaleSettings.setLocale(c.locale);
+        addTearDown(() => LocaleSettings.setLocale(AppLocale.en));
+        tester.view.physicalSize = c.size;
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        final File srt = File(p.join(tmp.path, 'done.srt'))
+          ..writeAsStringSync('1\n');
+        final _FakeService service = _FakeService(
+          ready: true,
+          jobsDir: tmp,
+          existingSrt: srt.path,
+        );
+        final ThemeData theme = makeTheme(
+          brightness: c.brightness,
+          apple: c.apple,
+        );
+        await tester.pumpWidget(
+          wrap(
+            service,
+            (String? _) {},
+            theme: theme,
+            proofreadHost: dummyProofreadHost(),
+          ),
+        );
+        await tester.tap(find.byKey(const ValueKey<String>('open')));
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        final Finder statusCard = find.byKey(
+          const ValueKey<String>('asr-transcribe-status-card'),
+        );
+        final Finder optionsScroll = find.byKey(
+          const ValueKey<String>('asr-transcribe-options-scroll'),
+        );
+        final Finder statusScroll = find.byKey(
+          const ValueKey<String>('asr-transcribe-status-scroll'),
+        );
+        final Finder bodyScroll = find.byKey(
+          const ValueKey<String>('asr-transcribe-body-scroll'),
+        );
+        final Finder useButton = find.ancestor(
+          of: find.text(t.audiobook_transcribe_use_result),
+          matching: find.byType(FushiFilledButton),
+        );
+        final Finder cancelButton = find.ancestor(
+          of: find.text(t.cancel),
+          matching: find.byType(FushiTextButton),
+        );
+        final double buttonsTop = math.min(
+          tester.getRect(useButton).top,
+          tester.getRect(cancelButton).top,
+        );
+        final Finder accelBlock = find.byKey(
+          const ValueKey<String>('asr-transcribe-accel-block'),
+        );
+
+        final bool isPinned = optionsScroll.evaluate().isNotEmpty;
+        if (c.expectPinned) {
+          expect(isPinned, isTrue, reason: '${c.label} 应走上下分区固定完成面板布局');
+        }
+        if (isPinned) {
+          expect(
+            find.ancestor(of: statusCard, matching: optionsScroll),
+            findsNothing,
+          );
+          final Rect optionsRect = tester.getRect(optionsScroll);
+          final Rect statusViewportRect = tester.getRect(statusScroll);
+          expect(
+            optionsRect.bottom,
+            lessThanOrEqualTo(statusViewportRect.top - 4),
+            reason: '${c.label} 选项滚动视口下沿应与完成面板留有间距且不重叠',
+          );
+          expect(
+            statusViewportRect.bottom,
+            lessThanOrEqualTo(buttonsTop - 4),
+            reason: '${c.label} 完成面板视口下沿应与操作按钮区留有间距且不重叠',
+          );
+          final ScrollableState optState = tester.state<ScrollableState>(
+            find.descendant(
+              of: optionsScroll,
+              matching: find.byType(Scrollable),
+            ),
+          );
+          optState.position.jumpTo(optState.position.maxScrollExtent);
+          await tester.pumpAndSettle();
+          final Rect accelRect = tester.getRect(accelBlock);
+          final Rect statusTopRect = tester.getRect(statusScroll);
+          expect(
+            accelRect.bottom,
+            lessThanOrEqualTo(tester.getRect(optionsScroll).bottom + 0.5),
+            reason: '${c.label} 选项区滚到底后加速选项底边应完整可见',
+          );
+          expect(
+            accelRect.bottom,
+            lessThanOrEqualTo(statusTopRect.top - 4),
+            reason: '${c.label} 加速选项滚动可见后不能被完成面板盖住',
+          );
+        } else {
+          expect(bodyScroll, findsOneWidget);
+          await tester.ensureVisible(statusCard);
+          await tester.pumpAndSettle();
+          expect(
+            tester.getRect(accelBlock).bottom,
+            lessThanOrEqualTo(tester.getRect(statusCard).top - 4),
+            reason: '${c.label} 加速选项与完成面板不重叠',
+          );
+          expect(
+            tester.getRect(bodyScroll).bottom,
+            lessThanOrEqualTo(buttonsTop - 4),
+            reason: '${c.label} 滚动视口下沿与操作按钮区留有间距且不重叠',
+          );
+        }
+
+        expectRailContrastAtLeast(
+          tester,
+          statusCardBg(tester, theme, c.apple),
+          4.5,
+          reasonPrefix: c.label,
+        );
+        expect(tester.takeException(), isNull);
+      });
+    }
+
+    testWidgets('极矮横屏 844x390 完成态：不溢出、不重叠、可滚动看到完成面板', (
+      WidgetTester tester,
+    ) async {
+      tester.view.physicalSize = const Size(844, 390);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final File srt = File(p.join(tmp.path, 'done.srt'))
+        ..writeAsStringSync('1\n');
+      final _FakeService service = _FakeService(
+        ready: true,
+        jobsDir: tmp,
+        existingSrt: srt.path,
+      );
+      final ThemeData theme = makeTheme(
+        brightness: Brightness.dark,
+        apple: false,
+      );
+      await tester.pumpWidget(
+        wrap(
+          service,
+          (String? _) {},
+          theme: theme,
+          proofreadHost: dummyProofreadHost(),
+        ),
+      );
+      await tester.tap(find.byKey(const ValueKey<String>('open')));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      final Finder accelBlock = find.byKey(
+        const ValueKey<String>('asr-transcribe-accel-block'),
+      );
+      final Finder statusCard = find.byKey(
+        const ValueKey<String>('asr-transcribe-status-card'),
+      );
+      await tester.ensureVisible(statusCard);
+      await tester.pumpAndSettle();
+      final Rect accelRect = tester.getRect(accelBlock);
+      final Rect statusRect = tester.getRect(statusCard);
+      final Rect scrollRect = tester.getRect(
+        find.ancestor(
+          of: statusCard,
+          matching: find.byType(SingleChildScrollView),
+        ),
+      );
+      final Rect useRect = tester.getRect(
+        find.ancestor(
+          of: find.text(t.audiobook_transcribe_use_result),
+          matching: find.byType(FushiFilledButton),
+        ),
+      );
+      expect(accelRect.bottom, lessThanOrEqualTo(statusRect.top - 4));
+      expect(scrollRect.bottom, lessThanOrEqualTo(useRect.top - 4));
+      expect(tester.takeException(), isNull);
     });
   });
 }
