@@ -8,7 +8,8 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:test/test.dart';
 
-/// fixture 是 2026-10 实测录下的真实响应（字段裁剪到解析用得上的部分）。
+/// fixture 是实测录下的真实响应（2026-10 product/info/音声 suggest，2027-01
+/// `/suggest-api/global-search` 日文 / 英文游戏搜索响应）。
 String _fixture(String name) =>
     File('test/media/metadata/dlsite/fixtures/$name').readAsStringSync();
 
@@ -190,8 +191,96 @@ void main() {
       list.length,
     );
     expect(parseDlsiteSuggestJson('{"work":[]}'), isEmpty);
-    expect(() => parseDlsiteSuggestJson('[]'), throwsA(isA<DlsiteException>()));
+    expect(parseDlsiteSuggestJson('{}'), isEmpty);
+    expect(parseDlsiteSuggestJson('{"work":null}'), isEmpty);
+    expect(
+      () => parseDlsiteSuggestJson('[]'),
+      throwsA(
+        isA<DlsiteException>().having(
+          (DlsiteException e) => e.message,
+          'message',
+          contains('DLsite'),
+        ),
+      ),
+    );
+    expect(
+      () => parseDlsiteSuggestJson('{"work":"oops"}'),
+      throwsA(
+        isA<DlsiteException>().having(
+          (DlsiteException e) => e.message,
+          'message',
+          contains('DLsite'),
+        ),
+      ),
+    );
   });
+
+  test(
+    'parseDlsiteSuggestJson：真实日文 / 英文游戏样本与字段边界（HTML 实体 / 字符串分级 / image_workno）',
+    () {
+      final List<DlsiteSearchCandidate> jaList = parseDlsiteSuggestJson(
+        _fixture('suggest_muvluv.json'),
+      );
+      expect(jaList, hasLength(5));
+      expect(jaList.first.id.value, 'VJ01007118');
+      expect(jaList.first.category, DlsiteWorkCategory.game);
+      expect(jaList.first.ageCategory, DlsiteAgeCategory.general);
+      expect(jaList[1].id.value, 'VJ01003789');
+      expect(jaList[1].title, 'マブラヴ オルタネイティヴ');
+      expect(jaList[1].circle, 'aNTIQ');
+      expect(jaList[1].ageCategory, DlsiteAgeCategory.adult);
+
+      final List<DlsiteSearchCandidate> enList = parseDlsiteSuggestJson(
+        _fixture('suggest_demons_roots.json'),
+      );
+      expect(enList, hasLength(4));
+      expect(enList.first.id.value, 'RJ349517');
+      expect(enList.first.title, 'Demons Roots');
+      expect(enList.first.category, DlsiteWorkCategory.game);
+      expect(
+        enList.where(
+          (DlsiteSearchCandidate c) => c.category == DlsiteWorkCategory.voice,
+        ),
+        hasLength(1),
+        reason: '原声带 MUS 不算游戏，由 search 的 categories 过滤',
+      );
+
+      final List<DlsiteSearchCandidate> edge = parseDlsiteSuggestJson(
+        jsonEncode(<String, Object?>{
+          'work': <Object?>[
+            'not-a-map',
+            <String, Object?>{'workno': 'BAD', 'work_name': 'skip'},
+            <String, Object?>{'workno': 'RJ299717', 'work_name': '   '},
+            <String, Object?>{
+              'workno': 'RE123456',
+              'image_workno': 'RJ01014447',
+              'work_name': 'A &amp; B',
+              'maker_name': 'Circle &lt;1&gt;',
+              'work_type': 'ADV',
+              'age_category': 'adult',
+              'intro_s': 'Doctor, it&#039;s &quot;urgent&quot; &amp; ready!',
+            },
+            <String, Object?>{
+              'workno': 'RE123456',
+              'work_name': 'duplicate ignored',
+            },
+          ],
+        }),
+      );
+      expect(edge, hasLength(1));
+      expect(edge.single.id.value, 'RE123456');
+      expect(edge.single.title, 'A & B');
+      expect(edge.single.circle, 'Circle <1>');
+      expect(edge.single.ageCategory, DlsiteAgeCategory.adult);
+      expect(edge.single.description, 'Doctor, it\'s "urgent" & ready!');
+      expect(
+        edge.single.guessedCoverUrl,
+        'https://img.dlsite.jp/modpub/images2/work/doujin/RJ01015000/'
+        'RJ01014447_img_main.jpg',
+        reason: 'RE 本身推不出主图，但带 image_workno 时按它推图',
+      );
+    },
+  );
 
   group('DlsiteClient', () {
     test('限速跨实例生效：两个实例并发打出的请求开始时刻恰好相隔一个间隔', () {
@@ -265,42 +354,80 @@ void main() {
       expect(work.rating?.average, 4.87);
     });
 
-    test('search 按大类过滤；输入是编号时直取详情', () async {
-      final DlsiteClient client = DlsiteClient(
-        minRequestInterval: Duration.zero,
-        client: MockClient((http.Request req) async {
-          if (req.url.path == '/suggest/') {
-            return http.Response.bytes(
-              utf8.encode(_fixture('suggest_nekogurashi.json')),
-              200,
-            );
-          }
-          return http.Response.bytes(
-            utf8.encode(_fixture('product_RJ01014447_zh_CN.json')),
-            200,
-          );
-        }),
-      );
-      expect(
-        await client.search(
-          'ねこぐらし',
+    test(
+      'search 走 /suggest-api/global-search：日文 / 英文标题均能搜到游戏，按大类过滤，编号直取',
+      () async {
+        final List<Uri> requested = <Uri>[];
+        final DlsiteClient client = DlsiteClient(
+          minRequestInterval: Duration.zero,
+          client: MockClient((http.Request req) async {
+            requested.add(req.url);
+            if (req.url.path == kDlsiteSuggestPath) {
+              final String term = req.url.queryParameters['term'] ?? '';
+              final String fixture = switch (term) {
+                'マブラヴ' => 'suggest_muvluv.json',
+                'Demons Roots' => 'suggest_demons_roots.json',
+                _ => 'suggest_nekogurashi.json',
+              };
+              return http.Response.bytes(utf8.encode(_fixture(fixture)), 200);
+            }
+            if (req.url.path == '/maniax/api/=/product.json') {
+              return http.Response.bytes(
+                utf8.encode(_fixture('product_RJ01014447_zh_CN.json')),
+                200,
+              );
+            }
+            return http.Response('404 Not Found', 404);
+          }),
+        );
+        final List<DlsiteSearchCandidate> jaGames = await client.search(
+          'マブラヴ',
           categories: <DlsiteWorkCategory>{DlsiteWorkCategory.game},
-        ),
-        isEmpty,
-        reason: 'fixture 全是音声，游戏库搜不到',
-      );
-      expect(
-        await client.search(
-          'ねこぐらし',
-          categories: <DlsiteWorkCategory>{DlsiteWorkCategory.voice},
-        ),
-        isNotEmpty,
-      );
-      final List<DlsiteSearchCandidate> direct = await client.search(
-        'rj01014447',
-      );
-      expect(direct.single.id.value, 'RJ01014447');
-    });
+        );
+        expect(jaGames, hasLength(5));
+        expect(
+          jaGames.map((DlsiteSearchCandidate c) => c.id.value),
+          contains('VJ01003789'),
+        );
+        expect(requested.last.path, kDlsiteSuggestPath);
+        expect(requested.last.queryParameters['site'], 'adult-jp');
+        expect(requested.last.queryParameters['touch'], '0');
+        expect(
+          int.tryParse(requested.last.queryParameters['time'] ?? ''),
+          isNotNull,
+        );
+
+        final List<DlsiteSearchCandidate> enGames = await client.search(
+          'Demons Roots',
+          categories: <DlsiteWorkCategory>{DlsiteWorkCategory.game},
+        );
+        expect(enGames.map((DlsiteSearchCandidate c) => c.id.value), <String>[
+          'RJ349517',
+          'RJ01170964',
+          'RJ427637',
+        ], reason: '英文标题命中的原声带 RJ361157 (MUS) 被 game 大类滤掉');
+
+        expect(
+          await client.search(
+            'ねこぐらし',
+            categories: <DlsiteWorkCategory>{DlsiteWorkCategory.game},
+          ),
+          isEmpty,
+          reason: 'fixture 全是音声，游戏库搜不到',
+        );
+        expect(
+          await client.search(
+            'ねこぐらし',
+            categories: <DlsiteWorkCategory>{DlsiteWorkCategory.voice},
+          ),
+          isNotEmpty,
+        );
+        final List<DlsiteSearchCandidate> direct = await client.search(
+          'rj01014447',
+        );
+        expect(direct.single.id.value, 'RJ01014447');
+      },
+    );
 
     test('多个检索面按序查、按编号去重', () async {
       final List<String> sites = <String>[];
@@ -358,7 +485,7 @@ void main() {
       );
     });
 
-    test('非 2xx 抛带状态码的 DlsiteException', () async {
+    test('非 2xx 抛带资料源名与状态码的 DlsiteException', () async {
       final DlsiteClient client = DlsiteClient(
         minRequestInterval: Duration.zero,
         client: MockClient((_) async => http.Response('', 503)),
@@ -366,11 +493,38 @@ void main() {
       await expectLater(
         client.fetchWork(DlsiteWorkId.tryParse('RJ299717')!),
         throwsA(
-          isA<DlsiteException>().having(
-            (DlsiteException e) => e.statusCode,
-            'statusCode',
-            503,
-          ),
+          isA<DlsiteException>()
+              .having((DlsiteException e) => e.statusCode, 'statusCode', 503)
+              .having(
+                (DlsiteException e) => e.message,
+                'message',
+                allOf(contains('DLsite'), contains('HTTP 503')),
+              ),
+        ),
+      );
+      final DlsiteClient notFound = DlsiteClient(
+        minRequestInterval: Duration.zero,
+        client: MockClient((_) async => http.Response('404', 404)),
+      );
+      await expectLater(
+        notFound.search('Demons Roots'),
+        throwsA(
+          isA<DlsiteException>()
+              .having((DlsiteException e) => e.statusCode, 'statusCode', 404)
+              .having(
+                (DlsiteException e) => e.message,
+                'message',
+                allOf(
+                  contains('DLsite'),
+                  contains('HTTP 404'),
+                  contains(kDlsiteSuggestPath),
+                ),
+              )
+              .having(
+                (DlsiteException e) => e.toString(),
+                'toString',
+                'DlsiteException: DLsite HTTP 404 for $kDlsiteSuggestPath',
+              ),
         ),
       );
     });

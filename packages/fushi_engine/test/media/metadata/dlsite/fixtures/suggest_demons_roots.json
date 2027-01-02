@@ -1,0 +1,50 @@
+{
+ "work": [
+  {
+   "work_name": "Demons Roots",
+   "workno": "RJ349517",
+   "maker_name": "深爪貴族",
+   "maker_id": "RG18638",
+   "work_type": "RPG",
+   "intro_s": "滅亡寸前の魔族が最後の戦いに挑むと、そこは奴隷がひしめく悲劇の大陸だった。長編RPG「DemonsRoots」",
+   "age_category": 3,
+   "is_ana": 0,
+   "image_workno": "RJ349517"
+  },
+  {
+   "work_name": "【スマホ版】Demons Roots",
+   "workno": "RJ01170964",
+   "maker_name": "深爪貴族",
+   "maker_id": "RG18638",
+   "work_type": "RPG",
+   "intro_s": "滅亡寸前の魔族が最後の戦いに挑むと、そこは奴隷がひしめく悲劇の大陸だった。長編RPG「DemonsRoots」",
+   "age_category": 3,
+   "is_ana": 0,
+   "image_workno": "RJ01170964"
+  },
+  {
+   "work_name": "Demons Roots -SoundTrack-",
+   "workno": "RJ361157",
+   "maker_name": "深爪貴族",
+   "maker_id": "RG18638",
+   "work_type": "MUS",
+   "intro_s": "DemonsRootsを熱く盛り上げたShade氏のバトルBGM7曲収録!ミニシナリオのおまけ付き!",
+   "age_category": 1,
+   "is_ana": 0,
+   "image_workno": "RJ361157"
+  },
+  {
+   "work_name": "【Android版】Demons Roots",
+   "workno": "RJ427637",
+   "maker_name": "深爪貴族",
+   "maker_id": "RG18638",
+   "work_type": "RPG",
+   "intro_s": "滅亡寸前の魔族が最後の戦いに挑むと、そこは奴隷がひしめく悲劇の大陸だった。長編RPG「DemonsRoots」",
+   "age_category": 3,
+   "is_ana": 0,
+   "image_workno": "RJ427637"
+  }
+ ],
+ "maker": [],
+ "reqtime": 1767321600000
+}

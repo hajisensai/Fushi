@@ -76,7 +76,7 @@ DlsiteMetadataAdapter _adapter() => DlsiteMetadataAdapter(
     minRequestInterval: Duration.zero,
     client: MockClient((http.Request req) async {
       final String body = switch (req.url.path) {
-        '/suggest/' => _suggestJson,
+        kDlsiteSuggestPath => _suggestJson,
         '/maniax/product/info/ajax' => _ratingJson,
         _ => _productJson,
       };
@@ -142,6 +142,67 @@ void main() {
         list.single.coverUrl,
         'https://img.dlsite.jp/modpub/images2/work/doujin/RJ01235000/'
         'RJ01234567_img_main.jpg',
+      );
+    });
+
+    test('searchByName 非 200 报错写清资料源 DLsite 与状态码', () async {
+      final DlsiteMetadataAdapter broken = DlsiteMetadataAdapter(
+        client: DlsiteClient(
+          minRequestInterval: Duration.zero,
+          client: MockClient((_) async => http.Response('not found', 404)),
+        ),
+      );
+      await expectLater(
+        broken.searchByName('Demons Roots'),
+        throwsA(
+          isA<GalgameMetadataException>()
+              .having(
+                (GalgameMetadataException e) => e.source,
+                'source',
+                GalgameMetadataSource.dlsite,
+              )
+              .having(
+                (GalgameMetadataException e) => e.statusCode,
+                'statusCode',
+                404,
+              )
+              .having(
+                (GalgameMetadataException e) => e.message,
+                'message',
+                allOf(contains('DLsite'), contains('HTTP 404')),
+              ),
+        ),
+      );
+    });
+
+    test('formatGalgameSourceFailure 兜底补齐源名与状态码且不重复', () {
+      expect(
+        formatGalgameSourceFailure(
+          GalgameMetadataSource.dlsite,
+          'unexpected status',
+          statusCode: 404,
+        ),
+        'DLsite: unexpected status (HTTP 404)',
+      );
+      expect(
+        formatGalgameSourceFailure(
+          GalgameMetadataSource.dlsite,
+          'DLsite HTTP 404 for $kDlsiteSuggestPath',
+          statusCode: 404,
+        ),
+        'DLsite HTTP 404 for $kDlsiteSuggestPath',
+      );
+      expect(
+        formatGalgameSourceFailure(
+          GalgameMetadataSource.vndb,
+          '   ',
+          statusCode: 503,
+        ),
+        'VNDB: HTTP 503',
+      );
+      expect(
+        formatGalgameSourceFailure(GalgameMetadataSource.bgm, '   '),
+        'Bangumi: request failed',
       );
     });
 

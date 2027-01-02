@@ -116,10 +116,18 @@ class GalgameScrapeController {
       try {
         candidates.addAll(await adapter.searchByName(trimmed, limit: limit));
       } on GalgameMetadataException catch (e) {
-        // 单源失败降级为空（§2.5），不整体失败。
-        failures[adapter.source] = e.message;
+        // 单源失败降级为空（§2.5），不整体失败；统一补齐源名与 HTTP 状态码，
+        // 避免某个 adapter 漏写时弹窗只剩无主报错。
+        failures[adapter.source] = formatGalgameSourceFailure(
+          adapter.source,
+          e.message,
+          statusCode: e.statusCode,
+        );
       } catch (e) {
-        failures[adapter.source] = e.toString();
+        failures[adapter.source] = formatGalgameSourceFailure(
+          adapter.source,
+          e.toString(),
+        );
       }
     }
     if (candidates.isEmpty &&
@@ -145,4 +153,24 @@ class GalgameScrapeController {
     }
     return adapter.fetchById(externalId);
   }
+}
+
+/// 规范单源失败文案：必定包含资料源名（[GalgameMetadataSource.label]）与非空 HTTP
+/// 状态码，不重复拼接。
+String formatGalgameSourceFailure(
+  GalgameMetadataSource source,
+  String rawMessage, {
+  int? statusCode,
+}) {
+  String reason = rawMessage.trim();
+  if (statusCode != null && !reason.contains('HTTP $statusCode')) {
+    reason = reason.isEmpty ? 'HTTP $statusCode' : '$reason (HTTP $statusCode)';
+  }
+  if (reason.isEmpty) {
+    return '${source.label}: request failed';
+  }
+  if (!reason.toLowerCase().contains(source.label.toLowerCase())) {
+    reason = '${source.label}: $reason';
+  }
+  return reason;
 }

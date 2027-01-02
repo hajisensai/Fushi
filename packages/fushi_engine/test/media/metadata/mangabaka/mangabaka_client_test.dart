@@ -248,11 +248,13 @@ void main() {
     await expectLater(
       broken.fetchSeries(1),
       throwsA(
-        isA<MangaBakaException>().having(
-          (MangaBakaException e) => e.statusCode,
-          'statusCode',
-          503,
-        ),
+        isA<MangaBakaException>()
+            .having((MangaBakaException e) => e.statusCode, 'statusCode', 503)
+            .having(
+              (MangaBakaException e) => e.message,
+              'message',
+              allOf(contains('MangaBaka'), contains('HTTP 503')),
+            ),
       ),
     );
   });

@@ -76,7 +76,7 @@ void main() {
         minRequestInterval: Duration.zero,
         client: MockClient((http.Request req) async {
           paths.add(req.url.path);
-          final String body = req.url.path == '/suggest/'
+          final String body = req.url.path == kDlsiteSuggestPath
               ? jsonEncode(<String, Object?>{
                   'work': <Object?>[
                     <String, Object?>{
@@ -114,8 +114,8 @@ void main() {
     );
     expect(list.first.author, 'サークル');
     expect(paths, <String>[
-      '/suggest/', // adult-jp
-      '/suggest/', // comic（同一批结果按编号去重）
+      kDlsiteSuggestPath, // adult-jp
+      kDlsiteSuggestPath, // comic（同一批结果按编号去重）
       '/maniax/api/=/product.json',
     ], reason: '书族查两个检索面；RJ 不补抓，只有 RE 补抓一次详情');
     scraper.close();
@@ -131,11 +131,13 @@ void main() {
     await expectLater(
       scraper.fetchDlsiteById('RJ299717'),
       throwsA(
-        isA<BookScrapeException>().having(
-          (BookScrapeException e) => e.statusCode,
-          'statusCode',
-          502,
-        ),
+        isA<BookScrapeException>()
+            .having((BookScrapeException e) => e.statusCode, 'statusCode', 502)
+            .having(
+              (BookScrapeException e) => e.message,
+              'message',
+              allOf(contains('DLsite'), contains('HTTP 502')),
+            ),
       ),
     );
     expect(await scraper.fetchDlsiteById('not-an-id'), isNull);

@@ -58,7 +58,10 @@ class NextMoeMetadataAdapter implements GalgameMetadataAdapter {
     });
     final Object? items = data?['items'];
     if (data?['object'] != 'list' || items is! List<Object?>) {
-      throw GalgameMetadataException('Invalid work list', source: source);
+      throw GalgameMetadataException(
+        'Invalid NextMoe work list',
+        source: source,
+      );
     }
     final List<SourceCandidate> out = <SourceCandidate>[];
     for (final Object? item in items) {
@@ -93,14 +96,17 @@ class NextMoeMetadataAdapter implements GalgameMetadataAdapter {
     }
     final GalgameMetadataDraft? draft = _parse(data);
     if (draft != null && draft.externalId != id.trim()) {
-      throw GalgameMetadataException('Unexpected work ID', source: source);
+      throw GalgameMetadataException(
+        'Unexpected NextMoe work ID',
+        source: source,
+      );
     }
     return draft;
   }
 
   GalgameMetadataDraft? _parse(Object? item) {
     if (item is! _Record || item['object'] != 'work') {
-      throw GalgameMetadataException('Invalid work', source: source);
+      throw GalgameMetadataException('Invalid NextMoe work', source: source);
     }
     if (item['medium'] != 'galgame') {
       return null;
@@ -108,7 +114,10 @@ class NextMoeMetadataAdapter implements GalgameMetadataAdapter {
     final String id = 'nm${draftString(item['id']) ?? ''}';
     final String? name = draftString(item['display_name']);
     if (!validateId(id) || name == null) {
-      throw GalgameMetadataException('Missing work identity', source: source);
+      throw GalgameMetadataException(
+        'Missing NextMoe work identity',
+        source: source,
+      );
     }
     final Object? localized = item['localized'];
     final Map<String, String> titles = <String, String>{};
@@ -208,7 +217,7 @@ class NextMoeMetadataAdapter implements GalgameMetadataAdapter {
       }
       if (r.statusCode != 200) {
         throw GalgameMetadataException(
-          'NextMoe request failed',
+          'NextMoe request failed (HTTP ${r.statusCode})',
           source: source,
           statusCode: r.statusCode,
         );

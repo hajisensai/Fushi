@@ -195,6 +195,11 @@ void main() {
                 (GalgameMetadataException e) => e.source,
                 'source',
                 GalgameMetadataSource.bgm,
+              )
+              .having(
+                (GalgameMetadataException e) => e.message,
+                'message',
+                allOf(contains('Bangumi'), contains('HTTP 500')),
               ),
         ),
       );
