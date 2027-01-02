@@ -137,6 +137,100 @@ void main() {
     await handlers.generate(call);
   });
 
+  test('拒绝时说清缺哪种语言：搜过别的语言不算', () async {
+    subtitleSearchLedger.undoSkipSearch(<String>['b']);
+    subtitleSearchLedger.recordSearch('b', 'zh', SubtitleSearchFinding.none);
+    await db.upsertVideoBook(
+      VideoBooksCompanion(
+        bookUid: const Value<String>('b'),
+        title: const Value<String>('K-ON 02'),
+        videoPath: Value<StoredPath?>(
+          rootRegistry.toStored(p.join(tmp.path, 'ep01.mkv')),
+        ),
+      ),
+    );
+    await expectLater(
+      handlers.generate(
+        post(<String, Object?>{'bookUid': 'b', 'proofread': false}),
+      ),
+      throwsA(
+        isA<CtlFailure>()
+            .having(
+              (CtlFailure f) => f.code,
+              'code',
+              'subtitle_search_required',
+            )
+            .having(
+              (CtlFailure f) => f.details,
+              'details',
+              allOf(
+                containsPair('language', 'ja'),
+                containsPair('searchedLanguages', <String>['zh']),
+              ),
+            ),
+      ),
+    );
+  });
+
+  test('合集里已有字幕、本来就跳过的集不要求先搜；要识别的集照旧', () async {
+    final int id = await db.createMediaCollection('season');
+    final File second = File(p.join(tmp.path, 'ep02.mkv'))
+      ..writeAsBytesSync(List<int>.filled(41, 1));
+    await db.upsertVideoBook(
+      VideoBooksCompanion(
+        bookUid: const Value<String>('partial-2'),
+        title: const Value<String>('K-ON 02'),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored(second.path)),
+      ),
+    );
+    await db.addToCollection(id, MediaKind.video, 'a');
+    await db.addToCollection(id, MediaKind.video, 'partial-2');
+    File(
+      p.join(tmp.path, 'ep01.ja.srt'),
+    ).writeAsStringSync('1\n00:00:01,000 --> 00:00:02,000\nあ\n');
+    subtitleSearchLedger.undoSkipSearch(<String>['a']);
+    Future<Object?> gen([String language = 'ja']) => handlers.generate(
+      post(<String, Object?>{
+        'collectionId': id,
+        'proofread': false,
+        'language': language,
+        'wait': true,
+      }),
+    );
+    // 第二集还没搜过：只点它的名。
+    await expectLater(
+      gen(),
+      throwsA(
+        isA<CtlFailure>()
+            .having(
+              (CtlFailure f) => f.code,
+              'code',
+              'subtitle_search_required',
+            )
+            .having(
+              (CtlFailure f) => f.details?['bookUids'],
+              'bookUids',
+              <String>['partial-2'],
+            ),
+      ),
+    );
+    subtitleSearchLedger
+      ..recordSearch('partial-2', 'ja', SubtitleSearchFinding.none)
+      ..recordAnswer(<String>['partial-2'], SubtitleMissingChoice.recognize);
+    final Map<String, Object?> done = (await gen())! as Map<String, Object?>;
+    expect(
+      <Object?>[
+        for (final Object? e
+            in (done['result']! as Map<String, Object?>)['episodes']!
+                as List<Object?>)
+          (e! as Map<String, Object?>)['status'],
+      ],
+      <String>['skippedExistingSubtitle', 'exported'],
+    );
+    // 已有的是日语字幕，识别普通话时它不会被跳过，照样要先搜。
+    await expectLater(gen('zh'), failure(409, 'subtitle_search_required'));
+  });
+
   test('目标：bookUid / collectionId 恰好一个；不存在 404', () async {
     await expectLater(
       handlers.generate(post(<String, Object?>{})),

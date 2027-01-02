@@ -61,9 +61,10 @@ Future<VideoSubtitleBackfillReport?> backfillLibraryVideoSubtitle({
       language,
       SubtitleSearchFinding.failed,
     );
-    return const VideoSubtitleBackfillReport(
+    return VideoSubtitleBackfillReport(
       outcome: 'unavailable',
       detail: 'no online subtitle source is configured on this host',
+      searchLanguage: language,
     );
   }
   final ({SubtitleBackfillTarget? target, String? reason}) built =
@@ -85,6 +86,7 @@ Future<VideoSubtitleBackfillReport?> backfillLibraryVideoSubtitle({
     return VideoSubtitleBackfillReport(
       outcome: 'noIdentity',
       detail: built.reason,
+      searchLanguage: language,
     );
   }
   final SubtitleBackfillResult result = await service.backfill(
@@ -108,6 +110,7 @@ Future<VideoSubtitleBackfillReport?> backfillLibraryVideoSubtitle({
     installedPath: result.installedPath,
     language: result.language,
     detail: result.detail,
+    searchLanguage: service.searchLanguageOf(target),
   );
 }
 

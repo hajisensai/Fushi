@@ -121,6 +121,14 @@ void main() {
       );
     });
 
+    test('搜过哪几种语言：没限定的不算，别的视频不算', () {
+      ledger
+        ..recordSearch('v', null, SubtitleSearchFinding.none)
+        ..recordSearch('v', 'zh-CN', SubtitleSearchFinding.none)
+        ..recordSearch('w', 'en', SubtitleSearchFinding.none);
+      expect(ledger.searchedLanguages('v'), <String>{'zh'});
+    });
+
     test('绕过只管点名的那几集，能收回', () {
       ledger.skipSearch(<String>['v']);
       expect(block(), isNull);
@@ -128,7 +136,7 @@ void main() {
         ledger.recognizeBlock('w', 'ja', remembered: null),
         SubtitleRecognizeBlock.notSearched,
       );
-      ledger.undoSkipSearch(<String>['v']);
+      expect(ledger.undoSkipSearch(<String>['v', 'w']), <String>['v']);
       expect(block(), SubtitleRecognizeBlock.notSearched);
     });
   });

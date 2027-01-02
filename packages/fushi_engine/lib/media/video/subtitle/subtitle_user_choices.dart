@@ -199,6 +199,16 @@ class SubtitleSearchLedger {
     _searched[key] = (finding: finding, order: ++_order);
   }
 
+  /// 这一集限定过哪几种语言搜索。
+  Set<String> searchedLanguages(String bookUid) => <String>{
+    for (final String key in _searched.keys)
+      if (key.split('\n') case [
+        final String language,
+        ...final List<String> rest,
+      ] when language.isNotEmpty && rest.join('\n') == bookUid)
+        language,
+  };
+
   SubtitleSearchFinding? finding(String bookUid, String? language) =>
       _search(bookUid, language)?.finding;
 
@@ -239,8 +249,9 @@ class SubtitleSearchLedger {
   /// 用户明确说不用先找、直接识别（`video sub-skip-search`）；只到 Fushi 关闭为止。
   void skipSearch(Iterable<String> bookUids) => _unrestricted.addAll(bookUids);
 
-  void undoSkipSearch(Iterable<String> bookUids) =>
-      _unrestricted.removeAll(bookUids);
+  /// 收回 [skipSearch]；返回确实收回了的（已经不在的不算）。
+  List<String> undoSkipSearch(Iterable<String> bookUids) =>
+      bookUids.where(_unrestricted.remove).toList();
 
   bool skipsSearch(String bookUid) => _unrestricted.contains(bookUid);
 

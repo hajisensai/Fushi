@@ -20,7 +20,6 @@ import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/media/video/subtitle/subtitle_check_report.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
-import 'package:fushi/src/ops/ctl_library_entries.dart';
 import 'package:fushi/src/ops/ctl_library_lookup.dart';
 import 'package:fushi/src/ops/op_context.dart';
 
@@ -48,13 +47,10 @@ void requireSubtitleRecognizeAllowed(
   required SubtitleMissingChoice? remembered,
   SubtitleSearchLedger? ledger,
 }) {
+  final SubtitleSearchLedger searches = ledger ?? subtitleSearchLedger;
   final List<String> unsearched = <String>[], unanswered = <String>[];
   for (final String uid in bookUids) {
-    switch ((ledger ?? subtitleSearchLedger).recognizeBlock(
-      uid,
-      language,
-      remembered: remembered,
-    )) {
+    switch (searches.recognizeBlock(uid, language, remembered: remembered)) {
       case SubtitleRecognizeBlock.notSearched:
         unsearched.add(uid);
       case SubtitleRecognizeBlock.needsAnswer:
@@ -63,11 +59,20 @@ void requireSubtitleRecognizeAllowed(
     }
   }
   if (unsearched.isNotEmpty) {
+    final Set<String> others = <String>{
+      for (final String uid in unsearched) ...searches.searchedLanguages(uid),
+    };
     throw CtlFailure(
       409,
       kSubtitleSearchRequiredCode,
-      '还没搜过现成的字幕，不能直接识别：先 video sub-fill 或 video sub-search，都没有合适的再识别',
-      <String, Object?>{'bookUids': unsearched},
+      '还没搜过现成的${language == null ? '' : ' $language '}字幕，不能直接识别：'
+      '先 video sub-fill 或 video sub-search，都没有合适的再识别'
+      '${others.isEmpty ? '' : '（搜过的是 ${others.join('、')}：识别的语言要和搜索的一样）'}',
+      <String, Object?>{
+        'bookUids': unsearched,
+        'language': ?language,
+        if (others.isNotEmpty) 'searchedLanguages': others.toList(),
+      },
     );
   }
   if (unanswered.isNotEmpty) {
@@ -107,18 +112,21 @@ List<FushiOp> buildVideoSubtitleChoiceOpsFor({
     final CtlLibraryLookup lookup = CtlLibraryLookup(database());
     final List<SubtitleMissingItem> items = <SubtitleMissingItem>[];
     final List<String> unsearched = <String>[];
+    final MediaVisibility visibility = await lookup.visibility();
+    final Map<String, VideoBookRow> rows = await lookup.videos(uids);
     for (final String uid in uids) {
-      if (await lookup.hides(LibraryCtlKey(LibraryCtlStore.video, uid))) {
-        throw CtlFailure.notFound('视频不存在：$uid');
-      }
-      final SubtitleSearchFinding? finding = searches.finding(uid, null);
+      // 不在库里的（远端 / 流）也能问，所以上锁的不能报「不存在」：那等于说出它在库里。
+      // 与没搜过的同一句。
+      final SubtitleSearchFinding? finding = visibility.hidesVideo(uid)
+          ? null
+          : searches.finding(uid, null);
       if (finding == null) {
         unsearched.add(uid);
         continue;
       }
       items.add((
         bookUid: uid,
-        title: (await lookup.video(uid))?.title ?? uid,
+        title: rows[uid]?.title ?? uid,
         finding: finding,
       ));
     }
@@ -203,18 +211,13 @@ List<FushiOp> buildVideoSubtitleChoiceOpsFor({
     VideoSubtitleChoiceOps.skipSearch.bind(
       availability: video,
       handler: (OpArgs args) async {
-        final CtlLibraryLookup lookup = CtlLibraryLookup(database());
         final List<String> uids = args
             .strings(VideoSubtitleChoiceOps.skipBookUids)
             .toSet()
             .toList();
         if (uids.isEmpty) throw const CtlFailure.badRequest('bookUids 缺失');
-        for (final String uid in uids) {
-          // 正在放的视频可能不在库里（远端 / 流），只挡上锁的。
-          if (await lookup.hides(LibraryCtlKey(LibraryCtlStore.video, uid))) {
-            throw CtlFailure.notFound('视频不存在：$uid');
-          }
-        }
+        // 不查库：正在放的视频可能不在库里（远端 / 流）。上锁的也照样记，不单独拒绝——拒绝就
+        // 等于说出它在库里；识别那几条操作自己查锁，记了也碰不到它。
         args.undoReceipt?.data['added'] = <String>[
           for (final String uid in uids)
             if (!searches.skipsSearch(uid)) uid,
@@ -238,8 +241,9 @@ List<FushiOp> buildVideoSubtitleChoiceOpsFor({
           Map<String, Object?> payload,
           Set<String> fields,
         ) async {
-          searches.undoSkipSearch(_strings(payload['added']));
-          return const OpUndoOutcome.done();
+          return searches.undoSkipSearch(_strings(payload['added'])).isEmpty
+              ? const OpUndoOutcome.superseded('这几集已经不是「不用先搜」了，没有动它')
+              : const OpUndoOutcome.done();
         }),
       ),
     ),
@@ -258,7 +262,11 @@ List<FushiOp> buildVideoSubtitleChoiceOpsFor({
                 await CtlLibraryLookup(database()).video(uid) ??
                     (throw CtlFailure.notFound('视频不存在：$uid')),
               ]
-            : await _collectionVideos(database(), collectionId!);
+            : await _collectionVideos(
+                database(),
+                CtlLibraryLookup(database()),
+                collectionId!,
+              );
         final List<Map<String, Object?>> videos = <Map<String, Object?>>[
           for (final VideoBookRow row in rows)
             <String, Object?>{
@@ -292,18 +300,18 @@ List<String> _strings(Object? raw) => <String>[
     for (final Object? v in raw) '$v',
 ];
 
-Future<List<VideoBookRow>> _collectionVideos(FushiDatabase db, int id) async {
-  final MediaVisibility visibility = await MediaVisibility.load(db);
-  if (visibility.hidesCollection(id) ||
-      await db.getMediaCollectionById(id) == null) {
+Future<List<VideoBookRow>> _collectionVideos(
+  FushiDatabase db,
+  CtlLibraryLookup lookup,
+  int id,
+) async {
+  if (await lookup.collection(id) == null) {
     throw CtlFailure.notFound('没有这个合集：$id');
   }
+  final MediaVisibility visibility = await lookup.visibility();
   return <VideoBookRow>[
-    for (final MediaCollectionItemRow item in await db.getCollectionItems(id))
-      if (item.mediaType == 'video' && !visibility.hidesVideo(item.entryKey))
-        if (await db.getVideoBookByBookUid(item.entryKey)
-            case final VideoBookRow row)
-          row,
+    for (final VideoBookRow row in await db.getCollectionVideoBooks(id))
+      if (!visibility.hidesVideo(row.bookUid)) row,
   ];
 }
 

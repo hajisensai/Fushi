@@ -134,6 +134,7 @@ class CtlVideoSubtitleFetchHandlers {
       if (report.installedPath != null) 'installedPath': report.installedPath,
       if (report.language != null) 'language': report.language,
       if (report.detail != null) 'detail': report.detail,
+      'searchLanguage': ?report.searchLanguage,
     }, failed: report.outcome == SubtitleBackfillOutcome.failed.name);
   }
 
@@ -186,6 +187,7 @@ class CtlVideoSubtitleFetchHandlers {
     return <String, Object?>{
       'bookUid': bookUid,
       'title': target.media.title,
+      'searchLanguage': ?backfill.searchLanguageOf(target),
       'candidates': <Map<String, Object?>>[
         for (final VideoSubtitleCandidate candidate in rankBySubtitleFormat(
           result.items,

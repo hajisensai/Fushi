@@ -416,11 +416,11 @@ class VideoSubtitleBackfillService {
   void _recordSearch(
     SubtitleBackfillTarget target,
     SubtitleSearchFinding finding,
-  ) => ledger.recordSearch(
-    target.bookUid,
-    target.explicitLanguage ?? preferredLanguages.firstOrNull,
-    finding,
-  );
+  ) => ledger.recordSearch(target.bookUid, searchLanguageOf(target), finding);
+
+  /// 给 [target] 找的是哪种语言的字幕：搜索按它记账，接着识别也要用同一种；null = 没限定。
+  String? searchLanguageOf(SubtitleBackfillTarget target) =>
+      target.explicitLanguage ?? preferredLanguages.firstOrNull;
 
   /// 有来源报错时，空结果不能当成没有。
   static SubtitleSearchFinding _findingOf(

@@ -1832,6 +1832,8 @@ fushi_cli video job JOB_ID --wait
 fushi_cli video subtitle-gen --collection 12 --language ja --no-ai --json
 ```
 
+- 识别的 `--language` 要和搜索用的一样；只搜过中文就识别日语，会当成没搜过。
+- 合集里已有这种语言字幕的集会跳过，不用再搜、再问。
 - `--no-ai` 只识别，不校对，所以不会问怎么用 AI。要 Fushi 顺带校对就去掉它，见[校对](#校对)。
 - 提示已有任务在跑时，等那个任务结束，不要取消用户的任务。
 

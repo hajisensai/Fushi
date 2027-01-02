@@ -166,12 +166,20 @@ class CtlVideoSubtitleHandlers {
         wantsProofread && aiFeatureHandedToAgent(AiFeature.subtitleProofread);
     final bool proofread = wantsProofread && !agentProofreads;
     final VideoSubtitleLanguage language = _language(call);
+    final AppVideoSubtitleService svc = service();
+    // 整季里已有字幕、管线会跳过的集不识别，也就不要求先搜。
+    final Set<String> skipped = await svc.existingSubtitleEpisodes(
+      target,
+      language: language,
+    );
     requireSubtitleRecognizeAllowed(
-      target.episodes.map((AppVideoSubtitleEpisode e) => e.bookUid).nonNulls,
+      <String>[
+        for (final AppVideoSubtitleEpisode e in target.episodes)
+          if (!skipped.contains(e.videoPath)) ?e.bookUid,
+      ],
       language: language.tag,
       remembered: missingChoice(),
     );
-    final AppVideoSubtitleService svc = service();
     // 画面参考：`frames` 缺省取「参考画面」偏好。只在提供商能收图时才谈得上；用户
     // 没看过写明「会发画面」的说明时，缺省不带（不打断老脚本），明说 frames=true
     // 则要求 consentAi。

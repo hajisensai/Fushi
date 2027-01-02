@@ -682,6 +682,7 @@ class VideoSubtitleBackfillReport {
     this.installedPath,
     this.language,
     this.detail,
+    this.searchLanguage,
   });
 
   /// `installed` / `alreadyHasSubtitle` / `noCandidate` / `allCandidatesRejected` /
@@ -690,6 +691,10 @@ class VideoSubtitleBackfillReport {
   final String? installedPath;
   final String? language;
   final String? detail;
+
+  /// 找的是哪种语言的字幕（[language] 是装上那份的语言）；null = 没限定。只给本机的调用方
+  /// 接着识别时用，不进 [toJson]。
+  final String? searchLanguage;
 
   bool get installed => outcome == 'installed';
 

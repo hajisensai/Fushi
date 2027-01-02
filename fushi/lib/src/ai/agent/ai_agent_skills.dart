@@ -1,5 +1,8 @@
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_engine/ai/agent/agent_tool.dart';
+import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_language.dart';
+import 'package:fushi_engine/media/video/subtitle/subtitle_language_preference.dart'
+    show normalizeSubtitleLanguageCode;
 
 import 'package:fushi/src/ai/agent/ai_agent_library_skill.dart';
 
@@ -42,7 +45,8 @@ List<Map<String, Object?>> _list(Object? data, String key) =>
 ///   `mismatch`（不是这部作品）的候选不进卡片——全是这种就按「没有候选」处理。
 /// - 一个候选都没有的，按 [asrFallback] 先让用户选（`video.subtitle.choice.ask`，可勾「以后都
 ///   这样」），选了识别才用设备端 ASR 生成（`video.subtitle.generate`，
-///   要走 LLM 校对时会出确认卡片——那会把 ASR 文本发给提供商、按量计费）。
+///   要走 LLM 校对时会出确认卡片——那会把 ASR 文本发给提供商、按量计费）。识别用的是
+///   搜索那一种语言（`searchLanguage`）；识别不了那种语言的不问，直接如实说明。
 class SubtitleFillSkill extends AiAgentAppSkill {
   @override
   List<String> get requiredOps => const <String>[
@@ -124,7 +128,9 @@ class SubtitleFillSkill extends AiAgentAppSkill {
         ? preferFormat
         : null;
     // 一个候选都没有的：全部找完再一次问清，不一集弹一次。
-    final List<String> unfound = <String>[];
+    // 值是识别用的语言；null = 搜索没限定，用生成的缺省语言。
+    final Map<String, VideoSubtitleLanguage?> unfound =
+        <String, VideoSubtitleLanguage?>{};
     for (final String bookUid in bookUids) {
       if (context.cancelled) break;
       final AgentToolResult fetched = await context.call(
@@ -211,28 +217,51 @@ class SubtitleFillSkill extends AiAgentAppSkill {
         (downloaded.isError ? failed : picked).add(bookUid);
         continue;
       }
-      unfound.add(bookUid);
+      final String? wanted =
+          (_map(searched.data)['searchLanguage'] ??
+                  _map(fetched.data)['searchLanguage'] ??
+                  language)
+              as String?;
+      final VideoSubtitleLanguage? speech = VideoSubtitleLanguage.fromTag(
+        normalizeSubtitleLanguageCode(wanted),
+      );
+      if (asrFallback && wanted != null && speech == null) {
+        missing.add(bookUid);
+        reasons[bookUid] =
+            '${reasons[bookUid]}; on-device recognition cannot make $wanted '
+            'subtitles (only ${_speechLanguages()})';
+        continue;
+      }
+      unfound[bookUid] = speech;
     }
     if (unfound.isNotEmpty) {
       final AgentToolResult? asked = asrFallback && !context.cancelled
           ? await context.call(VideoSubtitleChoiceOps.ask.id, <String, Object?>{
               VideoSubtitleChoiceOps.question.name:
                   VideoSubtitleChoiceOps.missingQuestion,
-              VideoSubtitleChoiceOps.bookUids.name: unfound,
+              VideoSubtitleChoiceOps.bookUids.name: unfound.keys.toList(),
             })
           : null;
       final bool recognize =
           asked != null &&
           !asked.isError &&
           _map(asked.data)['choice'] == 'recognize';
-      for (final String bookUid in unfound) {
+      for (final MapEntry<String, VideoSubtitleLanguage?>(
+            key: bookUid,
+            value: speech,
+          )
+          in unfound.entries) {
         if (!recognize || context.cancelled) {
           missing.add(bookUid);
           continue;
         }
         final AgentToolResult generatedResult = await context.call(
           'video.subtitle.generate',
-          <String, Object?>{'bookUid': bookUid, 'wait': false},
+          <String, Object?>{
+            'bookUid': bookUid,
+            'language': ?speech?.tag,
+            'wait': false,
+          },
         );
         (generatedResult.isError ? missing : generated).add(bookUid);
       }
@@ -247,6 +276,10 @@ class SubtitleFillSkill extends AiAgentAppSkill {
       'reasons': reasons,
     };
   }
+
+  static String _speechLanguages() => VideoSubtitleLanguage.values
+      .map((VideoSubtitleLanguage l) => l.tag)
+      .join(' / ');
 
   /// 候选文件名（或发布名）是不是 [format] 格式（`ass` / `srt` …）。
   static bool _hasFormat(Map<String, Object?> candidate, String format) {

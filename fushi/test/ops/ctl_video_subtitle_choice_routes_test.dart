@@ -1,4 +1,5 @@
 // 配字幕的固定选项：问用户 / 「以后都这样」才存 / 撤销；没搜过就拒绝识别；绕过命令；核对报告。
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/native.dart';
@@ -11,6 +12,7 @@ import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/ai/mcp/ai_mcp_tool_host.dart';
 import 'package:fushi/src/ai/mcp/subtitle_choice_confirm.dart';
+import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/media/video/subtitle/subtitle_check_report.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
@@ -71,6 +73,12 @@ void main() {
     catalog,
   ).invoke(op.id, args, origin: CtlCallOrigin.mcp, captureUndo: true);
 
+  Future<OpUndoStatus> undo(OpInvocation done) async =>
+      (await catalog[done.op.id]!.undo!.revert(
+        jsonDecode(jsonEncode(done.undo!.storagePayload))
+            as Map<String, Object?>,
+      )).status;
+
   const Map<String, Object?> format = <String, Object?>{'question': 'format'};
   Map<String, Object?> missing(List<String> uids) => <String, Object?>{
     'question': 'missing',
@@ -101,11 +109,24 @@ void main() {
     );
     expect(asked, hasLength(1));
     expect(done.undo!.payload['after'], 'ass');
-    await prefs.set(kSubtitleFormatChoicePref, '');
+    expect(done.op.id, 'video.subtitle.choice.ask');
+    expect(await undo(done), OpUndoStatus.done);
     expect(
       (await invoke(VideoSubtitleChoiceOps.read)).result,
       <String, Object?>{'format': null, 'missing': null},
     );
+  });
+
+  test('问过之后用户又在设置里改了：撤销不动它', () async {
+    answer = (
+      outcome: AiMcpConfirmOutcome.approved,
+      choice: 'ass',
+      always: true,
+    );
+    final OpInvocation done = await invoke(VideoSubtitleChoiceOps.ask, format);
+    await prefs.set(kSubtitleFormatChoicePref, 'srt');
+    expect(await undo(done), OpUndoStatus.superseded);
+    expect(SubtitleUserChoices.read(prefs).format, SubtitleFormatChoice.srt);
   });
 
   test('没人回答：报错，什么都不记', () async {
@@ -177,6 +198,14 @@ void main() {
       SubtitleRecognizeBlock.notSearched,
     );
     expect(done.undo!.payload['added'], <String>['v']);
+    expect(done.op.id, 'video.subtitle.choice.skip-search');
+    expect(await undo(done), OpUndoStatus.done);
+    expect(
+      ledger.recognizeBlock('v', 'ja', remembered: null),
+      SubtitleRecognizeBlock.notSearched,
+    );
+    // 已经收回过（或 Fushi 重启过）：没有可撤的。
+    expect(await undo(done), OpUndoStatus.superseded);
   });
 
   group('核对报告', () {
@@ -233,6 +262,16 @@ void main() {
         <String, Object?>{'startMs': 2000, 'endMs': 120000},
       ]);
       expect((videos.last! as Map<Object?, Object?>)['status'], 'missing');
+
+      // 上锁的成员当作不在合集里。
+      addTearDown(MediaLockSession.instance.resetForTest);
+      await db.setMediaLocked(TagHostKind.video, 'ep2', true);
+      final Map<Object?, Object?> locked =
+          (await invoke(VideoSubtitleChoiceOps.check, <String, Object?>{
+                'collectionId': id,
+              })).result!
+              as Map<Object?, Object?>;
+      expect(locked['total'], 1);
     });
   });
 }
