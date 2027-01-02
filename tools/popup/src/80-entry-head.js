@@ -346,7 +346,7 @@ function __fushiMeasureEntryHead(header) {
     const stacked = !!headword && natural + buttons + metaNeed > room;
     const wrap = window.popupHeaderOverflowWrap === true;
     const plan = { header, head, headword, optional, wrap, stacked, parked: new Set(), lead: null,
-        fit: 1, stuckFit: 1, wrapped: false };
+        fit: 1, stuckFit: 1, wrapped: false, raw: 1, natural, settled: null, binding: false };
     let stuckRoom = room - buttons;
     if (stacked) {
         // 工具行：读音至少留这么宽（再长就在自己那一格里折行），剩下的给常驻按钮。
@@ -376,10 +376,17 @@ function __fushiMeasureEntryHead(header) {
             plan.wrapped = true;
             plan.fit = head.compact;
         } else if (natural > room) {
-            plan.fit = step(room / natural);
+            plan.raw = step(room / natural);
+        }
+        if (!plan.wrapped) {
+            // 上次按实际排版收过、算出来的又没变，就沿用收好的，不再试一遍。
+            const last = head.settled;
+            plan.settled = last && last.raw === plan.raw && last.natural === natural ? last : null;
+            plan.fit = plan.settled ? plan.settled.fit : plan.raw;
+            plan.binding = natural * 1.03 > room;
         }
         stuckRoom = room - moreWidth;
-        plan.stuckFit = Math.min(1, step(stuckRoom / compact));
+        plan.stuckFit = Math.min(1, step(stuckRoom / compact)) * (plan.binding ? plan.fit / plan.raw : 1);
     }
     plan.more = more;
     plan.tight = stuckRoom - natural * head.compact * plan.stuckFit < FUSHI_HEAD_READING_MIN_PX;
@@ -438,6 +445,33 @@ function __fushiHeadwordScale(headword) {
     return base > 0 && now > 0 ? now / base : 1;
 }
 
+// 字宽不随字号严格等比（字形微调、取整），按比例算出的字号可能还宽出一两像素：词头占满这一行时按
+// 实际排出来的宽再收，一次一档，直到放得下或到了样式里的字号下限。吸住时字号另有一份，按同样的比例跟着收。
+function __fushiSettleHeadwordFit({ header, head, headword, fit, raw, natural, settled, binding, stuckFit }) {
+    if (!binding || (settled && settled.floor) || header.classList.contains('is-stuck')) return;
+    const write = (value) => headword.style.setProperty('--fushi-headword-fit', String(value));
+    let now = fit;
+    let scale = __fushiHeadwordScale(headword);
+    let floor = false;
+    while (headword.scrollWidth > headword.clientWidth) {
+        const next = (Math.round(now * 50) - 1) / 50;
+        write(next);
+        const smaller = __fushiHeadwordScale(headword);
+        if (smaller >= scale) {
+            write(now);
+            floor = true;
+            break;
+        }
+        now = next;
+        scale = smaller;
+    }
+    head.settled = { raw, natural, fit: now, floor };
+    if (now === fit) return;
+    head.fit = now;
+    head.stuckFit = stuckFit * now / fit;
+    headword.style.setProperty('--fushi-headword-stuck-fit', String(head.stuckFit));
+}
+
 // 右边还有没露出来的字时边缘淡出，提示可以横滚；滚到头就不淡。
 function __fushiMarkHeadwordClip(headword) {
     headword.classList.toggle('is-clipped',
@@ -464,7 +498,11 @@ function __fushiLayoutEntryHeads(headers) {
         if (stacked !== head.stacked || lead !== head.lead) __fushiPlaceHeadParts(header, head, stacked, lead);
         __fushiSyncHeadOverflow(header, head, wrap ? optional.filter((node) => parked.has(node)) : []);
     }
-    for (const { headword } of plans) if (headword) __fushiMarkHeadwordClip(headword);
+    for (const plan of plans) {
+        if (!plan.headword) continue;
+        __fushiSettleHeadwordFit(plan);
+        __fushiMarkHeadwordClip(plan.headword);
+    }
 }
 
 // 恢复滚动位置之前调：词头的排法决定它上下几行的高，等下一帧才排的话，落好的位置会跟着内容变矮偏掉。

@@ -518,6 +518,16 @@ const snap = () => {
 };
 `;
 // 词频是色块，颜色跟主题走；墨水屏是黑白框。
+// 固定字距不随字号缩：按比例算出的字号还宽出几像素，要按实际排出来的宽再收。
+for (const [word, width] of [['見出し語の長', 300], ['見出し語の長い', 340], ['見出し語の長い例', 380]]) add(`fit-uneven-${width}`, { word, width,
+  setup: "document.head.insertAdjacentHTML('beforeend', '<style>.entry-header .expression{letter-spacing:5px!important}</style>');" }, `
+await ready(3); await sleep(200);
+const e = active().querySelector('.expression-scroll'); const before = parseFloat(cs(e.querySelector('.expression')).fontSize);
+w.dispatchEvent(new Event('resize')); __fushiLayoutEntryHeads(heads()); await sleep(100);
+return { over: e.scrollWidth - e.clientWidth, fit: active().__fushiHead.fit, wrapped: active().classList.contains('is-wrapped'),
+  steady: parseFloat(cs(e.querySelector('.expression')).fontSize) === before, errors: w.__errors };`, (r) => {
+  ok(r.wrapped || r.over <= 0, `没裁掉 ${JSON.stringify(r)}`); eq([r.steady, r.errors], [true, []], '再排一次不变');
+});
 for (const cls of ['fushi-m3e', 'fushi-apple', 'fushi-m3e eink']) add('frequency-chip-' + cls.split(' ').pop(), { cls, width: 420 }, `
 await ready(3); ${META_MANY}
 const rootStyle = d.documentElement.style; const chip = () => cs(active().parentNode.querySelector('.harmonic-frequency'));
