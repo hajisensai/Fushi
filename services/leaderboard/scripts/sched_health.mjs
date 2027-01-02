@@ -15,7 +15,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { connect } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, posix, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runCli } from '../../../tool/env_proxy.mjs';
 import {
@@ -367,10 +367,11 @@ export function lookAtBeat(health, memo, alive, now) {
 }
 
 export function stateDirOf(env, platform = process.platform) {
+  const path = platform === 'win32' ? win32 : posix;
   const base = env.FUSHI_HEAVY_DIR
-    || (platform === 'win32' ? join(env.LOCALAPPDATA ?? join(homedir(), 'AppData', 'Local'), 'fushi-heavy')
-      : join(env.HOME ?? homedir(), '.cache', 'fushi-heavy'));
-  return join(base, 'sched');
+    || (platform === 'win32' ? path.join(env.LOCALAPPDATA ?? path.join(homedir(), 'AppData', 'Local'), 'fushi-heavy')
+      : path.join(env.HOME ?? homedir(), '.cache', 'fushi-heavy'));
+  return path.join(base, 'sched');
 }
 
 /** tool/ci_queue.mjs 记 Actions 队列的地方；问题段的格式与 health.json 相同。 */

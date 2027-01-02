@@ -270,7 +270,7 @@ describe('本机的待发', () => {
 
   it('状态目录与调度器的一致', () => {
     expect(stateDirOf({ HOME: '/h' }, 'linux')).toBe('/h/.cache/fushi-heavy/sched');
-    expect(stateDirOf({ FUSHI_HEAVY_DIR: '/x' }, 'win32')).toBe('/x/sched');
+    expect(stateDirOf({ FUSHI_HEAVY_DIR: '/x' }, 'win32')).toBe('\\x\\sched');
   });
 });
 
