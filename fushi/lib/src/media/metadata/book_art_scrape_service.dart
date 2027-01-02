@@ -546,11 +546,7 @@ class BookArtScrapeService {
           (mb, mbResult) = await _mangaBakaSearch(local, linkedId: autoId);
         }
       } on MangaBakaException catch (e) {
-        errors.add(
-          e.message.startsWith('MangaBaka')
-              ? e.message
-              : 'MangaBaka: ${e.message}',
-        );
+        errors.add(e.message);
         ErrorLogService.instance.logDiagnostic('BookArtScrape.mangabaka', '$e');
       }
     }
@@ -563,11 +559,7 @@ class BookArtScrapeService {
         editionImages = await _allVolumeImages(mb.series.id);
       } on MangaBakaException catch (e) {
         editionImages = const <MangaBakaImage>[];
-        errors.add(
-          e.message.startsWith('MangaBaka')
-              ? e.message
-              : 'MangaBaka: ${e.message}',
-        );
+        errors.add(e.message);
       }
     }
     final Map<num, BookArtImageOption> mbVolumes = mb == null
@@ -700,7 +692,7 @@ class BookArtScrapeService {
           bannerStoreKey = '${BookArtSource.mangabaka.wire}_${mb.series.id}';
         }
       } on MangaBakaException catch (e) {
-        errors.add('MangaBaka banner: ${e.message}');
+        errors.add('MangaBaka banner: ${e.reason}');
       }
     }
     // MangaBaka 没有横幅（或系列只在 Bangumi 上认定）：回落 AniList。
@@ -711,7 +703,7 @@ class BookArtScrapeService {
         banner = fallback?.option;
         bannerStoreKey = fallback?.storeKey;
       } on BookCatalogException catch (e) {
-        errors.add('AniList banner: ${e.message}');
+        errors.add('AniList banner: ${e.reason}');
       }
     }
     final Map<num, BookArtImageOption> bgmVolumes = <num, BookArtImageOption>{

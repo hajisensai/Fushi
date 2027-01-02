@@ -119,7 +119,7 @@ class _MusicAlbumDlsiteSectionState extends State<MusicAlbumDlsiteSection> {
       }
     } on DlsiteException catch (e) {
       FushiToast.show(
-        msg: t.music_dlsite_fetch_failed(error: e.message),
+        msg: t.music_dlsite_fetch_failed(error: e.reason),
         severity: ToastSeverity.error,
       );
     } finally {

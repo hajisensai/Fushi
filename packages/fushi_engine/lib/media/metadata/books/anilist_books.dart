@@ -13,6 +13,9 @@ import 'dart:convert';
 
 import 'package:fushi_engine/media/metadata/books/book_catalog.dart';
 
+/// 报错里写的源名。
+const String _kSource = 'AniList';
+
 /// AniList GraphQL 端点。
 final Uri kAniListGraphQlEndpoint = Uri.parse('https://graphql.anilist.co');
 
@@ -60,6 +63,7 @@ class AniListBookClient {
         'query': aniListBookSearchQuery(includeAdult: includeAdult),
         'variables': <String, Object?>{'search': term, 'perPage': limit},
       },
+      source: _kSource,
     );
     _throwIfError(res, 'search');
     return parseAniListSearchResponse(res.body);
@@ -75,6 +79,7 @@ class AniListBookClient {
         'query': kAniListMediaByIdQuery,
         'variables': <String, Object?>{'id': mediaId},
       },
+      source: _kSource,
     );
     if (res.statusCode == 404) return null;
     _throwIfError(res, 'media');
@@ -84,7 +89,8 @@ class AniListBookClient {
   static void _throwIfError(BookCatalogResponse res, String what) {
     if (res.isOk) return;
     throw BookCatalogException(
-      'AniList $what HTTP ${res.statusCode}',
+      '$what HTTP ${res.statusCode}',
+      source: _kSource,
       statusCode: res.statusCode,
     );
   }
@@ -122,10 +128,16 @@ Map<String, Object?> _decodeData(String body) {
   try {
     decoded = jsonDecode(body);
   } on FormatException catch (e) {
-    throw BookCatalogException('AniList malformed JSON: ${e.message}');
+    throw BookCatalogException(
+      'malformed JSON: ${e.message}',
+      source: _kSource,
+    );
   }
   if (decoded is! Map<String, Object?>) {
-    throw const BookCatalogException('AniList response is not an object');
+    throw const BookCatalogException(
+      'response is not an object',
+      source: _kSource,
+    );
   }
   final Object? errors = decoded['errors'];
   final Object? data = decoded['data'];
@@ -138,7 +150,8 @@ Map<String, Object?> _decodeData(String body) {
         ? first['status']
         : null;
     throw BookCatalogException(
-      'AniList GraphQL error: $message',
+      'GraphQL error: $message',
+      source: _kSource,
       statusCode: status is int ? status : null,
     );
   }

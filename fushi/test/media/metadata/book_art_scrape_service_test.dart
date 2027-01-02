@@ -1553,6 +1553,23 @@ void main() {
     }
   });
 
+  test('MangaBaka 横幅接口出错：摘要里源名只写一次，卷封面照写', () async {
+    await seed('k1', 'テスト漫画 1');
+    final BookArtScrapeService svc = service((http.Request req) async {
+      if (req.url.queryParameters['type'] == 'banner') {
+        return http.Response('down', 503);
+      }
+      return mangaBakaOk(req);
+    });
+    final BookArtRunResult result = await svc.run(<String>['k1']);
+    svc.close();
+    expect(
+      result.series.single.errors.single,
+      'MangaBaka banner: HTTP 503 for /v1/series/100/images',
+    );
+    expect(store.hasCover('k1'), isTrue);
+  });
+
   test('AniList 出错：记进摘要，卷封面照写', () async {
     await seed('k1', 'テスト漫画 1');
     final BookArtScrapeService svc = service(
@@ -1564,7 +1581,8 @@ void main() {
     svc.close();
     final BookArtSeriesPlan plan = result.series.single;
     expect(plan.banner, isNull);
-    expect(plan.errors.single, startsWith('AniList banner'));
+    expect(plan.errors.single, startsWith('AniList banner: '));
+    expect('AniList'.allMatches(plan.errors.single), hasLength(1));
     expect(store.hasCover('k1'), isTrue);
     expect(store.recordFor('k1')!.bannerKey, isNull);
   });

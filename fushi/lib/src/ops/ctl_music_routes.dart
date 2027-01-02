@@ -367,7 +367,7 @@ List<CtlRoute> buildMusicCtlRoutesFor({
         try {
           info = await fetch(uid);
         } on DlsiteException catch (e) {
-          throw CtlFailure.conflict('DLsite 请求失败，稍后再试：${e.message}');
+          throw CtlFailure.conflict('DLsite 请求失败，稍后再试：${e.reason}');
         }
         if (info == null) {
           throw CtlFailure.badRequest(

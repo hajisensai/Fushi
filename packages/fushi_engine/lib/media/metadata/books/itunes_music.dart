@@ -19,6 +19,9 @@ import 'dart:convert';
 
 import 'package:fushi_engine/media/metadata/books/book_catalog.dart';
 
+/// 报错里写的源名。
+const String _kSource = 'iTunes';
+
 /// 封面取的边长（px）。iTunes 封面 URL 末段是 `100x100bb.jpg`，换成更大的尺寸由 CDN 现缩，
 /// 原图不足时给原图大小（2026-11-21 实测 1200 稳定可取，约 300 KB）。
 const int kItunesCoverSize = 1200;
@@ -51,10 +54,12 @@ class ItunesMusicClient {
         ..._kItunesStore,
       }),
       headers: const <String, String>{'Accept': 'application/json'},
+      source: _kSource,
     );
     if (!res.isOk) {
       throw BookCatalogException(
-        'iTunes search HTTP ${res.statusCode}',
+        'search HTTP ${res.statusCode}',
+        source: _kSource,
         statusCode: res.statusCode,
       );
     }
@@ -71,10 +76,12 @@ class ItunesMusicClient {
         ..._kItunesStore,
       }),
       headers: const <String, String>{'Accept': 'application/json'},
+      source: _kSource,
     );
     if (!res.isOk) {
       throw BookCatalogException(
-        'iTunes lookup HTTP ${res.statusCode}',
+        'lookup HTTP ${res.statusCode}',
+        source: _kSource,
         statusCode: res.statusCode,
       );
     }
@@ -90,10 +97,16 @@ List<BookCatalogRecord> parseItunesResponse(String body) {
   try {
     decoded = jsonDecode(body);
   } on FormatException catch (e) {
-    throw BookCatalogException('iTunes malformed JSON: ${e.message}');
+    throw BookCatalogException(
+      'malformed JSON: ${e.message}',
+      source: _kSource,
+    );
   }
   if (decoded is! Map<String, Object?>) {
-    throw const BookCatalogException('iTunes response is not an object');
+    throw const BookCatalogException(
+      'response is not an object',
+      source: _kSource,
+    );
   }
   final Object? results = decoded['results'];
   if (results is! List<Object?>) return const <BookCatalogRecord>[];
