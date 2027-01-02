@@ -260,6 +260,13 @@ if (!window.__fushiCueRanges) {
         if (!sample || isWebKit()) return false;
         var ua = typeof navigator !== 'undefined' && navigator.userAgent || '';
         if (!/(Chrome|Chromium)\//.test(ua)) return false;
+        // ReaderContentStyles 用 --fushi-sentence-audio-recolor（1 / 0）显式标出是否改字色，
+        // 避免书自带颜色的第一个 <p> 误导 ::highlight 与元素自身色的比对。
+        var flag = document.documentElement
+          ? (getComputedStyle(document.documentElement).getPropertyValue('--fushi-sentence-audio-recolor') || '').trim()
+          : '';
+        if (flag === '1') return true;
+        if (flag === '0') return false;
         var color = getComputedStyle(sample, '::highlight(' + HIGHLIGHT + ')').color;
         return !!color && color !== getComputedStyle(sample).color;
       },
@@ -1441,6 +1448,10 @@ if (typeof window.__fushiLanes !== 'object' || !window.__fushiLanes) {
     var clearColor = function(c) {
       return c === 'transparent' || /^rgba\(.*,\s*0(\.0+)?\)$/.test(c);
     };
+    var audioRecolorFlag = function() {
+      if (!document.documentElement) return '';
+      return (getComputedStyle(document.documentElement).getPropertyValue('--fushi-sentence-audio-recolor') || '').trim();
+    };
     // 这一元素里的字不交给引擎绘制：带着重号（且这层高亮不换字色），或这层高亮对它是空操作。读不到 ::highlight 计算样式的旧内核
     // 返回空串，按「会改」处理（照旧交给引擎）。
     var unpainted = function(el, name, memo) {
@@ -1449,10 +1460,23 @@ if (typeof window.__fushiLanes !== 'object' || !window.__fushiLanes) {
       var cs = getComputedStyle(el);
       var hs = getComputedStyle(el, '::highlight(' + name + ')');
       var emphasis = (cs.textEmphasisStyle || cs.webkitTextEmphasisStyle || 'none') !== 'none';
-      var noop = !!hs.color && hs.color === cs.color && clearColor(hs.backgroundColor) &&
-          hs.textDecorationLine === 'none' && hs.textShadow === 'none' &&
-          !(parseFloat(hs.webkitTextStrokeWidth) > 0);
-      var recolors = !!hs.color && hs.color !== cs.color;
+      var flag = name === 'fushi-sentence-audio' ? audioRecolorFlag() : '';
+      var recolors;
+      var noop;
+      if (flag === '1') {
+        recolors = true;
+        noop = false;
+      } else if (flag === '0') {
+        recolors = false;
+        noop = clearColor(hs.backgroundColor) &&
+            hs.textDecorationLine === 'none' && hs.textShadow === 'none' &&
+            !(parseFloat(hs.webkitTextStrokeWidth) > 0);
+      } else {
+        recolors = !!hs.color && hs.color !== cs.color;
+        noop = !!hs.color && hs.color === cs.color && clearColor(hs.backgroundColor) &&
+            hs.textDecorationLine === 'none' && hs.textShadow === 'none' &&
+            !(parseFloat(hs.webkitTextStrokeWidth) > 0);
+      }
       var hit = noop || (emphasis && !recolors);
       memo.set(el, hit);
       return hit;
@@ -1543,6 +1567,27 @@ if (typeof window.__fushiLanes !== 'object' || !window.__fushiLanes) {
     };
     hookRegistry();
     var repaintAll = function() { schedule(); };
+    // 正文样式表热更新（关掉有声书底色改为换字色、开关查词文字色、换主题）会改变 ::highlight()
+    // 是否属于空操作：必须按新 CSS 重算已登记高亮的 paintable 子集，否则先前因空操作被剔成空集合
+    // 的 Highlight 会一直停在 0 条 range，关底色后当前句毫无标记。
+    var refreshPainted = function() {
+      if (!clipsInk) return;
+      hookRegistry();
+      var reg = registry();
+      if (!reg) return;
+      var entries = [];
+      reg.forEach(function(raw, name) {
+        var entry = painted.get(name);
+        entries.push([name, entry && entry.paint === raw ? entry.value : raw]);
+      });
+      for (var i = 0; i < entries.length; i++) {
+        reg.set(entries[i][0], entries[i][1]);
+      }
+    };
+    var onHeadStylesChanged = function() {
+      refreshPainted();
+      repaintAll();
+    };
     if (typeof window.addEventListener === 'function') window.addEventListener('resize', repaintAll);
     if (typeof document !== 'undefined' && document.fonts && document.fonts.addEventListener) {
       document.fonts.addEventListener('loadingdone', function() { metricCache = {}; repaintAll(); });
@@ -1557,7 +1602,7 @@ if (typeof window.__fushiLanes !== 'object' || !window.__fushiLanes) {
       new MutationObserver(onMutations).observe(document.body, {
         subtree: true, childList: true, attributes: true, attributeFilter: ['class'], attributeOldValue: true
       });
-      if (document.head) new MutationObserver(repaintAll).observe(document.head, { childList: true, characterData: true, subtree: true });
+      if (document.head) new MutationObserver(onHeadStylesChanged).observe(document.head, { childList: true, characterData: true, subtree: true });
       schedule();
     };
     if (typeof document !== 'undefined') {

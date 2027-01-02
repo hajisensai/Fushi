@@ -4553,10 +4553,13 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     final ReaderThemeColors rc = _readerThemeColors;
     final FushiReaderPalette? palette = _followThemePalette;
     // 有声书当前句：底色开关 + 自定义字色（只变字色、无底色也是一种组合）。
+    // 传入纸色与强调色：关底色未设字色时把淡底色调整到纸色上 ≥ 4.5:1 的可读字色。
     final AudioHighlightStyle audioStyle = resolveAudioHighlightStyle(
       highlight: rc.sentenceAudioHighlight,
       showBackground: _settings!.audioHighlightBackground,
       customTextColor: _settings!.audioHighlightTextColor,
+      pageBackground: rc.bg,
+      fallbackAccent: rc.link,
     );
     _cssThemeSignature = _readerThemeSignature();
     return ReaderContentStyles.css(
