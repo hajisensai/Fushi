@@ -412,6 +412,32 @@ void main() {
       expect((await run()).action, SubtitleFillAction.generated);
     });
 
+    test('太短又没有图形轨的：选了识别也会跳过，就不去问用户', () async {
+      final SubtitleFillItem short = await fileItem('ncop');
+      final SubtitleFillItem long = await fileItem('ep');
+      final _FakeHost host = _FakeHost(root);
+      final List<SubtitleFillOutcome> out =
+          await fill(
+            host,
+            facts: const <String, VideoProbeFacts>{
+              'ncop.mkv': VideoProbeFacts(durationMs: 90 * 1000),
+              'ep.mkv': VideoProbeFacts(durationMs: 24 * 60 * 1000),
+            },
+          ).run(
+            <SubtitleFillItem>[short, long],
+            LibrarySubtitleFillOptions(
+              language: 'ja',
+              recognizeBlock: (String _, String _) =>
+                  SubtitleRecognizeBlock.needsAnswer,
+            ),
+          );
+      expect(out.first.action, SubtitleFillAction.skipped);
+      expect(out.first.detail, contains('too short'));
+      expect(out.last.action, SubtitleFillAction.failed);
+      expect(out.last.detail, contains('video.subtitle.choice.ask'));
+      expect(host.calls, isEmpty);
+    });
+
     test('取消：后面的集记 cancelled', () async {
       final SubtitleFillItem a = await fileItem('h1');
       final SubtitleFillItem b = await fileItem('h2');
@@ -675,7 +701,8 @@ void main() {
       expect(third.action, SubtitleFillAction.generated);
       await undoLibrarySubtitleFill(db, <SubtitleFillOutcome>[third]);
 
-      // 核对不了版本（识别失败 / 不许生成 / 关了重定时）：图形轨先上，下载件删掉。
+      // 核对不了版本（识别失败 / 关了重定时）：图形轨先上，下载件删掉。不许生成只管能不能
+      // 拿识别稿当字幕，照样要识别一遍来核对。
       final String downloaded = p.join(
         root.path,
         'video_subtitles',
@@ -691,7 +718,7 @@ void main() {
               const LibrarySubtitleFillOptions(language: 'ja'),
               <String>['generate:ep2', 'ocr:ep2:0'],
             ),
-            (noGenerate, <String>['ocr:ep2:0']),
+            (noGenerate, <String>['generate:ep2', 'ocr:ep2:0']),
             (
               const LibrarySubtitleFillOptions(
                 language: 'ja',
@@ -729,6 +756,59 @@ void main() {
         expect(o.notes.last, startsWith('ocr: '));
         await undoLibrarySubtitleFill(db, <SubtitleFillOutcome>[o]);
       }
+    });
+
+    test('不许生成：下载件照样核对；对得上用重定时版，对不上报失败、识别稿收回', () async {
+      final SubtitleFillItem item = await scrapedDisc();
+      Future<SubtitleFillOutcome> run(_FakeHost host) async =>
+          (await LibrarySubtitleFill(
+                database: db,
+                host: host,
+                backfill: VideoSubtitleBackfillService(
+                  registry: VideoSubtitleRegistry(<VideoSubtitleProvider>[
+                    _RecordingProvider(),
+                  ]),
+                ),
+                probe: (String _) async => VideoProbeFacts.empty,
+              ).run(
+                <SubtitleFillItem>[item],
+                const LibrarySubtitleFillOptions(
+                  language: 'ja',
+                  allowGenerate: false,
+                  allowOcr: false,
+                ),
+              ))
+              .single;
+      final _FakeHost good = _FakeHost(root, retimeMatch: 85);
+      final SubtitleFillOutcome matched = await run(good);
+      expect(matched.action, SubtitleFillAction.downloadedRetimed);
+      expect(good.calls, <String>['generate:ep2', 'retime:ep2']);
+      await undoLibrarySubtitleFill(db, <SubtitleFillOutcome>[matched]);
+
+      final File downloaded = File(
+        p.join(
+          root.path,
+          'video_subtitles',
+          '${managedDiscSubtitleStem('ep2')}.ja.srt',
+        ),
+      );
+      final File reference = File(p.join(root.path, 'out', 'ep2.ja.srt'));
+      final SubtitleFillOutcome wrong = await run(
+        _FakeHost(root, retimeMatch: 12),
+      );
+      expect(wrong.action, SubtitleFillAction.failed);
+      expect(wrong.detail, contains('not this version'));
+      expect(downloaded.existsSync(), isFalse);
+      expect(reference.existsSync(), isFalse);
+      expect((await db.getVideoBookByBookUid('ep2'))!.subtitleSource, isNull);
+
+      // 重定时本身没做成：没核对上不等于版本不对，留下载件，识别稿收回。
+      final SubtitleFillOutcome unverified = await run(
+        _FakeHost(root, retimeFails: true),
+      );
+      expect(unverified.action, SubtitleFillAction.downloaded);
+      expect(downloaded.existsSync(), isTrue);
+      expect(reference.existsSync(), isFalse);
     });
 
     test('外部 AI 发起：下到的不是这个版本时，不拿核对用的识别稿顶上', () async {
@@ -915,7 +995,11 @@ class _FakeHost implements LibrarySubtitleFillHost {
     this.onGenerate,
     this.generateCancelled = false,
     this.generateFails = false,
+    this.retimeFails = false,
   });
+
+  /// retime 做不成（下载件解析不出台词之类）。
+  final bool retimeFails;
 
   final Directory root;
   final bool ocrFails;
@@ -971,6 +1055,7 @@ class _FakeHost implements LibrarySubtitleFillHost {
     SubtitleCancelToken cancel,
   ) async {
     calls.add('retime:${item.bookUid}');
+    if (retimeFails) throw const SubtitleFillStepFailure('no lines');
     return SubtitleFillRetimed(
       path: await _write('${item.bookUid}.retimed.srt'),
       matchPercent: retimeMatch,
