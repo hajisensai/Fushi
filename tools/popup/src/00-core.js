@@ -5754,15 +5754,78 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
       post({ type: 'height', value: height, vertical: vertical, viewport: viewport, empty: empty });
     }
   }
+  function sandboxInnerVerticalScroller(target, dy) {
+    var node = target && target.nodeType === 3 ? target.parentElement : target;
+    var root = document.documentElement;
+    while (node && node.nodeType === 1) {
+      var canScroll = false;
+      if (node === root) {
+        canScroll = node.style.overflowY === 'auto' && node.scrollHeight > node.clientHeight + 2;
+      } else if (node !== document.body) {
+        var st = getComputedStyle(node);
+        var oy = st.overflowY;
+        var ox = st.overflowX;
+        var minOv = (ox === 'auto' || ox === 'scroll') ? 8 : 2;
+        canScroll = (oy === 'auto' || oy === 'scroll') && node.scrollHeight > node.clientHeight + minOv;
+      }
+      if (canScroll) {
+        var atTop = node.scrollTop <= 0.5;
+        var atBottom = node.scrollTop + node.clientHeight >= node.scrollHeight - 1;
+        if ((dy < 0 && !atTop) || (dy > 0 && !atBottom)) return node;
+      }
+      if (node === root) break;
+      node = node.parentElement;
+    }
+    return null;
+  }
   // 竖排时纵向滚轮翻成横向：读竖排就是从右往左翻；翻到头不拦，让外层照常滚。
+  // app 内（data-fushi-inapp-wheel）：WebView2 的 SendMouseInput(WHEEL) 直接落在子 frame 上且
+  // wheel 不跨 iframe 冒泡，若放任浏览器走 OOPIF 原生滚轮回退会触发 BUG-5555 的 250ms 缓动速度重置
+  // 与 500ms 边界锁死，故未被内部真正滚动容器消费的纵向/快捷键滚轮统一转发给父弹窗 1:1 处理器。
   window.addEventListener('wheel', function (event) {
-    if (lastHeight !== 'vertical' || event.ctrlKey) return;
-    if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
-    var scroller = document.scrollingElement || document.documentElement;
-    var before = scroller.scrollLeft;
-    var delta = event.deltaMode === 1 ? event.deltaY * 16 : event.deltaY;
-    scroller.scrollLeft = before - delta;
-    if (scroller.scrollLeft !== before) event.preventDefault();
+    if (lastHeight === 'vertical' && !event.ctrlKey && Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
+      var scroller = document.scrollingElement || document.documentElement;
+      var before = scroller.scrollLeft;
+      var delta = event.deltaMode === 1 ? event.deltaY * 16 : event.deltaY;
+      scroller.scrollLeft = before - delta;
+      if (scroller.scrollLeft !== before) {
+        event.preventDefault();
+        return;
+      }
+    }
+    if (!document.documentElement.hasAttribute('data-fushi-inapp-wheel') ||
+        document.documentElement.hasAttribute('data-fushi-article')) {
+      return;
+    }
+    var absY = Math.abs(event.deltaY);
+    var absX = Math.abs(event.deltaX);
+    if (!event.ctrlKey && !event.altKey) {
+      if (absY === 0 || absX > absY + 6) return;
+      var inner = sandboxInnerVerticalScroller(event.target, event.deltaY);
+      if (inner) {
+        event.preventDefault();
+        var stepPx = event.deltaMode === 1
+          ? event.deltaY * 16
+          : (event.deltaMode === 2 ? event.deltaY * (window.innerHeight || 400) : event.deltaY);
+        inner.scrollBy({ top: stepPx, behavior: 'auto' });
+        return;
+      }
+    } else if (absY === 0) {
+      return;
+    }
+    event.preventDefault();
+    post({
+      type: 'popupWheel',
+      dx: event.deltaX,
+      dy: event.deltaY,
+      wheelDeltaX: event.wheelDeltaX,
+      wheelDeltaY: event.wheelDeltaY,
+      mode: event.deltaMode,
+      ctrl: !!event.ctrlKey,
+      alt: !!event.altKey,
+      shift: !!event.shiftKey,
+      meta: !!event.metaKey
+    });
   }, { passive: false });
   document.addEventListener('DOMContentLoaded', function () {
     whenFontsSettled(function () {
@@ -6692,6 +6755,34 @@ function __dictSandboxHandleMessage(frame, data, ports) {
         __fushiArticleFrameMessage(frame, data);
         return;
     }
+    if (data.type === 'popupWheel') {
+        const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
+        const dy = num(data.dy);
+        if (data.ctrl === true) {
+            if (dy !== 0 && typeof window.__fushiPopupZoomStep === 'function') {
+                window.__fushiPopupZoomStep(dy < 0 ? 1 : -1);
+            }
+            return;
+        }
+        if (typeof __fushiPopupWheelListener === 'function') {
+            __fushiPopupWheelListener({
+                target: frame,
+                deltaX: num(data.dx),
+                deltaY: dy,
+                wheelDeltaX: data.wheelDeltaX === undefined ? undefined : num(data.wheelDeltaX),
+                wheelDeltaY: data.wheelDeltaY === undefined ? undefined : num(data.wheelDeltaY),
+                deltaMode: num(data.mode),
+                ctrlKey: false,
+                altKey: data.alt === true,
+                shiftKey: data.shift === true,
+                metaKey: data.meta === true,
+                composedPath() { return [frame, document.body, document.documentElement, document, window]; },
+                preventDefault() {},
+                stopPropagation() {},
+            });
+        }
+        return;
+    }
     if (data.type === 'width' || data.type === 'wheel' || data.type === 'anchor' ||
         data.type === 'anchorRelease' || data.type === 'articleReady' || data.type === 'orientation') {
         __fushiArticleFrameMessage(frame, data, ports);
@@ -7326,8 +7417,11 @@ function __dictSandboxDocument(bodyHtml, dictCss, host, resourceBase = null, sto
             (article.verticalFeatures ? `font-feature-settings:${escapeStyle(article.verticalFeatures)};` : '') +
             '}body{height:100%;overflow:visible;}</style>'
         : '';
+    const inAppWheel = !articleMode &&
+        (resourceBase !== null || !(typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.id));
     return '<!doctype html><html' + (theme ? ` data-theme="${theme}"` : '') +
         (articleMode ? ` data-fushi-article="${articleMode}"` : '') +
+        (inAppWheel ? ' data-fushi-inapp-wheel="1"' : '') +
         '><head><meta charset="utf-8">' +
         `<meta http-equiv="Content-Security-Policy" content="${DICT_SANDBOX_CSP}">` +
         (resourceBase ? `<base href="${escapeHtmlAttribute(resourceBase)}">` : '') +
@@ -12648,6 +12742,11 @@ function __fushiDropPendingScroll() {
 window.__fushiResetPopupScroll = function() {
     popupWheelEaseStop();
     __fushiCloseSettings();
+    __fushiUserScrollInputAt = 0;
+    if (__fushiDeferredHeightTimer) {
+        clearTimeout(__fushiDeferredHeightTimer);
+        __fushiDeferredHeightTimer = 0;
+    }
     // 新会话也关上一会话的放大图：同词重查 / app 外根 iframe 复用时内容不变、不走
     // renderPopup，灯箱（挂在词条容器之外）否则一直盖在新会话上（反馈 GmLVWNpQKc）。
     closeImageLightbox();
@@ -13007,6 +13106,39 @@ const __fushiLazyEntriesSupported = (() => {
     }
 })();
 
+let __fushiDeferredHeightTimer = 0;
+function __fushiReportHeightAfterRelayout() {
+    if (window._renderInProgress) return;
+    // 用户正在滑动且外壳未被裁剪（已撑满最大高度）时，中途屏外词条 / 切块转回真实高度只会改变
+    // 总滚动条长度，不会改变弹窗外壳尺寸；若在滑动热路径里同步读 scrollHeight 并调 popupRendered，
+    // 既触发整页同步回流，又让宿主误走「渲染完成」重跑 evaluateJavascript / 表面重绘 nudge。
+    // 延后到滑动停稳后合并上报一次（宿主支持 popupContentResized 时走纯尺寸通道）。
+    if (__fushiIsUserScrollingNow() && window.__fushiVisibleViewportHeightPx == null) {
+        if (__fushiDeferredHeightTimer) return;
+        __fushiDeferredHeightTimer = setTimeout(() => {
+            __fushiDeferredHeightTimer = 0;
+            if (window._renderInProgress) return;
+            if (__fushiIsUserScrollingNow() && window.__fushiVisibleViewportHeightPx == null) {
+                __fushiReportHeightAfterRelayout();
+                return;
+            }
+            if (window.flutter_inappwebview &&
+                typeof window.flutter_inappwebview.callHandler === 'function' &&
+                fushiHasBridge('popupContentResized')) {
+                try {
+                    __fushiPopupBridge.callHandler('popupContentResized',
+                        __fushiReportedContentHeight(),
+                        window.innerHeight || document.documentElement.clientHeight || 0);
+                } catch (_) { /* no-op */ }
+            } else {
+                _reportPopupHeight();
+            }
+        }, LAZY_WARM_SCROLL_QUIET_MS);
+        return;
+    }
+    _reportPopupHeight();
+}
+
 function __fushiOnLazyEntryVisibility(ev) {
     const entryEl = ev.currentTarget;
     // 事件会冒泡：词条里每个切段变可见也会到这里，不能当成整个词条变可见。
@@ -13015,9 +13147,12 @@ function __fushiOnLazyEntryVisibility(ev) {
     if (ev.skipped || !entryEl.isConnected) return;
     const bodies = [...entryEl.querySelectorAll('.glossary-section > .category-body')];
     if (bodies.length) layoutMasonry(bodies);
+    if (typeof window.__fushiTocNotifyEntryRendered === 'function') {
+        window.__fushiTocNotifyEntryRendered();
+    }
     // 词条从 contain-intrinsic-size 的预估高度换成了真实高度：结果不满一屏时宿主是按
     // 内容高度给弹窗定尺的，不复报就会按预估高度留白。尾批在途时由收尾那一发统一报。
-    if (!window._renderInProgress) _reportPopupHeight();
+    if (!window._renderInProgress) __fushiReportHeightAfterRelayout();
 }
 
 // [entryEl] 交给浏览器按需渲染。初始视为「被跳过」：首次渲染判定前 masonry 不碰它，
@@ -13208,6 +13343,7 @@ function __fushiResetRelazy() {
 let __fushiReadingAnchor = null; // { el, top, scroller, at }；at 为 null = 改宽后还没量过落点
 let __fushiReadingAnchorPending = null; // 滚动还没停稳、锚点待重新记时为这一次的令牌
 let __fushiReadingAnchorTimer = null;
+let __fushiReadingAnchorLastArm = 0;
 let __fushiReadingAnchorRaf = 0;
 
 function __fushiScrollerTop(scroller) {
@@ -13266,22 +13402,42 @@ function __fushiAnchorJumpTarget(el) {
     if (__fushiRelazySettling) __fushiAnchorReadingAt(el);
 }
 function __fushiCancelReadingAnchorCapture() {
-    clearTimeout(__fushiReadingAnchorTimer);
+    if (__fushiReadingAnchorTimer !== null) {
+        clearTimeout(__fushiReadingAnchorTimer);
+        __fushiReadingAnchorTimer = null;
+    }
     __fushiReadingAnchorPending = null;
 }
-// 每次滚动都重新计时；静止够久之后还要真的走过两帧仍没有新的滚动才算停下——主线程忙的时候
-// 平滑滚动的下一步只是还没轮到，光看时间会把半路当成终点。
+// 每次滚动都重新计时；144Hz 连续滚动期每 80ms 才重设一次定时器（到期再核对距末次滚动是否已满静默期），
+// 避免每帧 clearTimeout/setTimeout 与闭包分配。静止够久之后还要真的走过两帧仍没有新的滚动才算停下。
 function __fushiScheduleReadingAnchor() {
+    const now = performance.now();
+    if (__fushiReadingAnchorTimer !== null &&
+        __fushiReadingAnchorPending !== null &&
+        (now - __fushiReadingAnchorLastArm) < 80) {
+        return;
+    }
     __fushiCancelReadingAnchorCapture();
+    __fushiReadingAnchorLastArm = now;
     const token = {};
     __fushiReadingAnchorPending = token;
-    __fushiReadingAnchorTimer = setTimeout(() => {
-        const settled = () => {
-            if (__fushiReadingAnchorPending === token) __fushiCaptureReadingAnchor();
-        };
-        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => requestAnimationFrame(settled));
-        else settled();
-    }, LAZY_WARM_SCROLL_QUIET_MS);
+    const arm = (delay) => {
+        __fushiReadingAnchorTimer = setTimeout(() => {
+            __fushiReadingAnchorTimer = null;
+            if (__fushiReadingAnchorPending !== token) return;
+            const elapsed = performance.now() - __fushiLastScrollAt;
+            if (__fushiLastScrollAt > 0 && elapsed < LAZY_WARM_SCROLL_QUIET_MS - 8) {
+                arm(LAZY_WARM_SCROLL_QUIET_MS - elapsed);
+                return;
+            }
+            const settled = () => {
+                if (__fushiReadingAnchorPending === token) __fushiCaptureReadingAnchor();
+            };
+            if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => requestAnimationFrame(settled));
+            else settled();
+        }, delay);
+    };
+    arm(LAZY_WARM_SCROLL_QUIET_MS);
 }
 // 放手：不再把阅读位置拉回原处，等滚动停下按新位置重新记。
 function __fushiReleaseReadingAnchor() {
@@ -13358,6 +13514,9 @@ function __fushiUnlazyEntry(entryEl) {
     __fushiReleasedLazy.add(entryEl);
     entryEl.querySelectorAll('.glossary-section > .category-body').forEach(markMasonryDirty);
     scheduleMasonry();
+    if (typeof window.__fushiTocNotifyEntryRendered === 'function') {
+        window.__fushiTocNotifyEntryRendered();
+    }
 }
 
 // 尾批建完后，空闲时自上而下把仍按需渲染的词条与长释义段转回普通渲染：用户滚到之前
@@ -13368,7 +13527,18 @@ function __fushiUnlazyEntry(entryEl) {
 const LAZY_WARM_CHARS_PER_STEP = 800;   // 4 倍降速下一步约 50ms
 const LAZY_WARM_SCROLL_QUIET_MS = 200;
 let __fushiLastScrollAt = 0;
+let __fushiUserScrollInputAt = 0;
 let __fushiWarmId = 0; // 改宽会重新起一轮预热，旧的一轮就此停下
+function __fushiNoteUserScrollInput() {
+    __fushiUserScrollInputAt = performance.now();
+}
+function __fushiIsUserScrollingNow() {
+    return __fushiUserScrollInputAt > 0 &&
+        (performance.now() - __fushiUserScrollInputAt) < LAZY_WARM_SCROLL_QUIET_MS;
+}
+if (typeof window !== 'undefined') {
+    window.__fushiIsUserScrollingNow = __fushiIsUserScrollingNow;
+}
 function __fushiNoteScroll() {
     __fushiOnReadingScroll();
     // 守阅读位置时的滚动是补偿、不是用户在滑，不该让预热停下来等。
@@ -13497,7 +13667,7 @@ function scheduleMasonry() {
         // 每帧都变，宿主每收一次就重定尺一次弹窗——这就是「弹窗高度反复变」的抖动
         // 本体。宿主要的只有两个稳定值：首词条高度（撤盖板）与全部建完的终高。
         if (!window._renderInProgress) {
-            _reportPopupHeight();
+            __fushiReportHeightAfterRelayout();
             __fushiUpdateStuckHeaders();
         }
     });
@@ -13552,7 +13722,7 @@ function __fushiUpdateStuckHeaders() {
             if (!crosses(body)) continue; // 只有跨过粘顶线的词条里才可能有粘住的标题
             for (const card of body.children) {
                 if (card.open !== true || !card.classList.contains('glossary-group') || !crosses(card)) continue;
-                const header = card.querySelector('summary');
+                const header = card.__fushiSummaryEl || (card.__fushiSummaryEl = card.querySelector('summary'));
                 if (header) next.add(header);
             }
         }

@@ -4231,7 +4231,15 @@ String _mangaGestureJs({
       var dy = e.deltaY || 0;
       var dx = e.deltaX || 0;
       if (dy === 0 && dx === 0) return;
-      if (Math.abs(dy) < WEBTOON_FINE_WHEEL_PX) _webtoonWheelFine = true;
+      function _nonNotchWheel(wd) {
+        if (typeof wd !== 'number' || !isFinite(wd) || wd === 0) return false;
+        var a = Math.abs(wd);
+        if (a < 119) return true;
+        var r = a % 120;
+        return r > 1 && r < 119;
+      }
+      var nonNotch = _nonNotchWheel(e.wheelDeltaY) || _nonNotchWheel(e.wheelDeltaX);
+      if (Math.abs(dy) < WEBTOON_FINE_WHEEL_PX || dx !== 0 || nonNotch) _webtoonWheelFine = true;
       if (!_webtoonWheelFine) return;
       e.preventDefault();
       _stopFlick();

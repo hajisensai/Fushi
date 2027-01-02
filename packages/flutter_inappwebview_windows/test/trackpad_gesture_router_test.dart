@@ -116,4 +116,75 @@ void main() {
       TrackpadGestureKind.scroll,
     );
   });
+
+  test('禁缩放表面（allowPinch: false，如查词弹窗 supportZoom: false）永不误锁成捏合', () {
+    final TrackpadGestureRouter router = TrackpadGestureRouter()
+      ..start(allowPinch: false);
+    final TrackpadGestureOutput first = router.update(
+      panDelta: const Offset(0, -3),
+      scale: 1.06,
+    );
+    expect(first.kind, TrackpadGestureKind.scroll);
+    expect(first.scrollDelta, const Offset(0, -3));
+    expect(router.isPinching, isFalse);
+  });
+
+  test('双指自然斜推下滑（带 15°~25° 横向分量）锁定纵向导轨，滤净 dx 避免双轴混发', () {
+    final TrackpadGestureRouter router = TrackpadGestureRouter()
+      ..start(allowPinch: false);
+    double totalDx = 0.0;
+    double totalDy = 0.0;
+    for (int i = 0; i < 20; i++) {
+      final TrackpadGestureOutput out = router.update(
+        panDelta: const Offset(0.8, -2.5),
+        scale: 1.0,
+      );
+      expect(out.kind, TrackpadGestureKind.scroll);
+      totalDx += out.scrollDelta.dx.abs();
+      totalDy += out.scrollDelta.dy;
+    }
+    expect(totalDx, 0.0);
+    expect(totalDy, closeTo(-50.0, 1e-9));
+  });
+
+  test('双指横向滑动锁定横向导轨，滤净 dy 抖动', () {
+    final TrackpadGestureRouter router = TrackpadGestureRouter()..start();
+    double totalDx = 0.0;
+    double totalDy = 0.0;
+    for (int i = 0; i < 15; i++) {
+      final TrackpadGestureOutput out = router.update(
+        panDelta: const Offset(-4.0, 0.9),
+        scale: 1.0,
+      );
+      expect(out.kind, TrackpadGestureKind.scroll);
+      totalDx += out.scrollDelta.dx;
+      totalDy += out.scrollDelta.dy.abs();
+    }
+    expect(totalDx, closeTo(-60.0, 1e-9));
+    expect(totalDy, 0.0);
+  });
+
+  test('刻意 45° 对角拖拽进入自由二维平移，锁纵向后持续大幅横拉可破轨解锁', () {
+    final TrackpadGestureRouter diag = TrackpadGestureRouter()..start();
+    diag.update(panDelta: const Offset(4.0, -4.0), scale: 1.0);
+    final TrackpadGestureOutput freeStep = diag.update(
+      panDelta: const Offset(3.0, -3.0),
+      scale: 1.0,
+    );
+    expect(freeStep.scrollDelta, const Offset(3.0, -3.0));
+
+    final TrackpadGestureRouter breakout = TrackpadGestureRouter()..start();
+    breakout.update(panDelta: const Offset(0.2, -6.0), scale: 1.0);
+    // 轻微横抖不破轨
+    expect(
+      breakout.update(panDelta: const Offset(1.0, -4.0), scale: 1.0).scrollDelta,
+      const Offset(0.0, -4.0),
+    );
+    // 持续大幅横拉满 railBreakoutDistance 后解锁
+    TrackpadGestureOutput last = const TrackpadGestureOutput.scroll(Offset.zero);
+    for (int i = 0; i < 5; i++) {
+      last = breakout.update(panDelta: const Offset(6.0, -1.0), scale: 1.0);
+    }
+    expect(last.scrollDelta, const Offset(6.0, -1.0));
+  });
 }

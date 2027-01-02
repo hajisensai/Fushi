@@ -259,12 +259,12 @@ void main() {
       isEmpty,
       reason: '慢滑途中不得被改判成捏合（Ctrl+滚轮）',
     );
-    // DOM deltaY（CSS px，页面缩放 1）= 逻辑像素 × dpr（见上一条测试的一档换算）。
-    final double dpr = tester.view.devicePixelRatio;
+    // DOM deltaY（CSS px，页面缩放 1）= 逻辑像素 1:1（WebView2 的 1 CSS px 在屏幕上
+    // 本身就是 dpr 个物理像素，不应再多乘一次 dpr）。
     expect(
       sum(slow, 'dy'),
-      closeTo(90 * dpr, 6 * dpr),
-      reason: '内容跟手向上 = 视口向下滚，总量与平移一致',
+      closeTo(90, 6),
+      reason: '内容跟手向上 = 视口向下滚，总量与手指逻辑像素平移 1:1 一致',
     );
   });
 }

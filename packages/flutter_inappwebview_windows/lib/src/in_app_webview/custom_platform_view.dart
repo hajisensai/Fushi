@@ -137,8 +137,10 @@ List<MouseInputDispatch> planMouseInputDispatches({
 }) {
   return <MouseInputDispatch>[
     if (position != null) (position: position, buttonTransition: null),
-    for (final MouseButtonTransition transition
-        in diffMouseButtonMasks(previousButtons, nextButtons))
+    for (final MouseButtonTransition transition in diffMouseButtonMasks(
+      previousButtons,
+      nextButtons,
+    ))
       (position: null, buttonTransition: transition),
   ];
 }
@@ -213,9 +215,7 @@ Offset physicalPixelSnapOffset({
     return Offset.zero;
   }
   final List<double> m = transform.storage;
-  if (m[3].abs() > 1e-6 ||
-      m[7].abs() > 1e-6 ||
-      (m[15] - 1.0).abs() > 1e-6) {
+  if (m[3].abs() > 1e-6 || m[7].abs() > 1e-6 || (m[15] - 1.0).abs() > 1e-6) {
     return Offset.zero;
   }
   if (m[1].abs() > 1e-6 || m[4].abs() > 1e-6) {
@@ -257,7 +257,7 @@ class _PhysicalPixelSnap extends SingleChildRenderObjectWidget {
 
 class _RenderPhysicalPixelSnap extends RenderProxyBox {
   _RenderPhysicalPixelSnap({required double devicePixelRatio})
-      : _devicePixelRatio = devicePixelRatio;
+    : _devicePixelRatio = devicePixelRatio;
 
   double _devicePixelRatio;
   Offset? _lastAppliedDelta;
@@ -323,24 +323,17 @@ class SetSizeDedup {
 }
 
 class CustomFlutterViewControllerValue {
-  const CustomFlutterViewControllerValue({
-    required this.isInitialized,
-  });
+  const CustomFlutterViewControllerValue({required this.isInitialized});
 
   final bool isInitialized;
 
-  CustomFlutterViewControllerValue copyWith({
-    bool? isInitialized,
-  }) {
+  CustomFlutterViewControllerValue copyWith({bool? isInitialized}) {
     return CustomFlutterViewControllerValue(
       isInitialized: isInitialized ?? this.isInitialized,
     );
   }
 
-  CustomFlutterViewControllerValue.uninitialized()
-      : this(
-          isInitialized: false,
-        );
+  CustomFlutterViewControllerValue.uninitialized() : this(isInitialized: false);
 }
 
 /// Controls a WebView and provides streams for various change events.
@@ -358,8 +351,9 @@ class CustomPlatformViewController
   /// PlatformException 会作为未捕获异常再冒两次（崩溃报告里的「× 多次」）。
   /// 构造时就挂上监听，保证 completer 的错误不会因暂无监听者被当成未处理。
   late final Future<bool> created = _creatingCompleter.future.then(
-      (_) => true,
-      onError: (Object _, StackTrace __) => false);
+    (_) => true,
+    onError: (Object _, StackTrace __) => false,
+  );
 
   late MethodChannel _methodChannel;
   late EventChannel _eventChannel;
@@ -384,7 +378,7 @@ class CustomPlatformViewController
   Stream<SystemMouseCursor> get _cursor => _cursorStreamController.stream;
 
   CustomPlatformViewController()
-      : super(CustomFlutterViewControllerValue.uninitialized()) {
+    : super(CustomFlutterViewControllerValue.uninitialized()) {
     // 立即求值 late final，让监听在 completer 可能 completeError 之前就挂上。
     unawaited(created);
   }
@@ -394,21 +388,28 @@ class CustomPlatformViewController
   /// TODO-904: 失败路径上必须让 [_creatingCompleter] 以错误解放等待者，否则
   /// [dispose] 首行 `await _creatingCompleter.future` 在创建失败时永久挂起、native
   /// `'dispose'` 永远到不了，导致资源不回收（死亡螺旋）。成功路径行为零变化。
-  Future<void> initialize(
-      {Function(int id)? onPlatformViewCreated, dynamic arguments}) async {
+  Future<void> initialize({
+    Function(int id)? onPlatformViewCreated,
+    dynamic arguments,
+  }) async {
     if (_isDisposed) {
       return;
     }
     try {
       _textureId = (await _pluginChannel.invokeMethod<int>(
-          'createInAppWebView', arguments))!;
+        'createInAppWebView',
+        arguments,
+      ))!;
 
-      _methodChannel =
-          MethodChannel('com.pichillilorenzo/custom_platform_view_$_textureId');
+      _methodChannel = MethodChannel(
+        'com.pichillilorenzo/custom_platform_view_$_textureId',
+      );
       _eventChannel = EventChannel(
-          'com.pichillilorenzo/custom_platform_view_${_textureId}_events');
-      _eventStreamSubscription =
-          _eventChannel.receiveBroadcastStream().listen((event) {
+        'com.pichillilorenzo/custom_platform_view_${_textureId}_events',
+      );
+      _eventStreamSubscription = _eventChannel.receiveBroadcastStream().listen((
+        event,
+      ) {
         final map = event as Map<dynamic, dynamic>;
         switch (map['type']) {
           case 'cursorChanged':
@@ -469,14 +470,25 @@ class CustomPlatformViewController
   }
 
   /// Sends a Pointer (Touch) update
-  Future<void> _setPointerUpdate(InAppWebViewPointerEventKind kind, int pointer,
-      Offset position, double size, double pressure) async {
+  Future<void> _setPointerUpdate(
+    InAppWebViewPointerEventKind kind,
+    int pointer,
+    Offset position,
+    double size,
+    double pressure,
+  ) async {
     if (_isDisposed) {
       return;
     }
     assert(value.isInitialized);
-    return _methodChannel.invokeMethod('setPointerUpdate',
-        [pointer, kind.index, position.dx, position.dy, size, pressure]);
+    return _methodChannel.invokeMethod('setPointerUpdate', [
+      pointer,
+      kind.index,
+      position.dx,
+      position.dy,
+      size,
+      pressure,
+    ]);
   }
 
   /// Moves the virtual cursor to [position].
@@ -485,8 +497,10 @@ class CustomPlatformViewController
       return;
     }
     assert(value.isInitialized);
-    return _methodChannel
-        .invokeMethod('setCursorPos', [position.dx, position.dy]);
+    return _methodChannel.invokeMethod('setCursorPos', [
+      position.dx,
+      position.dy,
+    ]);
   }
 
   /// Indicates whether the specified [button] is currently down.
@@ -495,8 +509,10 @@ class CustomPlatformViewController
       return;
     }
     assert(value.isInitialized);
-    return _methodChannel.invokeMethod('setPointerButton',
-        <String, dynamic>{'button': button.index, 'isDown': isDown});
+    return _methodChannel.invokeMethod('setPointerButton', <String, dynamic>{
+      'button': button.index,
+      'isDown': isDown,
+    });
   }
 
   /// Sets the horizontal and vertical scroll delta.
@@ -520,7 +536,10 @@ class CustomPlatformViewController
 
   /// Sets the surface size to the provided [size].
   Future<void> _setSize(
-      Size size, double scaleFactor, TextureCapacity display) async {
+    Size size,
+    double scaleFactor,
+    TextureCapacity display,
+  ) async {
     if (_isDisposed) {
       return;
     }
@@ -550,8 +569,10 @@ class CustomPlatformViewController
     if (previous == null ||
         previous.capacity != capacity ||
         previous.scaleFactor != scaleFactor) {
-      _textureLayout.value =
-          TextureLayout(capacity: capacity, scaleFactor: scaleFactor);
+      _textureLayout.value = TextureLayout(
+        capacity: capacity,
+        scaleFactor: scaleFactor,
+      );
     }
     return sent;
   }
@@ -562,8 +583,11 @@ class CustomPlatformViewController
       return;
     }
     assert(value.isInitialized);
-    return _methodChannel
-        .invokeMethod('setPosition', [position.dx, position.dy, scaleFactor]);
+    return _methodChannel.invokeMethod('setPosition', [
+      position.dx,
+      position.dy,
+      scaleFactor,
+    ]);
   }
 }
 
@@ -590,12 +614,13 @@ class CustomPlatformView extends StatefulWidget {
   /// 此回调把失败冒泡给上层，让 reader 走可见恢复（toast + 退回书架）。
   final void Function(Object error, StackTrace stackTrace)? onCreationError;
 
-  const CustomPlatformView(
-      {this.creationParams,
-      this.onPlatformViewCreated,
-      this.onCreationError,
-      this.scaleFactor,
-      this.filterQuality = FilterQuality.none});
+  const CustomPlatformView({
+    this.creationParams,
+    this.onPlatformViewCreated,
+    this.onCreationError,
+    this.scaleFactor,
+    this.filterQuality = FilterQuality.none,
+  });
 
   @override
   _CustomPlatformViewState createState() => _CustomPlatformViewState();
@@ -621,16 +646,120 @@ class _CustomPlatformViewState extends State<CustomPlatformView>
   /// 那正是旧实现无法用 hover（另一个 pointer id）自愈残留的原因。
   int _mouseButtons = 0;
 
-  PointerDeviceKind _pointerKind = PointerDeviceKind.unknown;
+  Offset? _lastSyncedCursorPos;
+  double _effectiveScaleFactor = 1.0;
   final TrackpadGestureRouter _trackpad = TrackpadGestureRouter();
+  bool _trackpadFineLatched = false;
+  Offset _trackpadCumulativePan = Offset.zero;
+  double _pendingDiagonalDx = 0.0;
+  double _pendingDiagonalDy = 0.0;
+  bool _diagonalFlushScheduled = false;
 
-  /// 触控板两指滚动的速度采样（喂 PanZoom 的累计平移），松手时据此起惯性。
-  VelocityTracker _trackpadVelocity =
-      VelocityTracker.withKind(PointerDeviceKind.trackpad);
+  /// 触控板两指滚动的纯事件时间戳速度采样器（避免 Flutter `VelocityTracker` 内部
+  /// 40ms 挂钟 `Stopwatch` 在高负载帧或 DirectManipulation 抬手切换期误把速度清零）。
+  final TrackpadVelocityTracker _trackpadVelocity = TrackpadVelocityTracker();
 
   /// 正在进行的触控板惯性；每帧由 [_trackpadFlingTicker] 推进。
   TrackpadFling? _trackpadFling;
   late final Ticker _trackpadFlingTicker = createTicker(_onTrackpadFlingTick);
+
+  bool get _supportZoom {
+    final Object? params = widget.creationParams;
+    if (params is Map<Object?, Object?>) {
+      final Object? settings = params['initialSettings'];
+      if (settings is Map<Object?, Object?>) {
+        final Object? zoom = settings['supportZoom'];
+        if (zoom is bool) return zoom;
+      }
+    }
+    return true;
+  }
+
+  void _ensureCursorPos(Offset localPosition, {double minMoveSquared = 0.0}) {
+    final Offset? last = _lastSyncedCursorPos;
+    if (last != null) {
+      if (last == localPosition) return;
+      if (minMoveSquared > 0.0 &&
+          (localPosition - last).distanceSquared < minMoveSquared) {
+        return;
+      }
+    }
+    _lastSyncedCursorPos = localPosition;
+    _controller._setCursorPos(localPosition);
+  }
+
+  /// 触控板平移（[PointerPanZoomUpdateEvent.localPanDelta] / [TrackpadFling]）本身就是
+  /// 本地 CSS 像素（1:1 屏幕跟手距离），而 native `InAppWebView::sendScroll` 按鼠标滚轮
+  /// 口径乘了 `deviceScaleFactor_`（引擎把 `WM_MOUSEWHEEL` 物理像素除以了 dpr）。这里先
+  /// 除以同一倍率抵消，避免高分屏触控板滚动被多乘一次 dpr 放大并冲过页面细粒度滚轮阈值。
+  /// 首拍纯纵向快滑（`dx == 0` 且 `|dy| >= 55` CSS px）仅在换算后恰好撞上 120 整数倍时
+  /// 微调 1px，单次 IPC 即确保页面锁定触控板 1:1 同步模式，绝不误入鼠标一格的 250ms 缓动。
+  /// WebView2 合成模式（`ICoreWebView2CompositionController::SendMouseInput`）在同一拍内
+  /// 背靠背收到 `HORIZONTAL_WHEEL` 与 `WHEEL` 时，内部滚轮合并器会把紧随其后的纵向
+  /// `WHEEL` 合并到横向轴上（DOM 收到 `deltaX != 0, deltaY == 0`），导致带轻微横漂的
+  /// 触控板双指下滑与斜向惯性被整段吞掉。
+  ///
+  /// 单轴帧（占绝大多数，已由 [TrackpadGestureRouter] 导轨滤净）直接零延迟下发；
+  /// 真正的 45° 自由二维斜滑则按帧交错下发当前累计量较大的那一轴，另一轴留到下一帧
+  /// 补发，两轴总行程严格守恒且永不同帧混发。
+  void _dispatchScrollDeltaSeparated(double dx, double dy) {
+    final double totalDx = dx + _pendingDiagonalDx;
+    final double totalDy = dy + _pendingDiagonalDy;
+    _pendingDiagonalDx = 0.0;
+    _pendingDiagonalDy = 0.0;
+    if (totalDx == 0.0 && totalDy == 0.0) return;
+
+    if (totalDx == 0.0 || totalDy == 0.0) {
+      _controller._setScrollDelta(totalDx, totalDy);
+      return;
+    }
+
+    if (totalDy.abs() >= totalDx.abs()) {
+      _pendingDiagonalDx = totalDx;
+      _controller._setScrollDelta(0.0, totalDy);
+    } else {
+      _pendingDiagonalDy = totalDy;
+      _controller._setScrollDelta(totalDx, 0.0);
+    }
+    _scheduleDiagonalFlushIfNeeded();
+  }
+
+  void _scheduleDiagonalFlushIfNeeded() {
+    if (_diagonalFlushScheduled) return;
+    if (_pendingDiagonalDx == 0.0 && _pendingDiagonalDy == 0.0) return;
+    _diagonalFlushScheduled = true;
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      _diagonalFlushScheduled = false;
+      if (!mounted) return;
+      if (_pendingDiagonalDx == 0.0 && _pendingDiagonalDy == 0.0) return;
+      final double dx = _pendingDiagonalDx;
+      final double dy = _pendingDiagonalDy;
+      _pendingDiagonalDx = 0.0;
+      _pendingDiagonalDy = 0.0;
+      _dispatchScrollDeltaSeparated(dx, dy);
+    });
+    SchedulerBinding.instance.scheduleFrame();
+  }
+
+  void _dispatchTrackpadScroll(Offset cssDelta) {
+    if (cssDelta == Offset.zero) return;
+    final double scale =
+        (_effectiveScaleFactor.isFinite && _effectiveScaleFactor > 0)
+        ? _effectiveScaleFactor
+        : 1.0;
+    double dy = cssDelta.dy;
+    if (!_trackpadFineLatched) {
+      _trackpadFineLatched = true;
+      if (cssDelta.dx == 0.0 && dy.abs() >= 55.0) {
+        final int approxWheelUnits = (dy * 1.2).round().abs();
+        final int rem = approxWheelUnits % 120;
+        if (rem <= 1 || rem >= 119) {
+          dy += dy.isNegative ? -2.0 : 2.0;
+        }
+      }
+    }
+    _dispatchScrollDeltaSeparated(cssDelta.dx / scale, dy / scale);
+  }
 
   void _onTrackpadFlingTick(Duration elapsed) {
     final Offset? delta = _trackpadFling?.step(elapsed);
@@ -639,20 +768,27 @@ class _CustomPlatformViewState extends State<CustomPlatformView>
       return;
     }
     if (delta != Offset.zero) {
-      _controller._setScrollDelta(delta.dx, delta.dy);
+      _dispatchTrackpadScroll(delta);
     }
   }
 
   /// 新手势 / 按下 / 鼠标滚轮 / 系统惯性取消 / 销毁时立刻停下，与浏览器里
   /// 「手指再次放上触控板惯性即停」一致。
-  void _stopTrackpadFling() {
+  void _stopTrackpadFling({bool clearPendingDiagonal = true}) {
     _trackpadFling = null;
+    if (clearPendingDiagonal) {
+      _pendingDiagonalDx = 0.0;
+      _pendingDiagonalDy = 0.0;
+    }
     if (_trackpadFlingTicker.isActive) _trackpadFlingTicker.stop();
   }
 
   void _startTrackpadFling(Offset velocity) {
-    _stopTrackpadFling();
-    final TrackpadFling? fling = TrackpadFling.fromVelocity(velocity);
+    _stopTrackpadFling(clearPendingDiagonal: false);
+    final TrackpadFling? fling = TrackpadFling.fromVelocity(
+      velocity,
+      lead: TrackpadFling.defaultFrameLead,
+    );
     if (fling == null) return;
     _trackpadFling = fling;
     _trackpadFlingTicker.start();
@@ -673,16 +809,16 @@ class _CustomPlatformViewState extends State<CustomPlatformView>
     // 而不是逃逸到 UncaughtZone 被静默吞掉 → reader 可走可见恢复而非永久 spinner。
     _controller
         .initialize(
-      onPlatformViewCreated: (id) {
-        widget.onPlatformViewCreated?.call(id);
-        setState(() {});
-      },
-      arguments: widget.creationParams,
-    )
+          onPlatformViewCreated: (id) {
+            widget.onPlatformViewCreated?.call(id);
+            setState(() {});
+          },
+          arguments: widget.creationParams,
+        )
         .catchError((Object error, StackTrace stackTrace) {
-      if (!mounted) return;
-      widget.onCreationError?.call(error, stackTrace);
-    });
+          if (!mounted) return;
+          widget.onCreationError?.call(error, stackTrace);
+        });
 
     // Report initial surface size and widget position
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -700,9 +836,11 @@ class _CustomPlatformViewState extends State<CustomPlatformView>
 
   @override
   Widget build(BuildContext context) {
+    final FlutterView view = View.of(context);
+    _effectiveScaleFactor = widget.scaleFactor ?? view.devicePixelRatio;
     // View.of 建立依赖：换显示器 / 改 DPI 时重建，刷新上限（见 [largestDisplayCapacity]）。
     _display = largestDisplayCapacity(<({double width, double height})>[
-      for (final Display d in View.of(context).platformDispatcher.displays)
+      for (final Display d in view.platformDispatcher.displays)
         (width: d.size.width, height: d.size.height),
     ]);
     return Focus(
@@ -728,172 +866,194 @@ class _CustomPlatformViewState extends State<CustomPlatformView>
     )) {
       final Offset? cursorPosition = dispatch.position;
       if (cursorPosition != null) {
+        _lastSyncedCursorPos = cursorPosition;
         _controller._setCursorPos(cursorPosition);
         continue;
       }
       final MouseButtonTransition transition = dispatch.buttonTransition!;
-      _controller._setPointerButtonState(
-        transition.button,
-        transition.isDown,
-      );
+      _controller._setPointerButtonState(transition.button, transition.isDown);
     }
     _mouseButtons = buttons;
   }
 
   Widget _buildInner() {
     return NotificationListener<SizeChangedLayoutNotification>(
-        onNotification: (notification) {
-          _reportSurfaceSize();
-          _reportWidgetPosition();
-          return true;
-        },
-        child: SizeChangedLayoutNotifier(
-            child: _controller.value.isInitialized
-                ? Listener(
-                    onPointerHover: (ev) {
-                      // ev.kind is for whatever reason not set to touch
-                      // even on touch input
-                      if (_pointerKind == PointerDeviceKind.touch) {
-                        // Ignoring hover events on touch for now
-                        return;
-                      }
-                      // BUG-1419：hover 的语义就是「当前没有任何键按下」，是残留
-                      // MK_* 位唯一可靠的自愈点。坐标先同步，补发的 up 才落在实处。
-                      _syncMouseInput(ev.localPosition, ev.buttons);
-                    },
-                    onPointerDown: (ev) {
-                      _stopTrackpadFling();
-                      _reportSurfaceSize();
-                      _reportWidgetPosition();
+      onNotification: (notification) {
+        _lastSyncedCursorPos = null;
+        _reportSurfaceSize();
+        _reportWidgetPosition();
+        return true;
+      },
+      child: SizeChangedLayoutNotifier(
+        child: _controller.value.isInitialized
+            ? Listener(
+                onPointerHover: (ev) {
+                  if (ev.kind == PointerDeviceKind.touch) {
+                    return;
+                  }
+                  // BUG-1419：hover 的语义就是「当前没有任何键按下」，是残留
+                  // MK_* 位唯一可靠的自愈点。坐标先同步，补发的 up 才落在实处。
+                  _syncMouseInput(ev.localPosition, ev.buttons);
+                },
+                onPointerDown: (ev) {
+                  _stopTrackpadFling();
+                  _reportSurfaceSize();
+                  _reportWidgetPosition();
 
-                      // 按下时**不**向 Flutter 要焦点（BUG-3858）。WebView2 收到 down 会自己
-                      // SetFocus 到 Chromium 的子窗，Flutter 视图随之收到 WM_KILLFOCUS，框架把
-                      // 焦点停到根作用域。此时再 `_focusNode.requestFocus()`，View 作用域
-                      // 重新得焦 → `requestViewFocusChange(focused)` → 引擎 SetFocus 回 Flutter
-                      // 视图，与 Chromium 来回抢几轮：页面里每次都是一次 window blur，
-                      // YouTube 设置菜单这类「失焦即关」的弹层点二级项时整个关掉，网页输入框
-                      // 也可能在抢夺结束时丢键盘。点进网页 = 键盘归网页，与浏览器一致；
-                      // app 快捷键走宿主页面自己的键盘桥。
-                      _pointerKind = ev.kind;
-                      if (ev.kind == PointerDeviceKind.touch) {
-                        _controller._setPointerUpdate(
-                            InAppWebViewPointerEventKind.down,
-                            ev.pointer,
-                            ev.localPosition,
-                            ev.size,
-                            ev.pressure);
-                        return;
+                  // 按下时**不**向 Flutter 要焦点（BUG-3858）。WebView2 收到 down 会自己
+                  // SetFocus 到 Chromium 的子窗，Flutter 视图随之收到 WM_KILLFOCUS，框架把
+                  // 焦点停到根作用域。此时再 `_focusNode.requestFocus()`，View 作用域
+                  // 重新得焦 → `requestViewFocusChange(focused)` → 引擎 SetFocus 回 Flutter
+                  // 视图，与 Chromium 来回抢几轮：页面里每次都是一次 window blur，
+                  // YouTube 设置菜单这类「失焦即关」的弹层点二级项时整个关掉，网页输入框
+                  // 也可能在抢夺结束时丢键盘。点进网页 = 键盘归网页，与浏览器一致；
+                  // app 快捷键走宿主页面自己的键盘桥。
+                  if (ev.kind == PointerDeviceKind.touch) {
+                    _controller._setPointerUpdate(
+                      InAppWebViewPointerEventKind.down,
+                      ev.pointer,
+                      ev.localPosition,
+                      ev.size,
+                      ev.pressure,
+                    );
+                    return;
+                  }
+                  _syncMouseInput(ev.localPosition, ev.buttons);
+                },
+                onPointerUp: (ev) {
+                  if (ev.kind == PointerDeviceKind.touch) {
+                    _controller._setPointerUpdate(
+                      InAppWebViewPointerEventKind.up,
+                      ev.pointer,
+                      ev.localPosition,
+                      ev.size,
+                      ev.pressure,
+                    );
+                    return;
+                  }
+                  // PointerUpEvent.buttons 是**抬起之后**仍按住的键，多键并按时
+                  // 只清掉真正松开的那一位。
+                  _syncMouseInput(ev.localPosition, ev.buttons);
+                },
+                onPointerCancel: (ev) {
+                  // BUG-871: a cancelled touch must still send an up to the
+                  // WebView, else the native primary-contact id is stranded
+                  // (POINTER_FLAG_PRIMARY tracking) and the next gesture can
+                  // no longer start a pan/scroll manipulation.
+                  if (ev.kind == PointerDeviceKind.touch) {
+                    _controller._setPointerUpdate(
+                      InAppWebViewPointerEventKind.up,
+                      ev.pointer,
+                      ev.localPosition,
+                      ev.size,
+                      ev.pressure,
+                    );
+                    return;
+                  }
+                  // 取消 = 该指针的所有键都不再按住（Flutter 的 cancel 事件
+                  // buttons 已为 0，这里显式走同一条差分路径补发 up）。
+                  // BUG-1419：坐标传 null。cancel 是 GestureBinding.cancelPointer
+                  // 合成的，`ev.localPosition` 恒为 (0,0) 而非真实光标；前置
+                  // setCursorPos 会在左键位翻转**之前**发出一个带左键按下的
+                  // MOVE 到 (0,0)，Blink 判为拖拽 → 选区从锚点刷到文档左上角。
+                  _syncMouseInput(null, ev.buttons);
+                },
+                onPointerMove: (ev) {
+                  if (ev.kind == PointerDeviceKind.touch) {
+                    _controller._setPointerUpdate(
+                      InAppWebViewPointerEventKind.update,
+                      ev.pointer,
+                      ev.localPosition,
+                      ev.size,
+                      ev.pressure,
+                    );
+                  } else {
+                    // 拖动中掩码变化（第二个键按下/松开）也必须逐位补发，
+                    // 否则又会退化成旧的粘滞状态。
+                    _syncMouseInput(ev.localPosition, ev.buttons);
+                  }
+                },
+                onPointerSignal: (signal) {
+                  if (signal is PointerScrollInertiaCancelEvent) {
+                    _stopTrackpadFling();
+                  } else if (signal is PointerScrollEvent) {
+                    _stopTrackpadFling();
+                    _ensureCursorPos(signal.localPosition);
+                    _dispatchScrollDeltaSeparated(
+                      -signal.scrollDelta.dx,
+                      -signal.scrollDelta.dy,
+                    );
+                  }
+                },
+                onPointerPanZoomStart: (ev) {
+                  _stopTrackpadFling();
+                  _ensureCursorPos(ev.localPosition);
+                  _trackpad.start(allowPinch: _supportZoom);
+                  _trackpadFineLatched = false;
+                  _trackpadCumulativePan = Offset.zero;
+                  _trackpadVelocity.reset(ev.timeStamp, Offset.zero);
+                },
+                onPointerPanZoomEnd: (ev) {
+                  // 捏合不续惯性（浏览器里缩放松手即停）。
+                  if (_trackpad.isPinching) return;
+                  _startTrackpadFling(_trackpadVelocity.velocityAt(ev.timeStamp));
+                },
+                onPointerPanZoomUpdate: (ev) {
+                  // 双指滚动中系统光标本来静止，忽略亚像素坐标抖动，避免每拍额外发
+                  // SendMouseInput(MOVE) 触发大词典 DOM 的 :hover 命中重算。
+                  _ensureCursorPos(ev.localPosition, minMoveSquared: 1.0);
+                  final TrackpadGestureOutput out = _trackpad.update(
+                    panDelta: ev.localPanDelta,
+                    scale: ev.scale,
+                  );
+                  switch (out.kind) {
+                    case TrackpadGestureKind.scroll:
+                      // 注意：Flutter 的 _TransformedPointerPanZoomUpdateEvent.localPan
+                      // 会把组件全局偏移 (-left, -top) 加进 pan，直接与起点 Offset.zero
+                      // 做差会把弹窗坐标误算成数千 px/s 的幽灵初速度。必须累加无平移分量的
+                      // 本帧导轨增量 out.scrollDelta。
+                      _trackpadCumulativePan += out.scrollDelta;
+                      _trackpadVelocity.addPosition(
+                        ev.timeStamp,
+                        _trackpadCumulativePan,
+                      );
+                      _dispatchTrackpadScroll(out.scrollDelta);
+                    case TrackpadGestureKind.pinch:
+                      if (out.pinchWheelDelta != 0) {
+                        final double scale =
+                            (_effectiveScaleFactor.isFinite &&
+                                _effectiveScaleFactor > 0)
+                            ? _effectiveScaleFactor
+                            : 1.0;
+                        _controller._setPinchDelta(out.pinchWheelDelta / scale);
                       }
-                      _syncMouseInput(ev.localPosition, ev.buttons);
-                    },
-                    onPointerUp: (ev) {
-                      _pointerKind = ev.kind;
-                      if (ev.kind == PointerDeviceKind.touch) {
-                        _controller._setPointerUpdate(
-                            InAppWebViewPointerEventKind.up,
-                            ev.pointer,
-                            ev.localPosition,
-                            ev.size,
-                            ev.pressure);
-                        return;
-                      }
-                      // PointerUpEvent.buttons 是**抬起之后**仍按住的键，多键并按时
-                      // 只清掉真正松开的那一位。
-                      _syncMouseInput(ev.localPosition, ev.buttons);
-                    },
-                    onPointerCancel: (ev) {
-                      _pointerKind = ev.kind;
-                      // BUG-871: a cancelled touch must still send an up to the
-                      // WebView, else the native primary-contact id is stranded
-                      // (POINTER_FLAG_PRIMARY tracking) and the next gesture can
-                      // no longer start a pan/scroll manipulation.
-                      if (ev.kind == PointerDeviceKind.touch) {
-                        _controller._setPointerUpdate(
-                            InAppWebViewPointerEventKind.up,
-                            ev.pointer,
-                            ev.localPosition,
-                            ev.size,
-                            ev.pressure);
-                        return;
-                      }
-                      // 取消 = 该指针的所有键都不再按住（Flutter 的 cancel 事件
-                      // buttons 已为 0，这里显式走同一条差分路径补发 up）。
-                      // BUG-1419：坐标传 null。cancel 是 GestureBinding.cancelPointer
-                      // 合成的，`ev.localPosition` 恒为 (0,0) 而非真实光标；前置
-                      // setCursorPos 会在左键位翻转**之前**发出一个带左键按下的
-                      // MOVE 到 (0,0)，Blink 判为拖拽 → 选区从锚点刷到文档左上角。
-                      _syncMouseInput(null, ev.buttons);
-                    },
-                    onPointerMove: (ev) {
-                      _pointerKind = ev.kind;
-                      if (ev.kind == PointerDeviceKind.touch) {
-                        _controller._setPointerUpdate(
-                            InAppWebViewPointerEventKind.update,
-                            ev.pointer,
-                            ev.localPosition,
-                            ev.size,
-                            ev.pressure);
-                      } else {
-                        // 拖动中掩码变化（第二个键按下/松开）也必须逐位补发，
-                        // 否则又会退化成旧的粘滞状态。
-                        _syncMouseInput(ev.localPosition, ev.buttons);
-                      }
-                    },
-                    onPointerSignal: (signal) {
-                      if (signal is PointerScrollInertiaCancelEvent) {
-                        _stopTrackpadFling();
-                      } else if (signal is PointerScrollEvent) {
-                        _stopTrackpadFling();
-                        _controller._setScrollDelta(
-                            -signal.scrollDelta.dx, -signal.scrollDelta.dy);
-                      }
-                    },
-                    onPointerPanZoomStart: (ev) {
-                      _stopTrackpadFling();
-                      _trackpad.start();
-                      _trackpadVelocity =
-                          VelocityTracker.withKind(PointerDeviceKind.trackpad)
-                            ..addPosition(ev.timeStamp, Offset.zero);
-                    },
-                    onPointerPanZoomEnd: (_) {
-                      // 捏合不续惯性（浏览器里缩放松手即停）。
-                      if (_trackpad.isPinching) return;
-                      _startTrackpadFling(
-                          _trackpadVelocity.getVelocity().pixelsPerSecond);
-                    },
-                    onPointerPanZoomUpdate: (ev) {
-                      _trackpadVelocity.addPosition(ev.timeStamp, ev.pan);
-                      final TrackpadGestureOutput out = _trackpad.update(
-                          panDelta: ev.panDelta, scale: ev.scale);
-                      switch (out.kind) {
-                        case TrackpadGestureKind.scroll:
-                          _controller._setScrollDelta(
-                              out.scrollDelta.dx, out.scrollDelta.dy);
-                        case TrackpadGestureKind.pinch:
-                          if (out.pinchWheelDelta != 0) {
-                            _controller._setPinchDelta(out.pinchWheelDelta);
-                          }
-                      }
-                    },
-                    child: MouseRegion(
-                        cursor: _cursor,
-                        child: ValueListenableBuilder<TextureLayout?>(
-                          valueListenable: _controller._textureLayout,
-                          builder: _buildTextureLayout,
-                          child: Texture(
-                            textureId: _controller._textureId,
-                            filterQuality: widget.filterQuality,
-                          ),
-                        )),
-                  )
-                : const SizedBox()));
+                  }
+                },
+                child: MouseRegion(
+                  cursor: _cursor,
+                  child: ValueListenableBuilder<TextureLayout?>(
+                    valueListenable: _controller._textureLayout,
+                    builder: _buildTextureLayout,
+                    child: Texture(
+                      textureId: _controller._textureId,
+                      filterQuality: widget.filterQuality,
+                    ),
+                  ),
+                ),
+              )
+            : const SizedBox(),
+      ),
+    );
   }
 
   /// BUG-3913：native 纹理按容量分配（≥ 可见内容），内容在左上角。引擎把整张纹理画满
   /// [Texture] 的盒子，所以盒子必须正好是「容量 / 倍率」，再裁回 widget 自身大小——
   /// 纹理像素与屏幕像素 1:1，容量里多出来的部分被裁掉，不拉伸、不错位。
   Widget _buildTextureLayout(
-      BuildContext context, TextureLayout? layout, Widget? texture) {
+    BuildContext context,
+    TextureLayout? layout,
+    Widget? texture,
+  ) {
     final Widget snapped = _PhysicalPixelSnap(
       key: _textureSnapKey,
       devicePixelRatio: View.of(context).devicePixelRatio,
@@ -976,8 +1136,7 @@ class _CustomPlatformViewState extends State<CustomPlatformView>
   }
 
   void _syncTexturePixelSnap() {
-    final RenderObject? ro =
-        _textureSnapKey.currentContext?.findRenderObject();
+    final RenderObject? ro = _textureSnapKey.currentContext?.findRenderObject();
     if (ro is _RenderPhysicalPixelSnap) {
       ro.syncSnapIfNeeded();
     }

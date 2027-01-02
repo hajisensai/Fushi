@@ -92,6 +92,8 @@ function fireWheel(ctx, opts) {
   let prevented = false;
   const evt = {
     deltaY, deltaX, deltaMode, ctrlKey, target,
+    wheelDeltaY: opts.wheelDeltaY,
+    wheelDeltaX: opts.wheelDeltaX,
     preventDefault() { prevented = true; },
     composedPath() { return [target]; },
   };
@@ -291,6 +293,132 @@ test('fine devices stay synchronous 1:1 (no easing)', () => {
   fireWheel(ctx, { deltaY: 4, deltaMode: 0 });
   assert.equal(ctx.__win.scrollY, 4, 'touchpad frame lands in the same event');
   assert.equal(ctx.__pendingFrames(), 0, 'no frame scheduled for a fine device');
+});
+
+test('fast initial touchpad swipe (deltaY >= 60 with horizontal jitter or non-120 wheelDeltaY) scrolls 1:1 synchronously without ease lag', () => {
+  const ctx = loadPopup();
+  clockMs = 1000; clockMs += 16;
+  fireWheel(ctx, { deltaY: 95, deltaX: 2, deltaMode: 0 });
+  assert.equal(ctx.__win.scrollY, 95, 'diagonal fast touchpad start must scroll 1:1 immediately');
+  assert.equal(ctx.__pendingFrames(), 0, 'must not enter exponential ease lag');
+
+  clockMs += 500; // reset gesture latch
+  fireWheel(ctx, { deltaY: 85, deltaX: 0, wheelDeltaY: -102, deltaMode: 0 });
+  assert.equal(ctx.__win.scrollY, 95 + 85, 'non-120 wheelDeltaY fast touchpad start must scroll 1:1 immediately');
+  assert.equal(ctx.__pendingFrames(), 0);
+});
+
+test('latched touchpad fast swipe above 120px is not clipped by coarse-mouse step cap', () => {
+  const ctx = loadPopup();
+  clockMs = 1000; clockMs += 16;
+  fireWheel(ctx, { deltaY: 8, deltaMode: 0 });
+  clockMs += 16;
+  fireWheel(ctx, { deltaY: 165, deltaMode: 0 });
+  assert.equal(ctx.__win.scrollY, 173, 'latched touchpad must preserve full 165px frame, got ' + ctx.__win.scrollY);
+});
+
+test('switching from pending ease to fine touchpad folds remaining ease target without losing travel', () => {
+  const ctx = loadPopup();
+  clockMs = 1000; clockMs += 16;
+  // Synthetic coarse-looking first frame (48px target queued into ease, 0 scrolled yet).
+  fireWheel(ctx, { deltaY: 100, deltaMode: 0 });
+  assert.equal(ctx.__win.scrollY, 0);
+  clockMs += 8;
+  // Next frame latches fine device: must fold pending 48px + 10px = 58px instead of dropping 48px.
+  fireWheel(ctx, { deltaY: 10, deltaMode: 0 });
+  assert.equal(ctx.__win.scrollY, 58, 'pending ease target must not be discarded on fine handoff');
+  assert.equal(ctx.__pendingFrames(), 0);
+});
+
+test('in-app inner overflow-y container scrolls 1:1 synchronously and chains to popup at boundary without dead-lock', () => {
+  const ctx = loadPopup();
+  let innerScrollTop = 0;
+  const innerBox = {
+    nodeType: 1,
+    style: {},
+    scrollHeight: 200,
+    clientHeight: 100,
+    get scrollTop() { return innerScrollTop; },
+    scrollBy(opts) {
+      const next = Math.max(0, Math.min(100, innerScrollTop + ((opts && opts.top) || 0)));
+      innerScrollTop = next;
+    },
+    parentElement: ctx.document.body,
+  };
+  const origGcs = ctx.__win.getComputedStyle;
+  ctx.__win.getComputedStyle = (el) =>
+    el === innerBox ? { overflowY: 'auto', overflowX: 'visible', fontSize: '15px' } : origGcs(el);
+
+  clockMs = 2000;
+  const fireOnInner = (dy) => {
+    clockMs += 8;
+    let prevented = false;
+    const evt = {
+      deltaY: dy, deltaX: 0, deltaMode: 0, ctrlKey: false, target: innerBox,
+      preventDefault() { prevented = true; },
+      composedPath() { return [innerBox, ctx.document.body]; },
+    };
+    for (const handler of ctx.__listeners.wheel) handler(evt);
+    return prevented;
+  };
+
+  assert.equal(fireOnInner(30), true, 'in-app inner scroller must preventDefault instead of falling back to native WM_MOUSEWHEEL');
+  assert.equal(innerScrollTop, 30, 'inner container scrolls 1:1 first');
+  assert.equal(ctx.__win.scrollY, 0, 'outer popup stays put while inner container has room');
+
+  fireOnInner(70); // reaches bottom boundary (100)
+  assert.equal(innerScrollTop, 100);
+  fireOnInner(25); // already at bottom => chains seamlessly to outer popup without 500ms native latch freeze
+  assert.equal(ctx.__win.scrollY, 25, 'chains immediately to outer popup at inner boundary');
+});
+
+test('horizontal scroll wrapper with incidental 3px ruby overhang never steals vertical wheel', () => {
+  const ctx = loadPopup();
+  let wrapperScrolled = 0;
+  const horizWrapper = {
+    nodeType: 1,
+    style: {},
+    scrollHeight: 43,
+    clientHeight: 40, // 3px incidental vertical overhang on an overflow-x:auto wrapper
+    scrollTop: 0,
+    scrollBy() { wrapperScrolled++; },
+    parentElement: ctx.document.body,
+  };
+  const origGcs = ctx.__win.getComputedStyle;
+  ctx.__win.getComputedStyle = (el) =>
+    el === horizWrapper ? { overflowY: 'auto', overflowX: 'auto', fontSize: '15px' } : origGcs(el);
+
+  clockMs = 3000; clockMs += 8;
+  let prevented = false;
+  const evt = {
+    deltaY: 18, deltaX: 0, deltaMode: 0, ctrlKey: false, target: horizWrapper,
+    preventDefault() { prevented = true; },
+    composedPath() { return [horizWrapper, ctx.document.body]; },
+  };
+  for (const handler of ctx.__listeners.wheel) handler(evt);
+  assert.equal(prevented, true);
+  assert.equal(wrapperScrolled, 0, '3px ruby overhang on horizontal wrapper must not trap vertical wheel');
+  assert.equal(ctx.__win.scrollY, 18, 'vertical wheel goes straight to main popup');
+});
+
+test('coarse mouse notch with ±1 wheelDelta residual (119 / -121) stays eased coarse mouse instead of mis-latching fine touchpad', () => {
+  const ctx = loadPopup();
+  clockMs = 5000; clockMs += 16;
+  let prevented = false;
+  const evt = {
+    deltaY: -99.17, deltaX: 0, wheelDeltaY: 119, wheelDeltaX: 0, deltaMode: 0, ctrlKey: false,
+    target: ctx.document.body,
+    preventDefault() { prevented = true; },
+    composedPath() { return [ctx.document.body]; },
+  };
+  ctx.__setScrollY(200);
+  for (const handler of ctx.__listeners.wheel) handler(evt);
+  assert.equal(prevented, true);
+  // Coarse mouse notch eases via rAF (scrollY unchanged synchronously before rAF ticks),
+  // rather than jumping -99px synchronously as a mis-latched fine touchpad frame.
+  assert.equal(ctx.__win.scrollY, 200, '119 wheelDeltaY must take coarse-mouse ease path, not 1:1 synchronous touchpad jump');
+  ctx.__flush();
+  assert.ok(Math.abs(ctx.__win.scrollY - (200 - 99.17 * 0.48)) < 1.5, 'eased coarse notch travels 0.48 * deltaY');
 });
 
 let failed = 0;
