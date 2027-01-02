@@ -53,10 +53,11 @@ String? _resolveWindowsDartExe({
   }
   // `flutter_tester.exe` lives at
   // `<flutter>/bin/cache/artifacts/engine/<platform>/flutter_tester.exe`.
-  final int marker = normExe.toLowerCase().indexOf('/bin/cache/artifacts/');
-  if (marker > 0) {
-    final String candidate =
-        '${normExe.substring(0, marker)}/bin/cache/dart-sdk/bin/dart.exe';
+  final List<String> parts = normExe.split(
+    RegExp(r'/bin/cache/artifacts/', caseSensitive: false),
+  );
+  if (parts.length > 1 && parts.first.isNotEmpty) {
+    final String candidate = '${parts.first}/bin/cache/dart-sdk/bin/dart.exe';
     if (hasFile(candidate)) return candidate;
   }
   return null;
