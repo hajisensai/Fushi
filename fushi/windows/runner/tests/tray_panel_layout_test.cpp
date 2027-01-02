@@ -1,3 +1,6 @@
+// release 也要真断言：本文件用自己的 Check()，不靠 assert；仍按同目录约定先取消 NDEBUG，
+// 之后有人加 assert 也不会被编成空语句。
+#undef NDEBUG
 // 托盘右键面板的排版、落点与键盘移动（tray_panel_layout.h）。
 #include "../tray_panel_layout.h"
 
