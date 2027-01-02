@@ -594,11 +594,6 @@ class _Job {
   ({int ms, int atUs})? told;
   final Map<String, Set<int>> avoid = <String, Set<int>>{};
 
-  /// Unit IDs carrying client-specified `avoid` constraints from `more()`:
-  /// `submit` has no per-unit `avoid` field, so a retiring daemon finishes
-  /// these itself instead of handing them over without their exclusions.
-  final Set<int> clientAvoid = <int>{};
-
   /// Why, as the job reads it (SchedJob.avoidWhy).
   final Map<String, Map<int, String>> avoidWhy = <String, Map<int, String>>{};
 
@@ -654,7 +649,29 @@ class _Job {
   }
 
   int? blockedSinceUs;
-  bool started = false;
+  bool get started => begun != null;
+
+  /// When the first of it began to run, here or under the scheduler that had it
+  /// before.
+  DateTime? begun;
+
+  /// Another scheduler had it before ([SchedSubmitWire.soFar]).
+  bool handedOn = false;
+
+  /// What the next one is told of it.
+  SchedSoFar get soFar => SchedSoFar(
+    begun: begun,
+    avoid: <int, Map<String, String>>{
+      for (final SchedUnit u in pending)
+        if (<String, String>{
+              for (final MapEntry<String, Map<int, String>> e
+                  in avoidWhy.entries)
+                e.key: ?e.value[u.id],
+            }
+            case final Map<String, String> on when on.isNotEmpty)
+          u.id: on,
+    },
+  );
   bool ended = false;
   bool doneSent = false;
 
@@ -2854,6 +2871,15 @@ class SchedDaemon {
       urgent: r.urgent,
       compile: _compileOf(r.kind, r.work),
     );
+    if (r.soFar case final SchedSoFar before) {
+      j.handedOn = true;
+      before.avoid.forEach(
+        (int id, Map<String, String> on) => on.forEach(
+          (String node, String why) => j.avoidOn(node, <int>[id], why),
+        ),
+      );
+      if (before.begun case final DateTime at) _begins(j, at);
+    }
     if (j.projectRoot != null) _mayUploadGuest(j);
     if (s.delegated && s.generation < kSchedGeneration) {
       _send(j, 'note', <String, Object?>{
@@ -3223,7 +3249,8 @@ class SchedDaemon {
   bool _workCame = false;
 
   void _admit(_Session s, _Job j) {
-    if (j.runKey != null) {
+    // The rest of one that has begun is not the newer run.
+    if (j.runKey != null && j.waiting) {
       for (final _Job other in _jobs.values.toList()) {
         if (other.runKey != j.runKey || !other.waiting) continue;
         if (other.submittedUs < j.submittedUs) {
@@ -3249,7 +3276,7 @@ class SchedDaemon {
     // comes before the next scan.
     if (j.localAllowed) _lookAtMemory();
     final Duration? waitMax = j.waitMax;
-    if (waitMax != null) j.waitTimer = Timer(waitMax, _kick);
+    if (waitMax != null && j.waiting) j.waitTimer = Timer(waitMax, _kick);
     _log(
       '${j.key} ${j.isLease ? 'lease' : 'job'} ${j.kind.name} "${j.label}" '
       '${j.units.length} unit(s), ${j.memMb} MB'
@@ -3467,14 +3494,14 @@ class SchedDaemon {
         final String node = '${e.value}';
         final String? path = j.units[id]?.path;
         // A delegated job may have run elsewhere, which only its own
-        // scheduler knows.
+        // scheduler knows, and so may one that another had before.
         if (path != null &&
             !j.session.delegated &&
+            !j.handedOn &&
             !j.given.contains((node, path))) {
           _health?.phantom(node);
         }
-        j.clientAvoid.add(id);
-        j.avoidOn(node, <int>[id], 'red or cut short there');
+        j.avoidOn(node, <int>[id], kSchedAvoidAsked);
       }
     }
     j.doneSent = false;
@@ -3494,6 +3521,13 @@ class SchedDaemon {
     bool retiring = false,
   }) {
     if (j.ended) return;
+    final Map<String, Object?> rest = <String, Object?>{
+      if (retiring && !j.isLease) ...<String, Object?>{
+        'left': <int>[for (final SchedUnit u in j.pending) u.id],
+        'seq': j.moreSeq,
+        'soFar': j.soFar.toJson(),
+      },
+    };
     j.ended = true;
     j.cancelTimers();
     j.pending.clear();
@@ -3503,7 +3537,11 @@ class SchedDaemon {
       if (t != null) _stopTask(t, SchedTaskOutcome.cancelled);
     }
     if (retiring) {
-      _send(j, 'failed', <String, Object?>{'why': why, 'retiring': true});
+      _send(j, 'failed', <String, Object?>{
+        'why': why,
+        'retiring': true,
+        ...rest,
+      });
     } else if (j.isLease) {
       switch (reason) {
         case kSchedEndHopeless:
@@ -4764,6 +4802,24 @@ class SchedDaemon {
     }
   }
 
+  /// The first of [j] began to run [at]: it waits to start no longer, and its
+  /// time limit counts from there.
+  void _begins(_Job j, DateTime at) {
+    j.begun = at;
+    j.waitTimer?.cancel();
+    final Duration? maxRun = j.maxRun;
+    if (maxRun == null) return;
+    final Duration ran = DateTime.now().difference(at);
+    final Duration left = ran.isNegative ? maxRun : maxRun - ran;
+    j.maxRunTimer = Timer(
+      left.isNegative ? Duration.zero : left,
+      () => _guard(
+        'maxRun ${j.key}',
+        () => _end(j, kSchedEndTimedOut, limit: maxRun),
+      ),
+    );
+  }
+
   void _start(SchedPlacement p, int now) {
     final _Job? j = _jobs[p.job];
     if (j == null || j.ended || j.doneSent) {
@@ -4918,20 +4974,7 @@ class SchedDaemon {
     if (p.ahead) _wentAhead.add(t);
     j.tasks.add(t.id);
     j.blockedSinceUs = null;
-    if (!j.started) {
-      j.started = true;
-      j.waitTimer?.cancel();
-      final Duration? maxRun = j.maxRun;
-      if (maxRun != null) {
-        j.maxRunTimer = Timer(
-          maxRun,
-          () => _guard(
-            'maxRun ${j.key}',
-            () => _end(j, kSchedEndTimedOut, limit: maxRun),
-          ),
-        );
-      }
-    }
+    if (!j.started) _begins(j, DateTime.now());
     _log(
       'start ${t.id} ${j.key} on ${schedSlotLabel(t.node, t.slot)} units ${t.units}'
       '${dup == null ? '' : ' (copy of $dup)'}'
@@ -7309,38 +7352,35 @@ class SchedDaemon {
     _kick();
   }
 
-  /// Whether [j] supports handing its remaining unstarted units to the next
-  /// scheduler once in-flight tasks drain (generation [kSchedPartialHandOver]+).
+  /// Whether [j]'s client has the next scheduler do what is left of it
+  /// ([kSchedPartialHandOver]).
   bool _handsOverRemaining(_Job j) =>
       !j.ended &&
       !j.doneSent &&
       !j.isLease &&
       !j.step &&
       j.handsOver &&
-      j.session.generation >= kSchedPartialHandOver &&
-      !j.pending.any((SchedUnit u) => j.clientAvoid.contains(u.id));
+      j.session.generation >= kSchedPartialHandOver;
 
-  /// Retiring and holding [j]'s remaining unstarted units back from new
-  /// placements until its in-flight tasks drain so they go to the next
-  /// scheduler.
+  /// What [j] still has to run is the next scheduler's: nothing more of it
+  /// starts here, and once what runs has ended it is given back.
   bool _drainingForHandOver(_Job j) =>
       _retiring && _handsOverRemaining(j) && j.pending.isNotEmpty;
 
-  /// Gives back what nothing of has begun, and -- for clients of generation
-  /// [kSchedPartialHandOver]+ -- any job whose in-flight tasks have drained
-  /// with remaining unstarted units still pending: the next scheduler runs
-  /// them with everything else, in their place. The steps of what runs here
-  /// stay (kSchedCompilePurpose), and so does what an older client asked for
-  /// once started.
+  /// Gives back what nothing of has begun, and the rest of what has
+  /// ([_drainingForHandOver]): the next scheduler has it wait with everything
+  /// else, in its place. Two queues for the same machines know nothing of each
+  /// other, and the one of 2026-12-31 went on for 40 minutes, once with 17
+  /// suites on a machine that five younger ones waited for. The steps of what
+  /// runs here stay (kSchedCompilePurpose), and so does the rest of what an
+  /// older client asked for: it would ask for all of it again, or once only.
   void _handOver() {
     final List<_Job> give = <_Job>[
       for (final _Job j in _jobs.values)
         if (j.handsOver &&
             !j.step &&
-            !j.ended &&
-            !j.doneSent &&
             j.tasks.isEmpty &&
-            (j.untouched || (_handsOverRemaining(j) && j.pending.isNotEmpty)))
+            (j.untouched || _drainingForHandOver(j)))
           j,
     ];
     if (give.isEmpty) return;

@@ -30,10 +30,9 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math' as math;
 
 import '../test_flow/dist_plan.dart' show distBuildOf;
-import '../test_flow/heavy_job.dart' show heavyStateDir;
+import '../test_flow/heavy_job.dart' show heavyRemainingWait, heavyStateDir;
 import '../test_flow/heavy_offload.dart'
     show DistTestArgs, DistTestArgsParse, parseDistTestArgs;
 import '../test_flow/heavy_urgent.dart' show heavyUrgentReason;
@@ -138,6 +137,7 @@ const Set<String> kSessionOwnerFields = <String>{
   'light',
   'worktreeExclusive',
   'priority',
+  'soFar',
 };
 
 /// The fields of `submit` that an owner of the same [kSessionProtocol] may not
@@ -1638,8 +1638,9 @@ class SessionQueue {
           : null;
       final DateTime since = DateTime.now();
       final List<_Json> events = <_Json>[];
-      final Set<int> doneUnits = <int>{};
-      bool started = false;
+      final Map<int, SchedUnit> units = <int, SchedUnit>{
+        for (final SchedUnit u in job.units) u.id: u,
+      };
       SchedJobRequest pending = job;
       int totalSize = 0;
       try {
@@ -1654,8 +1655,7 @@ class SessionQueue {
               end: const SchedJobTimedOut(kSessionJobMost),
             );
           }
-          final ({SessionAnswer answer, Set<int> done, bool started, int size})
-          part = await _collect(
+          final ({SessionAnswer answer, int size}) part = await _collect(
             now.submit(pending),
             stop,
             telling: telling,
@@ -1666,39 +1666,22 @@ class SessionQueue {
           );
           events.addAll(part.answer.events);
           totalSize = part.size;
-          doneUnits.addAll(part.done);
-          if (part.started) started = true;
-          final bool retiring = switch (part.answer.end) {
-            SchedFailed(retiring: true) => now.handedOver,
-            _ => false,
-          };
-          if (!retiring) {
-            return SessionAnswer(events: events, end: part.answer.end);
+          final Exception? end = part.answer.end;
+          if (end is! SchedFailed || !end.retiring) {
+            return SessionAnswer(events: events, end: end);
           }
-          final List<SchedUnit> left = <SchedUnit>[
-            for (final SchedUnit u in pending.units)
-              if (!doneUnits.contains(u.id)) u,
-          ];
-          if (left.isEmpty) return SessionAnswer(events: events);
-          final Duration passed = DateTime.now().difference(since);
-          final Duration? maxRun = job.maxRun;
-          if (maxRun != null && passed >= maxRun) {
-            return SessionAnswer(events: events, end: SchedJobTimedOut(maxRun));
-          }
-          // Hand over only unfinished units, preserving queue position
-          // ([SchedClient.since]) and all events already told.
-          pending = schedRequestWith(job, <String, Object?>{
-            'units': left.map(schedUnitToJson).toList(),
-            if (started)
-              'waitMaxMs': null
-            else if (job.waitMax case final Duration w)
-              'waitMaxMs': math.max(1, (w - passed).inMilliseconds),
-            if (maxRun != null)
-              'maxRunMs': math.max(1, (maxRun - passed).inMilliseconds),
-          });
+          pending = schedHandedOn(
+            pending,
+            end,
+            units: units,
+            waitMax: heavyRemainingWait(
+              job.waitMax,
+              DateTime.now().difference(since),
+            ),
+          );
           log(
             'shared scheduler ${taken.prefix}: on to the next scheduler '
-            '(${left.length} of ${job.units.length} unit(s) left)',
+            '(${pending.units.length} of ${job.units.length} unit(s) left)',
           );
           await now.close();
           now = await answered(connecting = connect());
@@ -1849,11 +1832,9 @@ String? _refusal(SchedWork work, List<SchedUnit> units) {
 }
 
 /// The events of [job] until it ends, and what ended it early: also [stop],
-/// the time limit, and what may not happen here. Tracks completed unit IDs so
-/// a retiring handover resubmits only unfinished units without duplicating
-/// completed batches or dropping emitted events.
-Future<({SessionAnswer answer, Set<int> done, bool started, int size})>
-_collect(
+/// the time limit, and what may not happen here. [initialSize] and
+/// [initialEvents]: what there is of it from the scheduler before.
+Future<({SessionAnswer answer, int size})> _collect(
   SchedJobHandle job,
   Future<Exception> stop, {
   _Telling? telling,
@@ -1863,9 +1844,6 @@ _collect(
   int initialEvents = 0,
 }) async {
   final List<_Json> events = <_Json>[];
-  final Map<String, List<int>> inFlight = <String, List<int>>{};
-  final Set<int> doneUnits = <int>{};
-  bool started = false;
   final Completer<Exception?> done = Completer<Exception?>();
   void end(Exception? why) {
     if (!done.isCompleted) done.complete(why);
@@ -1887,19 +1865,13 @@ _collect(
           return end(e.reason);
         case SchedRunLocal() || SchedCancelLocal():
           return end(const SchedFailed('refused local execution'));
-        case SchedRemoteStarted():
-          started = true;
-          inFlight[e.task] = e.units;
         case SchedRemoteLine():
           size += e.line.length;
-        case SchedRemoteDone():
-          final List<int>? units = inFlight.remove(e.task);
-          if (units != null) doneUnits.addAll(units);
-        case SchedRemoteLost():
-          inFlight.remove(e.task);
-        case SchedUnplaceable():
-          started = true;
-          doneUnits.addAll(e.units);
+        case SchedRemoteStarted() ||
+            SchedRemoteDone() ||
+            SchedRemoteLost() ||
+            SchedUnplaceable():
+          break;
       }
       final _Json said = _encode(e, taskPrefix: taskPrefix)!;
       events.add(said);
@@ -1918,12 +1890,7 @@ _collect(
   );
   try {
     final Exception? why = await done.future;
-    return (
-      answer: SessionAnswer(events: events, end: why),
-      done: doneUnits,
-      started: started,
-      size: size,
-    );
+    return (answer: SessionAnswer(events: events, end: why), size: size);
   } finally {
     timer.cancel();
     job.cancel();

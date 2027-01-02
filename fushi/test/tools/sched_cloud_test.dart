@@ -1720,6 +1720,23 @@ void main() {
       expect(node(3).lateIn, isNull);
     });
 
+    test('过了平时时间还没到：按最近那些更慢的估，没有更慢的才等到迟到为止', () {
+      final SchedCloudArrivals a = arrivals(SchedCloudProvider.codex);
+      for (final int min in <int>[4, 5, 6, 8, 9]) {
+        a.came(Duration(minutes: min));
+      }
+      expect(a.usual, const Duration(minutes: 6));
+      expect(a.late, const Duration(minutes: 12));
+      expect(
+        a.leftAfter(const Duration(minutes: 6)),
+        const Duration(minutes: 3),
+      );
+      expect(
+        a.leftAfter(const Duration(minutes: 10)),
+        const Duration(minutes: 2),
+      );
+    });
+
     test('云机掉线或换新开机后不沿用上一台已退出机器的 warmCommit', () async {
       final CloudBox box = end('pc-11');
       final CloudBox cloud = end('cloud-11');

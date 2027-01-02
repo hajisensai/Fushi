@@ -331,6 +331,12 @@ void main() {
       'maxRunMs': 700000,
       'priority': 'gate',
       'urgent': 'every run hangs',
+      'soFar': SchedSoFar(
+        begun: DateTime.fromMillisecondsSinceEpoch(1798720000000),
+        avoid: const <int, Map<String, String>>{
+          1: <String, String>{'codex-1': 'cut short there'},
+        },
+      ).toJson(),
     };
 
     test('每个 submit 字段都有样本，经请求来回一趟不丢', () {
@@ -588,6 +594,12 @@ void main() {
   test('开发机换调度器时已有批次跑完：保留已完结果，只把剩余未跑单元移交给新代', () async {
     await queue.beat();
     final SessionJob a = start(request(units: <int>[1, 2, 3]));
+    final SchedSoFar soFar = SchedSoFar(
+      begun: DateTime.fromMillisecondsSinceEpoch(1798720000000),
+      avoid: const <int, Map<String, String>>{
+        3: <String, String>{'codex-1': 'cut short there'},
+      },
+    );
     await until(() => shared.jobs.isNotEmpty);
     final _Client old = shared;
     final DateTime since = old.since!;
@@ -597,7 +609,14 @@ void main() {
     shared = _Client();
     old.handedOver = true;
     old.jobs.single.stream.add(
-      const SchedJobEnded(SchedFailed('retiring', retiring: true)),
+      SchedJobEnded(
+        SchedFailed(
+          'retiring',
+          retiring: true,
+          left: const <int>[2, 3],
+          soFar: soFar,
+        ),
+      ),
     );
     await until(() => shared.jobs.isNotEmpty);
     expect(shared.since, since);
@@ -607,6 +626,9 @@ void main() {
       <int>[2, 3],
       reason: 'unit 1 already completed on old daemon; only [2, 3] hand over',
     );
+    final SchedJobRequest rest = shared.jobs.single.request;
+    expect(rest.soFar!.toJson(), soFar.toJson());
+    expect(rest.maxRun, old.jobs.single.request.maxRun);
     shared.jobs.single
       ..ran(<int>[2, 3], node: 'cloud-1')
       ..stream.add(const SchedJobDone());
@@ -646,7 +668,9 @@ void main() {
     shared = _Client();
     old.handedOver = true;
     old.jobs.single.stream.add(
-      const SchedJobEnded(SchedFailed('retiring', retiring: true)),
+      const SchedJobEnded(
+        SchedFailed('retiring', retiring: true, left: <int>[1, 2]),
+      ),
     );
     await until(() => shared.jobs.isNotEmpty);
     expect(

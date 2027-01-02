@@ -140,6 +140,7 @@ void main() {
       'kSchedScopeGeneration': kSchedScopeGeneration,
       'kSchedLocalCopiesGeneration': kSchedLocalCopiesGeneration,
       'kSchedTimedOutDone': kSchedTimedOutDone,
+      'kSchedPartialHandOver': kSchedPartialHandOver,
     };
     final Map<String, int> ahead = <String, int>{
       for (final MapEntry<String, int> e in since.entries)
@@ -175,7 +176,8 @@ void main() {
     // What a daemon of the same number may not know. Each is one more thing
     // that has to be right when it is dropped (the test below).
     expect(kSchedDelegateOptional, <String, Set<String>>{
-      'submit': <String>{'urgent', 'sinceMs'},
+      'submit': <String>{'urgent', 'sinceMs', 'soFar'},
+      'failed': <String>{'left', 'seq', 'soFar'},
       'cancel': <String>{'begun'},
       'remoteDone': <String>{'infra'},
     });
@@ -245,6 +247,12 @@ void main() {
       priority: SchedPriority.gate,
       urgent: 'why',
       since: DateTime.fromMillisecondsSinceEpoch(1798720000000),
+      soFar: SchedSoFar(
+        begun: DateTime.fromMillisecondsSinceEpoch(1798720060000),
+        avoid: const <int, Map<String, String>>{
+          3: <String, String>{'self-mac': 'red there'},
+        },
+      ),
     );
     final Map<String, Object?> j = w.toJson();
     expect(
@@ -258,6 +266,8 @@ void main() {
     expect((back.work as SchedTestWork).coverage, isTrue);
     expect(back.snapshot!.tree, 't1');
     expect(back.maxRun, const Duration(minutes: 30));
+    expect(back.soFar!.begun, w.soFar!.begun);
+    expect(back.soFar!.avoid, w.soFar!.avoid);
   });
 
   test('a guessed weight says so on the wire, a measured one says nothing', () {

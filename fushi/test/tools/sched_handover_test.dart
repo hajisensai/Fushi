@@ -1,12 +1,13 @@
 // tests-for-changes: fushi/tool/**
 //
 // Generation handover & cross-generation local admission invariants (#6341):
-// 1. A retiring daemon stops placing remaining unstarted batches of an
-//    already-started job, drains only its in-flight tasks, and hands the
-//    remaining units over to the next scheduler without duplicating finished
-//    batches or dropping results (both local and remote, across multiple
-//    generations). Older clients (< kSchedPartialHandOver) keep finishing on
-//    the retiring daemon.
+// 1. A retiring daemon places nothing more of a job that has begun, lets what
+//    runs of it end, and gives the rest back with what the next one has to know
+//    of it; the client has the next one do that, in the same job. Here: local
+//    batches through real daemons, remote ones through scripted clients, and
+//    what the next daemon makes of it. A daemon with remote batches in flight:
+//    sched_daemon_test.dart. Older clients (< kSchedPartialHandOver) keep
+//    finishing on the retiring daemon.
 // 2. Coexisting generations share local booked memory, live OS free memory
 //    (even before the first periodic tick on a fresh daemon), distinct grant
 //    files sharing a slot index, and worktree exclusivity atomically under
@@ -122,6 +123,9 @@ void main() {
     bool compat = true,
     Duration scanEvery = const Duration(milliseconds: 50),
     void Function(String)? onLog,
+    // As a checkout's own one, whose clients are of this very code: of a
+    // shared one's that is only known by a number, which this has not yet.
+    bool drivesRemotes = true,
   }) async {
     final SchedDaemon d = SchedDaemon(
       stateDir: Directory('${tmp.path}/sched'),
@@ -136,6 +140,7 @@ void main() {
       localExecutables: () async => const <String>{},
       scanEvery: scanEvery,
       onLog: onLog,
+      drivesRemotes: drivesRemotes,
     );
     await d.start();
     daemons.add(d);
@@ -212,6 +217,7 @@ void main() {
       () async {
         final SchedDaemon d1 = await startDaemon(
           place: _oneUnitLocalPolicy,
+          drivesRemotes: false,
           slots: 1,
         );
         SchedDaemon current = d1;
@@ -267,6 +273,7 @@ void main() {
         await retire(d1);
         final SchedDaemon d2 = current = await startDaemon(
           place: _oneUnitLocalPolicy,
+          drivesRemotes: false,
           slots: 1,
         );
 
@@ -288,7 +295,11 @@ void main() {
 
         // Retire d2 while unit 1 is running, and start d3.
         await retire(d2);
-        current = await startDaemon(place: _oneUnitLocalPolicy, slots: 1);
+        current = await startDaemon(
+          drivesRemotes: false,
+          place: _oneUnitLocalPolicy,
+          slots: 1,
+        );
         gates[1]!.complete();
         await d2.done.timeout(const Duration(seconds: 10));
 
@@ -322,6 +333,7 @@ void main() {
         'batches on the retiring daemon', () async {
       final SchedDaemon d1 = await startDaemon(
         place: _oneUnitLocalPolicy,
+        drivesRemotes: false,
         slots: 1,
       );
       final SchedEndpoint ep = SchedEndpoint.read(
@@ -390,6 +402,254 @@ void main() {
       await msgs.cancel();
       await d1.done.timeout(const Duration(seconds: 10));
     });
+
+    // A lease of a later hour, an unlucky queue: none of it is the job's time.
+    test('the time limit counts from the first batch, under whichever '
+        'scheduler, and not from when it was asked for', () async {
+      final SchedDaemon d = await startDaemon(slots: 1);
+      final SchedClient c = await connect();
+      final SchedLease busy = await c.lease(leaseReq('busy'));
+      SchedJobRequest rest(DateTime? begun) =>
+          schedRequestWith(multiUnitJob(1), <String, Object?>{
+            'maxRunMs': const Duration(minutes: 30).inMilliseconds,
+            'waitMaxMs': 0,
+            'soFar': SchedSoFar(begun: begun).toJson(),
+          });
+      final DateTime now = DateTime.now();
+      final SchedJobHandle over = c.submit(
+        rest(now.subtract(const Duration(minutes: 31))),
+      );
+      expect(
+        ((await over.events.firstWhere((SchedJobEvent e) => e is SchedJobEnded))
+                as SchedJobEnded)
+            .reason,
+        isA<SchedJobTimedOut>().having(
+          (SchedJobTimedOut e) => e.limit,
+          'limit',
+          const Duration(minutes: 30),
+        ),
+      );
+      // It has begun: no wait to start is too long for it.
+      final SchedJobHandle going = c.submit(
+        rest(now.subtract(const Duration(minutes: 10))),
+      );
+      final List<SchedJobEvent> said = <SchedJobEvent>[];
+      going.events.listen(said.add);
+      await _until(
+        () => d.debugWorld().jobs.any((SchedJob j) => j.memMb == 2000),
+        what: 'the rest of it in line',
+      );
+      await busy.release();
+      await _until(
+        () => said.whereType<SchedRunLocal>().isNotEmpty,
+        what: 'the rest of it running',
+      );
+      expect(said.whereType<SchedJobEnded>(), isEmpty);
+      going.cancel();
+    });
+
+    test('what a retiring scheduler says of a job is what the next one is '
+        'asked: what is left, where it may not go, since when it runs; what '
+        'was added while it was given back is in it', () async {
+      final List<_Scripted> all = <_Scripted>[];
+      final SchedEntry entry = await SchedEntry.open(
+        'job',
+        connect: () async {
+          all.add(_Scripted());
+          return all.last;
+        },
+      );
+      final List<SchedJobEvent> said = <SchedJobEvent>[];
+      final Future<int> code = entry.runJob((SchedClient c) async {
+        final SchedJobHandle h = c.submit(
+          schedRequestWith(multiUnitJob(3), <String, Object?>{
+            'maxRunMs': const Duration(minutes: 60).inMilliseconds,
+          }),
+        );
+        await for (final SchedJobEvent e in h.events) {
+          said.add(e);
+          // As sched_dist_job.dart does for a batch without a verdict.
+          if (e is SchedRemoteDone && e.infra != null) {
+            h.more(
+              <SchedUnit>[
+                const SchedUnit(id: 0, path: 'test/u0.dart', weightMs: 1000),
+              ],
+              avoid: <int, String>{0: e.node},
+            );
+          }
+          if (e is SchedJobDone) return 0;
+          if (e is SchedJobEnded) return kSchedUnavailableExit;
+        }
+        return kSchedUnavailableExit;
+      });
+      final DateTime begun = DateTime.fromMillisecondsSinceEpoch(1798720000000);
+      await _until(() => all.single.jobs.isNotEmpty, what: 'asked');
+      // Both at once: the client hears of the batch when the job is gone.
+      all.single.jobs.single
+        ..batch('t1', <int>[0], node: 'bad', infra: 'cut short')
+        ..end(
+          SchedFailed(
+            'the scheduler is retiring',
+            retiring: true,
+            left: const <int>[1, 2],
+            soFar: SchedSoFar(
+              begun: begun,
+              avoid: const <int, Map<String, String>>{
+                2: <String, String>{'worse': 'it lacks the tools'},
+              },
+            ),
+          ),
+        );
+      await _until(() => all.length == 2 && all[1].jobs.isNotEmpty, what: '2');
+      void same(SchedJobRequest r) {
+        expect(r.units.map((SchedUnit u) => u.id), <int>[1, 2, 0]);
+        expect(r.soFar!.begun, begun);
+        expect(r.soFar!.avoid, <int, Map<String, String>>{
+          2: <String, String>{'worse': 'it lacks the tools'},
+          0: <String, String>{'bad': kSchedAvoidAsked},
+        });
+        expect(r.maxRun, const Duration(minutes: 60));
+      }
+
+      same(all[1].jobs.single.request);
+      // That one is being replaced as well, and takes nothing on.
+      all[1].jobs.single.end(
+        const SchedFailed('the scheduler is retiring', retiring: true),
+      );
+      await _until(() => all.length == 3 && all[2].jobs.isNotEmpty, what: '3');
+      same(all[2].jobs.single.request);
+      all[2].jobs.single
+        ..batch('t1', <int>[0, 1, 2], node: 'good')
+        ..stream.add(const SchedJobDone());
+      expect(await code.timeout(const Duration(seconds: 10)), 0);
+      expect(
+        said.whereType<SchedRemoteDone>().map((SchedRemoteDone e) => e.task),
+        <String>['t1', 'h2-t1'],
+      );
+    });
+
+    test('a job is given up under the next scheduler as under the first: its '
+        'batch here is told to stop, and its slot is free again', () async {
+      SchedDaemon d = await startDaemon(
+        drivesRemotes: false,
+        place: _oneUnitLocalPolicy,
+        slots: 1,
+      );
+      final SchedEntry entry = await SchedEntry.open(
+        'job',
+        connect: () async {
+          await _until(() => !d.retiring, what: 'successor daemon');
+          return connect();
+        },
+      );
+      final List<SchedJobEvent> said = <SchedJobEvent>[];
+      late SchedJobHandle h;
+      final Future<int> over = entry.runJob((SchedClient c) async {
+        h = c.submit(multiUnitJob(2));
+        await for (final SchedJobEvent e in h.events) {
+          said.add(e);
+          if (e is SchedRunLocal) h.localBegan(e.task);
+          if (e is SchedCancelLocal) h.localDone(e.task);
+          if (e is SchedJobEnded) return 1;
+        }
+        return 2;
+      });
+      List<SchedRunLocal> runs() => said.whereType<SchedRunLocal>().toList();
+      await _until(() => runs().length == 1, what: 'the first batch');
+      final SchedDaemon old = d;
+      await retire(old);
+      d = await startDaemon(
+        drivesRemotes: false,
+        place: _oneUnitLocalPolicy,
+        slots: 1,
+      );
+      h.localDone(runs().single.task, exitCode: 0, ran: Duration.zero);
+      await _until(() => runs().length == 2, what: 'the second batch');
+      h.cancel();
+      expect(await over.timeout(const Duration(seconds: 10)), 1);
+      expect(
+        said.whereType<SchedCancelLocal>().map((SchedCancelLocal e) => e.task),
+        <String>[runs().last.task],
+      );
+      expect(
+        said.whereType<SchedJobEnded>().single.reason,
+        isA<SchedJobCancelled>(),
+      );
+      await _until(() => d.debugWorld().running.isEmpty, what: 'a free slot');
+    });
+
+    test(
+      'a job is not done while its client, busy with an event, adds to it',
+      () async {
+        await startDaemon(slots: 1, drivesRemotes: false);
+        final SchedEntry entry = await SchedEntry.open('job', connect: connect);
+        final List<String> said = <String>[];
+        expect(
+          await entry.runJob((SchedClient c) async {
+            final SchedJobHandle h = c.submit(multiUnitJob(1));
+            await for (final SchedJobEvent e in h.events) {
+              if (e is SchedRunLocal && h.localBegan(e.task)) {
+                said.add('run ${e.units}');
+                h.localDone(e.task, exitCode: 0, ran: Duration.zero);
+                if (said.length == 1) {
+                  // The scheduler takes it for done meanwhile.
+                  await Future<void>.delayed(const Duration(milliseconds: 500));
+                  h.more(<SchedUnit>[
+                    const SchedUnit(
+                      id: 7,
+                      path: 'test/u7.dart',
+                      weightMs: 1000,
+                    ),
+                  ]);
+                }
+              }
+              if (e is SchedJobDone) {
+                said.add('done');
+                h.cancel();
+                return 0;
+              }
+            }
+            return kSchedUnavailableExit;
+          }),
+          0,
+        );
+        expect(said, <String>['run [0]', 'run [7]', 'done']);
+      },
+    );
+
+    test(
+      'an event is given to who listens when it is taken, not before',
+      () async {
+        final StreamController<SchedJobEvent> from =
+            StreamController<SchedJobEvent>();
+        final List<String> out = <String>[];
+        bool stale = false;
+        final SchedEventRelay relay = SchedEventRelay(onCancel: () {});
+        // As _DaemonJob leaves out what is no longer so.
+        relay.attach(
+          from.stream.where((SchedJobEvent e) => !(stale && e is SchedJobDone)),
+          relay.add,
+        );
+        from
+          ..add(const SchedNote('a'))
+          ..add(const SchedJobDone());
+        await pumpEventQueue();
+        final StreamSubscription<SchedJobEvent> sub = relay.events.listen(null);
+        sub.onData((SchedJobEvent e) {
+          out.add('${e.runtimeType}');
+          if (e is SchedNote) sub.pause();
+        });
+        await pumpEventQueue();
+        expect(out, <String>['SchedNote']);
+        stale = true;
+        sub.resume();
+        await pumpEventQueue();
+        expect(out, <String>['SchedNote']);
+        from.add(const SchedJobEnded(SchedJobCancelled()));
+        await pumpEventQueue();
+        expect((out.last, relay.over), ('SchedJobEnded', true));
+      },
+    );
   });
 
   group('cross-generation local memory & worktree admission', () {
@@ -574,4 +834,69 @@ void main() {
       await got.release();
     });
   });
+}
+
+/// A client whose scheduler a test speaks for.
+class _Scripted implements SchedClient {
+  final List<_ScriptedJob> jobs = <_ScriptedJob>[];
+
+  @override
+  String? get off => null;
+  @override
+  bool get lost => false;
+  @override
+  bool handedOver = false;
+  @override
+  set since(DateTime? at) {}
+
+  @override
+  SchedJobHandle submit(SchedJobRequest request) {
+    final _ScriptedJob job = _ScriptedJob(request);
+    jobs.add(job);
+    return job;
+  }
+
+  @override
+  Future<void> close() async {}
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _ScriptedJob implements SchedJobHandle {
+  _ScriptedJob(this.request);
+  final SchedJobRequest request;
+  final StreamController<SchedJobEvent> stream =
+      StreamController<SchedJobEvent>();
+
+  @override
+  String get id => 'j';
+  @override
+  Stream<SchedJobEvent> get events => stream.stream;
+
+  void batch(
+    String task,
+    List<int> units, {
+    required String node,
+    String? infra,
+  }) => stream
+    ..add(SchedRemoteStarted(task: task, node: node, slot: 0, units: units))
+    ..add(
+      SchedRemoteDone(
+        task: task,
+        node: node,
+        exitCode: 0,
+        ran: Duration.zero,
+        infra: infra,
+      ),
+    );
+
+  void end(Exception why) => stream.add(SchedJobEnded(why));
+
+  // Too late for the scheduler: it has given the job back.
+  @override
+  void more(List<SchedUnit> units, {Map<int, String> avoid = const {}}) {}
+  @override
+  void cancel() {}
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

@@ -27,6 +27,7 @@ import 'dart:io';
 import '../test_flow/dist_plan.dart'
     show DistHostExecutable, DistPlatform, kDistHostExecutables;
 import '../test_flow/heavy_budget.dart' show HeavyCompile, HeavyKind;
+import '../test_flow/sched_since_this.dart';
 import 'sched_model.dart';
 import 'sched_work.dart';
 
@@ -908,9 +909,12 @@ const Set<String> kSchedDelegateMessages = <String>{
 /// without. A request that says why it is urgent is an ordinary one there,
 /// where another protocol number would keep every private checkout's jobs on
 /// this machine until all of them and the shared daemon agree again. One that
-/// says since when it is wanted is as old as its arrival there.
+/// says since when it is wanted is as old as its arrival there. What a job came
+/// to so far is only said to, and by, one that knows of it
+/// ([kSchedPartialHandOver]).
 const Map<String, Set<String>> kSchedDelegateOptional = <String, Set<String>>{
-  'submit': <String>{'urgent', 'sinceMs'},
+  'submit': <String>{'urgent', 'sinceMs', 'soFar'},
+  'failed': <String>{'left', 'seq', 'soFar'},
   'cancel': <String>{'begun'},
   'remoteDone': <String>{'infra'},
 };
@@ -920,12 +924,11 @@ const Map<String, Set<String>> kSchedDelegateOptional = <String, Set<String>>{
 /// go to another machine.
 const int kSchedTimedOutDone = 120;
 
-/// From this client generation on, a retiring daemon stops placing remaining
-/// unstarted units of an already-started job (unless they carry client-side
-/// `avoid` constraints), drains in-flight tasks, and ends with `failed`
-/// (`retiring: true`) so the client hands only the remaining units to the next
-/// scheduler without re-running completed batches.
-const int kSchedPartialHandOver = 123;
+/// From this client generation on a retiring daemon places nothing more of a
+/// job that has begun: once what runs of it has ended it gives the rest back
+/// (`failed` with `retiring` and what is `left`), and the client has the next
+/// one do that. An older one would ask for the whole job again.
+const int kSchedPartialHandOver = kSchedSinceThis;
 
 /// The oldest client generation a daemon serves ([kSchedGeneration] is the
 /// newest). Raise it -- with a new [kSchedGeneration] -- when the daemon
@@ -1005,6 +1008,7 @@ const Map<String, List<String>> kSchedMessageFields = <String, List<String>>{
     'priority',
     'urgent',
     'sinceMs',
+    'soFar',
   ],
   'localDone': <String>['id', 'task', 'exitCode', 'ranMs', 'peakMb', 'infra'],
   'more': <String>['id', 'seq', 'units', 'avoid'],
@@ -1033,7 +1037,9 @@ const Map<String, List<String>> kSchedMessageFields = <String, List<String>>{
   'granted': <String>['id', 'slot', 'waitedMs', 'env', 'hold'],
   'hopeless': <String>['id', 'etaMs', 'waitedMs'],
   'superseded': <String>['id'],
-  'failed': <String>['id', 'why', 'retiring'],
+  // left, seq, soFar: with retiring, of a job. The units still to run, the last
+  // `more` that is in them, and what the next scheduler has to know of it.
+  'failed': <String>['id', 'why', 'retiring', 'left', 'seq', 'soFar'],
   'runLocal': <String>['id', 'task', 'units', 'slot', 'env', 'hold'],
   'cancelLocal': <String>['id', 'task'],
   'remoteStarted': <String>['id', 'task', 'node', 'slot', 'units'],
@@ -1272,6 +1278,50 @@ class SchedLeaseWire {
   );
 }
 
+/// Why a unit does not go to a machine its client names with it.
+const String kSchedAvoidAsked = 'red or cut short there';
+
+/// What the scheduler that had a job before knows of it and the next one cannot
+/// find out: it is given with what is `left` (`failed`) and handed on with the
+/// request for that (`submit`), as it is.
+class SchedSoFar {
+  const SchedSoFar({
+    this.begun,
+    this.avoid = const <int, Map<String, String>>{},
+  });
+
+  /// When the first of it began to run: what its time limit counts from. It is
+  /// no longer waiting to start, so no wait limit holds for it. Null: nothing
+  /// has.
+  final DateTime? begun;
+
+  /// Unit id -> the machines it does not go to (again), each with why.
+  final Map<int, Map<String, String>> avoid;
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'begunMs': ?begun?.millisecondsSinceEpoch,
+    if (avoid.isNotEmpty)
+      'avoid': <String, Object?>{
+        for (final MapEntry<int, Map<String, String>> e in avoid.entries)
+          '${e.key}': e.value,
+      },
+  };
+
+  /// The field [v]; null where there is none.
+  static SchedSoFar? of(Object? v) => v is! Map
+      ? null
+      : SchedSoFar(
+          begun: _at(v['begunMs']),
+          avoid: switch (v['avoid']) {
+            final Map<Object?, Object?> m => <int, Map<String, String>>{
+              for (final MapEntry<Object?, Object?> e in m.entries)
+                int.parse('${e.key}'): schedStringMap(e.value),
+            },
+            _ => const <int, Map<String, String>>{},
+          },
+        );
+}
+
 /// A decoded `submit` message: a job request (sched_client.dart
 /// SchedJobRequest) under client id [id].
 class SchedSubmitWire {
@@ -1299,6 +1349,7 @@ class SchedSubmitWire {
     this.priority = SchedPriority.normal,
     this.urgent,
     this.since,
+    this.soFar,
   });
 
   final String id;
@@ -1336,6 +1387,9 @@ class SchedSubmitWire {
   /// As [SchedLeaseWire.since].
   final DateTime? since;
 
+  /// Set: the rest of a job that another scheduler had before.
+  final SchedSoFar? soFar;
+
   /// [worktreeRoot] as a checkout identity (sched_model.dart SchedWorktree).
   SchedWorktree? get worktree =>
       worktreeRoot == null ? null : SchedWorktree.of(worktreeRoot!);
@@ -1366,6 +1420,7 @@ class SchedSubmitWire {
     'priority': priority == SchedPriority.normal ? null : priority.name,
     'urgent': urgent,
     'sinceMs': since?.millisecondsSinceEpoch,
+    'soFar': soFar?.toJson(),
   });
 
   static SchedSubmitWire fromJson(Map<String, Object?> j) => SchedSubmitWire(
@@ -1407,6 +1462,7 @@ class SchedSubmitWire {
     priority: schedPriorityFromWire(j['priority']),
     urgent: _reason(j['urgent']),
     since: _at(j['sinceMs']),
+    soFar: SchedSoFar.of(j['soFar']),
   );
 }
 

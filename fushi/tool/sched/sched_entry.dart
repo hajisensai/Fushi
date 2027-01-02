@@ -16,7 +16,6 @@
 
 import 'dart:async';
 import 'dart:io';
-import 'dart:math' as math;
 
 import '../test_flow/heavy_job.dart'
     show
@@ -31,7 +30,6 @@ import 'sched_client.dart';
 import 'sched_dist_job.dart' show kSchedUnavailableExit;
 import 'sched_launch.dart' show SchedScope, schedScope, schedToolDir;
 import 'sched_model.dart' show SchedUnit, schedPurpose;
-import 'sched_protocol.dart' show schedUnitToJson;
 import 'sched_session_queue.dart' show endSessionJobs, sessionJobLines;
 import 'sched_remote.dart' show schedNoStepsLine;
 
@@ -99,8 +97,10 @@ class SchedEntry {
     } on Object {
       // Already gone.
     }
-    _client = await _dial(_connect)
-      ..since = _since;
+    final SchedClient next = await _dial(_connect);
+    // Nobody waits for it any more ([close] meanwhile).
+    if (_closed) await next.close();
+    _client = next..since = _since;
   }
 
   /// Runs a job through [body] (runSchedTestJob / runSchedSingleJob). A
@@ -242,7 +242,10 @@ class SchedEntry {
     }
   }
 
+  bool _closed = false;
+
   Future<void> close() async {
+    _closed = true;
     // A job given up early may still be in the mailbox.
     await endSessionJobs();
     await _client.close();
@@ -349,10 +352,9 @@ class SchedHeld {
   }
 }
 
-/// Client view passed to [SchedEntry.runJob] so a multi-unit job whose
-/// retiring scheduler hands back remaining unstarted batches seamlessly
-/// continues only the unfinished units on the successor daemon without
-/// restarting from scratch or re-running completed batches.
+/// The client that [SchedEntry.runJob] gives a job: that of the scheduler there
+/// is now, and a job that goes on when that one is replaced
+/// ([_HandoverJobHandle]).
 class _HandoverClient implements SchedClient {
   _HandoverClient(this._entry);
 
@@ -391,227 +393,135 @@ class _HandoverClient implements SchedClient {
   Future<void> close() => _entry._client.close();
 }
 
-/// Wraps a [SchedJobHandle] across partial retiring handovers.
-///
-/// If the daemon retires before any unit has started (`!_anyStarted`), the
-/// retiring end is forwarded so [SchedEntry.runJob] reconnects and re-runs
-/// the job body (preserving untouched handover semantics). Once at least one
-/// batch has started, a retiring end reconnects internally and resubmits only
-/// the remaining unfinished units with the original [SchedEntry._since].
+/// One job for whoever asked, however many schedulers have a part of it: what
+/// one gives back for being replaced ([SchedFailed.retiring]) the next one is
+/// asked for ([schedHandedOn]), and its events follow those of the one before.
 class _HandoverJobHandle implements SchedJobHandle {
-  _HandoverJobHandle(this._entry, this._initial)
-    : _open = <int, SchedUnit>{
-        for (final SchedUnit u in _initial.units) u.id: u,
+  _HandoverJobHandle(this._entry, this._asked)
+    : _sent = _asked,
+      _units = <int, SchedUnit>{
+        for (final SchedUnit u in _asked.units) u.id: u,
       } {
-    final SchedJobHandle first = _entry._client.submit(_initial);
+    final SchedJobHandle first = _entry._client.submit(_asked);
     id = first.id;
     _attach(first);
   }
 
   final SchedEntry _entry;
-  final SchedJobRequest _initial;
-  final Stopwatch _elapsed = Stopwatch()..start();
-  final Map<int, SchedUnit> _open;
-  final Map<String, List<int>> _remoteUnits = <String, List<int>>{};
-  final Map<String, List<int>> _localUnits = <String, List<int>>{};
-  final Map<String, String> _extToInner = <String, String>{};
-  final List<({List<SchedUnit> units, Map<int, String> avoid})> _queuedMore =
-      <({List<SchedUnit> units, Map<int, String> avoid})>[];
+  final SchedJobRequest _asked;
+  final Stopwatch _waited = Stopwatch()..start();
+
+  /// What the scheduler that has it now was asked for, and added since.
+  SchedJobRequest _sent;
+  final List<SchedMore> _more = <SchedMore>[];
+
+  /// Every unit that was asked for, by id.
+  final Map<int, SchedUnit> _units;
 
   @override
   late final String id;
 
-  late final StreamController<SchedJobEvent> _ctl =
-      StreamController<SchedJobEvent>(onCancel: cancel);
+  late final SchedEventRelay _relay = SchedEventRelay(onCancel: cancel);
 
+  /// Null from one scheduler to the next: nothing of it runs then.
   SchedJobHandle? _inner;
-  StreamSubscription<SchedJobEvent>? _sub;
+
+  /// What tells the tasks of one scheduler from those of another, which count
+  /// from the start as well.
+  String _prefix = '';
   int _round = 0;
-  bool _anyStarted = false;
-  bool _reconnecting = false;
   bool _cancelled = false;
-  bool _ended = false;
 
   @override
-  Stream<SchedJobEvent> get events => _ctl.stream;
-
-  String _extTask(String task) => _round == 0 ? task : 'h$_round-$task';
-
-  void _emit(SchedJobEvent e) {
-    if (_ctl.isClosed || _ended || _cancelled) return;
-    _ctl.add(e);
-  }
-
-  void _finishWith(SchedJobEvent e) {
-    if (_ended) return;
-    _ended = true;
-    if (!_ctl.isClosed) {
-      _ctl.add(e);
-      unawaited(_ctl.close());
-    }
-  }
+  Stream<SchedJobEvent> get events => _relay.events;
 
   void _attach(SchedJobHandle handle) {
     _inner = handle;
-    _sub = handle.events.listen(
-      _onEvent,
-      onError: (Object e, StackTrace st) {
-        if (_reconnecting || _ended || _cancelled) return;
-        if (!_ctl.isClosed) _ctl.addError(e, st);
-      },
-      onDone: () {
-        if (_reconnecting || _ended || _cancelled) return;
-        if (!_ctl.isClosed) unawaited(_ctl.close());
-      },
-    );
+    _more.clear();
+    _relay.attach(handle.events, _onEvent);
   }
 
   void _onEvent(SchedJobEvent e) {
-    if (_ended || _cancelled) return;
-    switch (e) {
-      case SchedQueued() || SchedNote() || SchedJobDone():
-        _emit(e);
-      case SchedRunLocal():
-        _anyStarted = true;
-        final String ext = _extTask(e.task);
-        _extToInner[ext] = e.task;
-        _localUnits[ext] = e.units;
-        _emit(
-          SchedRunLocal(
-            task: ext,
+    if (e case SchedJobEnded(
+      reason: final SchedFailed end,
+    ) when end.retiring && !_cancelled) {
+      unawaited(_handOver(end));
+      return;
+    }
+    _relay.add(_named(e));
+  }
+
+  SchedJobEvent _named(SchedJobEvent e) => _round == 0
+      ? e
+      : switch (e) {
+          SchedRunLocal() => SchedRunLocal(
+            task: '$_prefix${e.task}',
             units: e.units,
             slot: e.slot,
             childEnvironment: e.childEnvironment,
           ),
-        );
-      case SchedCancelLocal():
-        _emit(SchedCancelLocal(_extTask(e.task)));
-      case SchedRemoteStarted():
-        _anyStarted = true;
-        final String ext = _extTask(e.task);
-        _remoteUnits[ext] = e.units;
-        _emit(
-          SchedRemoteStarted(
-            task: ext,
+          SchedCancelLocal() => SchedCancelLocal('$_prefix${e.task}'),
+          SchedRemoteStarted() => SchedRemoteStarted(
+            task: '$_prefix${e.task}',
             node: e.node,
             slot: e.slot,
             units: e.units,
           ),
-        );
-      case SchedRemoteLine():
-        _emit(SchedRemoteLine(_extTask(e.task), e.line));
-      case SchedRemoteDone():
-        final String ext = _extTask(e.task);
-        final List<int>? units = _remoteUnits.remove(ext);
-        if (units != null) {
-          for (final int u in units) {
-            _open.remove(u);
-          }
-        }
-        _emit(
-          SchedRemoteDone(
-            task: ext,
+          SchedRemoteLine() => SchedRemoteLine('$_prefix${e.task}', e.line),
+          SchedRemoteDone() => SchedRemoteDone(
+            task: '$_prefix${e.task}',
             node: e.node,
             exitCode: e.exitCode,
             ran: e.ran,
             infra: e.infra,
           ),
-        );
-      case SchedRemoteLost():
-        final String ext = _extTask(e.task);
-        _remoteUnits.remove(ext);
-        _emit(SchedRemoteLost(task: ext, node: e.node, why: e.why));
-      case SchedUnplaceable():
-        _anyStarted = true;
-        for (final int u in e.units) {
-          _open.remove(u);
-        }
-        _emit(e);
-      case SchedJobEnded():
-        if (e.reason case SchedFailed(
-          retiring: true,
-        ) when _anyStarted && !_cancelled) {
-          unawaited(_handOver());
-          return;
-        }
-        _finishWith(e);
-    }
-  }
+          SchedRemoteLost() => SchedRemoteLost(
+            task: '$_prefix${e.task}',
+            node: e.node,
+            why: e.why,
+          ),
+          SchedQueued() ||
+          SchedNote() ||
+          SchedUnplaceable() ||
+          SchedJobDone() ||
+          SchedJobEnded() => e,
+        };
 
-  void _drainQueuedMore() {
-    for (final ({List<SchedUnit> units, Map<int, String> avoid}) q
-        in _queuedMore) {
-      for (final SchedUnit u in q.units) {
-        _open[u.id] = u;
-      }
-    }
-    _queuedMore.clear();
-  }
+  /// The name that the scheduler which has the job now knows [task] by; null:
+  /// it is none of its.
+  String? _own(String task) =>
+      task.startsWith(_prefix) ? task.substring(_prefix.length) : null;
 
-  Future<void> _handOver() async {
-    _reconnecting = true;
-    final StreamSubscription<SchedJobEvent>? oldSub = _sub;
-    _sub = null;
+  Future<void> _handOver(SchedFailed end) async {
     _inner = null;
-    await oldSub?.cancel();
-    if (_cancelled || _ended) return;
-    _drainQueuedMore();
-    if (_open.isEmpty) {
-      _reconnecting = false;
-      _emit(const SchedJobDone());
-      return;
-    }
-    final Duration? maxRun = _initial.maxRun;
-    if (maxRun != null && _elapsed.elapsed >= maxRun) {
-      _reconnecting = false;
-      _finishWith(SchedJobEnded(SchedJobTimedOut(maxRun)));
-      return;
-    }
-    _emit(
-      SchedNote(
-        'The scheduler is handing over; continuing ${_open.length} '
-        'remaining unit(s) on the new scheduler',
+    unawaited(_relay.detach());
+    _relay.add(
+      const SchedNote(
+        'The scheduler is being replaced; the next one has what is left',
       ),
     );
     try {
       await _entry.reconnect('the scheduler is handing over');
     } on SchedUnavailable catch (e) {
-      _reconnecting = false;
-      _finishWith(SchedJobEnded(SchedFailed(e.why)));
+      _relay.add(SchedJobEnded(SchedFailed(e.why)));
       return;
     }
-    if (_cancelled || _ended) return;
-    _drainQueuedMore();
-    if (_open.isEmpty) {
-      _reconnecting = false;
-      _emit(const SchedJobDone());
-      return;
-    }
-    _round++;
-    _remoteUnits.clear();
-    _localUnits.clear();
-    _extToInner.clear();
-    final SchedJobRequest next = schedRequestWith(_initial, <String, Object?>{
-      'units': _open.values.map(schedUnitToJson).toList(),
-      'waitMaxMs': null,
-      if (maxRun != null)
-        'maxRunMs': math.max(1, (maxRun - _elapsed.elapsed).inMilliseconds),
-    });
-    _reconnecting = false;
-    _attach(_entry._client.submit(next));
+    if (_cancelled) return;
+    _sent = schedHandedOn(
+      _sent,
+      end,
+      units: _units,
+      more: _more,
+      waitMax: heavyRemainingWait(_asked.waitMax, _waited.elapsed),
+    );
+    _prefix = 'h${++_round}-';
+    _attach(_entry._client.submit(_sent));
   }
 
   @override
   bool localBegan(String task) {
-    final String? innerTask = _extToInner[task];
-    final SchedJobHandle? inner = _inner;
-    if (innerTask == null || inner == null) return false;
-    final bool ok = inner.localBegan(innerTask);
-    if (!ok) {
-      _extToInner.remove(task);
-      _localUnits.remove(task);
-    }
-    return ok;
+    final String? own = _own(task);
+    return own != null && (_inner?.localBegan(own) ?? false);
   }
 
   @override
@@ -622,53 +532,40 @@ class _HandoverJobHandle implements SchedJobHandle {
     int? peakMb,
     String? infra,
   }) {
-    final String? innerTask = _extToInner.remove(task);
-    final List<int>? units = _localUnits.remove(task);
-    if (units != null) {
-      for (final int u in units) {
-        _open.remove(u);
-      }
-    }
-    if (innerTask != null) {
-      _inner?.localDone(
-        innerTask,
-        exitCode: exitCode,
-        ran: ran,
-        peakMb: peakMb,
-        infra: infra,
-      );
-    }
+    final String? own = _own(task);
+    if (own == null) return;
+    _inner?.localDone(
+      own,
+      exitCode: exitCode,
+      ran: ran,
+      peakMb: peakMb,
+      infra: infra,
+    );
   }
 
   @override
   void more(List<SchedUnit> units, {Map<int, String> avoid = const {}}) {
-    if (_ended || _cancelled) {
+    if (_relay.over) {
       throw StateError('job $id is over; more() comes too late');
     }
     for (final SchedUnit u in units) {
-      _open[u.id] = u;
+      _units[u.id] = u;
     }
-    if (_reconnecting) {
-      _queuedMore.add((units: units, avoid: avoid));
-      return;
-    }
-    final SchedJobHandle? inner = _inner;
-    if (inner == null) {
-      if (_open.isNotEmpty) unawaited(_handOver());
-      return;
-    }
-    inner.more(units, avoid: avoid);
+    // Also on record here: one that is on its way when the scheduler gives the
+    // job back is not in that (SchedFailed.heard).
+    _more.add((units: units, avoid: avoid));
+    _inner?.more(units, avoid: avoid);
   }
 
   @override
   void cancel() {
     if (_cancelled) return;
     _cancelled = true;
-    _inner?.cancel();
-    _inner = null;
-    final StreamSubscription<SchedJobEvent>? sub = _sub;
-    _sub = null;
-    if (sub != null) unawaited(sub.cancel());
-    if (!_ctl.isClosed) unawaited(_ctl.close());
+    final SchedJobHandle? inner = _inner;
+    if (inner == null) {
+      _relay.add(const SchedJobEnded(SchedJobCancelled()));
+    } else {
+      inner.cancel();
+    }
   }
 }

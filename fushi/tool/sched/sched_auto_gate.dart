@@ -1397,10 +1397,9 @@ String? autoGateCodeOf(String checkout) {
 /// The environment of a gate run the daemon starts, from [env], the
 /// environment the daemon was *started* with (SchedDaemon.launchEnv) --
 /// never the one it runs under (SchedDaemon.env, with FUSHI_HEAVY_DIR set):
-/// to tools from before generation 123, a FUSHI_HEAVY_DIR naming another state
-/// than the machine's made that the scheduler's for all code
-/// (sched_launch.dart schedScope), and to tools from before generation 93
-/// (BUG-6971) any did. Without [kSchedScopeEnv] either (`shared` had an
+/// to tools from before #6337, a FUSHI_HEAVY_DIR naming another state than the
+/// machine's made that the scheduler's for all code (sched_launch.dart
+/// schedScope), and to tools from before generation 93 (BUG-6971) any did. Without [kSchedScopeEnv] either (`shared` had an
 /// unreleased pre-93 PR's retire the machine's shared daemon, and `test` would
 /// opt an isolated FUSHI_HEAVY_DIR in). The gate's dist_test runs belong to
 /// whatever scheduler the gated checkout's tools choose. With
