@@ -849,18 +849,20 @@ void main() {
         return ended;
       }
 
-      String held(String name, String then) =>
-          'touch "${tmp.path}/$name.at"; '
-          'while [ ! -e "${tmp.path}/$name.go" ]; do sleep 0.1; done; $then';
-
       // The mailbox takes its time to answer.
-      gitAt(<String>['config', 'remote.slow.url', mailbox()], at: repo);
+      gitAt(<String>['config', 'remote.origin.url', mailbox()], at: repo);
       gitAt(<String>[
         'config',
-        'remote.slow.uploadpack',
-        '${held('fetch', 'git-upload-pack').replaceAll(r'\', '/')} "\$@"',
+        'remote.origin.uploadpack',
+        r'f() { touch "$1/../fetch.at"; '
+            r'while [ ! -e "$1/../fetch.go" ]; do sleep 0.1; done; '
+            r'git-upload-pack "$@"; }; f',
       ], at: repo);
-      final CloudBox slow = CloudBox(repo: repo, remote: 'slow', scratch: tmp);
+      final CloudBox slow = CloudBox(
+        repo: repo,
+        remote: 'origin',
+        scratch: tmp,
+      );
       final Map<String, String> files = await during(
         'fetch',
         () => slow.fetch(code),
@@ -876,7 +878,7 @@ void main() {
       gitAt(<String>[
         'config',
         'filter.slow.clean',
-        held('add', 'cat').replaceAll(r'\', '/'),
+        'touch ../add.at; while [ ! -e ../add.go ]; do sleep 0.1; done; cat',
       ], at: repo);
       final String index = '${tmp.path}/slow.index';
       await during(
@@ -923,13 +925,16 @@ void main() {
       addTearDown(pc.close);
       await pc.store('x');
       // Every fetch is a pack here, and more than two are too many.
-      for (final (String k, String v) in <(String, String)>[
-        ('fetch.unpackLimit', '1'),
-        ('transfer.unpackLimit', '1'),
-        ('gc.autoPackLimit', '2'),
-      ]) {
-        gitAt(<String>['config', k, v], at: '${tmp.path}/pc.git');
-      }
+      gitAt(<String>[
+        'config',
+        'fetch.unpackLimit',
+        '1',
+      ], at: '${tmp.path}/pc.git');
+      gitAt(<String>[
+        'config',
+        'gc.autoPackLimit',
+        '2',
+      ], at: '${tmp.path}/pc.git');
       int packs() => Directory('${tmp.path}/pc.git/objects/pack')
           .listSync()
           .where((FileSystemEntity e) => e.path.endsWith('.pack'))
@@ -984,14 +989,18 @@ void main() {
       final CloudSchedRemote node = over(l, _Machine());
       expect((await node.probe()).reachable, isTrue);
       final Future<({int code, String err, String out})> step = call(l, 'true');
-      // Nothing can be put into the repository here.
-      final String lock = '${tmp.path}/pc.git/$kCloudBoxRepoLockName';
-      File(lock).deleteSync();
-      Directory(lock).createSync();
+      // The mailbox has the word, but cannot hand out what is in it.
       await say(cloud, machine());
+      final String blob = gitAt(<String>[
+        'rev-parse',
+        '${cloudBranch(1, CloudLeg.outbox)}:$kCloudStateFile',
+      ], at: mailbox());
+      final String word =
+          '${mailbox()}/objects/${blob.substring(0, 2)}/${blob.substring(2)}';
+      File(word).renameSync('${tmp.path}/word');
       await expectLater(l.look(), throwsA(isA<CloudUnread>()));
       expect((await node.probe()).reachable, isTrue);
-      Directory(lock).deleteSync();
+      File('${tmp.path}/word').renameSync(word);
       bool over_ = false;
       unawaited(step.whenComplete(() => over_ = true));
       await l.look();
