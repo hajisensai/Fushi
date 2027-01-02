@@ -127,7 +127,7 @@ extension _VideoLiveChannel on _VideoFushiPageState {
           ? null
           : ticks + 1;
     }
-    if (_livePlayRecorded) return;
+    if (_livePlayRecorded || _unattendedOpenBlocks(positionMs)) return;
     _livePlayRecorded = true;
     final String uid = _activeBookUid;
     persistInBackground(

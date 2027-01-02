@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fushi/src/anki/source_review_navigation.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi_audio/fushi_audio.dart';
@@ -738,6 +739,15 @@ class _LibraryCtlHandlers {
 
   /// 与库页点卡同一入口；不等页面关闭就返回（CLI 不该挂到用户关掉阅读器）。
   Future<Object?> openItem(CtlCall call) async {
+    // 与其他外部入口排同一个队：两次打开都在等同一页退场时，不会各压一页上去。
+    late final Object? opened;
+    await ExternalMediaNavigation.instance.navigate(
+      () async => opened = await _openItem(call),
+    );
+    return opened;
+  }
+
+  Future<Object?> _openItem(CtlCall call) async {
     final LibraryCtlKey key = _parseKey(call);
     final String? at = call.optString('at');
     final NavigatorState? navigator = _context.navigator;
@@ -820,6 +830,7 @@ class _LibraryCtlHandlers {
       );
     }
     final MediaSource source = item.getMediaSource(appModel: _app);
+    await _closeActiveMedia();
     unawaited(
       _app.openMedia(
         ref: _context.ref,
@@ -876,6 +887,7 @@ class _LibraryCtlHandlers {
         );
       }
     }
+    await _closeActiveMedia();
     unawaited(
       _app.openMedia(
         ref: _context.ref,
@@ -912,6 +924,8 @@ class _LibraryCtlHandlers {
     final int? collectionId =
         primary[MediaKind.video.compositeKey(row.bookUid)];
     await _context.focusMainWindow();
+    await _closeActiveMedia();
+    if (!navigator.mounted) throw const CtlFailure.conflict('主界面还没就绪');
     unawaited(
       navigator.push(
         MaterialPageRoute<void>(
@@ -920,11 +934,20 @@ class _LibraryCtlHandlers {
             repo: repo,
             playlistCollectionId: collectionId,
             initialCueStartMs: startMs,
+            unattended: true,
           ),
         ),
       ),
     );
     return _openedJson(key, row.title, 'video_player');
+  }
+
+  /// 开新的媒体页之前先让正开着的那页走完自己的收尾并退场，与手机遥控点播、外部链接、
+  /// 桌面小组件同一个口子。直接往上压会留下一摞还活着的播放页：返回要逐层退，退出 app
+  /// 时每一页都再写一次进度。
+  Future<void> _closeActiveMedia() async {
+    if (await ExternalMediaNavigation.instance.closeActive()) return;
+    throw const CtlFailure.conflict('正在放的页面关不掉（上面可能开着弹窗），先关掉它再打开');
   }
 
   Map<String, Object?> _openedJson(
