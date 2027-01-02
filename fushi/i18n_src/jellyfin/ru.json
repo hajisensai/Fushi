@@ -1,9 +1,9 @@
 {
   "jellyfin_auto_list_hint": "Выключено: при открытии страницы видео запрос на медиасервер не отправляется; потяните для обновления в видеотеке, чтобы вывести список вручную. Рекомендуется для очень больших серверов, где автоматический перебор выглядит как скрапинг и может сработать защита от злоупотреблений.",
   "jellyfin_auto_list_title": "Выводить список при входе в «Видео»",
-  "jellyfin_book_sync_gone_many": "“$title” and others ($n in total) can no longer be found on the Jellyfin server (renamed, moved or deleted). Their progress no longer syncs.",
-  "jellyfin_book_sync_gone_one": "“$title” can no longer be found on the Jellyfin server (renamed, moved or deleted). Its progress no longer syncs.",
-  "jellyfin_book_sync_sign_in_expired": "Reading progress is no longer syncing with $server: the sign-in has expired. Sign in again in settings.",
+  "jellyfin_book_sync_gone_many": "«${title}» и другие (всего $n) больше не находятся на сервере Jellyfin (переименованы, перемещены или удалены). Их прогресс больше не синхронизируется.",
+  "jellyfin_book_sync_gone_one": "«${title}» больше не находится на сервере Jellyfin (переименовано, перемещено или удалено). Прогресс больше не синхронизируется.",
+  "jellyfin_book_sync_sign_in_expired": "Прогресс чтения больше не синхронизируется с $server: срок входа истёк. Войдите заново в настройках.",
   "jellyfin_host_lookup_hint": "Это устройство не смогло определить имя хоста. Android и iOS не могут разрешать имена .local или имена компьютеров Windows; используйте IP-адрес сервера (например, http://192.168.1.10:8096).",
   "jellyfin_libraries_hint": "Если ничего не выбрано, выводятся все видеотеки. Ограничение теми библиотеками, которые вы действительно смотрите, избавит огромные серверы от полного перебора.",
   "jellyfin_libraries_load_failed": "Не удалось загрузить список библиотек",

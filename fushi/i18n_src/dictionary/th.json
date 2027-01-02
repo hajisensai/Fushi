@@ -37,7 +37,7 @@
   "dictionary_popup_refine_field_hint": "แก้ไขคำค้นหา",
   "dictionary_popup_refine_hint": "แตะคำเพื่อค้นหาเฉพาะคำนั้น หรือแก้ไขแล้วค้นหาอีกครั้ง",
   "dictionary_popup_refine_search": "ค้นหา",
-  "dictionary_popup_refine_split_failed": "Couldn't split into words, retry",
+  "dictionary_popup_refine_split_failed": "แยกคำไม่ได้ ลองอีกครั้ง",
   "dictionary_popup_remote_source": "จากเซิร์ฟเวอร์ที่จับคู่",
   "dictionary_remote_lookup_turn_on": "เปิด",
   "dictionary_section_frequency": "พจนานุกรมความถี่",

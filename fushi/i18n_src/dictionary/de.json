@@ -37,7 +37,7 @@
   "dictionary_popup_refine_field_hint": "Suchbegriff bearbeiten",
   "dictionary_popup_refine_hint": "Tippe auf ein Wort, um es einzeln nachzuschlagen, oder bearbeite den Begriff und suche erneut",
   "dictionary_popup_refine_search": "Suchen",
-  "dictionary_popup_refine_split_failed": "Couldn't split into words, retry",
+  "dictionary_popup_refine_split_failed": "Aufteilen in Wörter fehlgeschlagen, erneut versuchen",
   "dictionary_popup_remote_source": "Von einem gekoppelten Server",
   "dictionary_remote_lookup_turn_on": "Aktivieren",
   "dictionary_section_frequency": "Häufigkeitswörterbücher",

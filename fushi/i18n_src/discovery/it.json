@@ -62,7 +62,7 @@
   "discovery_column_seeders": "Seeder",
   "discovery_column_size": "Dimensione",
   "discovery_content_hint_manga": "Presunto manga",
-  "discovery_download_as_book": "Import as a book instead",
+  "discovery_download_as_book": "Importa invece come libro",
   "discovery_download_challenge_hint": "Completamento della verifica del sito. Il download parte automaticamente quando viene superata.",
   "discovery_download_challenge_open_browser": "Apri nel browser",
   "discovery_download_challenge_required": "Il sito richiede una verifica umana",

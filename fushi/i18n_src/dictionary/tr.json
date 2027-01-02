@@ -37,7 +37,7 @@
   "dictionary_popup_refine_field_hint": "Arama terimini düzenleyin",
   "dictionary_popup_refine_hint": "Tek başına aramak için bir kelimeye dokunun veya düzenleyip yeniden arayın",
   "dictionary_popup_refine_search": "Ara",
-  "dictionary_popup_refine_split_failed": "Couldn't split into words, retry",
+  "dictionary_popup_refine_split_failed": "Kelimelere ayrılamadı, yeniden deneyin",
   "dictionary_popup_remote_source": "Eşleştirilmiş bir sunucudan",
   "dictionary_remote_lookup_turn_on": "Aç",
   "dictionary_section_frequency": "Sıklık Sözlükleri",

@@ -37,7 +37,7 @@
   "dictionary_popup_refine_field_hint": "تعديل عبارة البحث",
   "dictionary_popup_refine_hint": "انقر على كلمة للبحث عنها وحدها، أو عدّل وابحث مرة أخرى",
   "dictionary_popup_refine_search": "بحث",
-  "dictionary_popup_refine_split_failed": "Couldn't split into words, retry",
+  "dictionary_popup_refine_split_failed": "تعذّر التقسيم إلى كلمات، أعد المحاولة",
   "dictionary_popup_remote_source": "من خادم مقترن",
   "dictionary_remote_lookup_turn_on": "تشغيل",
   "dictionary_section_frequency": "قواميس التكرار",

@@ -1,48 +1,769 @@
 {
+  "adaptation_progress_anchor": {
+    "en": "Ep. ${episode} ≈ ${position}",
+    "locales": [
+      "es",
+      "id",
+      "it",
+      "pt-BR"
+    ]
+  },
+  "adaptation_progress_episode_field": {
+    "en": "Episode",
+    "locales": [
+      "id"
+    ]
+  },
+  "adaptation_progress_unit_chapter": {
+    "en": "ch. ${number}",
+    "locales": [
+      "fr"
+    ]
+  },
+  "adaptation_progress_unit_volume": {
+    "en": "vol. ${number}",
+    "locales": [
+      "es",
+      "fr",
+      "id",
+      "it",
+      "pt-BR"
+    ]
+  },
+  "adaptation_progress_unit_volume_label": {
+    "en": "Volume",
+    "locales": [
+      "fr",
+      "id",
+      "it",
+      "pt-BR"
+    ]
+  },
+  "ai_agent_details": {
+    "en": "Details",
+    "locales": [
+      "de",
+      "nl"
+    ]
+  },
+  "ai_agent_screen_image_chip": {
+    "en": "Screenshot",
+    "locales": [
+      "de",
+      "it"
+    ]
+  },
+  "ai_agent_sessions_title": {
+    "en": "Conversations",
+    "locales": [
+      "fr"
+    ]
+  },
+  "ai_agent_tokens": {
+    "en": "${n} tokens",
+    "locales": [
+      "es",
+      "fr",
+      "nl",
+      "pt-BR"
+    ]
+  },
+  "ai_mcp_client_edit_title": {
+    "en": "Edit server",
+    "locales": [
+      "id"
+    ]
+  },
+  "ai_mcp_client_field_args": {
+    "en": "Arguments",
+    "locales": [
+      "fr"
+    ]
+  },
+  "ai_mcp_client_field_name": {
+    "en": "Name",
+    "locales": [
+      "de"
+    ]
+  },
+  "ai_mcp_confirm_arguments": {
+    "en": "Arguments",
+    "locales": [
+      "fr"
+    ]
+  },
+  "ai_prompt_library_name_label": {
+    "en": "Name",
+    "locales": [
+      "de"
+    ]
+  },
+  "ai_prompt_preset_dict_style_compact_name": {
+    "en": "Compact",
+    "locales": [
+      "fr",
+      "nl"
+    ]
+  },
+  "ai_prompt_preset_lapis_style_minimal_name": {
+    "en": "Minimal",
+    "locales": [
+      "de",
+      "fr",
+      "id"
+    ]
+  },
+  "ai_provider_model": {
+    "en": "Model",
+    "locales": [
+      "id",
+      "nl",
+      "tr"
+    ]
+  },
+  "ai_provider_name": {
+    "en": "Name",
+    "locales": [
+      "de"
+    ]
+  },
+  "ai_provider_protocol": {
+    "en": "Protocol",
+    "locales": [
+      "nl"
+    ]
+  },
   "ai_settings_title": {
     "en": "AI",
     "locales": [
+      "id",
       "ja",
+      "ko",
+      "nl",
+      "th",
+      "vi",
       "zh-CN",
       "zh-HK"
+    ]
+  },
+  "ai_video_download_bitrate": {
+    "en": "Bitrate",
+    "locales": [
+      "de",
+      "id",
+      "it",
+      "nl"
+    ]
+  },
+  "ai_video_download_source_bluray": {
+    "en": "Blu-ray (BD)",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "nl",
+      "pt-BR",
+      "ru",
+      "tr",
+      "vi"
+    ]
+  },
+  "ai_video_download_source_web": {
+    "en": "Web (WEB-DL / WEBRip)",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "nl",
+      "pt-BR",
+      "tr",
+      "vi"
     ]
   },
   "ai_web_knowledge_ann": {
     "en": "Anime News Network",
     "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
       "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
+    ]
+  },
+  "ai_web_knowledge_custom_name": {
+    "en": "Name",
+    "locales": [
+      "de"
+    ]
+  },
+  "ai_web_knowledge_moegirl": {
+    "en": "Moegirlpedia (萌娘百科)",
+    "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi"
     ]
   },
   "ai_web_knowledge_tvmaze": {
     "en": "TVmaze",
     "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
       "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
+    ]
+  },
+  "ai_web_knowledge_wikipedia_ja": {
+    "en": "Wikipedia (日本語)",
+    "locales": [
+      "de",
+      "es",
+      "id",
+      "it",
+      "nl",
+      "th",
+      "vi"
+    ]
+  },
+  "ai_web_knowledge_wikipedia_zh": {
+    "en": "Wikipedia (中文)",
+    "locales": [
+      "de",
+      "es",
+      "id",
+      "it",
+      "nl",
+      "th",
+      "vi"
+    ]
+  },
+  "anime_download_category_raw": {
+    "en": "Raw",
+    "locales": [
+      "nl"
+    ]
+  },
+  "anime_download_episode_count": {
+    "en": "EP $count",
+    "locales": [
+      "pt-BR"
+    ]
+  },
+  "anime_download_kind_video": {
+    "en": "Video",
+    "locales": [
+      "de",
+      "id",
+      "it",
+      "nl",
+      "tr",
+      "vi"
+    ]
+  },
+  "anime_download_sort_seeders": {
+    "en": "Seeders",
+    "locales": [
+      "nl"
+    ]
+  },
+  "anime_download_subs_badge": {
+    "en": "Subs",
+    "locales": [
+      "es",
+      "nl"
+    ]
+  },
+  "anki_connect_host": {
+    "en": "Host",
+    "locales": [
+      "de",
+      "id",
+      "it",
+      "nl",
+      "pt-BR"
+    ]
+  },
+  "anki_connect_port": {
+    "en": "Port",
+    "locales": [
+      "de",
+      "fr",
+      "id"
+    ]
+  },
+  "anki_lapis_visual_block_name": {
+    "en": "Area $index",
+    "locales": [
+      "id",
+      "it"
+    ]
+  },
+  "anki_lapis_visual_layout": {
+    "en": "Layout",
+    "locales": [
+      "de",
+      "it",
+      "pt-BR"
+    ]
+  },
+  "anki_lapis_visual_target_definition": {
+    "en": "Definition",
+    "locales": [
+      "de"
+    ]
+  },
+  "anki_lapis_visual_text_indent_chars": {
+    "en": "$count em",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "ko",
+      "nl",
+      "pt-BR",
+      "th",
+      "tr",
+      "vi"
+    ]
+  },
+  "anki_sync_client_password_title": {
+    "en": "Password",
+    "locales": [
+      "it"
+    ]
+  },
+  "anki_tags": {
+    "en": "Tags",
+    "locales": [
+      "de",
+      "nl"
+    ]
+  },
+  "archive_password_label": {
+    "en": "Password",
+    "locales": [
+      "it"
+    ]
+  },
+  "audio_source_fushi_interconnect": {
+    "en": "Fushi Interconnect",
+    "locales": [
+      "de",
+      "es",
+      "it",
+      "nl",
+      "pt-BR",
+      "ru",
+      "tr",
+      "vi"
+    ]
+  },
+  "audio_volume": {
+    "en": "Volume",
+    "locales": [
+      "fr",
+      "id",
+      "it",
+      "nl",
+      "pt-BR"
+    ]
+  },
+  "audiobook_export_reencode_format_mono": {
+    "en": "${rate} Hz, mono, ${kbps} kbps",
+    "locales": [
+      "es",
+      "id",
+      "it",
+      "nl",
+      "pt-BR",
+      "tr"
+    ]
+  },
+  "audiobook_export_reencode_format_stereo": {
+    "en": "${rate} Hz, stereo, ${kbps} kbps",
+    "locales": [
+      "id",
+      "it",
+      "nl",
+      "tr",
+      "vi"
+    ]
+  },
+  "audiobook_jump_threshold_minutes": {
+    "en": "${n} min",
+    "locales": [
+      "es",
+      "fr",
+      "it",
+      "nl",
+      "pt-BR"
+    ]
+  },
+  "audiobook_page_end_pause": {
+    "en": "Pause",
+    "locales": [
+      "fr"
+    ]
+  },
+  "audiobook_studio_cast_avatar": {
+    "en": "Avatar",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "nl",
+      "pt-BR",
+      "tr"
+    ]
+  },
+  "audiobook_studio_cast_avatar_volume": {
+    "en": "Volume",
+    "locales": [
+      "fr",
+      "id",
+      "it",
+      "pt-BR"
+    ]
+  },
+  "audiobook_studio_pause": {
+    "en": "Pauses",
+    "locales": [
+      "fr"
+    ]
+  },
+  "audiobook_studio_pause_standard": {
+    "en": "Standard",
+    "locales": [
+      "de",
+      "fr",
+      "it"
+    ]
+  },
+  "audiobook_studio_rate_limit_gap_value": {
+    "en": "${ms} ms",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "it",
+      "ko",
+      "nl",
+      "pt-BR",
+      "tr",
+      "vi"
+    ]
+  },
+  "audiobook_transcribe_accel_coreml": {
+    "en": "CoreML (FP32)",
+    "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi"
+    ]
+  },
+  "audiobook_transcribe_accel_cuda": {
+    "en": "CUDA (NVIDIA)",
+    "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi"
     ]
   },
   "audiobook_transcribe_accel_directml": {
     "en": "DirectML",
     "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
       "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
+    ]
+  },
+  "audiobook_transcribe_engine_cloud": {
+    "en": "Cloud (Whisper API)",
+    "locales": [
+      "de",
+      "id",
+      "nl"
+    ]
+  },
+  "audiobook_transcribe_model_label": {
+    "en": "Model",
+    "locales": [
+      "id",
+      "nl",
+      "tr"
+    ]
+  },
+  "audiobook_transcribe_pause": {
+    "en": "Pause",
+    "locales": [
+      "fr"
+    ]
+  },
+  "audiobook_transcribe_progress": {
+    "en": "$done / $total · file $file/$files",
+    "locales": [
+      "it"
+    ]
+  },
+  "audiobook_tts_cache_section": {
+    "en": "Cache",
+    "locales": [
+      "de",
+      "fr",
+      "id",
+      "it",
+      "nl",
+      "pt-BR"
+    ]
+  },
+  "audiobook_tts_irodori_local_backend_apple": {
+    "en": "Apple silicon (Metal)",
+    "locales": [
+      "id",
+      "it",
+      "nl",
+      "pt-BR",
+      "vi"
     ]
   },
   "audiobook_tts_irodori_local_backend_cpu": {
     "en": "CPU",
     "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
       "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
+    ]
+  },
+  "audiobook_tts_irodori_local_backend_cu128": {
+    "en": "NVIDIA GPU (CUDA 12.8)",
+    "locales": [
+      "ko"
+    ]
+  },
+  "audiobook_tts_irodori_local_backend_rocm": {
+    "en": "AMD GPU (ROCm, Linux)",
+    "locales": [
+      "ko"
+    ]
+  },
+  "audiobook_tts_irodori_local_model": {
+    "en": "Model",
+    "locales": [
+      "id",
+      "nl",
+      "tr"
+    ]
+  },
+  "audiobook_tts_irodori_local_port": {
+    "en": "Port",
+    "locales": [
+      "de",
+      "fr",
+      "id"
+    ]
+  },
+  "audiobook_tts_irodori_model_v4": {
+    "en": "v4 (v4.1-Small, v4-Large, …)",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi"
+    ]
+  },
+  "audiobook_tts_irodori_model_v5": {
+    "en": "v5 (v5-Small)",
+    "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi"
+    ]
+  },
+  "audiobook_tts_local_server": {
+    "en": "Service",
+    "locales": [
+      "fr"
+    ]
+  },
+  "audiobook_tts_local_variant_nvidia50": {
+    "en": "RTX 50 series",
+    "locales": [
+      "vi"
+    ]
+  },
+  "audiobook_tts_local_variant_standard": {
+    "en": "Standard",
+    "locales": [
+      "de",
+      "fr",
+      "it"
+    ]
+  },
+  "audiobook_tts_param_delivery_instructions_auto": {
+    "en": "Auto",
+    "locales": [
+      "es"
+    ]
+  },
+  "audiobook_tts_param_emotion": {
+    "en": "Emotion",
+    "locales": [
+      "de"
+    ]
+  },
+  "audiobook_tts_param_intonation": {
+    "en": "Intonation",
+    "locales": [
+      "de",
+      "fr"
+    ]
+  },
+  "audiobook_tts_param_model": {
+    "en": "Model",
+    "locales": [
+      "id",
+      "nl",
+      "tr"
+    ]
+  },
+  "audiobook_tts_param_region": {
+    "en": "Region",
+    "locales": [
+      "de"
+    ]
+  },
+  "audiobook_tts_param_volume": {
+    "en": "Volume",
+    "locales": [
+      "fr",
+      "id",
+      "it",
+      "nl",
+      "pt-BR"
     ]
   },
   "audiobook_tts_provider_aivis_speech": {
     "en": "AivisSpeech",
     "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
       "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
     ]
@@ -50,19 +771,58 @@
   "audiobook_tts_provider_azure": {
     "en": "Microsoft Azure",
     "locales": [
-      "ja"
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi"
     ]
   },
   "audiobook_tts_provider_edge": {
     "en": "Microsoft Edge",
     "locales": [
-      "ja"
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi"
     ]
   },
   "audiobook_tts_provider_elevenlabs": {
     "en": "ElevenLabs",
     "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
       "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
     ]
@@ -70,7 +830,20 @@
   "audiobook_tts_provider_fish_audio": {
     "en": "Fish Audio",
     "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
       "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
     ]
@@ -78,28 +851,92 @@
   "audiobook_tts_provider_google_cloud": {
     "en": "Google Cloud",
     "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
       "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi",
       "zh-HK"
+    ]
+  },
+  "audiobook_tts_provider_google_translate": {
+    "en": "Google Translate",
+    "locales": [
+      "es",
+      "nl"
     ]
   },
   "audiobook_tts_provider_gpt_sovits": {
     "en": "GPT-SoVITS",
     "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
       "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
+    ]
+  },
+  "audiobook_tts_provider_irodori": {
+    "en": "Irodori studio",
+    "locales": [
+      "vi"
     ]
   },
   "audiobook_tts_provider_ms_translator": {
     "en": "Microsoft Translator",
     "locales": [
-      "ja"
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "vi"
     ]
   },
   "audiobook_tts_provider_sharevox": {
     "en": "SHAREVOX",
     "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
       "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
     ]
@@ -107,7 +944,20 @@
   "audiobook_tts_provider_unsloth_studio": {
     "en": "Unsloth Studio",
     "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
       "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
     ]
@@ -115,7 +965,20 @@
   "audiobook_tts_provider_voicepeak": {
     "en": "VOICEPEAK",
     "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
       "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
     ]
@@ -123,23 +986,538 @@
   "audiobook_tts_provider_voicevox": {
     "en": "VOICEVOX",
     "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
       "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
+    ]
+  },
+  "audiobook_tts_service_type": {
+    "en": "Service",
+    "locales": [
+      "fr"
+    ]
+  },
+  "audiobook_tts_voice_name": {
+    "en": "Name",
+    "locales": [
+      "de"
+    ]
+  },
+  "audiobook_tts_voice_pack_group_files": {
+    "en": "${count} clips",
+    "locales": [
+      "es"
+    ]
+  },
+  "audiobook_tts_voice_pack_sampling": {
+    "en": "Sampling",
+    "locales": [
+      "de",
+      "id",
+      "nl"
+    ]
+  },
+  "audiobook_tts_voice_pack_seed": {
+    "en": "Seed",
+    "locales": [
+      "de",
+      "id",
+      "it",
+      "nl",
+      "vi"
+    ]
+  },
+  "audiobook_tts_voice_picker_standard": {
+    "en": "Standard",
+    "locales": [
+      "de",
+      "fr",
+      "it"
     ]
   },
   "audiobook_tts_voicevox_local_accel_cpu": {
     "en": "CPU",
     "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
       "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
+    ]
+  },
+  "backup_category_games": {
+    "en": "Games",
+    "locales": [
+      "nl"
+    ]
+  },
+  "backup_category_videos": {
+    "en": "Videos",
+    "locales": [
+      "de"
+    ]
+  },
+  "book_detail_field_source": {
+    "en": "Source",
+    "locales": [
+      "fr"
+    ]
+  },
+  "book_detail_open_action": {
+    "en": "Details",
+    "locales": [
+      "de",
+      "nl"
+    ]
+  },
+  "book_detail_page_count": {
+    "en": "$n pages",
+    "locales": [
+      "fr"
+    ]
+  },
+  "book_detail_page_number": {
+    "en": "Page $n",
+    "locales": [
+      "fr"
+    ]
+  },
+  "book_detail_scrape_action": {
+    "en": "Scrape metadata",
+    "locales": [
+      "id"
+    ]
+  },
+  "book_detail_series_count": {
+    "en": "$n volumes",
+    "locales": [
+      "fr",
+      "pt-BR"
+    ]
+  },
+  "book_detail_updates_heading": {
+    "en": "Updates",
+    "locales": [
+      "de",
+      "nl"
+    ]
+  },
+  "book_detail_volume_number": {
+    "en": "Vol. $n",
+    "locales": [
+      "es",
+      "fr",
+      "id",
+      "it",
+      "pt-BR"
+    ]
+  },
+  "book_import_chapters_format_counted": {
+    "en": "第1章, Chapter 1",
+    "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi"
+    ]
+  },
+  "book_import_cover_row_hint": {
+    "en": "Optional",
+    "locales": [
+      "de"
+    ]
+  },
+  "book_paste_text_body_label": {
+    "en": "Text",
+    "locales": [
+      "de"
+    ]
+  },
+  "book_scrape_format_manga": {
+    "en": "Manga",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "nl",
+      "tr",
+      "vi"
+    ]
+  },
+  "book_scrape_format_manhua": {
+    "en": "Manhua",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "nl",
+      "pt-BR",
+      "tr",
+      "vi"
+    ]
+  },
+  "book_scrape_format_manhwa": {
+    "en": "Manhwa",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "nl",
+      "pt-BR",
+      "tr",
+      "vi"
+    ]
+  },
+  "book_scrape_format_novel": {
+    "en": "Light novel",
+    "locales": [
+      "fr",
+      "id",
+      "it",
+      "nl",
+      "pt-BR",
+      "vi"
+    ]
+  },
+  "book_scrape_format_one_shot": {
+    "en": "One-shot",
+    "locales": [
+      "es",
+      "fr",
+      "id",
+      "it",
+      "nl",
+      "pt-BR",
+      "vi"
+    ]
+  },
+  "book_scrape_source_label": {
+    "en": "Source",
+    "locales": [
+      "fr"
+    ]
+  },
+  "book_scrape_volume_label": {
+    "en": "Vol. $volume",
+    "locales": [
+      "es",
+      "fr",
+      "id",
+      "it",
+      "pt-BR"
+    ]
+  },
+  "browse_rail_status": {
+    "en": "Status",
+    "locales": [
+      "de",
+      "id",
+      "nl",
+      "pt-BR"
+    ]
+  },
+  "browser_extension_check_extension": {
+    "en": "Extension",
+    "locales": [
+      "fr"
+    ]
+  },
+  "browser_extension_port_label": {
+    "en": "Port $port",
+    "locales": [
+      "de",
+      "fr",
+      "id"
+    ]
+  },
+  "bt_site_domain_anime": {
+    "en": "Anime",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "nl",
+      "pt-BR",
+      "tr",
+      "vi"
+    ]
+  },
+  "bt_site_domain_game": {
+    "en": "Games",
+    "locales": [
+      "nl"
+    ]
+  },
+  "bt_site_domain_manga": {
+    "en": "Manga",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "nl",
+      "tr",
+      "vi"
+    ]
+  },
+  "bt_site_name_label": {
+    "en": "Name (optional)",
+    "locales": [
+      "de"
+    ]
+  },
+  "card_notice_details": {
+    "en": "Details",
+    "locales": [
+      "de",
+      "nl"
+    ]
+  },
+  "card_source_origin_episode": {
+    "en": "Ep. $n",
+    "locales": [
+      "es",
+      "id",
+      "it",
+      "pt-BR"
+    ]
+  },
+  "card_source_review_before": {
+    "en": "Original",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "pt-BR"
+    ]
+  },
+  "card_source_review_view_source": {
+    "en": "Source",
+    "locales": [
+      "fr"
+    ]
+  },
+  "collection_detail_kicker": {
+    "en": "Collection",
+    "locales": [
+      "fr"
+    ]
+  },
+  "collection_detail_member_count": {
+    "en": "$n items",
+    "locales": [
+      "nl"
+    ]
+  },
+  "collection_detail_sort_manual": {
+    "en": "Manual",
+    "locales": [
+      "es",
+      "id",
+      "pt-BR"
+    ]
+  },
+  "collection_detail_sort_volume": {
+    "en": "Volume",
+    "locales": [
+      "fr",
+      "id",
+      "it",
+      "pt-BR"
+    ]
+  },
+  "collection_episode_link_episode": {
+    "en": "Episode $number",
+    "locales": [
+      "id"
+    ]
+  },
+  "collection_export_format": {
+    "en": "Format",
+    "locales": [
+      "de",
+      "fr",
+      "id"
+    ]
+  },
+  "collection_group_extras": {
+    "en": "Extras & PV",
+    "locales": [
+      "de"
+    ]
+  },
+  "collection_item_details": {
+    "en": "Details",
+    "locales": [
+      "de",
+      "nl"
+    ]
+  },
+  "collection_manage_count": {
+    "en": "$n collections",
+    "locales": [
+      "fr"
+    ]
+  },
+  "collection_relation_prequel": {
+    "en": "Prequel",
+    "locales": [
+      "it",
+      "nl"
+    ]
+  },
+  "collection_relation_sequel": {
+    "en": "Sequel",
+    "locales": [
+      "it"
+    ]
+  },
+  "collection_relation_spin_off": {
+    "en": "Spin-off",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "nl",
+      "pt-BR"
+    ]
+  },
+  "collections": {
+    "en": "Collections",
+    "locales": [
+      "fr"
+    ]
+  },
+  "creator_enhancement_camera": {
+    "en": "Camera",
+    "locales": [
+      "nl"
+    ]
+  },
+  "creator_field_context": {
+    "en": "Context",
+    "locales": [
+      "nl"
+    ]
+  },
+  "creator_field_furigana": {
+    "en": "Furigana",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "nl",
+      "pt-BR",
+      "tr",
+      "vi"
+    ]
+  },
+  "creator_field_image": {
+    "en": "Image",
+    "locales": [
+      "fr"
+    ]
+  },
+  "creator_field_notes": {
+    "en": "Notes",
+    "locales": [
+      "fr"
+    ]
+  },
+  "creator_field_tags": {
+    "en": "Tags",
+    "locales": [
+      "de",
+      "nl"
+    ]
+  },
+  "creator_field_term": {
+    "en": "Term",
+    "locales": [
+      "nl"
+    ]
+  },
+  "custom_theme_name": {
+    "en": "Name",
+    "locales": [
+      "de"
+    ]
+  },
+  "dark_mode_system": {
+    "en": "System",
+    "locales": [
+      "de"
+    ]
+  },
+  "data_storage_android_prompt_later": {
+    "en": "Later",
+    "locales": [
+      "nl"
     ]
   },
   "design_system_glass": {
     "en": "Cupertino",
     "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
       "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
     ]
@@ -147,43 +1525,1037 @@
   "dialog_ok": {
     "en": "OK",
     "locales": [
-      "ja"
+      "de",
+      "fr",
+      "id",
+      "it",
+      "ja",
+      "nl",
+      "pt-BR",
+      "vi"
+    ]
+  },
+  "dict_browse_appendix_pages": {
+    "en": "${count} pages",
+    "locales": [
+      "fr"
+    ]
+  },
+  "dict_browse_bucket_han": {
+    "en": "Kanji",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "nl",
+      "pt-BR",
+      "tr",
+      "vi"
+    ]
+  },
+  "dict_browse_bucket_hangul": {
+    "en": "Hangul",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "nl",
+      "pt-BR",
+      "tr",
+      "vi"
+    ]
+  },
+  "dict_browse_bucket_katakana": {
+    "en": "Katakana",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "nl",
+      "pt-BR",
+      "tr",
+      "vi"
+    ]
+  },
+  "dict_browse_bucket_latin": {
+    "en": "Latin",
+    "locales": [
+      "fr",
+      "id",
+      "tr"
+    ]
+  },
+  "dict_browse_category_kanji": {
+    "en": "Kanji",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "nl",
+      "pt-BR",
+      "tr",
+      "vi"
+    ]
+  },
+  "dict_browse_category_thesaurus": {
+    "en": "Thesaurus",
+    "locales": [
+      "de"
+    ]
+  },
+  "dict_browse_match_exact": {
+    "en": "Exact",
+    "locales": [
+      "fr",
+      "nl"
+    ]
+  },
+  "dict_browse_match_pattern": {
+    "en": "Wildcard",
+    "locales": [
+      "id"
+    ]
+  },
+  "dict_browse_nav_index": {
+    "en": "Index",
+    "locales": [
+      "de",
+      "fr",
+      "nl"
+    ]
+  },
+  "dict_browse_scope_collocation": {
+    "en": "Collocations",
+    "locales": [
+      "fr"
+    ]
+  },
+  "dict_browse_scope_kanji": {
+    "en": "Kanji",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "nl",
+      "pt-BR",
+      "tr",
+      "vi"
+    ]
+  },
+  "dict_browse_sections_kana": {
+    "en": "Kana",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "nl",
+      "pt-BR",
+      "tr",
+      "vi"
+    ]
+  },
+  "dict_category_kanji": {
+    "en": "Kanji",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "nl",
+      "pt-BR",
+      "tr"
+    ]
+  },
+  "dict_collapse_state_inherit": {
+    "en": "Global",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "pt-BR"
+    ]
+  },
+  "dict_detail_format_label": {
+    "en": "Format",
+    "locales": [
+      "de",
+      "fr",
+      "id"
+    ]
+  },
+  "dict_detail_info_section": {
+    "en": "Details",
+    "locales": [
+      "de",
+      "nl"
+    ]
+  },
+  "dict_detail_order_position": {
+    "en": "Position $n / $m",
+    "locales": [
+      "de",
+      "fr"
+    ]
+  },
+  "dict_detail_source_label": {
+    "en": "Updates",
+    "locales": [
+      "de",
+      "nl"
+    ]
+  },
+  "dict_detail_source_online": {
+    "en": "Online",
+    "locales": [
+      "de",
+      "id",
+      "it",
+      "nl",
+      "pt-BR"
+    ]
+  },
+  "dict_detail_type_label": {
+    "en": "Type",
+    "locales": [
+      "fr",
+      "nl"
+    ]
+  },
+  "dict_detail_version_label": {
+    "en": "Version",
+    "locales": [
+      "de",
+      "fr"
+    ]
+  },
+  "dict_order_position_label": {
+    "en": "Position (1–$m)",
+    "locales": [
+      "de",
+      "fr"
+    ]
+  },
+  "dict_style_part_glossary_content": {
+    "en": "Definition",
+    "locales": [
+      "de"
+    ]
+  },
+  "dict_style_part_ruby": {
+    "en": "Furigana",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "nl",
+      "pt-BR",
+      "tr",
+      "vi"
     ]
   },
   "dict_style_tab_code": {
     "en": "CSS",
     "locales": [
-      "ja"
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi"
+    ]
+  },
+  "dict_style_tab_visual": {
+    "en": "Visual",
+    "locales": [
+      "es",
+      "id",
+      "pt-BR"
+    ]
+  },
+  "dict_upgrade_format_prompt_later": {
+    "en": "Later",
+    "locales": [
+      "nl"
+    ]
+  },
+  "dictionary_detail_host_label": {
+    "en": "Server",
+    "locales": [
+      "de",
+      "id",
+      "it",
+      "nl"
+    ]
+  },
+  "dictionary_detail_source_label": {
+    "en": "Source",
+    "locales": [
+      "fr"
+    ]
+  },
+  "dictionary_popup_refine_edit": {
+    "en": "Edit",
+    "locales": [
+      "id"
+    ]
+  },
+  "dictionary_source_server": {
+    "en": "Server · $name",
+    "locales": [
+      "de",
+      "id",
+      "it",
+      "nl"
+    ]
+  },
+  "dictionary_source_status_online": {
+    "en": "Online",
+    "locales": [
+      "de",
+      "id",
+      "it",
+      "nl",
+      "pt-BR"
+    ]
+  },
+  "dictionary_type_term": {
+    "en": "Term",
+    "locales": [
+      "nl"
+    ]
+  },
+  "discord_presence_kind_game": {
+    "en": "Visual novels",
+    "locales": [
+      "fr",
+      "nl",
+      "pt-BR"
+    ]
+  },
+  "discord_presence_kind_manga": {
+    "en": "Manga",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "nl",
+      "tr",
+      "vi"
+    ]
+  },
+  "discord_presence_kind_video": {
+    "en": "Video",
+    "locales": [
+      "de",
+      "id",
+      "it",
+      "nl",
+      "tr",
+      "vi"
     ]
   },
   "discord_presence_name_fushi": {
     "en": "Fushi",
     "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
       "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
+    ]
+  },
+  "discord_presence_progress_chapter": {
+    "en": "Ch. ${n}",
+    "locales": [
+      "fr",
+      "vi"
+    ]
+  },
+  "discord_presence_progress_volume": {
+    "en": "Vol. ${n}",
+    "locales": [
+      "es",
+      "fr",
+      "id",
+      "it",
+      "pt-BR"
+    ]
+  },
+  "discovery_alist_password": {
+    "en": "Password",
+    "locales": [
+      "it"
+    ]
+  },
+  "discovery_audiobookshelf_password_label": {
+    "en": "Password",
+    "locales": [
+      "it"
+    ]
+  },
+  "discovery_column_date": {
+    "en": "Date",
+    "locales": [
+      "fr"
+    ]
+  },
+  "discovery_column_seeders": {
+    "en": "Seeders",
+    "locales": [
+      "nl"
+    ]
+  },
+  "discovery_hero_rank": {
+    "en": "No. ${rank}",
+    "locales": [
+      "id"
+    ]
+  },
+  "discovery_kind_manga": {
+    "en": "Manga",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "nl",
+      "tr"
+    ]
+  },
+  "discovery_opds_password": {
+    "en": "Password",
+    "locales": [
+      "it"
+    ]
+  },
+  "discovery_rail_source_count": {
+    "en": "${n} sources",
+    "locales": [
+      "fr"
+    ]
+  },
+  "discovery_seeders_count": {
+    "en": "Seeding ${n}",
+    "locales": [
+      "id"
+    ]
+  },
+  "download_airing_calendar_episode_label": {
+    "en": "Ep ${episode}",
+    "locales": [
+      "id"
+    ]
+  },
+  "download_detail_leechers_label": {
+    "en": "Leechers",
+    "locales": [
+      "nl",
+      "pt-BR"
+    ]
+  },
+  "download_detail_priority_normal": {
+    "en": "Normal",
+    "locales": [
+      "de",
+      "es",
+      "id",
+      "pt-BR",
+      "tr"
+    ]
+  },
+  "download_detail_section_transfer": {
+    "en": "Transfer",
+    "locales": [
+      "id"
+    ]
+  },
+  "download_detail_seeds_label": {
+    "en": "Seeds",
+    "locales": [
+      "de",
+      "fr",
+      "nl"
+    ]
+  },
+  "download_detail_tab_peers": {
+    "en": "Peers",
+    "locales": [
+      "de",
+      "nl"
+    ]
+  },
+  "download_detail_tab_trackers": {
+    "en": "Trackers",
+    "locales": [
+      "es",
+      "fr",
+      "nl",
+      "pt-BR"
+    ]
+  },
+  "download_method_direct": {
+    "en": "Direct · HTTP",
+    "locales": [
+      "fr"
+    ]
+  },
+  "download_method_torrent": {
+    "en": "BT / Magnet · P2P",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi"
+    ]
+  },
+  "download_settings_backend": {
+    "en": "Downloader",
+    "locales": [
+      "de",
+      "it",
+      "nl"
+    ]
+  },
+  "download_task_add_source_magnet": {
+    "en": "Magnet / link",
+    "locales": [
+      "it",
+      "pt-BR"
+    ]
+  },
+  "download_task_group_status": {
+    "en": "Status",
+    "locales": [
+      "de",
+      "id",
+      "nl",
+      "pt-BR"
+    ]
+  },
+  "download_task_kind_label": {
+    "en": "Type",
+    "locales": [
+      "fr",
+      "nl"
+    ]
+  },
+  "download_task_kind_transcribe": {
+    "en": "Transcription",
+    "locales": [
+      "fr"
+    ]
+  },
+  "download_task_pause": {
+    "en": "Pause",
+    "locales": [
+      "fr"
+    ]
+  },
+  "download_task_priority_normal": {
+    "en": "Normal",
+    "locales": [
+      "de",
+      "es",
+      "id",
+      "pt-BR",
+      "tr"
+    ]
+  },
+  "download_task_ratio": {
+    "en": "Ratio",
+    "locales": [
+      "es",
+      "fr",
+      "nl"
+    ]
+  },
+  "download_task_sort_status": {
+    "en": "Status",
+    "locales": [
+      "de",
+      "id",
+      "nl",
+      "pt-BR"
+    ]
+  },
+  "download_task_stage_download": {
+    "en": "Download",
+    "locales": [
+      "it",
+      "pt-BR"
+    ]
+  },
+  "download_task_stage_scrape": {
+    "en": "Scrape",
+    "locales": [
+      "id"
+    ]
+  },
+  "download_task_status_error": {
+    "en": "Error",
+    "locales": [
+      "es"
+    ]
+  },
+  "download_task_status_seeding": {
+    "en": "Seeding",
+    "locales": [
+      "id"
     ]
   },
   "extension_nsfw_badge": {
     "en": "NSFW",
     "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
       "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
+    ]
+  },
+  "feedback_category_bug": {
+    "en": "Problem",
+    "locales": [
+      "de"
+    ]
+  },
+  "feedback_category_suggestion": {
+    "en": "Suggestion",
+    "locales": [
+      "fr"
+    ]
+  },
+  "feedback_compose_body_field": {
+    "en": "Details",
+    "locales": [
+      "de",
+      "nl"
+    ]
+  },
+  "feedback_compose_screenshots": {
+    "en": "Screenshots (${n}/${max})",
+    "locales": [
+      "de"
+    ]
+  },
+  "feedback_compose_video_quality_original": {
+    "en": "Original",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "pt-BR"
+    ]
+  },
+  "feedback_compose_video_ready_original": {
+    "en": "Original · ${size}",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "pt-BR"
+    ]
+  },
+  "feedback_crash_kind_crash": {
+    "en": "crash",
+    "locales": [
+      "id",
+      "nl"
+    ]
+  },
+  "feedback_crash_kind_native": {
+    "en": "native crash",
+    "locales": [
+      "nl"
+    ]
+  },
+  "feedback_detail_video": {
+    "en": "Video (${size})",
+    "locales": [
+      "de",
+      "id",
+      "it",
+      "nl",
+      "tr",
+      "vi"
+    ]
+  },
+  "feedback_dev_contact": {
+    "en": "Contact",
+    "locales": [
+      "fr",
+      "nl"
+    ]
+  },
+  "feedback_dev_fix_commit": {
+    "en": "Commit ${sha}",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "nl",
+      "pt-BR",
+      "vi"
+    ]
+  },
+  "feedback_dev_log_title": {
+    "en": "Log · ${id}",
+    "locales": [
+      "id",
+      "it",
+      "pt-BR"
+    ]
+  },
+  "feedback_dev_screenshots": {
+    "en": "Screenshots",
+    "locales": [
+      "de"
+    ]
+  },
+  "feedback_dev_status": {
+    "en": "Status",
+    "locales": [
+      "de",
+      "id",
+      "nl",
+      "pt-BR"
+    ]
+  },
+  "feedback_dev_video": {
+    "en": "Video",
+    "locales": [
+      "de",
+      "id",
+      "it",
+      "nl",
+      "tr",
+      "vi"
     ]
   },
   "floating_ball_action_ai": {
     "en": "AI",
     "locales": [
+      "id",
       "ja",
+      "ko",
+      "nl",
+      "th",
+      "vi",
       "zh-CN",
       "zh-HK"
+    ]
+  },
+  "floating_lyric_visible_lines_auto": {
+    "en": "Auto",
+    "locales": [
+      "es"
+    ]
+  },
+  "font_library_axis_auto": {
+    "en": "Auto",
+    "locales": [
+      "es"
+    ]
+  },
+  "font_library_axis_grad": {
+    "en": "Grade",
+    "locales": [
+      "fr",
+      "id"
+    ]
+  },
+  "font_library_details": {
+    "en": "Details",
+    "locales": [
+      "de",
+      "nl"
+    ]
+  },
+  "font_library_filter_mono": {
+    "en": "Monospace",
+    "locales": [
+      "de",
+      "id"
+    ]
+  },
+  "font_library_filter_sans": {
+    "en": "Sans serif",
+    "locales": [
+      "id",
+      "it"
+    ]
+  },
+  "font_library_filter_serif": {
+    "en": "Serif",
+    "locales": [
+      "id",
+      "it"
+    ]
+  },
+  "font_library_filter_system": {
+    "en": "System",
+    "locales": [
+      "de"
+    ]
+  },
+  "font_library_sample_latin": {
+    "en": "Latin",
+    "locales": [
+      "fr",
+      "id",
+      "tr"
+    ]
+  },
+  "font_preview_horizontal": {
+    "en": "Horizontal",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "pt-BR"
+    ]
+  },
+  "font_preview_vertical": {
+    "en": "Vertical",
+    "locales": [
+      "es",
+      "fr",
+      "pt-BR"
+    ]
+  },
+  "font_source_file": {
+    "en": "File",
+    "locales": [
+      "it"
+    ]
+  },
+  "font_source_system": {
+    "en": "System",
+    "locales": [
+      "de"
+    ]
+  },
+  "font_target_app_ui_short": {
+    "en": "Interface",
+    "locales": [
+      "fr",
+      "nl",
+      "pt-BR"
+    ]
+  },
+  "font_target_game_lookup_short": {
+    "en": "Game",
+    "locales": [
+      "id",
+      "nl"
+    ]
+  },
+  "fushi_api_port_title": {
+    "en": "Port",
+    "locales": [
+      "de",
+      "fr",
+      "id"
+    ]
+  },
+  "gal_hook_style_presets_default_name": {
+    "en": "Preset $n",
+    "locales": [
+      "id",
+      "it"
+    ]
+  },
+  "gal_hook_text_direction_horizontal": {
+    "en": "Horizontal",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "pt-BR"
+    ]
+  },
+  "gal_hook_text_direction_vertical": {
+    "en": "Vertical",
+    "locales": [
+      "es",
+      "fr",
+      "pt-BR"
+    ]
+  },
+  "gal_hook_toolbar_label_auto_speak": {
+    "en": "Auto",
+    "locales": [
+      "de",
+      "es",
+      "it",
+      "nl",
+      "pt-BR"
+    ]
+  },
+  "gal_hook_toolbar_label_ocr_pause": {
+    "en": "Pause",
+    "locales": [
+      "de",
+      "fr"
+    ]
+  },
+  "gal_hook_toolbar_label_ocr_region": {
+    "en": "Area",
+    "locales": [
+      "id",
+      "it"
+    ]
+  },
+  "gal_mining_image_mode_screenshot": {
+    "en": "Screenshot",
+    "locales": [
+      "de",
+      "it"
+    ]
+  },
+  "game_collection_work_count": {
+    "en": "$n games",
+    "locales": [
+      "nl"
+    ]
+  },
+  "game_dashboard": {
+    "en": "Home",
+    "locales": [
+      "it"
+    ]
+  },
+  "game_detail_tab_edit": {
+    "en": "Edit",
+    "locales": [
+      "id"
+    ]
+  },
+  "game_edit_summary": {
+    "en": "Description",
+    "locales": [
+      "fr"
+    ]
+  },
+  "game_filter": {
+    "en": "Filter",
+    "locales": [
+      "de",
+      "id"
+    ]
+  },
+  "game_filter_tags": {
+    "en": "Tags",
+    "locales": [
+      "de",
+      "nl"
+    ]
+  },
+  "game_home_count_unit": {
+    "en": "games",
+    "locales": [
+      "nl"
+    ]
+  },
+  "game_home_timeline_sessions": {
+    "en": "${n} sessions · ${time}",
+    "locales": [
+      "fr"
+    ]
+  },
+  "game_japanese_locale_auto": {
+    "en": "Auto",
+    "locales": [
+      "es"
+    ]
+  },
+  "game_lookup_attached_mode": {
+    "en": "Mode",
+    "locales": [
+      "fr",
+      "id"
+    ]
+  },
+  "game_lookup_attached_native_status": {
+    "en": "Native",
+    "locales": [
+      "nl"
+    ]
+  },
+  "game_lookup_attached_provider": {
+    "en": "Provider",
+    "locales": [
+      "nl"
     ]
   },
   "game_metadata_igdb_client_id": {
     "en": "IGDB Client ID",
     "locales": [
       "ja",
+      "ko",
+      "nl",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
     ]
@@ -192,22 +2564,268 @@
     "en": "IGDB Client Secret",
     "locales": [
       "ja",
+      "ko",
+      "nl",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
+    ]
+  },
+  "game_phase_error": {
+    "en": "Error",
+    "locales": [
+      "es"
+    ]
+  },
+  "game_sort_name": {
+    "en": "Name",
+    "locales": [
+      "de"
+    ]
+  },
+  "game_stat_sessions": {
+    "en": "Sessions",
+    "locales": [
+      "fr"
+    ]
+  },
+  "game_stream_action_pad": {
+    "en": "Pad $button",
+    "locales": [
+      "it"
+    ]
+  },
+  "game_stream_game_mode": {
+    "en": "Game",
+    "locales": [
+      "id",
+      "nl"
+    ]
+  },
+  "game_stream_host_online": {
+    "en": "Online · $n games",
+    "locales": [
+      "nl"
+    ]
+  },
+  "game_stream_second_screen_auto": {
+    "en": "Auto",
+    "locales": [
+      "es"
+    ]
+  },
+  "game_stream_settings_bitrate": {
+    "en": "Bitrate",
+    "locales": [
+      "de",
+      "id",
+      "it",
+      "nl"
+    ]
+  },
+  "game_stream_settings_codec_auto": {
+    "en": "Auto",
+    "locales": [
+      "es"
+    ]
+  },
+  "game_stream_stats_target": {
+    "en": "Target",
+    "locales": [
+      "id"
     ]
   },
   "game_text_source_websocket": {
     "en": "WebSocket",
     "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
       "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
+    ]
+  },
+  "game_track_clips": {
+    "en": "Clips",
+    "locales": [
+      "de",
+      "es"
+    ]
+  },
+  "game_upscaling_auto": {
+    "en": "Auto",
+    "locales": [
+      "es"
+    ]
+  },
+  "glass_quality_minimal": {
+    "en": "Minimal",
+    "locales": [
+      "de",
+      "id"
+    ]
+  },
+  "glass_quality_premium": {
+    "en": "Premium",
+    "locales": [
+      "de",
+      "es",
+      "id",
+      "it",
+      "pt-BR"
+    ]
+  },
+  "glass_quality_solid": {
+    "en": "Solid",
+    "locales": [
+      "id"
+    ]
+  },
+  "glass_quality_standard": {
+    "en": "Standard",
+    "locales": [
+      "de",
+      "fr",
+      "it"
+    ]
+  },
+  "handlebar_audio": {
+    "en": "Audio",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "nl"
+    ]
+  },
+  "handlebar_furigana_plain": {
+    "en": "Furigana",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "nl",
+      "pt-BR",
+      "tr",
+      "vi"
+    ]
+  },
+  "home_nav_rail_style_standard": {
+    "en": "Standard",
+    "locales": [
+      "de",
+      "fr",
+      "it"
+    ]
+  },
+  "home_session_count": {
+    "en": "$n sessions",
+    "locales": [
+      "fr"
+    ]
+  },
+  "home_tracking_feed_sites": {
+    "en": "Sites",
+    "locales": [
+      "fr",
+      "nl",
+      "pt-BR"
+    ]
+  },
+  "home_tracking_feed_week_updates": {
+    "en": "Updates",
+    "locales": [
+      "de",
+      "nl"
+    ]
+  },
+  "import_destination_dialog": {
+    "en": "Dialog",
+    "locales": [
+      "de",
+      "id"
+    ]
+  },
+  "import_format_group_audio": {
+    "en": "Audio",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "nl"
+    ]
+  },
+  "import_format_group_playlist": {
+    "en": "Playlists",
+    "locales": [
+      "de",
+      "pt-BR"
+    ]
+  },
+  "import_format_group_video": {
+    "en": "Video",
+    "locales": [
+      "de",
+      "id",
+      "it",
+      "nl",
+      "tr",
+      "vi"
+    ]
+  },
+  "import_group_details": {
+    "en": "Details",
+    "locales": [
+      "de",
+      "nl"
+    ]
+  },
+  "import_group_source": {
+    "en": "Source",
+    "locales": [
+      "fr"
+    ]
+  },
+  "import_group_text": {
+    "en": "Text",
+    "locales": [
+      "de"
     ]
   },
   "interconnect_netcheck_addr_ok": {
     "en": "${kind} · ${ms} ms",
     "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
       "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
     ]
@@ -215,57 +2833,494 @@
   "interconnect_netcheck_kind_lan": {
     "en": "LAN IPv4",
     "locales": [
-      "ja"
+      "ja",
+      "ko",
+      "tr"
     ]
   },
   "interconnect_netcheck_kind_lan_v6": {
     "en": "LAN IPv6",
     "locales": [
-      "ja"
+      "ja",
+      "ko",
+      "tr"
     ]
   },
   "interconnect_netcheck_lan_title": {
     "en": "LAN IPv4",
     "locales": [
-      "ja"
+      "ja",
+      "ko",
+      "tr"
     ]
   },
   "interconnect_peer_address_kind_ipv6": {
     "en": "IPv6",
     "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
       "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
+    ]
+  },
+  "interconnect_peer_address_kind_public": {
+    "en": "Internet",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "nl",
+      "pt-BR",
+      "vi"
+    ]
+  },
+  "interconnect_remote_debug_minutes": {
+    "en": "$n min",
+    "locales": [
+      "es",
+      "fr",
+      "it",
+      "nl",
+      "pt-BR"
+    ]
+  },
+  "jellyfin_routes_title": {
+    "en": "Routes",
+    "locales": [
+      "fr",
+      "nl"
+    ]
+  },
+  "kavita_name_label": {
+    "en": "Name",
+    "locales": [
+      "de"
     ]
   },
   "kavita_source_name": {
     "en": "Kavita",
     "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
       "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
+    ]
+  },
+  "leaderboard_header_account": {
+    "en": "Account",
+    "locales": [
+      "it",
+      "nl"
+    ]
+  },
+  "leaderboard_kind_game": {
+    "en": "Games",
+    "locales": [
+      "nl"
+    ]
+  },
+  "leaderboard_kind_manga": {
+    "en": "Manga",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "nl",
+      "tr",
+      "vi"
+    ]
+  },
+  "leaderboard_kind_video": {
+    "en": "Videos",
+    "locales": [
+      "de"
+    ]
+  },
+  "leaderboard_signin_email": {
+    "en": "Email",
+    "locales": [
+      "id",
+      "it",
+      "vi"
+    ]
+  },
+  "leaderboard_signin_nickname": {
+    "en": "Nickname",
+    "locales": [
+      "it"
+    ]
+  },
+  "leaderboard_title": {
+    "en": "Ranking",
+    "locales": [
+      "pt-BR"
+    ]
+  },
+  "leaderboard_window_week": {
+    "en": "Week",
+    "locales": [
+      "nl"
+    ]
+  },
+  "library_layout_collage": {
+    "en": "Collage",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "it",
+      "nl"
+    ]
+  },
+  "library_organize_domain_games": {
+    "en": "Games",
+    "locales": [
+      "nl"
+    ]
+  },
+  "library_organize_domain_manga": {
+    "en": "Manga",
+    "locales": [
+      "de",
+      "es",
+      "id",
+      "it",
+      "nl",
+      "tr",
+      "vi"
+    ]
+  },
+  "library_organize_domain_video": {
+    "en": "Videos",
+    "locales": [
+      "de"
+    ]
+  },
+  "library_organize_trigger_manual": {
+    "en": "Manual",
+    "locales": [
+      "es",
+      "id",
+      "pt-BR"
     ]
   },
   "library_view_audiobookshelf": {
     "en": "Audiobookshelf",
     "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
       "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
+    ]
+  },
+  "library_view_online": {
+    "en": "Online",
+    "locales": [
+      "de",
+      "id",
+      "it",
+      "nl",
+      "pt-BR"
+    ]
+  },
+  "library_view_sources": {
+    "en": "Sources",
+    "locales": [
+      "fr"
+    ]
+  },
+  "listening_reminder_interval_option": {
+    "en": "${n} min",
+    "locales": [
+      "es",
+      "fr",
+      "it",
+      "nl",
+      "pt-BR"
+    ]
+  },
+  "manga_audio_emotion_neutral": {
+    "en": "Neutral",
+    "locales": [
+      "de"
+    ]
+  },
+  "manga_audio_emotion_surprise": {
+    "en": "Surprise",
+    "locales": [
+      "fr"
+    ]
+  },
+  "manga_audio_emotion_tension": {
+    "en": "Tension",
+    "locales": [
+      "fr"
+    ]
+  },
+  "manga_audio_kind_monologue": {
+    "en": "Monologue",
+    "locales": [
+      "fr"
+    ]
+  },
+  "manga_audio_kind_narration": {
+    "en": "Narration",
+    "locales": [
+      "fr"
+    ]
+  },
+  "manga_audio_line_page": {
+    "en": "Page ${page} · ${speaker}",
+    "locales": [
+      "fr"
+    ]
+  },
+  "manga_audio_ms_value": {
+    "en": "${ms} ms",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "it",
+      "nl",
+      "pt-BR",
+      "tr",
+      "vi"
+    ]
+  },
+  "manga_audio_page": {
+    "en": "Page ${page}",
+    "locales": [
+      "fr"
+    ]
+  },
+  "manga_audio_status_page": {
+    "en": "Page $page",
+    "locales": [
+      "fr"
+    ]
+  },
+  "manga_audio_voice_narration": {
+    "en": "Narration",
+    "locales": [
+      "fr"
+    ]
+  },
+  "manga_audio_workbench_has_audio": {
+    "en": "Audio",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "nl"
+    ]
+  },
+  "manga_library": {
+    "en": "Manga",
+    "locales": [
+      "de",
+      "es",
+      "id",
+      "it",
+      "nl",
+      "tr"
+    ]
+  },
+  "manga_nav_tab_pages": {
+    "en": "Pages",
+    "locales": [
+      "fr"
     ]
   },
   "manga_ocr_engine_google_lens": {
     "en": "Google Lens",
     "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
       "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
+    ]
+  },
+  "manga_ocr_engine_local_model": {
+    "en": "Local · $model",
+    "locales": [
+      "es",
+      "fr",
+      "pt-BR"
+    ]
+  },
+  "manga_ocr_manager_pause": {
+    "en": "Pause",
+    "locales": [
+      "fr"
+    ]
+  },
+  "manga_ocr_section": {
+    "en": "Manga OCR",
+    "locales": [
+      "tr"
+    ]
+  },
+  "manga_ocr_wizard_page_progress": {
+    "en": "Page $done / $total",
+    "locales": [
+      "fr"
+    ]
+  },
+  "manga_online_queue_progress": {
+    "en": "Volume $done / $total",
+    "locales": [
+      "id",
+      "it",
+      "pt-BR"
+    ]
+  },
+  "manga_panel_index": {
+    "en": "Panel $index",
+    "locales": [
+      "de",
+      "id",
+      "tr"
+    ]
+  },
+  "manga_reader_contrast": {
+    "en": "Contrast",
+    "locales": [
+      "nl"
+    ]
+  },
+  "manga_reader_general": {
+    "en": "General",
+    "locales": [
+      "es"
+    ]
+  },
+  "manga_reader_group_color": {
+    "en": "Color",
+    "locales": [
+      "es"
+    ]
+  },
+  "manga_reader_group_hints": {
+    "en": "Hints",
+    "locales": [
+      "nl"
+    ]
+  },
+  "manga_reader_group_page": {
+    "en": "Page",
+    "locales": [
+      "fr"
+    ]
+  },
+  "manga_reader_ocr_manual": {
+    "en": "Manual",
+    "locales": [
+      "es",
+      "id",
+      "pt-BR"
+    ]
+  },
+  "manga_reader_saturation": {
+    "en": "Saturation",
+    "locales": [
+      "fr"
+    ]
+  },
+  "manga_reader_scope_global": {
+    "en": "Global",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "pt-BR"
+    ]
+  },
+  "manga_reader_tab_filters": {
+    "en": "Filters",
+    "locales": [
+      "nl"
+    ]
+  },
+  "manga_reader_tab_mode": {
+    "en": "Mode",
+    "locales": [
+      "fr",
+      "id"
     ]
   },
   "manga_reader_tab_ocr": {
     "en": "OCR",
     "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
       "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
     ]
@@ -273,23 +3328,511 @@
   "manga_reader_tap_kindle": {
     "en": "Kindle",
     "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
       "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
+    ]
+  },
+  "manga_reading_mode_webtoon": {
+    "en": "Webtoon",
+    "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "nl",
+      "pt-BR",
+      "tr",
+      "vi"
     ]
   },
   "manga_tap_zone_layout_kindle": {
     "en": "Kindle",
     "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
       "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
+    ]
+  },
+  "manga_zoom": {
+    "en": "Zoom",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "it",
+      "pt-BR"
+    ]
+  },
+  "media_banner_action": {
+    "en": "Banner…",
+    "locales": [
+      "de",
+      "es",
+      "id",
+      "it",
+      "nl",
+      "pt-BR",
+      "vi"
+    ]
+  },
+  "media_banner_image_label": {
+    "en": "Image $index",
+    "locales": [
+      "fr"
+    ]
+  },
+  "media_banner_page_label": {
+    "en": "Page $page",
+    "locales": [
+      "fr"
+    ]
+  },
+  "media_banner_source_online": {
+    "en": "Online",
+    "locales": [
+      "de",
+      "id",
+      "it",
+      "nl",
+      "pt-BR"
+    ]
+  },
+  "media_banner_title": {
+    "en": "Banner",
+    "locales": [
+      "de",
+      "es",
+      "id",
+      "it",
+      "nl",
+      "pt-BR",
+      "vi"
+    ]
+  },
+  "media_collection_episode_streams": {
+    "en": "Streams",
+    "locales": [
+      "de",
+      "nl",
+      "pt-BR"
+    ]
+  },
+  "media_collection_episode_streams_source": {
+    "en": "Streams · ${source}",
+    "locales": [
+      "de",
+      "nl",
+      "pt-BR"
+    ]
+  },
+  "media_import_segment_extensions": {
+    "en": "Extensions",
+    "locales": [
+      "fr"
+    ]
+  },
+  "media_import_segment_sources": {
+    "en": "Sources",
+    "locales": [
+      "fr"
+    ]
+  },
+  "media_jump_history_setting_auto_hide_minutes": {
+    "en": "${minutes} min",
+    "locales": [
+      "es",
+      "fr",
+      "it",
+      "nl",
+      "pt-BR"
+    ]
+  },
+  "media_link_editor_relation": {
+    "en": "Relation",
+    "locales": [
+      "fr"
+    ]
+  },
+  "media_link_group_anime": {
+    "en": "Anime",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "nl",
+      "pt-BR",
+      "tr",
+      "vi"
+    ]
+  },
+  "media_link_group_game": {
+    "en": "Games",
+    "locales": [
+      "nl"
+    ]
+  },
+  "media_link_group_manga": {
+    "en": "Manga",
+    "locales": [
+      "de",
+      "es",
+      "id",
+      "it",
+      "nl",
+      "tr",
+      "vi"
+    ]
+  },
+  "media_link_kind_game": {
+    "en": "Game",
+    "locales": [
+      "id",
+      "nl",
+      "vi"
+    ]
+  },
+  "media_link_kind_music_album": {
+    "en": "Album",
+    "locales": [
+      "de",
+      "fr",
+      "id",
+      "it",
+      "nl",
+      "vi"
+    ]
+  },
+  "media_link_kind_video_episode": {
+    "en": "Video",
+    "locales": [
+      "de",
+      "id",
+      "it",
+      "nl",
+      "tr",
+      "vi"
+    ]
+  },
+  "media_link_relation_adaptation": {
+    "en": "Adaptation",
+    "locales": [
+      "fr"
+    ]
+  },
+  "media_link_relation_cast": {
+    "en": "Cast",
+    "locales": [
+      "it",
+      "nl"
+    ]
+  },
+  "media_link_relation_soundtrack": {
+    "en": "Soundtrack",
+    "locales": [
+      "de",
+      "id",
+      "nl"
+    ]
+  },
+  "media_link_role_original": {
+    "en": "Original",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "pt-BR"
+    ]
+  },
+  "media_link_series_spin_off": {
+    "en": "Spin-off",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "nl",
+      "pt-BR"
+    ]
+  },
+  "media_link_series_volumes": {
+    "en": "$count volumes",
+    "locales": [
+      "fr",
+      "pt-BR"
+    ]
+  },
+  "media_privacy_action": {
+    "en": "Privacy",
+    "locales": [
+      "it",
+      "nl"
+    ]
+  },
+  "media_privacy_level_public": {
+    "en": "Public",
+    "locales": [
+      "fr"
+    ]
+  },
+  "media_server_item_folder": {
+    "en": "Folder",
+    "locales": [
+      "id"
+    ]
+  },
+  "media_server_sort_name": {
+    "en": "Name",
+    "locales": [
+      "de"
+    ]
+  },
+  "media_server_version_count": {
+    "en": "$n versions",
+    "locales": [
+      "fr"
+    ]
+  },
+  "media_server_versions": {
+    "en": "Versions",
+    "locales": [
+      "fr"
+    ]
+  },
+  "media_source_count_game": {
+    "en": "$n games",
+    "locales": [
+      "nl"
+    ]
+  },
+  "media_source_count_manga": {
+    "en": "$n volumes",
+    "locales": [
+      "pt-BR"
+    ]
+  },
+  "media_source_privacy_action": {
+    "en": "Privacy",
+    "locales": [
+      "it",
+      "nl"
+    ]
+  },
+  "media_stats_sessions": {
+    "en": "Sessions",
+    "locales": [
+      "fr"
+    ]
+  },
+  "media_tracking_anime": {
+    "en": "Anime",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "it",
+      "nl",
+      "pt-BR",
+      "tr",
+      "vi"
+    ]
+  },
+  "media_tracking_episode": {
+    "en": "Episode",
+    "locales": [
+      "id"
+    ]
+  },
+  "media_tracking_kind_live_action": {
+    "en": "Live action",
+    "locales": [
+      "id",
+      "it"
+    ]
+  },
+  "media_tracking_kind_video": {
+    "en": "Video",
+    "locales": [
+      "de",
+      "id",
+      "it",
+      "nl",
+      "tr",
+      "vi"
+    ]
+  },
+  "media_tracking_link_episodes_one": {
+    "en": "$count episode",
+    "locales": [
+      "id"
+    ]
+  },
+  "media_tracking_link_site_label": {
+    "en": "Site",
+    "locales": [
+      "fr",
+      "nl",
+      "pt-BR",
+      "tr"
+    ]
+  },
+  "media_tracking_link_unit_episode_n": {
+    "en": "Episode $n",
+    "locales": [
+      "id"
+    ]
+  },
+  "media_tracking_manga": {
+    "en": "Manga",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "nl",
+      "tr"
+    ]
+  },
+  "media_tracking_novel": {
+    "en": "Novel",
+    "locales": [
+      "id"
+    ]
+  },
+  "media_tracking_page_title": {
+    "en": "Tracking",
+    "locales": [
+      "de"
+    ]
+  },
+  "media_tracking_plugins_details_action": {
+    "en": "Details",
+    "locales": [
+      "de",
+      "nl"
+    ]
+  },
+  "media_tracking_plugins_site_label": {
+    "en": "Site",
+    "locales": [
+      "fr",
+      "nl",
+      "pt-BR",
+      "tr"
+    ]
+  },
+  "media_tracking_plugins_update_version": {
+    "en": "Version $from → $to",
+    "locales": [
+      "de",
+      "fr"
+    ]
+  },
+  "media_tracking_plugins_version_label": {
+    "en": "Version $version",
+    "locales": [
+      "de",
+      "fr"
+    ]
+  },
+  "media_tracking_track_suggestions": {
+    "en": "Suggestions",
+    "locales": [
+      "fr"
+    ]
+  },
+  "media_tracking_track_volumes": {
+    "en": "$count volumes",
+    "locales": [
+      "fr",
+      "pt-BR"
+    ]
+  },
+  "media_tracking_track_volumes_one": {
+    "en": "$count volume",
+    "locales": [
+      "fr",
+      "id",
+      "it",
+      "pt-BR"
+    ]
+  },
+  "media_tracking_volume": {
+    "en": "Volume",
+    "locales": [
+      "id",
+      "it",
+      "pt-BR"
+    ]
+  },
+  "mihon_extension_download_count": {
+    "en": "${count} downloads",
+    "locales": [
+      "nl",
+      "pt-BR"
+    ]
+  },
+  "mihon_install_source_count": {
+    "en": "$n sources",
+    "locales": [
+      "fr"
+    ]
+  },
+  "mihon_store_extension_count": {
+    "en": "$count extensions",
+    "locales": [
+      "fr"
     ]
   },
   "mining_audio_format_aac": {
     "en": "AAC",
     "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
       "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
     ]
@@ -297,7 +3840,20 @@
   "mining_audio_format_mp3": {
     "en": "MP3",
     "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
       "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
     ]
@@ -305,83 +3861,824 @@
   "mining_audio_pad_readout": {
     "en": "${ms} ms",
     "locales": [
-      "ja"
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "ja",
+      "nl",
+      "pt-BR",
+      "tr",
+      "vi"
+    ]
+  },
+  "mining_audio_quality_detail_mono": {
+    "en": "Mono, $kbps kbps",
+    "locales": [
+      "es",
+      "id",
+      "it",
+      "nl",
+      "pt-BR",
+      "tr"
+    ]
+  },
+  "mining_audio_quality_detail_stereo": {
+    "en": "Stereo, $kbps kbps",
+    "locales": [
+      "id",
+      "it",
+      "nl",
+      "tr",
+      "vi"
+    ]
+  },
+  "mining_audio_quality_standard": {
+    "en": "Standard",
+    "locales": [
+      "de",
+      "fr",
+      "it"
     ]
   },
   "mining_image_quality_hd": {
     "en": "HD",
     "locales": [
-      "ja"
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "ja",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi"
+    ]
+  },
+  "mining_image_quality_standard": {
+    "en": "Standard",
+    "locales": [
+      "de",
+      "fr",
+      "it"
+    ]
+  },
+  "music_apple_music_section_genres": {
+    "en": "Genres",
+    "locales": [
+      "de",
+      "fr",
+      "nl"
+    ]
+  },
+  "music_apple_music_section_home": {
+    "en": "Home",
+    "locales": [
+      "it"
+    ]
+  },
+  "music_apple_music_section_radio": {
+    "en": "Radio",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "nl",
+      "vi"
+    ]
+  },
+  "music_apple_music_section_stations": {
+    "en": "Stations",
+    "locales": [
+      "fr",
+      "nl"
+    ]
+  },
+  "music_apple_music_station_live": {
+    "en": "Live",
+    "locales": [
+      "de",
+      "nl"
+    ]
+  },
+  "music_cd_album_name": {
+    "en": "Audio CD",
+    "locales": [
+      "th",
+      "vi"
+    ]
+  },
+  "music_cd_disc_kicker": {
+    "en": "Disc",
+    "locales": [
+      "de"
+    ]
+  },
+  "music_cd_kicker": {
+    "en": "Album · CD",
+    "locales": [
+      "de",
+      "fr",
+      "id",
+      "it",
+      "vi"
+    ]
+  },
+  "music_cd_version_heading": {
+    "en": "Version $n · $label",
+    "locales": [
+      "de",
+      "fr"
+    ]
+  },
+  "music_cd_versions_count": {
+    "en": "$count versions",
+    "locales": [
+      "fr"
+    ]
+  },
+  "music_crossfade_title": {
+    "en": "Crossfade",
+    "locales": [
+      "id",
+      "pt-BR"
+    ]
+  },
+  "music_detail_info_source": {
+    "en": "Source",
+    "locales": [
+      "fr"
+    ]
+  },
+  "music_detail_kind_album": {
+    "en": "Album",
+    "locales": [
+      "de",
+      "fr",
+      "id",
+      "it",
+      "nl",
+      "vi"
+    ]
+  },
+  "music_device_offline_label": {
+    "en": "${name} (offline)",
+    "locales": [
+      "de"
+    ]
+  },
+  "music_disc_label": {
+    "en": "Disc $n",
+    "locales": [
+      "de"
+    ]
+  },
+  "music_dlsite_field_circle": {
+    "en": "Circle",
+    "locales": [
+      "de",
+      "id",
+      "nl",
+      "vi"
+    ]
+  },
+  "music_dlsite_field_downloads": {
+    "en": "Downloads",
+    "locales": [
+      "de",
+      "nl",
+      "pt-BR"
+    ]
+  },
+  "music_dlsite_field_illustration": {
+    "en": "Illustration",
+    "locales": [
+      "de",
+      "fr"
+    ]
+  },
+  "music_dlsite_field_scenario": {
+    "en": "Scenario",
+    "locales": [
+      "nl"
     ]
   },
   "music_dlsite_section_title": {
     "en": "DLsite",
     "locales": [
-      "ja"
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi"
+    ]
+  },
+  "music_dlsite_tags": {
+    "en": "Tags",
+    "locales": [
+      "de",
+      "nl"
+    ]
+  },
+  "music_effects_balance_title": {
+    "en": "Balance",
+    "locales": [
+      "de",
+      "es",
+      "fr"
+    ]
+  },
+  "music_effects_bass_title": {
+    "en": "Bass",
+    "locales": [
+      "de",
+      "id"
+    ]
+  },
+  "music_effects_limiter_short": {
+    "en": "Limiter",
+    "locales": [
+      "de",
+      "id",
+      "it",
+      "nl"
+    ]
+  },
+  "music_effects_mono_title": {
+    "en": "Mono",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "nl",
+      "pt-BR",
+      "tr"
+    ]
+  },
+  "music_effects_panel_bitperfect": {
+    "en": "Pass-through · bit-perfect",
+    "locales": [
+      "id",
+      "it"
+    ]
+  },
+  "music_effects_treble_title": {
+    "en": "Treble",
+    "locales": [
+      "id"
+    ]
+  },
+  "music_eq_preamp_title": {
+    "en": "Preamp",
+    "locales": [
+      "id"
+    ]
+  },
+  "music_eq_preset_jazz": {
+    "en": "Jazz",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "nl",
+      "pt-BR",
+      "vi"
+    ]
+  },
+  "music_eq_preset_pop": {
+    "en": "Pop",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "nl",
+      "pt-BR",
+      "tr",
+      "vi"
+    ]
+  },
+  "music_eq_preset_rock": {
+    "en": "Rock",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "nl",
+      "pt-BR",
+      "tr",
+      "vi"
+    ]
+  },
+  "music_eq_preset_title": {
+    "en": "Preset",
+    "locales": [
+      "id",
+      "it"
+    ]
+  },
+  "music_eq_preset_vocal": {
+    "en": "Vocal",
+    "locales": [
+      "pt-BR"
+    ]
+  },
+  "music_eq_title": {
+    "en": "Equalizer",
+    "locales": [
+      "de",
+      "nl"
     ]
   },
   "music_hi_res_badge": {
     "en": "Hi-Res",
     "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
       "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
+    ]
+  },
+  "music_import_group_disc": {
+    "en": "Discs",
+    "locales": [
+      "de"
+    ]
+  },
+  "music_lyrics_backdrop_kind_cover": {
+    "en": "Cover",
+    "locales": [
+      "de"
+    ]
+  },
+  "music_lyrics_backdrop_kind_fluid": {
+    "en": "Fluid",
+    "locales": [
+      "de"
+    ]
+  },
+  "music_lyrics_backdrop_kind_image": {
+    "en": "Image",
+    "locales": [
+      "fr"
     ]
   },
   "music_lyrics_backdrop_kind_mv": {
     "en": "MV",
     "locales": [
+      "ar",
+      "de",
+      "es",
+      "id",
+      "it",
       "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
+    ]
+  },
+  "music_lyrics_offset_title": {
+    "en": "Offset",
+    "locales": [
+      "id"
+    ]
+  },
+  "music_lyrics_offset_value": {
+    "en": "Offset $ms ms",
+    "locales": [
+      "id"
+    ]
+  },
+  "music_lyrics_section_animation": {
+    "en": "Animation",
+    "locales": [
+      "de",
+      "fr"
+    ]
+  },
+  "music_lyrics_section_layout": {
+    "en": "Layout",
+    "locales": [
+      "de",
+      "it",
+      "pt-BR"
+    ]
+  },
+  "music_lyrics_section_sources": {
+    "en": "Sources",
+    "locales": [
+      "fr"
+    ]
+  },
+  "music_mv_from_anime": {
+    "en": "Anime OP / ED",
+    "locales": [
+      "tr"
+    ]
+  },
+  "music_mv_offset_later": {
+    "en": "Video 100 ms later",
+    "locales": [
+      "nl"
+    ]
+  },
+  "music_mv_offset_value": {
+    "en": "Offset $ms ms",
+    "locales": [
+      "id"
+    ]
+  },
+  "music_plugin_artist_tab_details": {
+    "en": "Details",
+    "locales": [
+      "de",
+      "nl"
+    ]
+  },
+  "music_plugin_relayed_via": {
+    "en": "Via ${name}",
+    "locales": [
+      "fr",
+      "nl",
+      "pt-BR"
+    ]
+  },
+  "music_plugin_stat_mvs": {
+    "en": "${count} MVs",
+    "locales": [
+      "de",
+      "pt-BR"
+    ]
+  },
+  "music_plugin_wide_card_subtitles": {
+    "en": "Subs",
+    "locales": [
+      "es",
+      "nl"
+    ]
+  },
+  "music_plugins_version": {
+    "en": "Version $version",
+    "locales": [
+      "de",
+      "fr"
     ]
   },
   "music_quality_hires": {
     "en": "Hi-Res",
     "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
       "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
+    ]
+  },
+  "music_quality_lossless": {
+    "en": "Lossless",
+    "locales": [
+      "id",
+      "it",
+      "nl",
+      "vi"
     ]
   },
   "music_quality_lossless_hint": {
     "en": "FLAC 16 bit / 44.1 kHz",
     "locales": [
+      "id",
+      "it",
       "ja",
+      "ko",
+      "vi",
       "zh-CN",
       "zh-HK"
+    ]
+  },
+  "music_quality_standard": {
+    "en": "Standard",
+    "locales": [
+      "de",
+      "fr",
+      "it"
+    ]
+  },
+  "music_queue_duration_hours": {
+    "en": "$hours h $minutes min",
+    "locales": [
+      "es",
+      "fr",
+      "it",
+      "pt-BR"
+    ]
+  },
+  "music_queue_duration_minutes": {
+    "en": "$minutes min",
+    "locales": [
+      "es",
+      "fr",
+      "it",
+      "nl",
+      "pt-BR"
     ]
   },
   "music_replaygain_title": {
     "en": "ReplayGain",
     "locales": [
-      "ja"
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi"
+    ]
+  },
+  "music_scrape_section": {
+    "en": "Identification",
+    "locales": [
+      "fr"
+    ]
+  },
+  "music_search_source_local": {
+    "en": "Local",
+    "locales": [
+      "es",
+      "fr",
+      "pt-BR"
+    ]
+  },
+  "music_section_albums": {
+    "en": "Albums",
+    "locales": [
+      "fr",
+      "nl"
+    ]
+  },
+  "music_section_discs": {
+    "en": "Discs",
+    "locales": [
+      "de"
+    ]
+  },
+  "music_section_home": {
+    "en": "Home",
+    "locales": [
+      "it"
+    ]
+  },
+  "music_section_playlists": {
+    "en": "Playlists",
+    "locales": [
+      "de",
+      "fr",
+      "pt-BR"
+    ]
+  },
+  "music_server_album_count": {
+    "en": "$count albums",
+    "locales": [
+      "fr",
+      "nl"
+    ]
+  },
+  "music_server_bitrate_original": {
+    "en": "Original",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "pt-BR"
+    ]
+  },
+  "music_server_field_name": {
+    "en": "Name (optional)",
+    "locales": [
+      "de"
+    ]
+  },
+  "music_server_field_password": {
+    "en": "Password",
+    "locales": [
+      "it"
+    ]
+  },
+  "music_server_section_genres": {
+    "en": "Genres",
+    "locales": [
+      "de",
+      "fr",
+      "nl"
     ]
   },
   "music_signal_path_bit_perfect": {
     "en": "Bit-perfect",
     "locales": [
+      "es",
+      "fr",
+      "id",
+      "it",
       "ja",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
+    ]
+  },
+  "music_signal_path_decoder": {
+    "en": "Decoder",
+    "locales": [
+      "de",
+      "nl"
     ]
   },
   "music_signal_path_dsp": {
     "en": "DSP",
     "locales": [
-      "ja"
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi"
+    ]
+  },
+  "music_signal_path_output": {
+    "en": "Output",
+    "locales": [
+      "id"
+    ]
+  },
+  "music_signal_path_source": {
+    "en": "Source",
+    "locales": [
+      "fr"
+    ]
+  },
+  "music_signal_stage_crossfade": {
+    "en": "Crossfade",
+    "locales": [
+      "id",
+      "pt-BR"
     ]
   },
   "music_signal_stage_replay_gain": {
     "en": "ReplayGain",
     "locales": [
-      "ja"
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi"
+    ]
+  },
+  "music_signal_stage_resampler": {
+    "en": "Resampling",
+    "locales": [
+      "de",
+      "id",
+      "nl"
+    ]
+  },
+  "music_sleep_minutes": {
+    "en": "$n min",
+    "locales": [
+      "es",
+      "fr",
+      "it",
+      "nl",
+      "pt-BR"
+    ]
+  },
+  "music_sources_plugin_subtitle": {
+    "en": "Plugin",
+    "locales": [
+      "de",
+      "fr",
+      "id",
+      "it",
+      "pt-BR",
+      "vi"
+    ]
+  },
+  "music_sources_region": {
+    "en": "Region",
+    "locales": [
+      "de"
+    ]
+  },
+  "music_tag_field_album": {
+    "en": "Album",
+    "locales": [
+      "de",
+      "fr",
+      "id",
+      "it",
+      "nl",
+      "vi"
+    ]
+  },
+  "music_tag_field_date": {
+    "en": "Date",
+    "locales": [
+      "fr"
     ]
   },
   "music_theme_song_role_ed": {
     "en": "ED",
     "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
       "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
     ]
@@ -389,7 +4686,20 @@
   "music_theme_song_role_op": {
     "en": "OP",
     "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
       "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
     ]
@@ -397,71 +4707,1765 @@
   "music_track_mv_badge": {
     "en": "MV",
     "locales": [
+      "ar",
+      "de",
+      "es",
+      "id",
+      "it",
       "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
+    ]
+  },
+  "music_versions_cover": {
+    "en": "Cover",
+    "locales": [
+      "de",
+      "id",
+      "it",
+      "nl",
+      "pt-BR",
+      "tr",
+      "vi"
+    ]
+  },
+  "music_versions_live": {
+    "en": "Live",
+    "locales": [
+      "de",
+      "id",
+      "it",
+      "nl",
+      "vi"
+    ]
+  },
+  "music_versions_original": {
+    "en": "Original",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "pt-BR"
+    ]
+  },
+  "music_view_plugins": {
+    "en": "Plugins",
+    "locales": [
+      "de",
+      "fr",
+      "pt-BR"
+    ]
+  },
+  "music_visualizer_assets_count": {
+    "en": "$n images",
+    "locales": [
+      "fr"
+    ]
+  },
+  "music_visualizer_background_latent": {
+    "en": "Latent",
+    "locales": [
+      "de",
+      "fr",
+      "ko",
+      "nl",
+      "th",
+      "vi"
+    ]
+  },
+  "music_visualizer_background_latent_display_dithering": {
+    "en": "Pixels",
+    "locales": [
+      "fr",
+      "nl",
+      "pt-BR"
+    ]
+  },
+  "music_visualizer_background_latent_display_mesh": {
+    "en": "Fluid",
+    "locales": [
+      "de"
+    ]
+  },
+  "music_visualizer_background_monet": {
+    "en": "Monet",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "nl",
+      "pt-BR",
+      "th",
+      "tr",
+      "vi"
+    ]
+  },
+  "music_visualizer_background_nomand": {
+    "en": "Nomand",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "ko",
+      "nl",
+      "pt-BR",
+      "th",
+      "tr",
+      "vi"
+    ]
+  },
+  "music_visualizer_background_nomand_contrast": {
+    "en": "Contrast",
+    "locales": [
+      "nl"
+    ]
+  },
+  "music_visualizer_background_nomand_effect": {
+    "en": "Effect",
+    "locales": [
+      "nl"
+    ]
+  },
+  "music_visualizer_background_nomand_effect_dithering": {
+    "en": "Pixel art",
+    "locales": [
+      "es",
+      "fr",
+      "it",
+      "pt-BR",
+      "vi"
+    ]
+  },
+  "music_visualizer_background_sora": {
+    "en": "Sora",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "ko",
+      "nl",
+      "pt-BR",
+      "th",
+      "tr",
+      "vi"
+    ]
+  },
+  "music_visualizer_background_source_cover": {
+    "en": "Cover",
+    "locales": [
+      "de"
+    ]
+  },
+  "music_visualizer_background_url_source": {
+    "en": "Source",
+    "locales": [
+      "fr"
+    ]
+  },
+  "music_visualizer_cappella_avatar_cover": {
+    "en": "Cover",
+    "locales": [
+      "de"
+    ]
+  },
+  "music_visualizer_hanabi_color_mode": {
+    "en": "Palette",
+    "locales": [
+      "fr"
+    ]
+  },
+  "music_visualizer_intensity_normal": {
+    "en": "Normal",
+    "locales": [
+      "de",
+      "es",
+      "id",
+      "pt-BR",
+      "tr"
+    ]
+  },
+  "music_visualizer_lumiere_line_art": {
+    "en": "Line art",
+    "locales": [
+      "it"
+    ]
+  },
+  "music_visualizer_machi_focus_manual": {
+    "en": "Manual",
+    "locales": [
+      "es",
+      "id",
+      "pt-BR"
+    ]
+  },
+  "music_visualizer_machi_scene_konbini": {
+    "en": "Konbini",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "nl",
+      "pt-BR",
+      "tr",
+      "vi"
+    ]
+  },
+  "music_visualizer_machi_tilt_shift": {
+    "en": "Tilt-shift",
+    "locales": [
+      "es",
+      "fr",
+      "id",
+      "it",
+      "nl",
+      "pt-BR",
+      "tr",
+      "vi"
+    ]
+  },
+  "music_visualizer_machi_view_zoom": {
+    "en": "Zoom",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "pt-BR"
+    ]
+  },
+  "music_visualizer_metaphor_flow": {
+    "en": "Fluid",
+    "locales": [
+      "de"
+    ]
+  },
+  "music_visualizer_metaphor_grain": {
+    "en": "Grain",
+    "locales": [
+      "fr"
+    ]
+  },
+  "music_visualizer_metaphor_transitions": {
+    "en": "Transitions",
+    "locales": [
+      "fr"
+    ]
+  },
+  "music_visualizer_mode_cappella": {
+    "en": "Cappella",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "ko",
+      "nl",
+      "pt-BR",
+      "th",
+      "tr",
+      "vi"
+    ]
+  },
+  "music_visualizer_mode_claddagh": {
+    "en": "Claddagh",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "ko",
+      "nl",
+      "pt-BR",
+      "th",
+      "tr",
+      "vi"
+    ]
+  },
+  "music_visualizer_mode_diorama": {
+    "en": "Diorama",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "ko",
+      "nl",
+      "pt-BR",
+      "th",
+      "tr",
+      "vi"
+    ]
+  },
+  "music_visualizer_mode_fume": {
+    "en": "Fume",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "ko",
+      "nl",
+      "pt-BR",
+      "th",
+      "tr",
+      "vi"
+    ]
+  },
+  "music_visualizer_mode_hanabi": {
+    "en": "Hanabi",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "ko",
+      "nl",
+      "pt-BR",
+      "th",
+      "tr",
+      "vi"
+    ]
+  },
+  "music_visualizer_mode_lumiere": {
+    "en": "Lumiere",
+    "locales": [
+      "de",
+      "es",
+      "id",
+      "it",
+      "ko",
+      "nl",
+      "pt-BR",
+      "th",
+      "tr",
+      "vi"
+    ]
+  },
+  "music_visualizer_mode_luminous": {
+    "en": "Luminous",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "ko",
+      "nl",
+      "pt-BR",
+      "th",
+      "vi"
+    ]
+  },
+  "music_visualizer_mode_machi": {
+    "en": "Machi",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "ko",
+      "nl",
+      "pt-BR",
+      "th",
+      "tr",
+      "vi"
+    ]
+  },
+  "music_visualizer_mode_metaphor": {
+    "en": "Metaphor",
+    "locales": [
+      "de",
+      "ko",
+      "nl",
+      "th",
+      "vi"
+    ]
+  },
+  "music_visualizer_mode_mindscape": {
+    "en": "Mindscape",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "ko",
+      "nl",
+      "th",
+      "vi"
+    ]
+  },
+  "music_visualizer_mode_monet": {
+    "en": "Monet",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "ko",
+      "nl",
+      "pt-BR",
+      "th",
+      "tr",
+      "vi"
+    ]
+  },
+  "music_visualizer_mode_nebbia": {
+    "en": "Nebbia",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "ko",
+      "nl",
+      "pt-BR",
+      "th",
+      "tr",
+      "vi"
+    ]
+  },
+  "music_visualizer_mode_partita": {
+    "en": "Partita",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "ko",
+      "nl",
+      "pt-BR",
+      "th",
+      "tr",
+      "vi"
+    ]
+  },
+  "music_visualizer_mode_pendolo": {
+    "en": "Pendolo",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "ko",
+      "nl",
+      "pt-BR",
+      "th",
+      "tr",
+      "vi"
+    ]
+  },
+  "music_visualizer_mode_sonnet": {
+    "en": "Sonnet",
+    "locales": [
+      "de",
+      "fr",
+      "ko",
+      "nl",
+      "th",
+      "vi"
+    ]
+  },
+  "music_visualizer_mode_tempera": {
+    "en": "Tempera",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "ko",
+      "nl",
+      "th",
+      "tr",
+      "vi"
+    ]
+  },
+  "music_visualizer_mode_tilt": {
+    "en": "Tilt",
+    "locales": [
+      "de",
+      "fr",
+      "id",
+      "ko",
+      "nl",
+      "th",
+      "vi"
+    ]
+  },
+  "music_visualizer_monet_background_saturation": {
+    "en": "Saturation",
+    "locales": [
+      "fr"
+    ]
+  },
+  "music_visualizer_monet_portrait_cover": {
+    "en": "Cover",
+    "locales": [
+      "de"
+    ]
+  },
+  "music_visualizer_monet_portrait_rectangular": {
+    "en": "Rectangular",
+    "locales": [
+      "es"
+    ]
+  },
+  "music_visualizer_monet_portrait_source": {
+    "en": "Portrait",
+    "locales": [
+      "fr"
+    ]
+  },
+  "music_visualizer_nebbia_glass_dew": {
+    "en": "Condensation",
+    "locales": [
+      "fr"
+    ]
+  },
+  "music_visualizer_nebbia_neon": {
+    "en": "Neon",
+    "locales": [
+      "de",
+      "id",
+      "it",
+      "nl",
+      "pt-BR",
+      "tr",
+      "vi"
+    ]
+  },
+  "music_visualizer_sonnet_post_process_vignette": {
+    "en": "Vignette",
+    "locales": [
+      "de"
+    ]
+  },
+  "music_visualizer_subtitle_font_mono": {
+    "en": "Monospace",
+    "locales": [
+      "de",
+      "id"
+    ]
+  },
+  "music_visualizer_subtitle_font_sans": {
+    "en": "Sans serif",
+    "locales": [
+      "id",
+      "it"
+    ]
+  },
+  "music_visualizer_subtitle_font_serif": {
+    "en": "Serif",
+    "locales": [
+      "id",
+      "it"
+    ]
+  },
+  "music_visualizer_tab_style": {
+    "en": "Style",
+    "locales": [
+      "fr"
+    ]
+  },
+  "music_visualizer_tempera_color_mono": {
+    "en": "Monochrome",
+    "locales": [
+      "fr"
+    ]
+  },
+  "music_visualizer_tempera_vignette": {
+    "en": "Vignette",
+    "locales": [
+      "de"
+    ]
+  },
+  "music_volume_title": {
+    "en": "Volume",
+    "locales": [
+      "fr",
+      "id",
+      "it",
+      "nl",
+      "pt-BR"
+    ]
+  },
+  "name": {
+    "en": "Name",
+    "locales": [
+      "de"
+    ]
+  },
+  "nav_browser_extension": {
+    "en": "Extension",
+    "locales": [
+      "fr"
+    ]
+  },
+  "nav_downloads": {
+    "en": "Downloads",
+    "locales": [
+      "de",
+      "nl",
+      "pt-BR"
+    ]
+  },
+  "nav_home": {
+    "en": "Home",
+    "locales": [
+      "it"
+    ]
+  },
+  "nav_peek_recent": {
+    "en": "Recent",
+    "locales": [
+      "nl"
+    ]
+  },
+  "nav_video": {
+    "en": "Video",
+    "locales": [
+      "de",
+      "id",
+      "it",
+      "nl",
+      "tr",
+      "vi"
+    ]
+  },
+  "nav_web": {
+    "en": "Browser",
+    "locales": [
+      "de",
+      "it",
+      "nl"
+    ]
+  },
+  "network_proxy_mode_direct": {
+    "en": "Direct",
+    "locales": [
+      "fr"
+    ]
+  },
+  "network_proxy_mode_manual": {
+    "en": "Manual",
+    "locales": [
+      "es",
+      "id",
+      "pt-BR"
+    ]
+  },
+  "network_proxy_p2p_mode_direct": {
+    "en": "Direct",
+    "locales": [
+      "fr"
+    ]
+  },
+  "network_proxy_p2p_mode_proxy": {
+    "en": "Via proxy",
+    "locales": [
+      "nl",
+      "pt-BR"
+    ]
+  },
+  "notification_channel_downloads": {
+    "en": "Downloads",
+    "locales": [
+      "de",
+      "nl",
+      "pt-BR"
+    ]
+  },
+  "novel_source_filters_title": {
+    "en": "Filters",
+    "locales": [
+      "nl"
+    ]
+  },
+  "onboarding_action_badge_optional": {
+    "en": "Optional",
+    "locales": [
+      "de"
+    ]
+  },
+  "onboarding_anki_backend_ankiconnect": {
+    "en": "AnkiConnect ($address)",
+    "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi"
+    ]
+  },
+  "onboarding_feature_games": {
+    "en": "Galgames",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "nl",
+      "pt-BR"
+    ]
+  },
+  "onboarding_feature_manga": {
+    "en": "Manga",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "nl",
+      "tr"
+    ]
+  },
+  "onboarding_feature_video": {
+    "en": "Video",
+    "locales": [
+      "de",
+      "id",
+      "it",
+      "nl",
+      "tr",
+      "vi"
+    ]
+  },
+  "onboarding_permission_notifications_label": {
+    "en": "Notifications",
+    "locales": [
+      "fr"
     ]
   },
   "onboarding_review_anki_title": {
     "en": "Anki",
     "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
       "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
+    ]
+  },
+  "onboarding_step_backup_title": {
+    "en": "Backup",
+    "locales": [
+      "it",
+      "pt-BR"
+    ]
+  },
+  "online_extensions_sort_downloads": {
+    "en": "Downloads",
+    "locales": [
+      "de",
+      "nl",
+      "pt-BR"
+    ]
+  },
+  "online_work_episode": {
+    "en": "Episode $n",
+    "locales": [
+      "id"
+    ]
+  },
+  "options_edit": {
+    "en": "Edit",
+    "locales": [
+      "id"
+    ]
+  },
+  "page_backdrop_image": {
+    "en": "Image",
+    "locales": [
+      "fr"
+    ]
+  },
+  "page_backdrop_scrim": {
+    "en": "Overlay",
+    "locales": [
+      "nl"
+    ]
+  },
+  "page_backdrop_strength_standard": {
+    "en": "Standard",
+    "locales": [
+      "de",
+      "fr",
+      "it"
+    ]
+  },
+  "page_backdrop_style": {
+    "en": "Style",
+    "locales": [
+      "fr"
+    ]
+  },
+  "page_progress": {
+    "en": "Page $current / $total",
+    "locales": [
+      "fr"
+    ]
+  },
+  "page_turn_animation_speed_normal": {
+    "en": "Normal",
+    "locales": [
+      "de",
+      "es",
+      "id",
+      "pt-BR",
+      "tr"
+    ]
+  },
+  "pause": {
+    "en": "Pause",
+    "locales": [
+      "fr"
+    ]
+  },
+  "pdf_search_page": {
+    "en": "Page ${page}",
+    "locales": [
+      "fr"
+    ]
+  },
+  "person_domain_game": {
+    "en": "Game",
+    "locales": [
+      "id",
+      "nl",
+      "vi"
+    ]
+  },
+  "person_domain_video": {
+    "en": "Video",
+    "locales": [
+      "de",
+      "id",
+      "it",
+      "nl",
+      "tr",
+      "vi"
+    ]
+  },
+  "person_music_role_arranger": {
+    "en": "Arranger",
+    "locales": [
+      "id"
+    ]
+  },
+  "person_page_title": {
+    "en": "Person",
+    "locales": [
+      "de"
     ]
   },
   "plex_token_label": {
     "en": "X-Plex-Token",
     "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
       "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
+    ]
+  },
+  "popup_advanced_mining_audio_later": {
+    "en": "Later",
+    "locales": [
+      "nl"
+    ]
+  },
+  "popup_advanced_mining_crop_output": {
+    "en": "Output ${width}×${height}",
+    "locales": [
+      "it"
+    ]
+  },
+  "popup_advanced_mining_crop_panel": {
+    "en": "Panel",
+    "locales": [
+      "de",
+      "id",
+      "tr"
+    ]
+  },
+  "popup_advanced_mining_image_section": {
+    "en": "Image",
+    "locales": [
+      "fr"
+    ]
+  },
+  "popup_advanced_mining_still_screenshot": {
+    "en": "Screenshot",
+    "locales": [
+      "de",
+      "it"
+    ]
+  },
+  "popup_mining_scheme_media": {
+    "en": "Media",
+    "locales": [
+      "id",
+      "nl",
+      "vi"
+    ]
+  },
+  "popup_settings_panel_layout": {
+    "en": "Layout",
+    "locales": [
+      "de",
+      "it",
+      "pt-BR"
+    ]
+  },
+  "popup_toc_item_count": {
+    "en": "{count} items",
+    "locales": [
+      "nl"
+    ]
+  },
+  "profile_combo_group_input": {
+    "en": "Input",
+    "locales": [
+      "id",
+      "it"
+    ]
+  },
+  "profile_combo_group_mining": {
+    "en": "Mining",
+    "locales": [
+      "de",
+      "id",
+      "it"
+    ]
+  },
+  "profile_media_browser": {
+    "en": "Browser",
+    "locales": [
+      "de",
+      "id",
+      "it",
+      "nl"
+    ]
+  },
+  "profile_media_manga": {
+    "en": "Manga",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "nl",
+      "tr"
+    ]
+  },
+  "profile_media_video": {
+    "en": "Video",
+    "locales": [
+      "de",
+      "id",
+      "it",
+      "nl",
+      "tr",
+      "vi"
+    ]
+  },
+  "reader_audiobook_tool_timer": {
+    "en": "Timer",
+    "locales": [
+      "de",
+      "id",
+      "it",
+      "nl",
+      "pt-BR"
+    ]
+  },
+  "reader_bookmark_chapter_page_label": {
+    "en": "${chapter} · Page ${page}",
+    "locales": [
+      "fr"
+    ]
+  },
+  "reader_bookmark_note_field": {
+    "en": "Note",
+    "locales": [
+      "fr"
+    ]
+  },
+  "reader_bookmark_page_label": {
+    "en": "Page ${page}",
+    "locales": [
+      "fr"
+    ]
+  },
+  "reader_continuous_turn_resistance_standard": {
+    "en": "Standard",
+    "locales": [
+      "de",
+      "fr",
+      "it"
+    ]
+  },
+  "reader_control_layout_target_wide": {
+    "en": "Tablet & desktop",
+    "locales": [
+      "id"
+    ]
+  },
+  "reader_gallery_cover": {
+    "en": "Cover",
+    "locales": [
+      "de"
+    ]
+  },
+  "reader_gallery_title": {
+    "en": "Illustrations",
+    "locales": [
+      "fr"
+    ]
+  },
+  "reader_highlight_horizontal": {
+    "en": "Horizontal",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "pt-BR"
+    ]
+  },
+  "reader_highlight_underline_form_double": {
+    "en": "Double",
+    "locales": [
+      "fr"
+    ]
+  },
+  "reader_highlight_underline_form_solid": {
+    "en": "Solid",
+    "locales": [
+      "id"
+    ]
+  },
+  "reader_highlight_vertical": {
+    "en": "Vertical",
+    "locales": [
+      "es",
+      "fr",
+      "pt-BR"
+    ]
+  },
+  "reader_horizontal": {
+    "en": "Horizontal",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "pt-BR"
+    ]
+  },
+  "reader_image_actions_title": {
+    "en": "Image",
+    "locales": [
+      "fr"
+    ]
+  },
+  "reader_nav_progress_audio": {
+    "en": "Audio $position / $duration",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "nl"
+    ]
+  },
+  "reader_nav_progress_chapter": {
+    "en": "Ch. $current / $total",
+    "locales": [
+      "fr"
+    ]
+  },
+  "reader_panel_readout_timer": {
+    "en": "Timer",
+    "locales": [
+      "de",
+      "id",
+      "it",
+      "nl"
+    ]
+  },
+  "reader_panel_section_color": {
+    "en": "Color",
+    "locales": [
+      "es"
+    ]
+  },
+  "reader_panel_section_illustrations": {
+    "en": "Illustrations",
+    "locales": [
+      "fr"
+    ]
+  },
+  "reader_panel_section_page_format": {
+    "en": "Format",
+    "locales": [
+      "de",
+      "fr",
+      "id"
+    ]
+  },
+  "reader_panel_section_text": {
+    "en": "Text",
+    "locales": [
+      "de"
+    ]
+  },
+  "reader_panel_tab_layout": {
+    "en": "Layout",
+    "locales": [
+      "de",
+      "it",
+      "pt-BR"
     ]
   },
   "reader_render_engine_webview": {
     "en": "WebView",
     "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
       "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
+    ]
+  },
+  "reader_stats_pages_per_hour": {
+    "en": "$n pages/h",
+    "locales": [
+      "fr"
+    ]
+  },
+  "reader_stats_position_progress_pages": {
+    "en": "$current / $total pages",
+    "locales": [
+      "fr"
+    ]
+  },
+  "reader_status_bar_chapter_percent": {
+    "en": "Ch. $p",
+    "locales": [
+      "fr",
+      "vi"
+    ]
+  },
+  "reader_theme_ecru": {
+    "en": "Ecru",
+    "locales": [
+      "de",
+      "nl"
+    ]
+  },
+  "reader_vertical": {
+    "en": "Vertical",
+    "locales": [
+      "es",
+      "fr",
+      "pt-BR"
+    ]
+  },
+  "reading_stats_clock_start_manual": {
+    "en": "Manual",
+    "locales": [
+      "es",
+      "id",
+      "pt-BR"
+    ]
+  },
+  "remote_book_info": {
+    "en": "Info",
+    "locales": [
+      "de",
+      "id",
+      "it",
+      "nl"
+    ]
+  },
+  "remote_hidden_books_source_cloud": {
+    "en": "Cloud: $name",
+    "locales": [
+      "de",
+      "id",
+      "it",
+      "nl"
+    ]
+  },
+  "remote_video_info": {
+    "en": "Info",
+    "locales": [
+      "de",
+      "id",
+      "it",
+      "nl"
+    ]
+  },
+  "resource_version_view_groups": {
+    "en": "Versions",
+    "locales": [
+      "fr"
     ]
   },
   "restore_points_app_version": {
     "en": "Fushi $version",
     "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
       "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
+    ]
+  },
+  "restore_points_schema": {
+    "en": "Database v$n",
+    "locales": [
+      "id",
+      "it",
+      "nl"
+    ]
+  },
+  "search_view_suggestions_title": {
+    "en": "Suggestions",
+    "locales": [
+      "fr"
+    ]
+  },
+  "second_screen_context_home": {
+    "en": "Home",
+    "locales": [
+      "it"
+    ]
+  },
+  "second_screen_info_cast": {
+    "en": "Cast",
+    "locales": [
+      "it",
+      "nl"
+    ]
+  },
+  "second_screen_info_staff": {
+    "en": "Staff",
+    "locales": [
+      "it"
+    ]
+  },
+  "second_screen_info_studio": {
+    "en": "Studio",
+    "locales": [
+      "de",
+      "fr",
+      "id",
+      "it",
+      "nl"
+    ]
+  },
+  "second_screen_kind_manga": {
+    "en": "Manga",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "nl",
+      "tr",
+      "vi"
+    ]
+  },
+  "second_screen_kind_video": {
+    "en": "Video",
+    "locales": [
+      "de",
+      "id",
+      "it",
+      "nl",
+      "tr",
+      "vi"
+    ]
+  },
+  "second_screen_library_browse_details": {
+    "en": "Details",
+    "locales": [
+      "de",
+      "nl"
+    ]
+  },
+  "second_screen_library_browse_item_count": {
+    "en": "$n items",
+    "locales": [
+      "nl"
+    ]
+  },
+  "second_screen_library_browse_section_home": {
+    "en": "Home",
+    "locales": [
+      "it"
+    ]
+  },
+  "second_screen_library_browse_section_manga": {
+    "en": "Manga",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "nl",
+      "tr",
+      "vi"
+    ]
+  },
+  "second_screen_library_browse_section_servers": {
+    "en": "Servers",
+    "locales": [
+      "nl"
+    ]
+  },
+  "second_screen_library_browse_section_video": {
+    "en": "Video",
+    "locales": [
+      "de",
+      "id",
+      "it",
+      "nl",
+      "tr",
+      "vi"
+    ]
+  },
+  "second_screen_library_data_entries_items": {
+    "en": "Items",
+    "locales": [
+      "nl"
+    ]
+  },
+  "second_screen_library_data_entry_minutes": {
+    "en": "$n min",
+    "locales": [
+      "es",
+      "fr",
+      "it",
+      "nl",
+      "pt-BR"
+    ]
+  },
+  "second_screen_library_data_fact_cast": {
+    "en": "Cast",
+    "locales": [
+      "it",
+      "nl"
+    ]
+  },
+  "second_screen_manga_page": {
+    "en": "Page $current / $total",
+    "locales": [
+      "fr"
+    ]
+  },
+  "second_screen_reader_bookmark_chapter": {
+    "en": "Ch. $n",
+    "locales": [
+      "fr"
+    ]
+  },
+  "second_screen_video_audio_label": {
+    "en": "Audio: $label",
+    "locales": [
+      "de",
+      "es",
+      "id",
+      "it",
+      "nl"
+    ]
+  },
+  "second_screen_video_episode": {
+    "en": "Episode $n",
+    "locales": [
+      "id"
+    ]
+  },
+  "second_screen_video_info": {
+    "en": "Info",
+    "locales": [
+      "de",
+      "id",
+      "it",
+      "nl"
+    ]
+  },
+  "second_screen_video_votes": {
+    "en": "$n votes",
+    "locales": [
+      "fr"
+    ]
+  },
+  "section_navigation": {
+    "en": "Navigation",
+    "locales": [
+      "de",
+      "fr"
+    ]
+  },
+  "section_video_danmaku": {
+    "en": "Danmaku",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "nl",
+      "pt-BR",
+      "tr",
+      "vi"
+    ]
+  },
+  "series_item_count": {
+    "en": "$n items",
+    "locales": [
+      "nl"
+    ]
+  },
+  "settings_appearance_section_eink": {
+    "en": "E-ink",
+    "locales": [
+      "nl"
+    ]
+  },
+  "settings_appearance_section_layout": {
+    "en": "Layout",
+    "locales": [
+      "de",
+      "it",
+      "pt-BR"
+    ]
+  },
+  "settings_destination_interconnect": {
+    "en": "Fushi Interconnect",
+    "locales": [
+      "de",
+      "es",
+      "it",
+      "nl",
+      "pt-BR",
+      "ru",
+      "tr",
+      "vi"
+    ]
+  },
+  "settings_destination_system": {
+    "en": "System",
+    "locales": [
+      "de"
+    ]
+  },
+  "settings_destination_video": {
+    "en": "Video",
+    "locales": [
+      "de",
+      "id",
+      "it",
+      "nl",
+      "tr",
+      "vi"
     ]
   },
   "settings_free_software_github_releases": {
     "en": "GitHub Releases",
     "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
       "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
+    ]
+  },
+  "settings_free_software_website": {
+    "en": "Website",
+    "locales": [
+      "de",
+      "nl"
+    ]
+  },
+  "settings_group_general": {
+    "en": "General",
+    "locales": [
+      "es"
+    ]
+  },
+  "settings_group_system": {
+    "en": "System",
+    "locales": [
+      "de"
+    ]
+  },
+  "settings_interconnect_host_section_service": {
+    "en": "Service",
+    "locales": [
+      "fr"
+    ]
+  },
+  "settings_lookup_section_popup": {
+    "en": "Popup",
+    "locales": [
+      "de",
+      "id",
+      "it",
+      "nl"
+    ]
+  },
+  "settings_lookup_section_popup_position": {
+    "en": "Position",
+    "locales": [
+      "de",
+      "fr"
     ]
   },
   "settings_manga_ocr_section_title": {
     "en": "OCR",
     "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
       "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
+    ]
+  },
+  "settings_reading_section_visual_novel": {
+    "en": "Visual novel",
+    "locales": [
+      "id",
+      "it",
+      "nl",
+      "pt-BR",
+      "vi"
+    ]
+  },
+  "settings_section_general": {
+    "en": "General",
+    "locales": [
+      "es"
+    ]
+  },
+  "settings_study_goals_today_layout": {
+    "en": "Layout",
+    "locales": [
+      "de",
+      "it",
+      "pt-BR"
+    ]
+  },
+  "settings_study_goals_today_layout_focus": {
+    "en": "Focus",
+    "locales": [
+      "nl"
+    ]
+  },
+  "settings_system_section_privacy": {
+    "en": "Privacy",
+    "locales": [
+      "it",
+      "nl"
+    ]
+  },
+  "settings_video_disc_section": {
+    "en": "Disc (Blu-ray / DVD)",
+    "locales": [
+      "de"
+    ]
+  },
+  "settings_video_subtitle_position_section": {
+    "en": "Position",
+    "locales": [
+      "de",
+      "fr"
+    ]
+  },
+  "shelf_block_play_minutes_unit": {
+    "en": "min",
+    "locales": [
+      "es",
+      "fr",
+      "it",
+      "nl",
+      "pt-BR"
     ]
   },
   "shelf_block_video_kind_tv": {
     "en": "TV",
     "locales": [
+      "de",
+      "es",
+      "id",
+      "it",
       "ja",
+      "ko",
+      "pt-BR",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
+    ]
+  },
+  "shelf_toolbar_filters": {
+    "en": "Filters",
+    "locales": [
+      "nl"
+    ]
+  },
+  "shortcut_action_video_pause": {
+    "en": "Pause",
+    "locales": [
+      "fr"
+    ]
+  },
+  "shortcut_action_video_screenshot": {
+    "en": "Screenshot",
+    "locales": [
+      "de",
+      "it"
+    ]
+  },
+  "shortcut_device_mouse": {
+    "en": "Mouse",
+    "locales": [
+      "id",
+      "it",
+      "pt-BR"
+    ]
+  },
+  "shortcut_gamepad": {
+    "en": "Gamepad",
+    "locales": [
+      "de",
+      "id",
+      "it",
+      "nl"
     ]
   },
   "shortcut_gamepad_brand_playstation": {
     "en": "PlayStation",
     "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
       "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
     ]
@@ -469,7 +6473,20 @@
   "shortcut_gamepad_brand_switch": {
     "en": "Nintendo Switch",
     "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
       "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
     ]
@@ -477,23 +6494,623 @@
   "shortcut_gamepad_brand_xbox": {
     "en": "Xbox",
     "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
       "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
+    ]
+  },
+  "shortcut_scope_global": {
+    "en": "Global",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "pt-BR"
+    ]
+  },
+  "shortcut_scope_home": {
+    "en": "Home",
+    "locales": [
+      "it"
+    ]
+  },
+  "shortcut_scope_manga": {
+    "en": "Manga",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "nl",
+      "tr"
+    ]
+  },
+  "shortcut_scope_video": {
+    "en": "Video",
+    "locales": [
+      "de",
+      "id",
+      "it",
+      "nl",
+      "tr",
+      "vi"
+    ]
+  },
+  "sort_manual": {
+    "en": "Manual",
+    "locales": [
+      "es",
+      "id",
+      "pt-BR"
+    ]
+  },
+  "sort_title": {
+    "en": "Name",
+    "locales": [
+      "de"
+    ]
+  },
+  "srs_browse_batch_actions": {
+    "en": "Actions",
+    "locales": [
+      "fr"
+    ]
+  },
+  "srs_browse_chip_source": {
+    "en": "Source",
+    "locales": [
+      "fr"
+    ]
+  },
+  "srs_browse_chip_syntax": {
+    "en": "Syntax",
+    "locales": [
+      "de"
+    ]
+  },
+  "srs_browse_chip_tag": {
+    "en": "Tag",
+    "locales": [
+      "de",
+      "id",
+      "it",
+      "nl"
+    ]
+  },
+  "srs_browse_chip_text": {
+    "en": "Text",
+    "locales": [
+      "de"
+    ]
+  },
+  "srs_browse_col_status": {
+    "en": "Status",
+    "locales": [
+      "de",
+      "id",
+      "nl",
+      "pt-BR"
+    ]
+  },
+  "srs_browse_count": {
+    "en": "$n notes",
+    "locales": [
+      "fr"
+    ]
+  },
+  "srs_browse_edit_tags": {
+    "en": "Tags",
+    "locales": [
+      "de",
+      "nl"
+    ]
+  },
+  "srs_browse_history_target": {
+    "en": "Target $p",
+    "locales": [
+      "id"
+    ]
+  },
+  "srs_browse_mode_notes": {
+    "en": "Notes",
+    "locales": [
+      "fr"
+    ]
+  },
+  "srs_browse_position": {
+    "en": "Position $n",
+    "locales": [
+      "de",
+      "fr"
+    ]
+  },
+  "srs_browse_sort_interval": {
+    "en": "Interval",
+    "locales": [
+      "id",
+      "nl"
+    ]
+  },
+  "srs_browse_source_kind_game": {
+    "en": "Game",
+    "locales": [
+      "id",
+      "nl",
+      "vi"
+    ]
+  },
+  "srs_browse_source_kind_manga": {
+    "en": "Manga",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "nl",
+      "tr",
+      "vi"
+    ]
+  },
+  "srs_browse_source_kind_video": {
+    "en": "Video",
+    "locales": [
+      "de",
+      "id",
+      "it",
+      "nl",
+      "tr",
+      "vi"
+    ]
+  },
+  "srs_browse_tab_edit": {
+    "en": "Edit",
+    "locales": [
+      "id"
+    ]
+  },
+  "srs_browse_view_sources": {
+    "en": "Sources",
+    "locales": [
+      "fr"
+    ]
+  },
+  "srs_card_appearance_density_compact": {
+    "en": "Compact",
+    "locales": [
+      "nl"
+    ]
+  },
+  "srs_card_appearance_density_standard": {
+    "en": "Standard",
+    "locales": [
+      "de",
+      "fr",
+      "it"
+    ]
+  },
+  "srs_card_appearance_preview_desktop": {
+    "en": "Desktop",
+    "locales": [
+      "de",
+      "id",
+      "it",
+      "nl"
+    ]
+  },
+  "srs_card_appearance_section_color": {
+    "en": "Color",
+    "locales": [
+      "es"
+    ]
+  },
+  "srs_card_appearance_section_layout": {
+    "en": "Layout",
+    "locales": [
+      "de",
+      "it",
+      "pt-BR"
+    ]
+  },
+  "srs_card_appearance_section_text": {
+    "en": "Text",
+    "locales": [
+      "de"
+    ]
+  },
+  "srs_card_appearance_show_picture": {
+    "en": "Media",
+    "locales": [
+      "id",
+      "nl",
+      "vi"
+    ]
+  },
+  "srs_card_appearance_show_source": {
+    "en": "Source",
+    "locales": [
+      "fr"
+    ]
+  },
+  "srs_card_label_source": {
+    "en": "Source",
+    "locales": [
+      "fr"
+    ]
+  },
+  "srs_change_type_notes": {
+    "en": "$n notes",
+    "locales": [
+      "fr"
+    ]
+  },
+  "srs_custom_study_minutes_value": {
+    "en": "$n min",
+    "locales": [
+      "es",
+      "fr",
+      "it",
+      "nl",
+      "pt-BR"
+    ]
+  },
+  "srs_device_label_versioned": {
+    "en": "$name (Fushi $version)",
+    "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi"
+    ]
+  },
+  "srs_donation_later": {
+    "en": "Later",
+    "locales": [
+      "nl"
+    ]
+  },
+  "srs_due_eta_long_hours": {
+    "en": "~${h} h ${m} min",
+    "locales": [
+      "es",
+      "fr",
+      "it",
+      "pt-BR"
+    ]
+  },
+  "srs_due_eta_long_minutes": {
+    "en": "~${n} min",
+    "locales": [
+      "es",
+      "fr",
+      "it",
+      "nl",
+      "pt-BR"
+    ]
+  },
+  "srs_export_format": {
+    "en": "Format",
+    "locales": [
+      "de",
+      "fr",
+      "id"
+    ]
+  },
+  "srs_field_ai_prompt_text_label": {
+    "en": "Prompt",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "nl",
+      "pt-BR",
+      "vi"
+    ]
+  },
+  "srs_field_info_description": {
+    "en": "Description",
+    "locales": [
+      "fr"
+    ]
+  },
+  "srs_field_info_hint_name": {
+    "en": "Hint",
+    "locales": [
+      "nl"
+    ]
+  },
+  "srs_field_info_misc_info_name": {
+    "en": "Source",
+    "locales": [
+      "fr"
+    ]
+  },
+  "srs_field_info_picture_name": {
+    "en": "Media",
+    "locales": [
+      "id",
+      "nl",
+      "vi"
+    ]
+  },
+  "srs_field_kind_audio": {
+    "en": "Audio",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "nl"
+    ]
+  },
+  "srs_field_kind_image": {
+    "en": "Media",
+    "locales": [
+      "id",
+      "nl",
+      "vi"
+    ]
+  },
+  "srs_field_kind_text": {
+    "en": "Text",
+    "locales": [
+      "de"
+    ]
+  },
+  "srs_flag_orange": {
+    "en": "Orange",
+    "locales": [
+      "de",
+      "fr"
+    ]
+  },
+  "srs_flag_turquoise": {
+    "en": "Turquoise",
+    "locales": [
+      "fr",
+      "nl"
+    ]
+  },
+  "srs_fushi_block_hint": {
+    "en": "Hint",
+    "locales": [
+      "nl"
+    ]
+  },
+  "srs_fushi_block_style_tag": {
+    "en": "Tag",
+    "locales": [
+      "de",
+      "id",
+      "it",
+      "nl"
+    ]
+  },
+  "srs_home_column_total": {
+    "en": "Total",
+    "locales": [
+      "es",
+      "fr",
+      "id",
+      "pt-BR"
+    ]
+  },
+  "srs_home_deck_options": {
+    "en": "Options",
+    "locales": [
+      "fr"
+    ]
+  },
+  "srs_home_menu_data": {
+    "en": "Data",
+    "locales": [
+      "id"
+    ]
+  },
+  "srs_home_rwkv_target": {
+    "en": "Target $p",
+    "locales": [
+      "id"
+    ]
+  },
+  "srs_import_section_updates": {
+    "en": "Updates",
+    "locales": [
+      "nl"
+    ]
+  },
+  "srs_key_name": {
+    "en": "Name",
+    "locales": [
+      "de"
+    ]
+  },
+  "srs_lapis_migration_notes": {
+    "en": "$n notes",
+    "locales": [
+      "fr"
     ]
   },
   "srs_mining_target_anki": {
     "en": "Anki",
     "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
       "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
+    ]
+  },
+  "srs_note_block_picture": {
+    "en": "Media",
+    "locales": [
+      "id",
+      "nl",
+      "vi"
+    ]
+  },
+  "srs_note_block_source": {
+    "en": "Source",
+    "locales": [
+      "fr"
+    ]
+  },
+  "srs_note_block_term": {
+    "en": "Term",
+    "locales": [
+      "nl"
+    ]
+  },
+  "srs_note_field_ai_define": {
+    "en": "Definition",
+    "locales": [
+      "de"
+    ]
+  },
+  "srs_note_field_ai_prompt_edit": {
+    "en": "Edit prompt",
+    "locales": [
+      "id"
+    ]
+  },
+  "srs_note_field_ai_variant_label": {
+    "en": "Prompt",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "nl",
+      "pt-BR",
+      "vi"
+    ]
+  },
+  "srs_note_tags": {
+    "en": "Tags",
+    "locales": [
+      "de",
+      "nl"
+    ]
+  },
+  "srs_note_types_kind_cloze": {
+    "en": "Cloze",
+    "locales": [
+      "it",
+      "nl"
+    ]
+  },
+  "srs_note_types_kind_standard": {
+    "en": "Standard",
+    "locales": [
+      "de",
+      "fr",
+      "it"
+    ]
+  },
+  "srs_note_types_stock_cloze": {
+    "en": "Cloze",
+    "locales": [
+      "it",
+      "nl"
+    ]
+  },
+  "srs_remote_review_profile_notes": {
+    "en": "$n notes",
+    "locales": [
+      "fr"
+    ]
+  },
+  "srs_review_layout_image_original": {
+    "en": "Original",
+    "locales": [
+      "de",
+      "es",
+      "pt-BR"
+    ]
+  },
+  "srs_settings_audio": {
+    "en": "Audio",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "nl"
+    ]
+  },
+  "srs_settings_limit_suffix_minutes": {
+    "en": "min",
+    "locales": [
+      "es",
+      "fr",
+      "it",
+      "nl",
+      "pt-BR"
+    ]
+  },
+  "srs_settings_limit_unit_minutes": {
+    "en": "Minutes",
+    "locales": [
+      "fr"
     ]
   },
   "srs_stats_calibration_fsrs": {
     "en": "FSRS",
     "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
       "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
     ]
@@ -501,55 +7118,568 @@
   "srs_stats_calibration_rwkv": {
     "en": "RWKV",
     "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
       "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
+    ]
+  },
+  "srs_stats_kind_mature": {
+    "en": "Mature",
+    "locales": [
+      "it"
+    ]
+  },
+  "srs_stats_median": {
+    "en": "Median",
+    "locales": [
+      "de",
+      "id"
+    ]
+  },
+  "srs_stats_memory_interval": {
+    "en": "Interval",
+    "locales": [
+      "id",
+      "nl"
     ]
   },
   "srs_stats_source_anki": {
     "en": "Anki",
     "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
       "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
+    ]
+  },
+  "srs_stats_source_game": {
+    "en": "Game",
+    "locales": [
+      "id"
+    ]
+  },
+  "srs_stats_source_manga": {
+    "en": "Manga",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "nl",
+      "tr",
+      "vi"
+    ]
+  },
+  "srs_stats_source_video": {
+    "en": "Video",
+    "locales": [
+      "de",
+      "id",
+      "it",
+      "nl",
+      "tr",
+      "vi"
+    ]
+  },
+  "srs_stats_source_web": {
+    "en": "Web",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "nl",
+      "pt-BR",
+      "tr",
+      "vi"
+    ]
+  },
+  "srs_stats_total": {
+    "en": "Total",
+    "locales": [
+      "es",
+      "fr",
+      "id",
+      "pt-BR"
+    ]
+  },
+  "srs_sync_confirm_later": {
+    "en": "Later",
+    "locales": [
+      "nl"
+    ]
+  },
+  "srs_sync_profile_conflict_later": {
+    "en": "Later",
+    "locales": [
+      "nl"
+    ]
+  },
+  "srs_sync_profile_conflict_notes": {
+    "en": "$count notes",
+    "locales": [
+      "fr"
+    ]
+  },
+  "srs_template_preset_cloze_name": {
+    "en": "Cloze",
+    "locales": [
+      "it",
+      "nl"
+    ]
+  },
+  "srs_text_import_delim_tab": {
+    "en": "Tab",
+    "locales": [
+      "id",
+      "nl",
+      "vi"
+    ]
+  },
+  "srs_timeline_location_purpose_archive": {
+    "en": "Archive",
+    "locales": [
+      "fr"
+    ]
+  },
+  "srs_timeline_location_purpose_media": {
+    "en": "Media",
+    "locales": [
+      "id",
+      "nl"
+    ]
+  },
+  "srs_timeline_passphrase": {
+    "en": "Passphrase",
+    "locales": [
+      "de",
+      "it"
+    ]
+  },
+  "srs_value_no": {
+    "en": "No",
+    "locales": [
+      "es",
+      "it"
+    ]
+  },
+  "srs_visual_filter_cloze": {
+    "en": "Cloze",
+    "locales": [
+      "it",
+      "nl"
+    ]
+  },
+  "srs_visual_filter_furigana": {
+    "en": "Furigana",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "nl",
+      "pt-BR",
+      "tr",
+      "vi"
+    ]
+  },
+  "srs_visual_kind_text": {
+    "en": "Text",
+    "locales": [
+      "de"
+    ]
+  },
+  "srs_visual_prop_text": {
+    "en": "Text",
+    "locales": [
+      "de"
+    ]
+  },
+  "srs_visual_prop_tone": {
+    "en": "Color",
+    "locales": [
+      "es"
+    ]
+  },
+  "srs_visual_size_body": {
+    "en": "Normal",
+    "locales": [
+      "de",
+      "es",
+      "id",
+      "pt-BR",
+      "tr"
+    ]
+  },
+  "srs_visual_spacing_compact": {
+    "en": "Compact",
+    "locales": [
+      "fr",
+      "nl"
+    ]
+  },
+  "srs_visual_spacing_normal": {
+    "en": "Normal",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "pt-BR",
+      "tr"
+    ]
+  },
+  "srs_visual_tab": {
+    "en": "Visual",
+    "locales": [
+      "es",
+      "id",
+      "pt-BR"
+    ]
+  },
+  "srs_visual_text_default": {
+    "en": "Text",
+    "locales": [
+      "de"
+    ]
+  },
+  "srs_visual_tone_normal": {
+    "en": "Normal",
+    "locales": [
+      "de",
+      "es",
+      "id",
+      "pt-BR",
+      "tr"
+    ]
+  },
+  "stat_format_minutes": {
+    "en": "$n min",
+    "locales": [
+      "es",
+      "fr",
+      "it",
+      "nl",
+      "pt-BR"
+    ]
+  },
+  "stat_format_pages": {
+    "en": "$n pages",
+    "locales": [
+      "fr"
+    ]
+  },
+  "stat_hourly_band_manga": {
+    "en": "Manga",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "nl",
+      "tr"
     ]
   },
   "stat_hourly_band_pdf": {
     "en": "PDF",
     "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
       "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
+    ]
+  },
+  "stat_manual_entry_pages": {
+    "en": "Pages",
+    "locales": [
+      "fr"
+    ]
+  },
+  "stat_metric_pages": {
+    "en": "Pages",
+    "locales": [
+      "fr"
+    ]
+  },
+  "stat_range_mode_week": {
+    "en": "Week",
+    "locales": [
+      "nl"
+    ]
+  },
+  "stat_session_edit_date": {
+    "en": "Date",
+    "locales": [
+      "fr"
+    ]
+  },
+  "stat_sessions_count": {
+    "en": "$n sessions",
+    "locales": [
+      "fr"
     ]
   },
   "status_monitor_cpu": {
     "en": "CPU",
     "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
       "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
+    ]
+  },
+  "status_monitor_frame_worst_value": {
+    "en": "Build $build ms · Raster $raster ms",
+    "locales": [
+      "de",
+      "id",
+      "it",
+      "nl",
+      "pt-BR",
+      "vi"
+    ]
+  },
+  "status_monitor_native_heap": {
+    "en": "Native heap (malloc)",
+    "locales": [
+      "nl"
+    ]
+  },
+  "status_monitor_overlay_corner": {
+    "en": "Position",
+    "locales": [
+      "de",
+      "fr"
+    ]
+  },
+  "status_monitor_section_details": {
+    "en": "Details",
+    "locales": [
+      "de",
+      "nl"
+    ]
+  },
+  "status_monitor_section_live": {
+    "en": "Live",
+    "locales": [
+      "de",
+      "nl"
+    ]
+  },
+  "status_monitor_thread_count": {
+    "en": "$n threads",
+    "locales": [
+      "fr",
+      "nl",
+      "pt-BR"
+    ]
+  },
+  "storage_db_check_backup_kept": {
+    "en": "Backup ($size): $path",
+    "locales": [
+      "it",
+      "pt-BR"
+    ]
+  },
+  "storage_overview_total": {
+    "en": "Total",
+    "locales": [
+      "es",
+      "fr",
+      "id",
+      "pt-BR"
     ]
   },
   "storage_recovery_kind_epub": {
     "en": "EPUB",
     "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
       "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
+    ]
+  },
+  "storage_recovery_kind_manga": {
+    "en": "Manga",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "nl",
+      "tr",
+      "vi"
     ]
   },
   "storage_recovery_kind_pdf": {
     "en": "PDF",
     "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
       "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
+    ]
+  },
+  "stream": {
+    "en": "Stream",
+    "locales": [
+      "de"
+    ]
+  },
+  "study_goal_label_short_weekly": {
+    "en": "$metric / wk",
+    "locales": [
+      "nl"
+    ]
+  },
+  "study_goal_period_abbr_weekly": {
+    "en": "Wk",
+    "locales": [
+      "nl"
+    ]
+  },
+  "study_goal_period_short_weekly": {
+    "en": "Week",
+    "locales": [
+      "nl"
+    ]
+  },
+  "study_goal_period_week_pair": {
+    "en": "Week $pair",
+    "locales": [
+      "nl"
+    ]
+  },
+  "study_goal_target_per_week": {
+    "en": "$unit / week",
+    "locales": [
+      "nl"
+    ]
+  },
+  "subscription_episode_cell": {
+    "en": "Episode $episode: $state",
+    "locales": [
+      "id"
+    ]
+  },
+  "subscription_run_remote": {
+    "en": "Host $device",
+    "locales": [
+      "de",
+      "id",
+      "it",
+      "nl",
+      "pt-BR"
+    ]
+  },
+  "sync_account": {
+    "en": "Account",
+    "locales": [
+      "it",
+      "nl"
+    ]
+  },
+  "sync_asset_transfer_menu": {
+    "en": "Transfer",
+    "locales": [
+      "id"
     ]
   },
   "sync_backend_dropbox": {
     "en": "Dropbox",
     "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
       "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
     ]
@@ -557,15 +7687,54 @@
   "sync_backend_ftp": {
     "en": "FTP",
     "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
       "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
+    ]
+  },
+  "sync_backend_fushi_server": {
+    "en": "Fushi Interconnect",
+    "locales": [
+      "de",
+      "es",
+      "it",
+      "nl",
+      "pt-BR",
+      "ru",
+      "tr",
+      "vi"
     ]
   },
   "sync_backend_google_drive": {
     "en": "Google Drive",
     "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
       "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
     ]
@@ -573,7 +7742,20 @@
   "sync_backend_onedrive": {
     "en": "OneDrive",
     "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
       "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
     ]
@@ -581,7 +7763,20 @@
   "sync_backend_sftp": {
     "en": "SFTP",
     "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
       "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
     ]
@@ -589,15 +7784,242 @@
   "sync_backend_webdav": {
     "en": "WebDAV",
     "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
       "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
+    ]
+  },
+  "sync_compare_local": {
+    "en": "Local",
+    "locales": [
+      "es",
+      "fr",
+      "pt-BR"
+    ]
+  },
+  "sync_compare_page": {
+    "en": "Page $page",
+    "locales": [
+      "fr"
+    ]
+  },
+  "sync_compare_page_of_total": {
+    "en": "Page $page / $total",
+    "locales": [
+      "fr"
+    ]
+  },
+  "sync_compare_remote": {
+    "en": "Remote",
+    "locales": [
+      "de"
+    ]
+  },
+  "sync_compare_use_local": {
+    "en": "Local",
+    "locales": [
+      "es",
+      "fr",
+      "pt-BR"
+    ]
+  },
+  "sync_compare_use_remote": {
+    "en": "Remote",
+    "locales": [
+      "de"
+    ]
+  },
+  "sync_host": {
+    "en": "Host",
+    "locales": [
+      "de",
+      "id",
+      "it",
+      "nl",
+      "pt-BR"
+    ]
+  },
+  "sync_p2p_path_direct": {
+    "en": "P2P direct · $rtt ms",
+    "locales": [
+      "fr"
+    ]
+  },
+  "sync_p2p_path_relay": {
+    "en": "P2P via relay · $rtt ms",
+    "locales": [
+      "nl",
+      "pt-BR"
+    ]
+  },
+  "sync_password": {
+    "en": "Password",
+    "locales": [
+      "it"
+    ]
+  },
+  "sync_peer_gap_dim_collections": {
+    "en": "Collections",
+    "locales": [
+      "fr"
+    ]
+  },
+  "sync_peer_gap_dim_tags": {
+    "en": "Tags",
+    "locales": [
+      "de",
+      "nl"
+    ]
+  },
+  "sync_port": {
+    "en": "Port",
+    "locales": [
+      "de",
+      "fr",
+      "id"
+    ]
+  },
+  "sync_task_channel_interconnect": {
+    "en": "Interconnect",
+    "locales": [
+      "de",
+      "nl",
+      "tr"
+    ]
+  },
+  "sync_task_errors_same_reason": {
+    "en": "${reason} (${count} items)",
+    "locales": [
+      "nl"
+    ]
+  },
+  "tag_color": {
+    "en": "Color",
+    "locales": [
+      "es"
+    ]
+  },
+  "tag_label": {
+    "en": "Tags",
+    "locales": [
+      "de",
+      "nl"
+    ]
+  },
+  "tag_manage_count": {
+    "en": "$n tags",
+    "locales": [
+      "nl"
+    ]
+  },
+  "tag_picker_target_collections": {
+    "en": "$n collections",
+    "locales": [
+      "fr"
+    ]
+  },
+  "tag_picker_target_items": {
+    "en": "$n items",
+    "locales": [
+      "nl"
+    ]
+  },
+  "texthooker": {
+    "en": "Texthooker",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "nl",
+      "pt-BR",
+      "th",
+      "vi"
+    ]
+  },
+  "theme_picker_recent": {
+    "en": "Recent",
+    "locales": [
+      "nl"
+    ]
+  },
+  "theme_preset_indigo": {
+    "en": "Indigo",
+    "locales": [
+      "de",
+      "fr",
+      "nl"
+    ]
+  },
+  "theme_preset_neutral": {
+    "en": "Neutral",
+    "locales": [
+      "de"
+    ]
+  },
+  "theme_preset_orange": {
+    "en": "Orange",
+    "locales": [
+      "de",
+      "fr"
+    ]
+  },
+  "theme_preview_tag": {
+    "en": "Tag",
+    "locales": [
+      "de",
+      "id",
+      "it",
+      "nl"
+    ]
+  },
+  "theme_role_link": {
+    "en": "Links",
+    "locales": [
+      "de",
+      "nl",
+      "pt-BR"
+    ]
+  },
+  "torrent_upload_intro_title": {
+    "en": "Upload / seeding",
+    "locales": [
+      "it"
+    ]
+  },
+  "tracking_series_section_title": {
+    "en": "Tracking",
+    "locales": [
+      "de"
     ]
   },
   "unit_kbps": {
     "en": "kbps",
     "locales": [
+      "es",
+      "id",
+      "it",
       "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
     ]
@@ -605,25 +8027,223 @@
   "unit_milliseconds": {
     "en": "ms",
     "locales": [
-      "ja"
+      "de",
+      "es",
+      "fr",
+      "it",
+      "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "tr",
+      "vi"
     ]
   },
   "unit_pixels": {
     "en": "px",
     "locales": [
-      "ja"
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "tr",
+      "vi"
+    ]
+  },
+  "update_channel_beta": {
+    "en": "Beta",
+    "locales": [
+      "de",
+      "es",
+      "id",
+      "it",
+      "pt-BR",
+      "tr",
+      "vi"
+    ]
+  },
+  "update_channel_debug": {
+    "en": "Debug",
+    "locales": [
+      "de",
+      "id",
+      "it",
+      "nl"
+    ]
+  },
+  "update_channel_stable": {
+    "en": "Stable",
+    "locales": [
+      "fr"
+    ]
+  },
+  "update_download_source_proxy": {
+    "en": "Proxy: $host",
+    "locales": [
+      "de",
+      "es",
+      "it",
+      "nl",
+      "pt-BR",
+      "vi"
+    ]
+  },
+  "updates_center_title": {
+    "en": "Updates",
+    "locales": [
+      "de",
+      "nl"
+    ]
+  },
+  "updates_pulse_pr_count": {
+    "en": "$count PRs",
+    "locales": [
+      "de",
+      "pt-BR"
     ]
   },
   "url": {
     "en": "URL",
     "locales": [
-      "ja"
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi"
+    ]
+  },
+  "video_control_screenshot": {
+    "en": "Screenshot",
+    "locales": [
+      "de",
+      "it"
+    ]
+  },
+  "video_control_volume": {
+    "en": "Volume",
+    "locales": [
+      "fr",
+      "id",
+      "it",
+      "nl",
+      "pt-BR"
+    ]
+  },
+  "video_discovery_category_anime": {
+    "en": "Anime",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "nl",
+      "pt-BR",
+      "tr",
+      "vi"
+    ]
+  },
+  "video_discovery_region_cn": {
+    "en": "China",
+    "locales": [
+      "de",
+      "es",
+      "nl",
+      "pt-BR"
+    ]
+  },
+  "video_discovery_region_fr": {
+    "en": "France",
+    "locales": [
+      "fr"
+    ]
+  },
+  "video_discovery_region_jp": {
+    "en": "Japan",
+    "locales": [
+      "de",
+      "nl"
+    ]
+  },
+  "video_filter_archive": {
+    "en": "Archive",
+    "locales": [
+      "fr"
+    ]
+  },
+  "video_filter_media_type": {
+    "en": "Type",
+    "locales": [
+      "fr",
+      "nl"
+    ]
+  },
+  "video_filter_media_type_audio": {
+    "en": "Audio",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "nl"
+    ]
+  },
+  "video_filter_media_type_video": {
+    "en": "Video",
+    "locales": [
+      "de",
+      "id",
+      "it",
+      "nl",
+      "tr",
+      "vi"
+    ]
+  },
+  "video_filter_source": {
+    "en": "Source",
+    "locales": [
+      "fr"
+    ]
+  },
+  "video_filter_spec": {
+    "en": "Format",
+    "locales": [
+      "de",
+      "fr",
+      "id"
     ]
   },
   "video_filter_spec_dvd": {
     "en": "DVD",
     "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
       "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
     ]
@@ -631,7 +8251,20 @@
   "video_filter_spec_hdr": {
     "en": "HDR",
     "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
       "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
     ]
@@ -639,37 +8272,147 @@
   "video_filter_spec_uhd_bluray": {
     "en": "UHD Blu-ray",
     "locales": [
-      "ja"
+      "ar",
+      "de",
+      "es",
+      "id",
+      "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi"
+    ]
+  },
+  "video_hero_detail_view": {
+    "en": "Details",
+    "locales": [
+      "de",
+      "nl"
+    ]
+  },
+  "video_import_stream_referer": {
+    "en": "Referer (optional)",
+    "locales": [
+      "de"
+    ]
+  },
+  "video_import_stream_user_agent": {
+    "en": "User-Agent (optional)",
+    "locales": [
+      "de"
     ]
   },
   "video_iptv_title": {
     "en": "IPTV",
     "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
       "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
+    ]
+  },
+  "video_jimaku_format": {
+    "en": "Format",
+    "locales": [
+      "de",
+      "fr",
+      "id"
+    ]
+  },
+  "video_loading_buffering": {
+    "en": "Buffering…",
+    "locales": [
+      "it"
     ]
   },
   "video_metadata_provider_bangumi": {
     "en": "Bangumi",
     "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
       "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
+    ]
+  },
+  "video_metadata_provider_mal": {
+    "en": "MAL (via Jikan)",
+    "locales": [
+      "fr",
+      "nl",
+      "pt-BR"
     ]
   },
   "video_metadata_provider_tmdb": {
     "en": "TMDB",
     "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
       "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
+    ]
+  },
+  "video_nav_episode": {
+    "en": "Episode $current / $total",
+    "locales": [
+      "id"
     ]
   },
   "video_opensubtitles_settings_title": {
     "en": "OpenSubtitles",
     "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
       "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
     ]
@@ -677,41 +8420,702 @@
   "video_opensubtitles_user_agent": {
     "en": "User-Agent",
     "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
       "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
+    ]
+  },
+  "video_quality_original": {
+    "en": "Original",
+    "locales": [
+      "de",
+      "es",
+      "pt-BR"
+    ]
+  },
+  "video_remote_subtitle_episode_short": {
+    "en": "Ep.",
+    "locales": [
+      "es",
+      "id",
+      "it",
+      "pt-BR"
+    ]
+  },
+  "video_remote_touchpad": {
+    "en": "Touchpad",
+    "locales": [
+      "de",
+      "id",
+      "it",
+      "nl",
+      "pt-BR"
+    ]
+  },
+  "video_runtime_minutes": {
+    "en": "$n min",
+    "locales": [
+      "es",
+      "fr",
+      "it",
+      "nl",
+      "pt-BR"
+    ]
+  },
+  "video_screenshot": {
+    "en": "Screenshot",
+    "locales": [
+      "de",
+      "it"
+    ]
+  },
+  "video_setting_mpv_aspect_auto": {
+    "en": "Original",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "pt-BR"
+    ]
+  },
+  "video_setting_mpv_channels_mono": {
+    "en": "Mono",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "nl",
+      "pt-BR",
+      "tr"
+    ]
+  },
+  "video_setting_mpv_channels_stereo": {
+    "en": "Stereo (downmix)",
+    "locales": [
+      "id",
+      "it",
+      "nl"
+    ]
+  },
+  "video_setting_mpv_contrast": {
+    "en": "Contrast",
+    "locales": [
+      "nl"
+    ]
+  },
+  "video_setting_mpv_deband": {
+    "en": "Debanding",
+    "locales": [
+      "nl"
+    ]
+  },
+  "video_setting_mpv_deinterlace": {
+    "en": "Deinterlace",
+    "locales": [
+      "id"
+    ]
+  },
+  "video_setting_mpv_dither": {
+    "en": "Dithering",
+    "locales": [
+      "de",
+      "id",
+      "it",
+      "nl",
+      "vi"
+    ]
+  },
+  "video_setting_mpv_gamma": {
+    "en": "Gamma",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "nl",
+      "vi"
+    ]
+  },
+  "video_setting_mpv_group_audio": {
+    "en": "Audio",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "nl"
+    ]
+  },
+  "video_setting_mpv_group_color": {
+    "en": "Color",
+    "locales": [
+      "es"
     ]
   },
   "video_setting_mpv_group_hdr": {
     "en": "HDR",
     "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
       "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
+    ]
+  },
+  "video_setting_mpv_lua_scripts_status_error": {
+    "en": "Error",
+    "locales": [
+      "es"
+    ]
+  },
+  "video_setting_mpv_rotate": {
+    "en": "Rotation",
+    "locales": [
+      "fr"
+    ]
+  },
+  "video_setting_mpv_saturation": {
+    "en": "Saturation",
+    "locales": [
+      "fr"
+    ]
+  },
+  "video_setting_mpv_zoom": {
+    "en": "Zoom",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "pt-BR"
+    ]
+  },
+  "video_setting_qb_url": {
+    "en": "qBittorrent WebUI URL",
+    "locales": [
+      "ko"
+    ]
+  },
+  "video_setting_subtitle_mask_mode_manual": {
+    "en": "Manual",
+    "locales": [
+      "es",
+      "id",
+      "pt-BR"
+    ]
+  },
+  "video_setting_subtitle_mask_style_solid": {
+    "en": "Solid",
+    "locales": [
+      "id"
+    ]
+  },
+  "video_setting_subtitle_sync_input": {
+    "en": "Offset (ms)",
+    "locales": [
+      "id"
+    ]
+  },
+  "video_setting_torrent_ban_time_hint": {
+    "en": "0 = permanent",
+    "locales": [
+      "fr",
+      "nl"
     ]
   },
   "video_setting_torrent_dht": {
     "en": "DHT",
     "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
       "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
+    ]
+  },
+  "video_setting_torrent_section_antileech": {
+    "en": "Anti-leech",
+    "locales": [
+      "es",
+      "fr",
+      "id",
+      "it",
+      "nl",
+      "pt-BR"
+    ]
+  },
+  "video_setting_torrent_section_session": {
+    "en": "Session",
+    "locales": [
+      "fr"
+    ]
+  },
+  "video_settings_cat_audio": {
+    "en": "Audio",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "nl"
+    ]
+  },
+  "video_settings_cat_danmaku": {
+    "en": "Danmaku",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "nl",
+      "pt-BR",
+      "tr",
+      "vi"
+    ]
+  },
+  "video_shader_tier_ultra": {
+    "en": "Ultra",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "nl",
+      "pt-BR",
+      "tr"
+    ]
+  },
+  "video_specs_bitrate": {
+    "en": "Bitrate",
+    "locales": [
+      "de",
+      "id",
+      "it",
+      "nl"
+    ]
+  },
+  "video_subscription_group_release_count": {
+    "en": "$count releases",
+    "locales": [
+      "nl"
+    ]
+  },
+  "video_subtitle_ai_estimate_frames": {
+    "en": ", $count frames",
+    "locales": [
+      "nl"
+    ]
+  },
+  "video_subtitle_ai_language_zh": {
+    "en": "Mandarin",
+    "locales": [
+      "de",
+      "fr"
+    ]
+  },
+  "video_subtitle_ai_provider": {
+    "en": "Provider: ${name} (${model})",
+    "locales": [
+      "nl"
+    ]
+  },
+  "video_subtitle_ai_segmenter_label": {
+    "en": "Segmentation",
+    "locales": [
+      "fr"
     ]
   },
   "video_subtitle_ai_segmenter_moss": {
     "en": "MOSS",
     "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
       "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
+    ]
+  },
+  "video_subtitle_ai_stage_proofread": {
+    "en": "Proofreading",
+    "locales": [
+      "id"
+    ]
+  },
+  "video_subtitle_ai_target_label": {
+    "en": "Target",
+    "locales": [
+      "id"
+    ]
+  },
+  "video_subtitle_error_with_code": {
+    "en": "${msg} (HTTP ${code})",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "vi"
+    ]
+  },
+  "video_subtitle_glossary_field_note": {
+    "en": "Note",
+    "locales": [
+      "fr"
+    ]
+  },
+  "video_subtitle_graphic_ocr_job_engine": {
+    "en": "Engine: $engine",
+    "locales": [
+      "de",
+      "nl",
+      "vi"
+    ]
+  },
+  "video_subtitle_list_edit": {
+    "en": "Edit subtitle",
+    "locales": [
+      "id"
+    ]
+  },
+  "video_subtitle_list_edit_original": {
+    "en": "Original: $text",
+    "locales": [
+      "de",
+      "es",
+      "pt-BR"
+    ]
+  },
+  "video_subtitle_studio_offset": {
+    "en": "offset $ms ms",
+    "locales": [
+      "id"
+    ]
+  },
+  "video_subtitle_studio_strip_label": {
+    "en": "Timeline",
+    "locales": [
+      "it"
+    ]
+  },
+  "video_torznab_endpoint": {
+    "en": "Endpoint",
+    "locales": [
+      "es",
+      "id",
+      "it",
+      "pt-BR"
+    ]
+  },
+  "video_torznab_name": {
+    "en": "Name",
+    "locales": [
+      "de"
+    ]
+  },
+  "video_work_details": {
+    "en": "Details",
+    "locales": [
+      "de",
+      "nl"
+    ]
+  },
+  "video_work_edit_metadata": {
+    "en": "Edit info",
+    "locales": [
+      "id"
+    ]
+  },
+  "video_work_extras": {
+    "en": "Extras",
+    "locales": [
+      "de",
+      "es",
+      "pt-BR"
+    ]
+  },
+  "video_work_field_cover": {
+    "en": "Cover",
+    "locales": [
+      "de"
+    ]
+  },
+  "video_work_field_romaji_title": {
+    "en": "Romaji",
+    "locales": [
+      "es",
+      "id",
+      "it",
+      "nl",
+      "pt-BR",
+      "tr",
+      "vi"
+    ]
+  },
+  "video_work_field_tagline": {
+    "en": "Tagline",
+    "locales": [
+      "id"
+    ]
+  },
+  "video_work_genres": {
+    "en": "Genres",
+    "locales": [
+      "de",
+      "fr",
+      "nl"
+    ]
+  },
+  "video_work_studios": {
+    "en": "Studios",
+    "locales": [
+      "de",
+      "fr"
+    ]
+  },
+  "video_work_trailers": {
+    "en": "Trailers",
+    "locales": [
+      "nl",
+      "pt-BR"
+    ]
+  },
+  "view_illustrations": {
+    "en": "Illustrations",
+    "locales": [
+      "fr"
+    ]
+  },
+  "web_browser_downloads_title": {
+    "en": "Downloads",
+    "locales": [
+      "de",
+      "nl",
+      "pt-BR"
+    ]
+  },
+  "web_browser_menu_downloads": {
+    "en": "Downloads",
+    "locales": [
+      "de",
+      "nl",
+      "pt-BR"
+    ]
+  },
+  "web_browser_permission_camera": {
+    "en": "Camera",
+    "locales": [
+      "nl"
+    ]
+  },
+  "web_browser_permission_notifications": {
+    "en": "Notifications",
+    "locales": [
+      "fr"
+    ]
+  },
+  "web_browser_site_name": {
+    "en": "Name",
+    "locales": [
+      "de"
+    ]
+  },
+  "web_browser_sites_title": {
+    "en": "Sites",
+    "locales": [
+      "fr",
+      "nl",
+      "pt-BR"
+    ]
+  },
+  "web_browser_tab_incognito": {
+    "en": "Incognito",
+    "locales": [
+      "nl"
+    ]
+  },
+  "web_browser_tab_list_title": {
+    "en": "Tabs",
+    "locales": [
+      "de"
+    ]
+  },
+  "web_browser_title": {
+    "en": "Browser",
+    "locales": [
+      "de",
+      "id",
+      "it",
+      "nl"
+    ]
+  },
+  "web_hub_browse": {
+    "en": "Web",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
+      "nl",
+      "pt-BR",
+      "tr",
+      "vi"
+    ]
+  },
+  "web_video_chapter_intro": {
+    "en": "Intro",
+    "locales": [
+      "de",
+      "es",
+      "id",
+      "nl"
+    ]
+  },
+  "web_video_chapter_main": {
+    "en": "Episode",
+    "locales": [
+      "id"
+    ]
+  },
+  "widget_label_downloads_title": {
+    "en": "Downloads",
+    "locales": [
+      "de",
+      "nl",
+      "pt-BR"
+    ]
+  },
+  "widget_label_games": {
+    "en": "Games",
+    "locales": [
+      "nl"
+    ]
+  },
+  "widget_label_lookup_camera": {
+    "en": "Camera",
+    "locales": [
+      "nl"
+    ]
+  },
+  "widget_label_pause": {
+    "en": "Pause",
+    "locales": [
+      "fr"
     ]
   },
   "widget_label_provider_anki": {
     "en": "AnkiDroid",
     "locales": [
+      "ar",
+      "de",
+      "es",
+      "fr",
+      "id",
+      "it",
       "ja",
+      "ko",
+      "nl",
+      "pt-BR",
+      "ru",
+      "th",
+      "tr",
+      "vi",
       "zh-CN",
       "zh-HK"
+    ]
+  },
+  "widget_label_provider_fushi": {
+    "en": "Fushi SRS",
+    "locales": [
+      "de",
+      "es",
+      "id",
+      "it",
+      "nl",
+      "th",
+      "tr"
+    ]
+  },
+  "widget_label_recent": {
+    "en": "Recent",
+    "locales": [
+      "nl"
+    ]
+  },
+  "widget_settings_section_privacy": {
+    "en": "Privacy",
+    "locales": [
+      "it",
+      "nl"
+    ]
+  },
+  "widget_settings_unit_minutes": {
+    "en": "min",
+    "locales": [
+      "es",
+      "fr",
+      "it",
+      "nl",
+      "pt-BR"
     ]
   }
 }

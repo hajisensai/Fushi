@@ -62,7 +62,7 @@
   "discovery_column_seeders": "Сиды",
   "discovery_column_size": "Размер",
   "discovery_content_hint_manga": "Предположительно манга",
-  "discovery_download_as_book": "Import as a book instead",
+  "discovery_download_as_book": "Импортировать как книгу",
   "discovery_download_challenge_hint": "Прохождение проверки сайта. Загрузка начнётся автоматически после её прохождения.",
   "discovery_download_challenge_open_browser": "Открыть в браузере",
   "discovery_download_challenge_required": "Сайт требует проверки «я не робот»",

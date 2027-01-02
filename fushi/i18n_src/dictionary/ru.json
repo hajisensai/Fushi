@@ -37,7 +37,7 @@
   "dictionary_popup_refine_field_hint": "Измените поисковый запрос",
   "dictionary_popup_refine_hint": "Нажмите на слово, чтобы найти только его, или измените запрос и выполните поиск снова",
   "dictionary_popup_refine_search": "Поиск",
-  "dictionary_popup_refine_split_failed": "Couldn't split into words, retry",
+  "dictionary_popup_refine_split_failed": "Не удалось разбить на слова, повторить",
   "dictionary_popup_remote_source": "С сопряжённого сервера",
   "dictionary_remote_lookup_turn_on": "Включить",
   "dictionary_section_frequency": "Словари частотности",

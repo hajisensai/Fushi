@@ -1,9 +1,9 @@
 {
   "jellyfin_auto_list_hint": "Tắt: vào trang video sẽ không gửi yêu cầu nào tới máy chủ phương tiện; kéo để làm mới trong thư viện video để liệt kê thủ công. Nên tắt với máy chủ rất lớn, vì việc liệt kê tự động trông giống thu thập dữ liệu và có thể kích hoạt cơ chế phát hiện lạm dụng.",
   "jellyfin_auto_list_title": "Tự động liệt kê mục khi vào Video",
-  "jellyfin_book_sync_gone_many": "“$title” and others ($n in total) can no longer be found on the Jellyfin server (renamed, moved or deleted). Their progress no longer syncs.",
-  "jellyfin_book_sync_gone_one": "“$title” can no longer be found on the Jellyfin server (renamed, moved or deleted). Its progress no longer syncs.",
-  "jellyfin_book_sync_sign_in_expired": "Reading progress is no longer syncing with $server: the sign-in has expired. Sign in again in settings.",
+  "jellyfin_book_sync_gone_many": "Không còn tìm thấy “${title}” và các mục khác (tổng cộng $n) trên máy chủ Jellyfin (đã đổi tên, di chuyển hoặc xóa). Tiến độ của chúng không còn được đồng bộ.",
+  "jellyfin_book_sync_gone_one": "Không còn tìm thấy “${title}” trên máy chủ Jellyfin (đã đổi tên, di chuyển hoặc xóa). Tiến độ của sách không còn được đồng bộ.",
+  "jellyfin_book_sync_sign_in_expired": "Tiến độ đọc không còn đồng bộ với $server: phiên đăng nhập đã hết hạn. Hãy đăng nhập lại trong cài đặt.",
   "jellyfin_host_lookup_hint": "Thiết bị này không phân giải được tên máy chủ. Android và iOS không phân giải được tên .local hay tên máy tính Windows; hãy dùng địa chỉ IP của máy chủ (ví dụ http://192.168.1.10:8096).",
   "jellyfin_libraries_hint": "Không chọn gì sẽ liệt kê mọi thư viện video. Thu hẹp về những thư viện bạn thực sự xem giúp máy chủ khổng lồ không bị liệt kê toàn bộ.",
   "jellyfin_libraries_load_failed": "Không tải được danh sách thư viện",

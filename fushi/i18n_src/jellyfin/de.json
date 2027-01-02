@@ -1,9 +1,9 @@
 {
   "jellyfin_auto_list_hint": "Aus: Beim Öffnen der Videoseite geht keine Anfrage an den Medienserver; ziehe in der Videobibliothek zum Aktualisieren, um manuell aufzulisten. Empfohlen für sehr große Server, wo automatisches Auflisten wie Scraping aussieht und die Missbrauchserkennung auslösen kann.",
   "jellyfin_auto_list_title": "Beim Öffnen von Video automatisch auflisten",
-  "jellyfin_book_sync_gone_many": "“$title” and others ($n in total) can no longer be found on the Jellyfin server (renamed, moved or deleted). Their progress no longer syncs.",
-  "jellyfin_book_sync_gone_one": "“$title” can no longer be found on the Jellyfin server (renamed, moved or deleted). Its progress no longer syncs.",
-  "jellyfin_book_sync_sign_in_expired": "Reading progress is no longer syncing with $server: the sign-in has expired. Sign in again in settings.",
+  "jellyfin_book_sync_gone_many": "„${title}“ und andere (insgesamt $n) sind auf dem Jellyfin-Server nicht mehr zu finden (umbenannt, verschoben oder gelöscht). Ihr Fortschritt wird nicht mehr synchronisiert.",
+  "jellyfin_book_sync_gone_one": "„${title}“ ist auf dem Jellyfin-Server nicht mehr zu finden (umbenannt, verschoben oder gelöscht). Der Fortschritt wird nicht mehr synchronisiert.",
+  "jellyfin_book_sync_sign_in_expired": "Der Lesefortschritt wird nicht mehr mit $server synchronisiert: Die Anmeldung ist abgelaufen. Melde dich in den Einstellungen erneut an.",
   "jellyfin_host_lookup_hint": "Dieses Gerät konnte den Hostnamen nicht auflösen. Android und iOS können keine .local- oder Windows-Computernamen auflösen; verwende stattdessen die IP-Adresse des Servers (z. B. http://192.168.1.10:8096).",
   "jellyfin_libraries_hint": "Nichts auswählen listet jede Videobibliothek auf. Auf die Bibliotheken zu beschränken, die du wirklich schaust, verhindert, dass riesige Server komplett durchlaufen werden.",
   "jellyfin_libraries_load_failed": "Bibliotheksliste konnte nicht geladen werden",

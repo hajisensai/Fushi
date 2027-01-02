@@ -13,7 +13,7 @@
   "status_monitor_frames_hint": "Frames worden alleen getekend als er iets verandert, dus een laag aantal in rust is normaal",
   "status_monitor_image_cache": "Afbeeldingscache",
   "status_monitor_image_cache_value": "$mb MB · $live in gebruik",
-  "status_monitor_mark_jank_hint": "Tap to mark the last stutter",
+  "status_monitor_mark_jank_hint": "Tik om de laatste hapering te markeren",
   "status_monitor_memory": "Geheugen",
   "status_monitor_memory_notes": "Metingen per subsysteem",
   "status_monitor_native_heap": "Native heap (malloc)",

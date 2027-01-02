@@ -13,7 +13,7 @@
   "status_monitor_frames_hint": "Frames werden nur gezeichnet, wenn sich etwas ändert, daher ist ein niedriger Wert im Leerlauf normal",
   "status_monitor_image_cache": "Bildcache",
   "status_monitor_image_cache_value": "$mb MB · $live in Verwendung",
-  "status_monitor_mark_jank_hint": "Tap to mark the last stutter",
+  "status_monitor_mark_jank_hint": "Tippen, um den letzten Ruckler zu markieren",
   "status_monitor_memory": "Speicher",
   "status_monitor_memory_notes": "Messwerte der Subsysteme",
   "status_monitor_native_heap": "Nativer Heap (malloc)",

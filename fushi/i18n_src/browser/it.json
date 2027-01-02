@@ -43,7 +43,7 @@
   "browser_extension_prepare_button": "Prepara file estensione",
   "browser_extension_prepare_hint": "Avvia il server di ricerca e decomprime l'estensione localmente; il percorso della cartella viene copiato negli appunti.",
   "browser_extension_reinstall_button": "Ri-prepara / aggiorna file",
-  "browser_extension_signing_key_pending": "The extension's signing key could not be moved back yet. Restart Fushi and try again.",
+  "browser_extension_signing_key_pending": "Non è ancora stato possibile rimettere a posto la chiave di firma dell'estensione. Riavvia Fushi e riprova.",
   "browser_extension_status_connected": "Estensione connessa",
   "browser_extension_status_lost": "Estensione disconnessa",
   "browser_extension_status_never": "Estensione non ancora rilevata",

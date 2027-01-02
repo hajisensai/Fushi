@@ -13,7 +13,7 @@
   "status_monitor_frames_hint": "Os quadros só são desenhados quando algo muda, então uma contagem baixa em repouso é normal",
   "status_monitor_image_cache": "Cache de imagens",
   "status_monitor_image_cache_value": "$mb MB · $live em uso",
-  "status_monitor_mark_jank_hint": "Tap to mark the last stutter",
+  "status_monitor_mark_jank_hint": "Toque para marcar o último travamento",
   "status_monitor_memory": "Memória",
   "status_monitor_memory_notes": "Leituras dos subsistemas",
   "status_monitor_native_heap": "Heap nativo (malloc)",

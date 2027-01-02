@@ -1,9 +1,9 @@
 {
   "jellyfin_auto_list_hint": "Uit: bij het openen van de videopagina wordt geen verzoek naar de mediaserver gestuurd; trek in de videobibliotheek omlaag om te vernieuwen en items handmatig te tonen. Aanbevolen voor zeer grote servers, waar automatisch opsommen op scraping lijkt en misbruikdetectie kan activeren.",
   "jellyfin_auto_list_title": "Items automatisch tonen bij openen van Video",
-  "jellyfin_book_sync_gone_many": "“$title” and others ($n in total) can no longer be found on the Jellyfin server (renamed, moved or deleted). Their progress no longer syncs.",
-  "jellyfin_book_sync_gone_one": "“$title” can no longer be found on the Jellyfin server (renamed, moved or deleted). Its progress no longer syncs.",
-  "jellyfin_book_sync_sign_in_expired": "Reading progress is no longer syncing with $server: the sign-in has expired. Sign in again in settings.",
+  "jellyfin_book_sync_gone_many": "“${title}” en andere ($n in totaal) zijn niet meer te vinden op de Jellyfin-server (hernoemd, verplaatst of verwijderd). Hun voortgang wordt niet meer gesynchroniseerd.",
+  "jellyfin_book_sync_gone_one": "“${title}” is niet meer te vinden op de Jellyfin-server (hernoemd, verplaatst of verwijderd). De voortgang wordt niet meer gesynchroniseerd.",
+  "jellyfin_book_sync_sign_in_expired": "De leesvoortgang wordt niet meer gesynchroniseerd met $server: de aanmelding is verlopen. Meld je opnieuw aan in de instellingen.",
   "jellyfin_host_lookup_hint": "Dit apparaat kon de hostnaam niet omzetten. Android en iOS kunnen .local- of Windows-computernamen niet omzetten; gebruik in plaats daarvan het IP-adres van de server (bijvoorbeeld http://192.168.1.10:8096).",
   "jellyfin_libraries_hint": "Niets selecteren toont elke videobibliotheek. Beperken tot de bibliotheken die je echt kijkt voorkomt dat enorme servers volledig worden opgesomd.",
   "jellyfin_libraries_load_failed": "Kon de bibliotheeklijst niet laden",

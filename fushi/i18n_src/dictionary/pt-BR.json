@@ -37,7 +37,7 @@
   "dictionary_popup_refine_field_hint": "Edite o termo de busca",
   "dictionary_popup_refine_hint": "Toque em uma palavra para consultá-la sozinha, ou edite e pesquise de novo",
   "dictionary_popup_refine_search": "Buscar",
-  "dictionary_popup_refine_split_failed": "Couldn't split into words, retry",
+  "dictionary_popup_refine_split_failed": "Não foi possível dividir em palavras; tente novamente",
   "dictionary_popup_remote_source": "De um servidor pareado",
   "dictionary_remote_lookup_turn_on": "Ativar",
   "dictionary_section_frequency": "Dicionários de frequência",

@@ -6,7 +6,7 @@
   "anime_download_category_non_english": "Non inglese",
   "anime_download_category_raw": "Grezzo",
   "anime_download_copy_link": "Copia link di download",
-  "anime_download_episode_count": "EP $count",
+  "anime_download_episode_count": "$count ep.",
   "anime_download_filter_episode": "Solo episodio $n",
   "anime_download_filter_single": "Episodi singoli",
   "anime_download_generic_download": "Scarica",

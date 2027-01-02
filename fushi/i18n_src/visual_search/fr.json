@@ -1,13 +1,13 @@
 {
-  "visual_search_action": "Search image online",
-  "visual_search_browser_failed": "The results are ready, but no browser could be opened. Set a default browser and try again.",
-  "visual_search_confirm_body": "Only the cropped image above will be uploaded to ${service} (${host}). Nothing is sent until you confirm. The results open in your browser.",
-  "visual_search_confirm_title": "Send this image to a search service?",
-  "visual_search_confirm_upload": "Upload and search",
-  "visual_search_no_results": "The image was sent, but ${service} did not return a results page. Try again or choose another service.",
-  "visual_search_ocr_offer": "You can crop the text and look it up with an image search service. You will see the crop and the service before anything is sent.",
-  "visual_search_ocr_offer_confirm": "Crop image",
-  "visual_search_preview_label": "Cropped image to upload",
-  "visual_search_upload_failed": "Could not upload to ${service}. Check your network or choose another service.",
-  "visual_search_uploading": "Uploading to ${service}…"
+  "visual_search_action": "Rechercher l'image en ligne",
+  "visual_search_browser_failed": "Les résultats sont prêts, mais aucun navigateur n'a pu être ouvert. Définissez un navigateur par défaut et réessayez.",
+  "visual_search_confirm_body": "Seule l'image recadrée ci-dessus sera envoyée à ${service} (${host}). Rien n'est envoyé avant votre confirmation. Les résultats s'ouvrent dans votre navigateur.",
+  "visual_search_confirm_title": "Envoyer cette image à un service de recherche ?",
+  "visual_search_confirm_upload": "Envoyer et rechercher",
+  "visual_search_no_results": "L'image a été envoyée, mais ${service} n'a pas renvoyé de page de résultats. Réessayez ou choisissez un autre service.",
+  "visual_search_ocr_offer": "Vous pouvez recadrer le texte et le chercher avec un service de recherche d'images. Vous verrez l'image recadrée et le service avant tout envoi.",
+  "visual_search_ocr_offer_confirm": "Recadrer l'image",
+  "visual_search_preview_label": "Image recadrée à envoyer",
+  "visual_search_upload_failed": "Impossible d'envoyer à ${service}. Vérifiez votre réseau ou choisissez un autre service.",
+  "visual_search_uploading": "Envoi à ${service}…"
 }
