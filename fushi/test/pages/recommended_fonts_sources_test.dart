@@ -28,7 +28,11 @@ void main() {
         }
         expect(
           font.urls.last,
-          startsWith('https://raw.githubusercontent.com/google/fonts/main/'),
+          startsWith(
+            font.name == 'LXGW WenKai'
+                ? 'https://raw.githubusercontent.com/lxgw/LxgwWenKai/v'
+                : 'https://raw.githubusercontent.com/google/fonts/main/',
+          ),
           reason: '${font.name}: raw 直连兜底排在最后',
         );
         expect(font.urls.toSet(), hasLength(font.urls.length));
@@ -36,13 +40,14 @@ void main() {
     },
   );
 
-  test('jsDelivr nodes come first, except the >50MB notoserifsc dir', () {
+  test('jsDelivr nodes come first, except what jsDelivr refuses to serve', () {
     for (final RecommendedFont font in recommendedFontsCatalog) {
       final List<String> jsDelivr = font.urls
           .where((String u) => u.contains('jsdelivr.net'))
           .toList();
-      if (font.name == 'Noto Serif SC') {
-        expect(jsDelivr, isEmpty, reason: 'jsDelivr 对该目录整目录 403');
+      // 目录超过 50 MB（notoserifsc）、单文件超过 20 MB（LXGW WenKai）都是 403。
+      if (const <String>{'Noto Serif SC', 'LXGW WenKai'}.contains(font.name)) {
+        expect(jsDelivr, isEmpty, reason: '${font.name}: jsDelivr 403');
         continue;
       }
       expect(jsDelivr, hasLength(kJsDelivrHosts.length), reason: font.name);

@@ -1,5 +1,5 @@
 /// 平台书写系统字体家族名的**唯一真值**：平台 × 书写系统 × 字形风格 → 家族名列表
-/// （CJK 表 [cjkFontsFor] + 天城文表 [devanagariFontsFor]）。
+/// （CJK 表 [cjkFontsFor] + 复杂文字表 [complexScriptFontsFor]）。
 ///
 /// 这里只有数据，没有策略。两条链共用它：
 ///
@@ -148,37 +148,158 @@ const Map<CjkScript, List<String>> _kAppleSans = <CjkScript, List<String>>{
 
 /// Android / Linux / Fuchsia：Noto CJK 是这些平台的事实标准。
 const Map<CjkScript, List<String>> _kNotoSans = <CjkScript, List<String>>{
-  CjkScript.japanese: <String>['Noto Sans CJK JP', 'Noto Sans JP'],
+  CjkScript.japanese: <String>[
+    'Noto Sans CJK JP',
+    'Noto Sans JP',
+    'Source Han Sans JP',
+    'Source Han Sans',
+    'IPAexGothic',
+    'TakaoGothic',
+    'VL Gothic',
+  ],
   CjkScript.simplifiedChinese: <String>[
     'Noto Sans CJK SC',
     'Noto Sans SC',
     'Source Han Sans SC',
+    'Source Han Sans CN',
+    'WenQuanYi Micro Hei',
+    'WenQuanYi Zen Hei',
   ],
-  CjkScript.traditionalChinese: <String>['Noto Sans CJK TC', 'Noto Sans TC'],
-  CjkScript.korean: <String>['Noto Sans CJK KR', 'Noto Sans KR'],
+  CjkScript.traditionalChinese: <String>[
+    'Noto Sans CJK TC',
+    'Noto Sans TC',
+    'Source Han Sans TC',
+    'Source Han Sans TW',
+  ],
+  CjkScript.korean: <String>[
+    'Noto Sans CJK KR',
+    'Noto Sans KR',
+    'Source Han Sans K',
+    'Source Han Sans KR',
+    'Nanum Gothic',
+    'NanumGothic',
+  ],
 };
 
-// ── 明朝体 / 宋体（serif）──────────────────────────────────────────
-
+// ── 正文（serif）─────────────────────────────────────────────────
+//
+// 这几张表是「替没选过字体的用户挑一款好看的」：按好看程度排，引擎 / 浏览器跳过没装的
+// 名字，第一款已装的胜出。用户装了什么事先不知道，所以候选要列得多；收录规则：
+//
+// 1. **一款写全**。每个候选都必须自己覆盖该语言的常用字——否则缺的字逐个掉到下一款，
+//    一行里两种字体混排。Klee One 只进日文表（JIS 第一、二水准 6355 字全有，但 GB2312
+//    缺 2983 字）；中文用由它补全汉字而来的霞鹜文楷（GB2312 / Big5 常用字全有）。
+// 2. 手写教科书体 → Noto 宋体 / 明朝体 → 系统自带字体。系统自带的按同一把尺子排位：
+//    好看的在前（ヒラギノ明朝、宋体-简），点阵时代的（中易宋体、MS 明朝、細明體）在最后，
+//    排在系统黑体之后——屏幕上它们的细横笔会断。
+// 3. 常被只装单一粗体的家族（思源宋体的桌面版按字重拆文件）不进 Windows 表：CSS 取最近
+//    字重，只装了 Heavy 的机器会整本书变粗体。Linux 发行版按整族打包，没有这个问题。
 const Map<CjkScript, List<String>> _kWindowsSerif = <CjkScript, List<String>>{
-  CjkScript.japanese: <String>['Yu Mincho', 'MS Mincho'],
-  CjkScript.simplifiedChinese: <String>['SimSun', 'NSimSun'],
-  CjkScript.traditionalChinese: <String>['PMingLiU', 'MingLiU'],
-  CjkScript.korean: <String>['Batang'],
+  CjkScript.japanese: <String>[
+    'Klee One',
+    'Noto Serif CJK JP',
+    'Noto Serif JP', // Windows 11 自带
+    'Yu Mincho',
+    'BIZ UDMincho',
+    'UD Digi Kyokasho N',
+    'MS Mincho',
+  ],
+  CjkScript.simplifiedChinese: <String>[
+    'LXGW WenKai',
+    'LXGW WenKai GB',
+    'LXGW WenKai Screen',
+    'Noto Serif CJK SC',
+    'Noto Serif SC', // Windows 11 自带
+    'STZhongsong', // 随 Office 安装
+    'STSong',
+    'Microsoft YaHei',
+    'SimSun',
+    'NSimSun',
+  ],
+  CjkScript.traditionalChinese: <String>[
+    'LXGW WenKai TC',
+    'Noto Serif CJK TC',
+    'Noto Serif TC', // Windows 11 自带
+    'Noto Serif HK',
+    'Microsoft JhengHei',
+    'PMingLiU',
+    'MingLiU',
+  ],
+  CjkScript.korean: <String>[
+    'Gowun Batang',
+    'Noto Serif CJK KR',
+    'Noto Serif KR', // Windows 11 自带
+    'Nanum Myeongjo',
+    'NanumMyeongjo',
+    'Malgun Gothic',
+    'Batang',
+  ],
 };
 
 const Map<CjkScript, List<String>> _kAppleSerif = <CjkScript, List<String>>{
-  CjkScript.japanese: <String>['Hiragino Mincho ProN', 'YuMincho'],
-  CjkScript.simplifiedChinese: <String>['Songti SC', 'STSong'],
-  CjkScript.traditionalChinese: <String>['Songti TC', 'STSong'],
-  CjkScript.korean: <String>['AppleMyungjo'],
+  CjkScript.japanese: <String>[
+    'Klee One',
+    'Klee', // macOS 自带
+    'Hiragino Mincho ProN',
+    'YuMincho',
+  ],
+  CjkScript.simplifiedChinese: <String>[
+    'LXGW WenKai',
+    'LXGW WenKai GB',
+    'LXGW WenKai Screen',
+    'Songti SC',
+    'STSong',
+  ],
+  CjkScript.traditionalChinese: <String>[
+    'LXGW WenKai TC',
+    'Songti TC',
+    'STSong',
+  ],
+  CjkScript.korean: <String>[
+    'Gowun Batang',
+    'Nanum Myeongjo',
+    'NanumMyeongjo',
+    'AppleMyungjo',
+  ],
 };
 
+/// Android 的 WebView 不按名字匹配系统字体，这张表在那里只对用户装进字体库的同名字体
+/// 有意义；正文由 generic `serif` + 内容语言落到系统的 Noto Serif CJK。
 const Map<CjkScript, List<String>> _kNotoSerif = <CjkScript, List<String>>{
-  CjkScript.japanese: <String>['Noto Serif CJK JP', 'Noto Serif JP'],
-  CjkScript.simplifiedChinese: <String>['Noto Serif CJK SC', 'Noto Serif SC'],
-  CjkScript.traditionalChinese: <String>['Noto Serif CJK TC', 'Noto Serif TC'],
-  CjkScript.korean: <String>['Noto Serif CJK KR', 'Noto Serif KR'],
+  CjkScript.japanese: <String>[
+    'Klee One',
+    'Noto Serif CJK JP',
+    'Noto Serif JP',
+    'Source Han Serif JP',
+    'Source Han Serif',
+    'IPAexMincho',
+    'TakaoMincho',
+  ],
+  CjkScript.simplifiedChinese: <String>[
+    'LXGW WenKai',
+    'LXGW WenKai GB',
+    'LXGW WenKai Screen',
+    'Noto Serif CJK SC',
+    'Noto Serif SC',
+    'Source Han Serif SC',
+    'Source Han Serif CN',
+  ],
+  CjkScript.traditionalChinese: <String>[
+    'LXGW WenKai TC',
+    'Noto Serif CJK TC',
+    'Noto Serif TC',
+    'Source Han Serif TC',
+    'Source Han Serif TW',
+  ],
+  CjkScript.korean: <String>[
+    'Gowun Batang',
+    'Noto Serif CJK KR',
+    'Noto Serif KR',
+    'Source Han Serif K',
+    'Source Han Serif KR',
+    'Nanum Myeongjo',
+    'NanumMyeongjo',
+  ],
 };
 
 /// [family] 是否是 Windows 无衬线表里的受控系统族（大小写不敏感）。
@@ -296,83 +417,160 @@ CjkScript? _declaredChineseScript(Iterable<String> subtags) {
   return null;
 }
 
-// ── 天城文（Devanagari / Hindi）─────────────────────────────────────
-// 与 CJK 表同源、但不并入 [CjkScript]：天城文不是 CJK 书写系统，不参与
-// 汉字繁简统一回退，也不该改变仅面向 CJK 的调用方（如界面链 / 竖排标点判定）。
+// ── 其它复杂文字（天城文 / 阿拉伯文 / 希伯来文 / 泰文）──────────────
+// 与 CJK 表同源、但不并入 [CjkScript]：它们不参与汉字繁简统一回退，也不该改变仅面向
+// CJK 的调用方（如界面链 / 竖排标点判定）。
 
-const List<String> _kWindowsDevanagariSans = <String>[
-  'Nirmala UI',
-  'Kokila',
-  'Aparajita',
-];
+/// 拉丁字体画不了、需要专门字体的非 CJK 文字。
+enum ComplexScript { devanagari, arabic, hebrew, thai }
 
-const List<String> _kWindowsDevanagariSerif = <String>[
-  'Kokila',
-  'Aparajita',
-  'Nirmala UI',
-];
+typedef _ComplexFonts = Map<ComplexScript, List<String>>;
 
-const List<String> _kAppleDevanagariSans = <String>[
-  'Kohinoor Devanagari',
-  'Devanagari Sangam MN',
-  'Devanagari MT',
-];
+const _ComplexFonts _kWindowsComplexSans = <ComplexScript, List<String>>{
+  ComplexScript.devanagari: <String>[
+    'Noto Sans Devanagari',
+    'Nirmala UI',
+    'Kokila',
+    'Aparajita',
+  ],
+  ComplexScript.arabic: <String>['Noto Sans Arabic', 'Segoe UI', 'Tahoma'],
+  ComplexScript.hebrew: <String>['Noto Sans Hebrew', 'Segoe UI', 'Arial'],
+  ComplexScript.thai: <String>['Noto Sans Thai', 'Leelawadee UI', 'Tahoma'],
+};
 
-const List<String> _kAppleDevanagariSerif = <String>[
-  'Devanagari MT',
-  'Kohinoor Devanagari',
-  'Devanagari Sangam MN',
-];
+const _ComplexFonts _kWindowsComplexSerif = <ComplexScript, List<String>>{
+  ComplexScript.devanagari: <String>[
+    'Noto Serif Devanagari',
+    'Kokila',
+    'Aparajita',
+    'Nirmala UI',
+  ],
+  ComplexScript.arabic: <String>[
+    'Noto Naskh Arabic',
+    'Amiri',
+    'Sakkal Majalla',
+    'Times New Roman',
+  ],
+  ComplexScript.hebrew: <String>[
+    'Noto Serif Hebrew',
+    'Frank Ruhl Libre',
+    'David',
+    'Times New Roman',
+  ],
+  ComplexScript.thai: <String>['Noto Serif Thai', 'Sarabun', 'Leelawadee UI'],
+};
 
-const List<String> _kNotoDevanagariSans = <String>[
-  'Noto Sans Devanagari',
-  'Noto Serif Devanagari',
-];
+const _ComplexFonts _kAppleComplexSans = <ComplexScript, List<String>>{
+  ComplexScript.devanagari: <String>[
+    'Kohinoor Devanagari',
+    'Devanagari Sangam MN',
+    'Devanagari MT',
+  ],
+  ComplexScript.arabic: <String>['Noto Sans Arabic', 'Geeza Pro'],
+  ComplexScript.hebrew: <String>['Noto Sans Hebrew', 'Arial Hebrew'],
+  ComplexScript.thai: <String>['Noto Sans Thai', 'Sukhumvit Set', 'Thonburi'],
+};
 
-const List<String> _kNotoDevanagariSerif = <String>[
-  'Noto Serif Devanagari',
-  'Noto Sans Devanagari',
-];
+const _ComplexFonts _kAppleComplexSerif = <ComplexScript, List<String>>{
+  ComplexScript.devanagari: <String>[
+    'Noto Serif Devanagari',
+    'Devanagari MT',
+    'Kohinoor Devanagari',
+    'Devanagari Sangam MN',
+  ],
+  ComplexScript.arabic: <String>['Noto Naskh Arabic', 'Amiri', 'Geeza Pro'],
+  ComplexScript.hebrew: <String>[
+    'Noto Serif Hebrew',
+    'Frank Ruhl Libre',
+    'New Peninim MT',
+    'Arial Hebrew',
+  ],
+  ComplexScript.thai: <String>['Noto Serif Thai', 'Sarabun', 'Thonburi'],
+};
 
-/// 平台 + 字形风格 → 天城文（印地语）系统字体家族名链。
-List<String> devanagariFontsFor(TargetPlatform platform, CjkFontStyle style) {
-  switch (platform) {
-    case TargetPlatform.windows:
-      return style == CjkFontStyle.serif
-          ? _kWindowsDevanagariSerif
-          : _kWindowsDevanagariSans;
-    case TargetPlatform.macOS:
-    case TargetPlatform.iOS:
-      return style == CjkFontStyle.serif
-          ? _kAppleDevanagariSerif
-          : _kAppleDevanagariSans;
-    case TargetPlatform.android:
-    case TargetPlatform.linux:
-    case TargetPlatform.fuchsia:
-      return style == CjkFontStyle.serif
-          ? _kNotoDevanagariSerif
-          : _kNotoDevanagariSans;
-  }
+const _ComplexFonts _kNotoComplexSans = <ComplexScript, List<String>>{
+  ComplexScript.devanagari: <String>[
+    'Noto Sans Devanagari',
+    'Noto Serif Devanagari',
+  ],
+  ComplexScript.arabic: <String>['Noto Sans Arabic', 'Noto Naskh Arabic'],
+  ComplexScript.hebrew: <String>['Noto Sans Hebrew', 'Noto Serif Hebrew'],
+  ComplexScript.thai: <String>['Noto Sans Thai', 'Noto Serif Thai'],
+};
+
+const _ComplexFonts _kNotoComplexSerif = <ComplexScript, List<String>>{
+  ComplexScript.devanagari: <String>[
+    'Noto Serif Devanagari',
+    'Noto Sans Devanagari',
+  ],
+  ComplexScript.arabic: <String>[
+    'Noto Naskh Arabic',
+    'Amiri',
+    'Noto Sans Arabic',
+  ],
+  ComplexScript.hebrew: <String>[
+    'Noto Serif Hebrew',
+    'Frank Ruhl Libre',
+    'Noto Sans Hebrew',
+  ],
+  ComplexScript.thai: <String>['Noto Serif Thai', 'Sarabun', 'Noto Sans Thai'],
+};
+
+/// 平台 + 字形风格 → 该复杂文字的系统字体家族名链（排位规则同正文表）。
+List<String> complexScriptFontsFor(
+  ComplexScript script,
+  TargetPlatform platform,
+  CjkFontStyle style,
+) {
+  final bool serif = style == CjkFontStyle.serif;
+  final _ComplexFonts fonts = switch (platform) {
+    TargetPlatform.windows =>
+      serif ? _kWindowsComplexSerif : _kWindowsComplexSans,
+    TargetPlatform.macOS ||
+    TargetPlatform.iOS => serif ? _kAppleComplexSerif : _kAppleComplexSans,
+    TargetPlatform.android ||
+    TargetPlatform.linux ||
+    TargetPlatform.fuchsia => serif ? _kNotoComplexSerif : _kNotoComplexSans,
+  };
+  return fonts[script]!;
 }
 
 final RegExp _kBcp47ScriptSubtag = RegExp(r'^[a-z]{4}$');
 
-/// BCP-47 语言标签是否使用天城文（印地语 `hi` / `hin`，或显式 `Deva` 文字子标签，
-/// 如 `hi-IN` / `hi-Deva` / `sa-Deva`）。显式指定非天城文文字子标签（如 `hi-Latn`）
-/// 返回 false；单字母扩展/私有子标签（如 `-x-` / `-u-`）之后的段不按文字子标签解析。
-bool isDevanagariLanguageTag(String? tag) {
-  if (tag == null) return false;
-  final String normalized = tag.trim().toLowerCase().replaceAll('_', '-');
-  if (normalized.isEmpty) return false;
-
-  final List<String> parts = normalized.split('-');
-  final String base = parts.first;
+/// BCP-47 语言标签 → 复杂文字；拉丁 / 西里尔 / CJK / 无法识别返回 null。
+///
+/// 显式文字子标签优先（`sa-Deva` 是天城文，`hi-Latn` 不是）；单字母扩展 / 私有子标签
+/// （如 `-x-` / `-u-`）之后的段不按文字子标签解析。
+ComplexScript? complexScriptForLanguageTag(String? tag) {
+  if (tag == null) return null;
+  final List<String> parts = tag
+      .trim()
+      .toLowerCase()
+      .replaceAll('_', '-')
+      .split('-');
   for (final String subtag in parts.skip(1)) {
     if (subtag.length == 1) break;
-    if (subtag == 'deva') return true;
-    if (subtag.length == 4 && _kBcp47ScriptSubtag.hasMatch(subtag)) {
-      return false;
+    if (_kBcp47ScriptSubtag.hasMatch(subtag)) {
+      return switch (subtag) {
+        'deva' => ComplexScript.devanagari,
+        'arab' || 'aran' => ComplexScript.arabic,
+        'hebr' => ComplexScript.hebrew,
+        'thai' => ComplexScript.thai,
+        _ => null,
+      };
     }
   }
-  return base == 'hi' || base == 'hin';
+  return switch (parts.first) {
+    'hi' || 'hin' => ComplexScript.devanagari,
+    'ar' ||
+    'ara' ||
+    'fa' ||
+    'fas' ||
+    'per' ||
+    'ur' ||
+    'urd' => ComplexScript.arabic,
+    'he' || 'heb' || 'iw' || 'yi' => ComplexScript.hebrew,
+    'th' || 'tha' => ComplexScript.thai,
+    _ => null,
+  };
 }

@@ -26,10 +26,6 @@ class BrowserExtensionFontCatalog implements ExtensionFontApi {
   final Map<String, Future<ExtensionFontDownloadOutcome>> _inFlight =
       <String, Future<ExtensionFontDownloadOutcome>>{};
 
-  /// 「读目录 → 追加行 → 持久化」串行链：两个不同名字并发下载时，谁的 commit 都不能
-  /// 建立在对方 commit 之前的快照上，否则后写的把先写的行抹掉。
-  Future<void> _commitTail = Future<void>.value();
-
   FontDownloadService? _service;
 
   FontDownloadService get _fontService => _service ??= FontDownloadService(
@@ -66,9 +62,6 @@ class BrowserExtensionFontCatalog implements ExtensionFontApi {
           if (_entryOf(row) case final ExtensionFontEntry entry) entry,
       ];
 
-  static bool _sameName(String a, String b) =>
-      a.toLowerCase() == b.toLowerCase();
-
   @override
   Future<List<ExtensionFontEntry>> listFonts() async =>
       _entriesOf(await _rows(await fontLibrarySettings(_appModel)));
@@ -86,7 +79,8 @@ class BrowserExtensionFontCatalog implements ExtensionFontApi {
           description: font.description,
           license: font.license,
           installed: rows.any(
-            (CustomFontCatalogRow row) => _sameName(row.name, font.name),
+            (CustomFontCatalogRow row) =>
+                sameCustomFontName(row.name, font.name),
           ),
         ),
     ];
@@ -118,7 +112,7 @@ class BrowserExtensionFontCatalog implements ExtensionFontApi {
   Future<ExtensionFontDownloadOutcome> _downloadRecommended(String name) async {
     RecommendedFont? font;
     for (final RecommendedFont candidate in recommendedFontsCatalog) {
-      if (_sameName(candidate.name, name)) {
+      if (sameCustomFontName(candidate.name, name)) {
         font = candidate;
         break;
       }
@@ -127,9 +121,11 @@ class BrowserExtensionFontCatalog implements ExtensionFontApi {
     final RecommendedFont wanted = font;
 
     final ReaderSettings settings = await fontLibrarySettings(_appModel);
-    final List<ExtensionFontEntry> installed = _entriesOf(
-      await _rows(settings),
-    ).where((ExtensionFontEntry e) => _sameName(e.name, wanted.name)).toList();
+    final List<ExtensionFontEntry> installed = _entriesOf(await _rows(settings))
+        .where(
+          (ExtensionFontEntry e) => sameCustomFontName(e.name, wanted.name),
+        )
+        .toList();
     if (installed.isNotEmpty) return ExtensionFontDownloadOutcome.ok(installed);
 
     final FontDownloadResult result = await _fontService.download(
@@ -146,11 +142,9 @@ class BrowserExtensionFontCatalog implements ExtensionFontApi {
       return const ExtensionFontDownloadOutcome.failed('no fonts in archive');
     }
 
-    final Future<List<ExtensionFontEntry>> commit = _commitTail.then(
-      (_) => _commit(settings, result.files),
+    return ExtensionFontDownloadOutcome.ok(
+      await _commit(wanted.name, result.files),
     );
-    _commitTail = commit.then((_) {}, onError: (Object _) {});
-    return ExtensionFontDownloadOutcome.ok(await commit);
   }
 
   @override
@@ -181,36 +175,30 @@ class BrowserExtensionFontCatalog implements ExtensionFontApi {
     );
   }
 
-  /// 读目录 → 追加行 → 持久化，返回新增行对应的条目（带分配好的 id）。
+  /// 在最新目录上登记 [files]，返回可用的条目（带分配好的 id）。下载期间 app 里已经装好
+  /// 同一款（且文件可用）的，用那一行，刚下的丢掉。
   Future<List<ExtensionFontEntry>> _commit(
-    ReaderSettings settings,
+    String name,
     List<ImportedFontFile> files,
   ) async {
-    final List<CustomFontCatalogRow> rows = await _rows(settings);
-    final List<CustomFontCatalogRow> added = <CustomFontCatalogRow>[
-      for (final ImportedFontFile file in files)
-        CustomFontCatalogRow(
-          id: null,
-          name: file.name,
-          path: file.path,
-          targetEnabled: customFontInitialTargets(FontTarget.videoSubtitle),
-        ),
-    ];
-    rows.addAll(added);
-    final FontCatalogState state = customFontCatalogStateFromRows(rows);
-    await persistCustomFontState(
-      appModel: _appModel,
-      settings: settings,
-      state: state,
-      legacy: customFontLegacyListsFromRows(rows),
+    bool installed(CustomFontCatalogRow row) =>
+        sameCustomFontName(row.name, name) && _entryOf(row) != null;
+    final List<CustomFontCatalogRow> after = await updateCustomFontRows(
+      settings: () => fontLibrarySettings(_appModel),
+      persist: appFontStatePersister(_appModel, scope: FontLibraryScope.global),
       scope: FontLibraryScope.global,
+      change: (List<CustomFontCatalogRow> rows) => registerCustomFontFiles(
+        rows,
+        files,
+        targets: const <FontTarget>{FontTarget.videoSubtitle},
+        existing: installed,
+      ),
     );
-    // id 由 customFontCatalogStateFromRows 分配：按 path 回查拿到带 id 的条目。
-    final Set<String> addedPaths = <String>{
-      for (final ImportedFontFile file in files) file.path,
-    };
-    return _entriesOf(
-      customFontCatalogRowsFromState(state),
-    ).where((ExtensionFontEntry e) => addedPaths.contains(e.path)).toList();
+    await discardUnregisteredFontFiles(
+      database: _appModel.database,
+      rows: after,
+      files: files,
+    );
+    return _entriesOf(after.where(installed).toList());
   }
 }

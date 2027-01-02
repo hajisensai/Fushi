@@ -19,6 +19,7 @@ import 'package:fushi/src/media/audiobook/book_import_dialog.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/module_registry.dart'
     show hasAnyNavigationModule;
+import 'package:fushi/src/onboarding/font_starter_pack.dart';
 import 'package:fushi/src/onboarding/onboarding_sample_text.dart';
 import 'package:fushi/src/onboarding/onboarding_steps.dart';
 import 'package:fushi/src/onboarding/onboarding_system_permissions.dart';
@@ -68,7 +69,9 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
+import 'package:fushi/src/reader/custom_font_library.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi/src/utils/misc/language_names.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi_anki/fushi_anki.dart'
@@ -1374,17 +1377,21 @@ class _OnboardingWizardPageState extends BasePageState<OnboardingWizardPage>
           ],
         );
       case OnboardingStepId.fonts:
-        return OnboardingStepView(
-          icon: FushiIcons.font,
-          title: t.onboarding_step_fonts_title,
-          body: t.onboarding_step_fonts_body,
-          actions: <OnboardingAction>[
-            OnboardingAction(
+        return _OnboardingStepList(
+          children: <Widget>[
+            OnboardingStepHero(
               icon: FushiIcons.font,
-              label: t.custom_fonts_catalog_title,
-              description: t.onboarding_step_fonts_action_desc,
-              necessity: OnboardingActionNecessity.recommended,
-              onPressed: () => _pushPage((_) => const CustomFontsPage()),
+              title: t.onboarding_step_fonts_title,
+              body: t.onboarding_step_fonts_body,
+            ),
+            SizedBox(height: FushiDesignTokens.of(context).spacing.card),
+            OnboardingFontPackPicker(
+              installer: ref.watch(fontStarterPackInstallerProvider),
+              preferredLanguages: <String>[
+                appModelNoUpdate.appLocale.toLanguageTag(),
+                ref.read(preferencesRepositoryProvider).defaultContentLanguage,
+              ],
+              onOpenLibrary: () => _pushPage((_) => const CustomFontsPage()),
             ),
           ],
         );
@@ -2459,6 +2466,148 @@ class OnboardingSectionLabel extends StatelessWidget {
             ),
           ),
         ],
+      ],
+    );
+  }
+}
+
+/// 字体步骤：勾选语言 → 下载这种语言的字体搭配（[FontStarterPack]）。
+///
+/// 预勾界面语言与默认内容语言；点下载之前不联网。
+class OnboardingFontPackPicker extends StatefulWidget {
+  const OnboardingFontPackPicker({
+    required this.installer,
+    required this.preferredLanguages,
+    required this.onOpenLibrary,
+    super.key,
+  });
+
+  final FontStarterPackInstaller installer;
+  final List<String> preferredLanguages;
+  final VoidCallback onOpenLibrary;
+
+  @override
+  State<OnboardingFontPackPicker> createState() =>
+      _OnboardingFontPackPickerState();
+}
+
+class _OnboardingFontPackPickerState extends State<OnboardingFontPackPicker> {
+  late final Set<FontStarterPack> _selected = <FontStarterPack>{
+    for (final FontStarterPack pack in FontStarterPack.values)
+      if (widget.preferredLanguages.any(pack.scope.admits)) pack,
+  };
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(widget.installer.refreshInstalled());
+  }
+
+  @override
+  void didUpdateWidget(OnboardingFontPackPicker oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.installer != oldWidget.installer) {
+      unawaited(widget.installer.refreshInstalled());
+    }
+  }
+
+  String _name(FontStarterPack pack) {
+    final String uiTag = LocaleSettings.currentLocale.languageTag;
+    return switch (pack) {
+      // 语言名表只到主语言，分不出简繁。
+      FontStarterPack.simplifiedChinese =>
+        t.font_library_script_simplified_chinese,
+      FontStarterPack.traditionalChinese =>
+        t.font_library_script_traditional_chinese,
+      FontStarterPack.western => t.onboarding_fonts_western,
+      _ => languageDisplayName(pack.languages.first, uiTag: uiTag),
+    };
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.installer,
+    builder: (BuildContext context, _) => _buildContent(context),
+  );
+
+  Widget _buildContent(BuildContext context) {
+    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
+    final FontStarterPackInstaller installer = widget.installer;
+    final Set<FontStarterPack> pending = _selected.difference(
+      installer.installed,
+    );
+    final int megabytes = pending
+        .difference(installer.inLibrary)
+        .fold(0, (int sum, FontStarterPack pack) => sum + pack.megabytes);
+    final int? percent = installer.progress == null
+        ? null
+        : (installer.progress! * 100).floor();
+    final String description = installer.running
+        ? <String>[
+            t.custom_fonts_downloading,
+            ?installer.currentFont,
+            if (percent != null) '$percent%',
+          ].join(' ')
+        : installer.failed.isEmpty
+        ? t.onboarding_fonts_download_desc
+        : <String>[
+            '${t.custom_fonts_download_failed}: ${installer.failed.join(', ')}',
+            if (installer.unreachable) t.custom_fonts_download_unreachable_hint,
+          ].join('\n');
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        for (final FontStarterPack pack in FontStarterPack.values) ...<Widget>[
+          OnboardingFeatureTile(
+            key: ValueKey<String>('onboarding_font_pack_${pack.name}'),
+            icon: FushiIcons.font,
+            title: _name(pack),
+            subtitle: installer.installed.contains(pack)
+                ? '${t.onboarding_fonts_downloaded} · '
+                      '${pack.bodyFont} · ${pack.textFont}'
+                : installer.inLibrary.contains(pack)
+                ? '${pack.bodyFont} · ${pack.textFont}'
+                : '${pack.bodyFont} · ${pack.textFont} · '
+                      '${pack.megabytes} MB',
+            selected:
+                installer.installed.contains(pack) || _selected.contains(pack),
+            onToggle: () {
+              if (installer.running || installer.installed.contains(pack)) {
+                return;
+              }
+              setState(() {
+                if (!_selected.remove(pack)) _selected.add(pack);
+              });
+            },
+          ),
+          SizedBox(height: tokens.spacing.gap),
+        ],
+        OnboardingActionList(
+          actions: <OnboardingAction>[
+            OnboardingAction(
+              icon: installer.running ? FushiIcons.close : FushiIcons.download,
+              label: installer.running
+                  ? t.dialog_cancel
+                  : pending.isNotEmpty && megabytes == 0
+                  ? t.onboarding_fonts_use_action
+                  : t.onboarding_fonts_download_action(size: megabytes),
+              description: description,
+              necessity: OnboardingActionNecessity.recommended,
+              onPressed: installer.running
+                  ? installer.cancel
+                  : pending.isEmpty
+                  ? null
+                  : () => unawaited(installer.install(pending)),
+            ),
+            OnboardingAction(
+              icon: FushiIcons.font,
+              label: t.custom_fonts_catalog_title,
+              description: t.onboarding_step_fonts_action_desc,
+              necessity: OnboardingActionNecessity.recommended,
+              onPressed: widget.onOpenLibrary,
+            ),
+          ],
+        ),
       ],
     );
   }

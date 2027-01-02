@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show TargetPlatform;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_web_core/fushi_web_core.dart';
 
@@ -83,6 +84,18 @@ void main() {
         accent: '#ff0000',
         dark: true,
       ),
+      platform: TargetPlatform.windows,
+    );
+    expect(
+      css,
+      contains(
+        'html[data-fushi-reader]:lang(zh) body{font-family:"LXGW WenKai"',
+      ),
+    );
+    expect(
+      css.indexOf(':lang(zh-TW)'),
+      greaterThan(css.indexOf(':lang(zh)')),
+      reason: ':lang(zh) 也命中 zh-TW，繁体要写在后面',
     );
     expect(css, contains('background:#000000!important'));
     expect(css, contains('color-scheme:dark'));

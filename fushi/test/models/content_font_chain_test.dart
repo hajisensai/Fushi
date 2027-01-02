@@ -195,7 +195,7 @@ void main() {
             platform: TargetPlatform.windows,
             style: CjkFontStyle.serif,
           ),
-          '"Times New Roman", serif',
+          '"Literata", "Noto Serif", "Georgia", "Times New Roman", serif',
           reason: lang,
         );
         expect(
@@ -218,11 +218,11 @@ void main() {
         latinFaceForNonCjk: true,
       );
       expect(chain.first, 'Noto Serif JP');
-      expect(chain[1], 'Times New Roman');
+      expect(chain[1], 'Literata');
       expect(chain.indexOf('Yu Mincho'), greaterThan(1));
     });
 
-    test('CJK 语言、语言未知、und 与非 Windows 平台不变', () {
+    test('CJK 语言、语言未知、und 不加；非 Windows 平台只有正文加', () {
       expect(
         contentFontFamilyCss(
           languageTag: 'ja',
@@ -249,12 +249,17 @@ void main() {
         TargetPlatform.linux,
       ]) {
         expect(
+          contentFontFamilyCss(languageTag: 'en', platform: p),
+          isEmpty,
+          reason: '$p',
+        );
+        expect(
           contentFontFamilyCss(
             languageTag: 'en',
             platform: p,
             style: CjkFontStyle.serif,
           ),
-          isEmpty,
+          startsWith('"Literata", "Noto Serif"'),
           reason: '$p',
         );
       }
@@ -492,23 +497,29 @@ void main() {
   });
 
   group('天城文 / 印地语（hi）五平台字体链', () {
-    test('isDevanagariLanguageTag 识别 hi/hin/Deva 并排除 hi-Latn', () {
-      expect(isDevanagariLanguageTag('hi'), isTrue);
-      expect(isDevanagariLanguageTag('hi-IN'), isTrue);
-      expect(isDevanagariLanguageTag('HI_IN'), isTrue);
-      expect(isDevanagariLanguageTag('hin'), isTrue);
-      expect(isDevanagariLanguageTag('hi-Deva'), isTrue);
-      expect(isDevanagariLanguageTag('sa-Deva'), isTrue);
-      expect(isDevanagariLanguageTag('hi-IN-x-test'), isTrue);
-      expect(isDevanagariLanguageTag('hi-Deva-x-test'), isTrue);
+    test('complexScriptForLanguageTag 识别 hi/hin/Deva 并排除 hi-Latn', () {
+      expect(complexScriptForLanguageTag('hi'), ComplexScript.devanagari);
+      expect(complexScriptForLanguageTag('hi-IN'), ComplexScript.devanagari);
+      expect(complexScriptForLanguageTag('HI_IN'), ComplexScript.devanagari);
+      expect(complexScriptForLanguageTag('hin'), ComplexScript.devanagari);
+      expect(complexScriptForLanguageTag('hi-Deva'), ComplexScript.devanagari);
+      expect(complexScriptForLanguageTag('sa-Deva'), ComplexScript.devanagari);
+      expect(
+        complexScriptForLanguageTag('hi-IN-x-test'),
+        ComplexScript.devanagari,
+      );
+      expect(
+        complexScriptForLanguageTag('hi-Deva-x-test'),
+        ComplexScript.devanagari,
+      );
 
-      expect(isDevanagariLanguageTag('hi-Latn'), isFalse);
-      expect(isDevanagariLanguageTag('en-x-deva'), isFalse);
-      expect(isDevanagariLanguageTag('en-u-ca-deva'), isFalse);
-      expect(isDevanagariLanguageTag('en'), isFalse);
-      expect(isDevanagariLanguageTag('ja'), isFalse);
-      expect(isDevanagariLanguageTag(''), isFalse);
-      expect(isDevanagariLanguageTag(null), isFalse);
+      expect(complexScriptForLanguageTag('hi-Latn'), isNull);
+      expect(complexScriptForLanguageTag('en-x-deva'), isNull);
+      expect(complexScriptForLanguageTag('en-u-ca-deva'), isNull);
+      expect(complexScriptForLanguageTag('en'), isNull);
+      expect(complexScriptForLanguageTag('ja'), isNull);
+      expect(complexScriptForLanguageTag(''), isNull);
+      expect(complexScriptForLanguageTag(null), isNull);
       // 天城文不并入 CjkScript（保护 CJK 专属消费方）。
       expect(cjkScriptForLanguageTag('hi'), isNull);
     });
@@ -520,7 +531,7 @@ void main() {
           platform: TargetPlatform.windows,
           style: CjkFontStyle.sansSerif,
         ),
-        <String>['Nirmala UI', 'Kokila', 'Aparajita'],
+        <String>['Noto Sans Devanagari', 'Nirmala UI', 'Kokila', 'Aparajita'],
       );
       expect(
         contentFontFamilies(
@@ -528,7 +539,7 @@ void main() {
           platform: TargetPlatform.windows,
           style: CjkFontStyle.serif,
         ),
-        <String>['Kokila', 'Aparajita', 'Nirmala UI'],
+        <String>['Noto Serif Devanagari', 'Kokila', 'Aparajita', 'Nirmala UI'],
       );
       for (final TargetPlatform apple in <TargetPlatform>[
         TargetPlatform.macOS,
@@ -554,6 +565,7 @@ void main() {
             style: CjkFontStyle.serif,
           ),
           <String>[
+            'Noto Serif Devanagari',
             'Devanagari MT',
             'Kohinoor Devanagari',
             'Devanagari Sangam MN',
@@ -592,7 +604,7 @@ void main() {
           platform: TargetPlatform.windows,
           style: CjkFontStyle.sansSerif,
         ),
-        '"Nirmala UI", "Kokila", "Aparajita", sans-serif',
+        '"Noto Sans Devanagari", "Nirmala UI", "Kokila", "Aparajita", sans-serif',
       );
       expect(
         contentFontFamilyCss(
@@ -600,7 +612,7 @@ void main() {
           platform: TargetPlatform.windows,
           style: CjkFontStyle.serif,
         ),
-        '"Kokila", "Aparajita", "Nirmala UI", serif',
+        '"Noto Serif Devanagari", "Kokila", "Aparajita", "Nirmala UI", serif',
       );
       // hi-Latn（罗马化印地语）仍按拉丁内容处理。
       expect(
@@ -609,7 +621,7 @@ void main() {
           platform: TargetPlatform.windows,
           style: CjkFontStyle.serif,
         ),
-        '"Times New Roman", serif',
+        '"Literata", "Noto Serif", "Georgia", "Times New Roman", serif',
       );
     });
 
@@ -622,6 +634,7 @@ void main() {
       expect(custom, <String>[
         'Tiro Devanagari Hindi',
         'Nirmala UI',
+        'Noto Sans Devanagari',
         'Kokila',
         'Aparajita',
       ]);
@@ -633,6 +646,117 @@ void main() {
       );
       expectOrdered(withFallback, 'Nirmala UI', 'Yu Gothic UI');
       expectOrdered(withFallback, 'Aparajita', 'Yu Gothic UI');
+    });
+  });
+
+  group('替用户挑好看的正文字体：第一款已装的胜出', () {
+    /// 引擎 / 浏览器的选法：跳过没装的名字，取第一款已装的。
+    String pick(String language, Set<String> installed, TargetPlatform p) =>
+        contentFontFamilies(
+          languageTag: language,
+          platform: p,
+          style: CjkFontStyle.serif,
+          latinFaceForNonCjk: true,
+        ).firstWhere(installed.contains);
+
+    const Set<String> windows11 = <String>{
+      'Noto Serif JP', 'Noto Serif SC', 'Noto Serif TC', 'Noto Serif KR', //
+      'Yu Mincho', 'MS Mincho', 'SimSun', 'Microsoft YaHei', //
+      'Microsoft JhengHei', 'Malgun Gothic', 'Georgia', 'Times New Roman',
+    };
+
+    test('Windows 11 出厂字体：用自带的 Noto，不落到宋体 / Times', () {
+      const TargetPlatform p = TargetPlatform.windows;
+      expect(pick('ja', windows11, p), 'Noto Serif JP');
+      expect(pick('zh', windows11, p), 'Noto Serif SC');
+      expect(pick('zh-TW', windows11, p), 'Noto Serif TC');
+      expect(pick('ko', windows11, p), 'Noto Serif KR');
+      expect(pick('en', windows11, p), 'Georgia');
+    });
+
+    test('没有 Noto 的 Windows 10：繁体不掉进日文字体，简体不用点阵宋体', () {
+      const TargetPlatform p = TargetPlatform.windows;
+      const Set<String> windows10 = <String>{
+        'Yu Mincho', 'SimSun', 'Microsoft YaHei', 'Microsoft JhengHei', //
+      };
+      expect(pick('ja', windows10, p), 'Yu Mincho');
+      expect(pick('zh', windows10, p), 'Microsoft YaHei');
+      expect(pick('zh-Hant', windows10, p), 'Microsoft JhengHei');
+    });
+
+    test('装了手写教科书体就先用它；macOS 自带 Klee 也认', () {
+      expect(
+        pick('ja', <String>{...windows11, 'Klee One'}, TargetPlatform.windows),
+        'Klee One',
+      );
+      expect(
+        pick('zh', <String>{
+          ...windows11,
+          'Klee One',
+          'LXGW WenKai',
+        }, TargetPlatform.windows),
+        'LXGW WenKai',
+      );
+      expect(
+        pick('ja', const <String>{
+          'Klee',
+          'Hiragino Mincho ProN',
+        }, TargetPlatform.macOS),
+        'Klee',
+      );
+    });
+
+    test('写不全的字体不进候选：Klee 不进中韩表，Georgia 不进越南文', () {
+      for (final TargetPlatform p in TargetPlatform.values) {
+        final Map<CjkScript, List<String>> serif = cjkFontsFor(
+          p,
+          CjkFontStyle.serif,
+        );
+        for (final CjkScript script in CjkScript.values) {
+          if (script == CjkScript.japanese) continue;
+          expect(
+            serif[script]!.where((String f) => f.startsWith('Klee')),
+            isEmpty,
+            reason: '$p $script',
+          );
+        }
+        expect(
+          contentFontFamilyCss(
+            languageTag: 'vi-VN',
+            platform: p,
+            style: CjkFontStyle.serif,
+          ),
+          isNot(contains('Georgia')),
+          reason: '$p',
+        );
+      }
+    });
+
+    test('阿拉伯文 / 希伯来文 / 泰文各有自己的字体，不先落到西文字体', () {
+      for (final TargetPlatform p in TargetPlatform.values) {
+        for (final (String tag, String serif, String sans)
+            in <(String, String, String)>[
+              ('ar', 'Noto Naskh Arabic', 'Noto Sans Arabic'),
+              ('fa-IR', 'Noto Naskh Arabic', 'Noto Sans Arabic'),
+              ('he', 'Noto Serif Hebrew', 'Noto Sans Hebrew'),
+              ('th', 'Noto Serif Thai', 'Noto Sans Thai'),
+            ]) {
+          expect(
+            contentFontFamilyCss(
+              languageTag: tag,
+              platform: p,
+              style: CjkFontStyle.serif,
+            ),
+            startsWith('"$serif"'),
+            reason: '$p $tag',
+          );
+          expect(
+            contentFontFamilyCss(languageTag: tag, platform: p),
+            startsWith('"$sans"'),
+            reason: '$p $tag',
+          );
+        }
+      }
     });
   });
 }

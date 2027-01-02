@@ -8,22 +8,18 @@ class AppFontSyncLocal implements FontSyncLocal {
     required String Function() root,
     required Future<ReaderSettings> Function() settings,
     required Future<void> Function(
-      ReaderSettings,
-      FontCatalogState,
-      Map<String, List<Map<String, dynamic>>>,
+      FontCatalogState Function(FontCatalogState current) update,
     )
-    persist,
+    update,
   }) : _root = root,
        _settings = settings,
-       _persist = persist;
+       _update = update;
   final String Function() _root;
   final Future<ReaderSettings> Function() _settings;
   final Future<void> Function(
-    ReaderSettings,
-    FontCatalogState,
-    Map<String, List<Map<String, dynamic>>>,
+    FontCatalogState Function(FontCatalogState current) update,
   )
-  _persist;
+  _update;
   @override
   String get fontsRoot => _root();
 
@@ -33,17 +29,7 @@ class AppFontSyncLocal implements FontSyncLocal {
       (await _settings()).fontLibraryState(scope: FontLibraryScope.global);
 
   @override
-  Future<void> applyState(FontCatalogState state) async {
-    await _persist(
-      await _settings(),
-      state,
-      <String, List<Map<String, dynamic>>>{
-        for (final FontTarget target in FontTarget.values)
-          if (state.hasTarget(ReaderSettings.fontKeyForTarget(target)))
-            ReaderSettings.fontKeyForTarget(target): state.fontListForTarget(
-              ReaderSettings.fontKeyForTarget(target),
-            ),
-      },
-    );
-  }
+  Future<void> updateState(
+    FontCatalogState Function(FontCatalogState current) update,
+  ) => _update(update);
 }

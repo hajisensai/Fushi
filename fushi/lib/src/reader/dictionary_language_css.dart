@@ -50,7 +50,18 @@ class DictionaryLanguageEntry {
 ///
 /// `:lang(zh)` 按 BCP-47 前缀匹配，会一并命中 `zh-Hant` / `zh-CN`，所以繁体规则
 /// 必须**写在简体之后**（同特异性，后写胜出），否则繁体子树会被简体规则接管。
-const List<String> _kLangRules = <String>['ja', 'ko', 'zh', 'zh-Hant', 'hi'];
+const List<String> _kLangRules = <String>[
+  'ja',
+  'ko',
+  'zh',
+  'zh-Hant',
+  'hi',
+  'ar',
+  'fa',
+  'ur',
+  'he',
+  'th',
+];
 
 /// 生成注入查词弹窗的字体 CSS。
 ///
@@ -125,13 +136,14 @@ String dictionaryLanguageFontCss({
     final String language = entry.glossaryLanguage?.trim() ?? '';
     if (language.isEmpty || entry.name.isEmpty) continue;
     if (cjkScriptForLanguageTag(language) == null &&
-        !isDevanagariLanguageTag(language)) {
+        complexScriptForLanguageTag(language) == null) {
       continue;
     }
     byLanguage.putIfAbsent(language, () => <String>[]).add(entry.name);
   }
-  String scriptExtraCss(String tag) =>
-      isDevanagariLanguageTag(tag) ? ' letter-spacing: normal !important;' : '';
+  String scriptExtraCss(String tag) => complexScriptForLanguageTag(tag) != null
+      ? ' letter-spacing: normal !important;'
+      : '';
 
   for (final MapEntry<String, List<String>> group in byLanguage.entries) {
     final String chain = contentFontFamilyCss(

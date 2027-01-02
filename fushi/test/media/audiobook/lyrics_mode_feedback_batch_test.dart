@@ -258,10 +258,16 @@ void main() {
           // Windows 上先钉拉丁 face（BUG-6213：Chromium 的通用族在 CJK 界面语言下
           // 落到 CJK 字体，’ “ ” 变全角）。
           if (lang != null && p == TargetPlatform.windows) {
-            expect(plain, '"Times New Roman", serif');
+            expect(
+              plain,
+              '"Literata", "Noto Serif", "Georgia", "Times New Roman", serif',
+            );
             expect(themed, '"Segoe UI", sans-serif');
           } else {
-            expect(plain, 'serif');
+            expect(
+              plain,
+              lang == null ? 'serif' : startsWith('"Literata", "Noto Serif"'),
+            );
             expect(themed, 'system-ui, -apple-system, sans-serif');
           }
         }

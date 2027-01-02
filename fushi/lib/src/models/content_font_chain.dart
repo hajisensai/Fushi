@@ -74,24 +74,42 @@ bool _isKnownLanguageTag(String? tag) {
       !const <String>{'und', 'mul', 'zxx', 'mis'}.contains(base);
 }
 
-/// 已知非 CJK 内容在 WebView 里钉在通用族之前的拉丁 face（见 library 注释「语言
-/// 已知、但不是 CJK 时」）。
+/// 已知非 CJK 内容在 WebView 里钉在通用族之前的西文 face（见 library 注释「语言
+/// 已知、但不是 CJK 时」），按好看程度排，第一款已装的胜出。
 ///
-/// 只有 Windows 需要：Chromium 在那里按界面语言本地化 Latin 文种的通用族默认值。
-/// 取英文 Windows 上 Chromium 的同一组默认值（衬线 Times New Roman；无衬线取
-/// `system-ui` 在英文 Windows 上解析到的 Segoe UI），即英文读者在浏览器里看到的样子。
-/// Apple（WebKit）、Android（fonts.xml 按 lang）、Linux（fontconfig 按 lang）的通用族
-/// 对 `lang="en"` 已经给拉丁字体，返回空表、保持原样。
+/// 正文（衬线）各平台都给：generic `serif` 在 Windows / Apple 上是 Times。Georgia 没有
+/// 越南文的带调字母，越南文内容跳过它，否则一个词里混两种字体。
+///
+/// 无衬线只有 Windows 需要：Chromium 在那里按界面语言本地化 Latin 文种的通用族默认值
+/// （BUG-6213）。其它平台的通用族对西文已经给系统界面字体，返回空表、保持原样。
 List<String> latinContentFontFamilies(
   TargetPlatform platform,
-  CjkFontStyle style,
-) => switch (platform) {
-  TargetPlatform.windows => switch (style) {
-    CjkFontStyle.serif => const <String>['Times New Roman'],
-    CjkFontStyle.sansSerif => const <String>['Segoe UI'],
-  },
-  _ => const <String>[],
-};
+  CjkFontStyle style, {
+  String? languageTag,
+}) {
+  final List<String> fonts = switch ((platform, style)) {
+    (TargetPlatform.windows, CjkFontStyle.sansSerif) => const <String>[
+      'Segoe UI',
+    ],
+    (_, CjkFontStyle.sansSerif) => const <String>[],
+    (
+      TargetPlatform.windows || TargetPlatform.macOS || TargetPlatform.iOS,
+      CjkFontStyle.serif,
+    ) =>
+      const <String>['Literata', 'Noto Serif', 'Georgia', 'Times New Roman'],
+    (_, CjkFontStyle.serif) => const <String>['Literata', 'Noto Serif'],
+  };
+  final String base = (languageTag ?? '')
+      .trim()
+      .toLowerCase()
+      .split(RegExp('[-_]'))
+      .first;
+  if (base != 'vi' && base != 'vie') return fonts;
+  return <String>[
+    for (final String family in fonts)
+      if (family != 'Georgia') family,
+  ];
+}
 
 /// 构造内容文字的字体家族名链。
 ///
@@ -127,28 +145,31 @@ List<String> contentFontFamilies({
     role: CjkFontRole.content,
   );
   final CjkScript? script = cjkScriptForLanguageTag(languageTag);
-  final bool isDevanagari =
-      script == null && isDevanagariLanguageTag(languageTag);
+  final ComplexScript? complex = script == null
+      ? complexScriptForLanguageTag(languageTag)
+      : null;
 
   final List<String> latin =
-      latinFaceForNonCjk && !isDevanagari && isKnownNonCjkLanguage(languageTag)
-      ? latinContentFontFamilies(platform, style)
+      latinFaceForNonCjk &&
+          complex == null &&
+          isKnownNonCjkLanguage(languageTag)
+      ? latinContentFontFamilies(platform, style, languageTag: languageTag)
       : const <String>[];
 
   if (script != null) {
     chain.addAll(fonts[script]!);
-  } else if (isDevanagari) {
-    chain.addAll(devanagariFontsFor(platform, style));
+  } else if (complex != null) {
+    chain.addAll(complexScriptFontsFor(complex, platform, style));
     // 正文 / 歌词 / 节点级 :lang(hi)（fallbackWhenUnknown == false）不追加 CJK 兜底：
-    // Noto Sans/Serif Devanagari 不含拉丁字母，后面若紧跟 Noto Sans CJK 会把混排西文
+    // Noto 的天城文 / 阿拉伯文 / 泰文字体不含拉丁字母，后面若紧跟 Noto Sans CJK 会把混排西文
     // 拽进 CJK 字体；让西文自然落到平台 generic family。弹窗根兜底（fallbackWhenUnknown
     // == true）仍续接 CJK 兜底，保证 hi-ja / hi-zh 混排词典的 CJK 字形受控。
     if (!fallbackWhenUnknown) {
       return List<String>.unmodifiable(chain);
     }
   } else if (!fallbackWhenUnknown && chain.isEmpty) {
-    // 用户没指定字体、语言又不是 CJK / 天城文：不放 CJK face（见 library 注释）。语言已知时
-    // 只钉拉丁 face（多数平台为空 = 保持调用方原样），未知时什么都不写。
+    // 用户没指定字体、语言又不是 CJK / 复杂文字：不放 CJK face（见 library 注释）。语言已知时
+    // 只钉西文 face（可能为空 = 保持调用方原样），未知时什么都不写。
     return List<String>.unmodifiable(latin);
   }
   // 拉丁 face 在 CJK 兜底之前：西文标点不能先被 CJK face 认领。
