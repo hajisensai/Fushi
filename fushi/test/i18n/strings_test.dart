@@ -2,11 +2,20 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 
 void main() {
+  test('English furigana labels describe the actual display modes', () {
+    final strings = AppLocale.en.translations;
+    expect(strings.reader_furigana_mode, 'Furigana display');
+    expect(strings.reader_furigana_off, 'Show');
+    expect(strings.reader_furigana_toggle, 'On tap');
+    expect(strings.reader_furigana_hidden, 'Hidden');
+    expect(strings.reader_furigana_dimmed, 'Dimmed');
+  });
+
   group('Chinese reader settings labels', () {
     test('uses compact labels for furigana modes', () {
       final strings = AppLocale.zhCn.translations;
 
-      expect(strings.reader_furigana_off, '关闭');
+      expect(strings.reader_furigana_off, '显示');
       expect(strings.reader_furigana_toggle, '点击显示');
       expect(strings.reader_furigana_hidden, '隐藏');
       expect(strings.reader_furigana_dimmed, '淡显');
