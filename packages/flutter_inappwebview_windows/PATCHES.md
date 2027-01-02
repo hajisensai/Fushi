@@ -401,3 +401,36 @@ resource type reached Dart.
 - Dart: `WindowsWebResourceRequest` (subclass of `WebResourceRequest` with
   `resourceContext`, enum `WindowsWebResourceContext`) is what the controller
   decodes every native request map into.
+
+## `clearAllCache` / `clearCache` via `ICoreWebView2Profile2::ClearBrowsingData` (#6290, 2027-01-02)
+
+Upstream `WindowsInAppWebViewController.clearAllCache` calls
+`com.pichillilorenzo/flutter_inappwebview_manager` with method `clearAllCache`,
+and `clearCache` calls `clearCache` on the view channel, but neither had a
+native handler (always threw `MissingPluginException`).
+
+- `windows/webview_environment/webview_environment.{h,cpp}`:
+  `WebViewEnvironment::ClearCacheForWebView(webView, includeDiskFiles,
+  completionHandler)` queries `ICoreWebView2_13::get_Profile` ->
+  `ICoreWebView2Profile2::ClearBrowsingData` with only
+  `COREWEBVIEW2_BROWSING_DATA_KINDS_DISK_CACHE |
+  COREWEBVIEW2_BROWSING_DATA_KINDS_CACHE_STORAGE` (cookies, localStorage,
+  IndexedDB, service workers, history, and settings stay untouched). Returns
+  `E_NOTIMPL` when `includeDiskFiles` is `false` (WebView2 has no RAM-only
+  cache clear API) and `E_POINTER` when `webView` is null. Reports both
+  synchronous `FAILED(hr)` and asynchronous `errorCode` failures without
+  capturing raw plugin/environment/view pointers.
+- `windows/in_app_webview/in_app_webview_manager.{h,cpp}`: handles
+  `clearAllCache` (`includeDiskFiles`, optional `webViewEnvironmentId`). Rejects
+  `includeDiskFiles == false` before creating any environment. When
+  `webViewEnvironmentId` is supplied, looks it up in `webViewEnvironments` and
+  errors out if missing (never falls back to the default environment); when
+  omitted, uses `createOrGetDefaultWebViewEnvironment`.
+- `windows/in_app_webview/webview_channel_delegate.cpp`: handles `clearCache`
+  through the same `WebViewEnvironment::ClearCacheForWebView`.
+- `lib/src/in_app_webview/in_app_webview_controller.dart`:
+  `WindowsInAppWebViewController.clearAllCache` accepts an optional
+  `WindowsWebViewEnvironment? webViewEnvironment` and forwards
+  `webViewEnvironmentId` when supplied.
+- Tests: `test/clear_all_cache_test.dart`, guard group in
+  `fushi/test/widgets/inappwebview_windows_native_guards_test.dart`.

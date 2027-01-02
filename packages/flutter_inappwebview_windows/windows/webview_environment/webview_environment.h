@@ -46,6 +46,14 @@ namespace flutter_inappwebview_plugin
     ~WebViewEnvironment();
 
     void create(const std::unique_ptr<WebViewEnvironmentSettings> settings, const std::function<void(HRESULT)> completionHandler);
+
+    /// Clears disk cache and CacheStorage (never cookies or other site data) on
+    /// the WebView2 profile backing [webView]. [includeDiskFiles] must be true:
+    /// WebView2 has no RAM-only cache clear API (returns E_NOTIMPL otherwise).
+    static void ClearCacheForWebView(
+      const wil::com_ptr<ICoreWebView2>& webView,
+      bool includeDiskFiles,
+      std::function<void(HRESULT)> completionHandler);
     wil::com_ptr<ICoreWebView2Environment> getEnvironment()
     {
       return environment_;

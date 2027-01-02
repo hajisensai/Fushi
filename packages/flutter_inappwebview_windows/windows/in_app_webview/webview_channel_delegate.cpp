@@ -203,6 +203,21 @@ namespace flutter_inappwebview_plugin
           result_->Success(value->toEncodableMap());
         });
     }
+    else if (string_equals(methodName, "clearCache")) {
+      auto result_ = std::shared_ptr<flutter::MethodResult<flutter::EncodableValue>>(std::move(result));
+      WebViewEnvironment::ClearCacheForWebView(
+        webView->webView,
+        true,
+        [result_ = std::move(result_)](const HRESULT errorCode)
+        {
+          if (SUCCEEDED(errorCode)) {
+            result_->Success();
+          }
+          else {
+            result_->Error(std::to_string(errorCode), getHRMessage(errorCode));
+          }
+        });
+    }
     else if (string_equals(methodName, "addUserScript")) {
       auto userScript = std::make_unique<UserScript>(get_fl_map_value<flutter::EncodableMap>(arguments, "userScript"));
       webView->addUserScript(std::move(userScript));

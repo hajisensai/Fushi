@@ -701,4 +701,96 @@ void main() {
       expect(settingsFn, contains('allowBackgroundAudioPlaying: true'));
     });
   });
+
+  group('clearAllCache / clearCache (issue #6290)', () {
+    const String pkg = 'packages/flutter_inappwebview_windows/windows';
+    String readPkg(String rel) =>
+        _read(<String>['$pkg/$rel', '../$pkg/$rel'], rel);
+
+    test('ClearCacheForWebView clears only cache kinds, never cookies or site '
+        'storage, and handles errors safely', () {
+      final String envSrc = readPkg(
+        'webview_environment/webview_environment.cpp',
+      );
+      final String body = methodBody(
+        envSrc,
+        'void WebViewEnvironment::ClearCacheForWebView(',
+      );
+      expect(body, contains('if (!includeDiskFiles)'));
+      expect(body, contains('E_NOTIMPL'));
+      expect(body, contains('if (!webView)'));
+      expect(body, contains('E_POINTER'));
+      expect(body, contains('ICoreWebView2_13'));
+      expect(body, contains('get_Profile(&profile)'));
+      expect(body, contains('ICoreWebView2Profile2'));
+      expect(body, contains('COREWEBVIEW2_BROWSING_DATA_KINDS_DISK_CACHE'));
+      expect(body, contains('COREWEBVIEW2_BROWSING_DATA_KINDS_CACHE_STORAGE'));
+      expect(body, contains('profile2->ClearBrowsingData('));
+      expect(body, contains('ICoreWebView2ClearBrowsingDataCompletedHandler'));
+      expect(body, contains('if (failedAndLog(hr) && completionHandler)'));
+      for (final String forbidden in <String>[
+        'COREWEBVIEW2_BROWSING_DATA_KINDS_COOKIES',
+        'COREWEBVIEW2_BROWSING_DATA_KINDS_ALL_SITE',
+        'COREWEBVIEW2_BROWSING_DATA_KINDS_ALL_PROFILE',
+        'COREWEBVIEW2_BROWSING_DATA_KINDS_LOCAL_STORAGE',
+        'COREWEBVIEW2_BROWSING_DATA_KINDS_INDEXED_DB',
+        'COREWEBVIEW2_BROWSING_DATA_KINDS_ALL_DOM_STORAGE',
+        'COREWEBVIEW2_BROWSING_DATA_KINDS_SERVICE_WORKERS',
+        'ClearBrowsingDataAll',
+      ]) {
+        expect(
+          body,
+          isNot(contains(forbidden)),
+          reason: 'cache clear must never touch $forbidden',
+        );
+      }
+    });
+
+    test('InAppWebViewManager and WebViewChannelDelegate share '
+        'ClearCacheForWebView and never fall back on an explicit env id', () {
+      final String managerSrc = readPkg(
+        'in_app_webview/in_app_webview_manager.cpp',
+      );
+      final String handle = methodBody(
+        managerSrc,
+        'void InAppWebViewManager::HandleMethodCall(',
+      );
+      expect(handle, contains('string_equals(methodName, "clearAllCache")'));
+
+      final String clearBody = methodBody(
+        managerSrc,
+        'void InAppWebViewManager::clearAllCache(',
+      );
+      expect(clearBody, contains('if (!includeDiskFiles)'));
+      expect(clearBody, contains('WebViewEnvironment::ClearCacheForWebView('));
+      final int envBranch = clearBody.indexOf(
+        'if (webViewEnvironmentId.has_value())',
+      );
+      expect(envBranch, greaterThanOrEqualTo(0));
+      final String branchBlock = balancedBlockFrom(clearBody, envBranch);
+      expect(branchBlock, contains('environments.find('));
+      expect(branchBlock, contains('result_->Error('));
+      expect(branchBlock, contains('return;'));
+      expect(
+        branchBlock,
+        isNot(contains('createOrGetDefaultWebViewEnvironment')),
+      );
+
+      final String delegateSrc = readPkg(
+        'in_app_webview/webview_channel_delegate.cpp',
+      );
+      final String delegateHandle = methodBody(
+        delegateSrc,
+        'void WebViewChannelDelegate::HandleMethodCall(',
+      );
+      expect(
+        delegateHandle,
+        contains('string_equals(methodName, "clearCache")'),
+      );
+      expect(
+        delegateHandle,
+        contains('WebViewEnvironment::ClearCacheForWebView('),
+      );
+    });
+  });
 }
