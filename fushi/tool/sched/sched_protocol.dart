@@ -16,12 +16,9 @@
 // [kSchedOldestClientGeneration]; a client that finds an older generation
 // retires that daemon and starts its own. Support for an older client's
 // form is dropped by raising that floor, never kept as a per-message
-// legacy branch. Any change to the
-// message set or to a message's fields MUST bump [kSchedGeneration] (and
-// [kSchedProtocol] when an older peer could no longer parse it):
-// test/tools/sched_protocol_test.dart pins a snapshot of [kSchedMessageFields]
-// per (protocol, generation) and fails when the fields change under the
-// same numbers.
+// legacy branch. A change an older peer could no longer parse needs a new
+// [kSchedProtocol]. [kSchedGeneration] needs nobody: develop gives every change
+// of the scheduler a number of its own after the merge.
 
 import 'dart:async';
 import 'dart:convert';
@@ -36,11 +33,13 @@ import 'sched_work.dart';
 /// The wire format version.
 const int kSchedProtocol = 1;
 
-/// The behaviour version: bump it for any change of what the daemon does
-/// (a peer of the previous one would get it wrong, or the running daemon
-/// should be replaced). sched_launch.dart schedBehaviourHash +
-/// sched_generation.json make a behaviour change without a bump fail
-/// test/tools/sched_protocol_test.dart.
+/// The behaviour version: the newer one of two daemons is the one to run.
+/// Never written by hand: every change of the scheduler's code gets the next
+/// number on develop after its merge (tool/sched_generation.dart), and until
+/// then goes by the one it started from, as a private daemon of its checkout
+/// (sched_launch.dart schedScope). What a peer has to know of something new
+/// says kSchedSinceThis (test_flow/sched_since_this.dart). What changed with a
+/// number is the history of sched_generation.json; up to 122 it is told here.
 ///
 /// 2: prefetch only to nodes the policy may give the job, remote slot locks
 /// recorded by the node (released when idle / at exit even when only a
@@ -809,6 +808,11 @@ const int kSchedProtocol = 1;
 /// (test_flow/heavy_commands.dart). Message fields unchanged.
 const int kSchedGeneration = 122;
 
+/// In place of a generation, for a peer that is this very code: it knows
+/// everything this one does, also what has no number yet (that is
+/// kSchedSinceThis, which is not named here: develop replaces it).
+const int kSchedSameCode = 1 << 30;
+
 /// What the shared scheduler tells a checkout of an older [generation] that
 /// hands it jobs from a private scheduler: before 117 the tools there take
 /// every checkout that develop has left behind for one with a scheduler of its
@@ -1074,6 +1078,7 @@ Map<String, Object?> schedUnitToJson(SchedUnit unit) => <String, Object?>{
   if (unit.memHeavy) 'memHeavy': true,
   if (unit.guessed) 'guessed': true,
   if (unit.spawns) 'spawns': true,
+  if (unit.confirms) 'confirms': true,
 };
 
 /// [units] as a daemon of [generation] can place them: without the
@@ -1097,6 +1102,7 @@ List<SchedUnit> schedUnitsKnownTo(Iterable<SchedUnit> units, int generation) {
               memHeavy: u.memHeavy,
               guessed: u.guessed,
               spawns: u.spawns,
+              confirms: u.confirms,
             )
           : u,
   ];
@@ -1119,6 +1125,7 @@ SchedUnit schedUnitFromJson(Map<String, Object?> j) => SchedUnit(
   memHeavy: j['memHeavy'] == true,
   guessed: j['guessed'] == true,
   spawns: j['spawns'] == true,
+  confirms: j['confirms'] == true,
 );
 
 /// The `lease` message fields of a local lease request (sched_client.dart

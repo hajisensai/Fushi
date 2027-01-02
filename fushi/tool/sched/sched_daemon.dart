@@ -229,7 +229,9 @@ const int kSchedPreparedKeysKept = 64;
 /// someone else's run), is handed back as unplaceable once it has been
 /// stalled this long in total since it last started running, instead of
 /// queueing for as long as a node stays down or taken. Time spent open
-/// (waiting for a slot of this scheduler's own work) does not count.
+/// (waiting for a slot of this scheduler's own work) does not count. Not for
+/// one that only confirms a verdict ([SchedUnit.confirms]): that one is handed
+/// back at once unless some node that could run it is merely busy.
 const Duration kSchedStalledFor = Duration(minutes: 10);
 
 /// The [kSchedStalledFor] of congestion (sched_policy.dart
@@ -302,7 +304,7 @@ class _Session {
   );
   bool get cloudOk => cloudProviders.isNotEmpty;
 
-  /// The client's kSchedGeneration (its hello).
+  /// The client's kSchedGeneration (its hello), or [kSchedSameCode].
   final int generation;
 
   /// A client of another scheduler generation handing this (the shared)
@@ -2293,7 +2295,11 @@ class SchedDaemon {
       wire,
       m['pid'] is int ? m['pid']! as int : 0,
       '${m['purpose'] ?? '?'}',
-      generation,
+      // Only the checkout that a private daemon is of talks to it, and it is
+      // replaced when the code there changes.
+      !drivesRemotes && generation == kSchedGeneration
+          ? kSchedSameCode
+          : generation,
       delegated: delegated,
     );
     _sessions[s.id] = s;
@@ -4657,6 +4663,17 @@ class SchedDaemon {
             )) {
           j.stalledSeenUs.remove(u.id);
           j.congestedSeenUs.remove(u.id);
+          continue;
+        }
+        // The verdict is there already, and no machine is at work that would
+        // get to it: no reason to keep the run waiting for one that is off
+        // (2027-01-01: ten minutes each time the other Mac was paused).
+        if (u.confirms && !o.queues) {
+          (gone['$stalled; a re-run does not wait for it'] ??= (
+            ids: <int>[],
+            noNode: false,
+            stalled: true,
+          )).ids.add(u.id);
           continue;
         }
         // Congestion and a node that is down are timed apart, each with

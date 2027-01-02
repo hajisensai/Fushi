@@ -6235,6 +6235,17 @@ void main() {
         );
         expect(slots.stalled, contains('every slot busy'));
         expect(slots.congested, isTrue);
+        final SchedOutlet mixed = schedUnitOutlet(
+          job(refused: false),
+          macOnly,
+          <SchedNode>[
+            _local(),
+            mac(busySlots: <int>{0, 1}),
+            _remote('mac2', platform: DistPlatform.macos, healthy: false),
+          ],
+        );
+        expect((mixed.congested, mixed.queues), (false, true));
+        expect((slots.queues, idle.queues), (true, false));
         expect(
           outlet(job(congested: true), mac(healthy: false)).congested,
           isFalse,

@@ -664,6 +664,7 @@ class SchedUnit {
     this.memHeavy = false,
     this.guessed = false,
     this.spawns = false,
+    this.confirms = false,
   });
 
   /// Unique within its job.
@@ -691,6 +692,12 @@ class SchedUnit {
   /// Its tests start processes (sched_dist_job.dart distSuiteSpawns): the
   /// class a node can be bad at on its own (sched_node_wary.dart).
   final bool spawns;
+
+  /// It only tells more about a verdict there is already: the re-run of a red
+  /// suite on another machine (sched_dist_job.dart). Worth a turn in the queue
+  /// of a machine that has one, not a wait for one that is off
+  /// (sched_daemon.dart _checkPlaceable).
+  final bool confirms;
 
   /// Only some nodes can take it (dist_plan DistUnit.pinned): batched first.
   bool get pinned => platforms != null || capabilities.isNotEmpty;

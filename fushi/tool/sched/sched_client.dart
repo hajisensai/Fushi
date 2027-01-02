@@ -685,7 +685,7 @@ Future<SchedClient> _connectScope({
           : ep.hash != ownHash;
       final _Hello h = stale
           ? const _Hello(older: true)
-          : await _hello(ep, purpose, distConfig);
+          : await _hello(ep, purpose, distConfig, own: ownHash != null);
       final SchedClient? client = h.client;
       if (client != null) return client;
       final String? newer = h.newer;
@@ -1217,11 +1217,13 @@ class _Hello {
   final Object? problem;
 }
 
+/// [own]: [ep] is this checkout's own daemon, of this very code.
 Future<_Hello> _hello(
   SchedEndpoint ep,
   String purpose,
   String? distConfig, {
   String? parent,
+  bool own = false,
 }) async {
   final Socket socket;
   try {
@@ -1280,6 +1282,7 @@ Future<_Hello> _hello(
       wire,
       '${first['session']}',
       first['pid'] as int? ?? ep.pid,
+      generation: own ? kSchedSameCode : generation,
       parent: parent,
     );
     router.onMessage = client._onMessage;
@@ -1380,7 +1383,7 @@ class _DaemonClient implements SchedClient {
     this._wire,
     this.session,
     this.daemonPid, {
-    this.generation = kSchedGeneration,
+    required this.generation,
     this.parent,
   }) {
     unawaited(_wire.closed.then((Object? e) => _lost(e)));
@@ -1393,7 +1396,7 @@ class _DaemonClient implements SchedClient {
   final String session;
   final int daemonPid;
 
-  /// The daemon's: another than this client's only over the delegate wire.
+  /// The daemon's; [kSchedSameCode] for this checkout's own.
   final int generation;
   int _seq = 0;
   bool _closed = false;

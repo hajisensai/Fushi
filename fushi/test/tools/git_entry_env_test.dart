@@ -2578,7 +2578,7 @@ exit 0
       );
 
       // ⑥ 提交动了 fushi/tool 下的 Dart 文件：同一个钩子再起 SDK 自带的 dart 核对
-      // 调度代数、核对排版，都不带 git 的变量。
+      // 排版，不带 git 的变量。
       File('$wt/pubspec.yaml').writeAsStringSync('name: t\n');
       File(
         '$wt/tool/dart_format.sh',
@@ -2594,9 +2594,8 @@ exit 0
             if (l.trim().isNotEmpty) l.split(' '),
       ];
       expect(checked, <List<String>>[
-        <String>[bundledDart, 'sched_generation.dart', '<unset>'],
         <String>[bundledDart, 'format', '<unset>'],
-      ], reason: '调度代数或排版的核对没起，或带着 git 的变量、经启动脚本起了 Dart');
+      ], reason: '排版的核对没起，或带着 git 的变量、经启动脚本起了 Dart');
     },
     timeout: const Timeout(Duration(minutes: 3)),
   );

@@ -14,8 +14,9 @@
 // one (<heavyStateDir>/sched) only when the checkout's scheduler is the
 // released one -- its behaviour hash and generation are what origin/develop's
 // sched/sched_generation.json records, as seen by the checkout or by this
-// machine's deployed copy ([schedReleasedSources]). Any other checkout (a
-// branch under development, local changes, a branch behind develop) gets a
+// machine's deployed copy ([schedReleasedSources]), or it has no change of its
+// own to what develop has ([schedMergedUnchanged]). Any other checkout (a
+// branch with a scheduler of its own) gets a
 // private daemon of its own: <heavyStateDir>/sched-dev/<key of its tool/>,
 // its own endpoint, queue and journal, exiting after kSchedPrivateIdleExit
 // idle. It still shares this machine's capacity with every other daemon: the
@@ -24,7 +25,8 @@
 // admits past the budget because another runs beside it. 2026-12-02: any
 // branch whose generation was higher took over the shared daemon, so the
 // machine kept switching to unreviewed code and two pull requests raced for
-// generation numbers.
+// generation numbers. They went on racing for them until 2027-01-02: now
+// develop gives the number after the merge (tool/sched_generation.dart).
 //
 // Nothing a caller says makes a scheduler released: [kSchedScopeEnv]=shared
 // asks for the shared daemon, it does not vouch for the code. 2026-12-31: the
@@ -406,6 +408,43 @@ List<SchedReleased> schedFormerlyReleased(String toolDir) {
   }
 }
 
+/// Whether the scheduler in [toolDir] is, file for file, the one of the commit
+/// its branch left develop at (or that it is at): merged, whatever number it
+/// has or had none yet. What [schedScope] goes by where no record names it: a
+/// merge has its number a minute later, and the record skips the merges that
+/// came before the last one. False where git cannot say.
+bool schedMergedUnchanged(String toolDir) {
+  try {
+    final ProcessResult base = Process.runSync('git', <String>[
+      'merge-base',
+      'HEAD',
+      kSchedReleasedRef,
+    ], workingDirectory: toolDir);
+    if (base.exitCode != 0) return false;
+    final ProcessResult r = Process.runSync('git', <String>[
+      'diff',
+      '--quiet',
+      '${base.stdout}'.trim(),
+      '--',
+      ...schedSourceFiles(toolDir),
+      ...kSchedResourceFiles,
+      'sched',
+    ], workingDirectory: toolDir);
+    if (r.exitCode != 0) return false;
+    // All of sched/ is part of the daemon by being there.
+    final ProcessResult added = Process.runSync('git', <String>[
+      'ls-files',
+      '--others',
+      '--exclude-standard',
+      '--',
+      'sched',
+    ], workingDirectory: toolDir);
+    return added.exitCode == 0 && '${added.stdout}'.trim().isEmpty;
+  } on ProcessException {
+    return false;
+  }
+}
+
 /// The records that `git log -p` with the whole file in each hunk shows, after
 /// each change, newest first.
 List<SchedReleased> schedReleasedOfLog(String log) {
@@ -478,19 +517,22 @@ class SchedScope {
 /// Shared, as a client only:
 ///  - it was released once ([schedFormerlyReleased]), and another one is by
 ///    now, of a newer generation or of the same with other behaviour;
+///  - its behaviour is the released one and its number an older one: it was
+///    made between the merge and the number (tool/sched_generation.dart);
+///  - it was merged and never had a number ([schedMergedUnchanged]);
 ///  - [kSchedScopeEnv]=shared and an older generation than the released one,
 ///    which serves it as it is (local_gate.dart gateHeadUsesShared);
 ///  - no tool/ (nothing to build a daemon from).
 ///
 /// Private otherwise, [kSchedScopeEnv]=shared or not: a newer generation, the
-/// released one with behaviour that never was released (two branches took the
-/// same number), or
-/// nothing here that shows what is released. And with [kSchedScopeEnv]=private.
+/// released one with behaviour that never was released (a change that develop
+/// has not numbered), or nothing here that shows what is released. And with [kSchedScopeEnv]=private.
 SchedScope schedScope({
   Map<String, String>? environment,
   required String? toolDir,
   List<SchedReleasedSource> Function(String toolDir)? released,
   List<SchedReleased> Function(String toolDir) formerly = schedFormerlyReleased,
+  bool Function(String toolDir) merged = schedMergedUnchanged,
   String Function(String toolDir) behaviourHash = schedBehaviourHash,
 }) {
   final Map<String, String> env = environment ?? Platform.environment;
@@ -522,7 +564,7 @@ SchedScope schedScope({
     } else {
       final String mine = behaviourHash(toolDir);
       bool isMine(SchedReleased r) =>
-          r.generation == kSchedGeneration && r.behaviourHash == mine;
+          r.generation >= kSchedGeneration && r.behaviourHash == mine;
       // An export of the released one vouches for itself.
       final bool leads =
           newest.generation == kSchedGeneration &&
@@ -534,7 +576,8 @@ SchedScope schedScope({
           sources.any((SchedReleasedSource s) => isMine(s.record)) ||
           <String>{
             for (final SchedReleasedSource s in sources) ?s.toolDir,
-          }.any((String dir) => formerly(dir).any(isMine));
+          }.any((String dir) => formerly(dir).any(isMine)) ||
+          merged(toolDir);
       if (was) {
         return shared(
           'the released scheduler (generation $kSchedGeneration, behaviour '

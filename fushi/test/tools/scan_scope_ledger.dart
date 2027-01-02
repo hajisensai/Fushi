@@ -419,8 +419,10 @@ kUnscopedListings = <String, UnscopedListing>{
     reason: _toolRuntime,
   ),
   'fushi/tool/sched/sched_launch.dart': (
-    sites: 1,
-    reason: 'schedSweepBin 列 daemon 的 kernel 缓存目录清旧产物，是运行时目录',
+    sites: 2,
+    reason:
+        'schedSweepBin 列 daemon 的 kernel 缓存目录清旧产物，是运行时目录；schedMergedUnchanged 问 git '
+        '运行时给的检出里有没有未跟踪的调度器文件，不读仓库树的内容',
   ),
   'fushi/tool/sched/sched_source.dart': (
     sites: 1,

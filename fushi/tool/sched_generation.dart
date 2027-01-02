@@ -1,24 +1,29 @@
-// Whether sched/sched_generation.json records the scheduler that is there:
+// Gives the scheduler its number:
 //
-//   dart fushi/tool/sched_generation.dart [--write] [<tool directory>]
+//   dart fushi/tool/sched_generation.dart [--settle] [<tool directory>]
 //
-// 0: it does. 1: it does not; says what it has to be, and --write writes it.
+// 0: sched/sched_generation.json records the scheduler that is there. 1: it
+// does not. --settle then gives it the next number: in the record, in
+// kSchedGeneration, and wherever the code says kSchedSinceThis.
 //
-// A checkout whose code and record disagree is no released one: every new
-// checkout then ran a scheduler of its own, without the cloud machines
-// (2026-12-31, after #6127). sched_protocol_test.dart says the same, for
-// whoever runs it; tool/git_hooks/sched_generation_guard.sh asks here before
-// each commit that touches fushi/tool.
+// Only .github/workflows/sched-generation-settle.yml settles, on the tip of
+// develop, after each merge that touched the tools. A branch never writes a
+// number. 2027-01-01: each did, 28 numbers went in a day and a half, and two
+// pull requests at a time took the same one, so the one that came second was
+// numbered, tested and reviewed again (#6157, #6180; BUG-7093).
 import 'dart:convert';
 import 'dart:io';
 
 import 'sched/sched_source.dart';
 
-/// `const int kSchedGeneration = 102;` in the file it stands in.
+/// Where [kSchedGenerationLine] stands.
 const String _generationFile = 'sched/sched_protocol.dart';
 
+const String _sinceThis = 'kSchedSinceThis';
+const String _sinceThisFile = 'sched_since_this.dart';
+
 void main(List<String> args) {
-  final bool write = args.contains('--write');
+  final bool settle = args.contains('--settle');
   final List<String> dirs = <String>[
     for (final String a in args)
       if (!a.startsWith('--')) a,
@@ -26,44 +31,58 @@ void main(List<String> args) {
   final String tool = dirs.isEmpty
       ? File.fromUri(Platform.script).parent.path
       : dirs.single;
-  final int generation = int.parse(
-    RegExp(
-      r'^const int kSchedGeneration = (\d+);',
-      multiLine: true,
-    ).firstMatch(File('$tool/$_generationFile').readAsStringSync())![1]!,
+  final File protocol = File('$tool/$_generationFile');
+  final int inCode = int.parse(
+    kSchedGenerationLine.firstMatch(protocol.readAsStringSync())![1]!,
   );
-  final String hash = schedBehaviourHash(tool);
-  final String now =
-      '{\n  "generation": $generation,\n  "behaviourHash": "$hash"\n}\n';
   final File record = File('$tool/$kSchedGenerationFile');
-  Object? was;
-  try {
-    was = jsonDecode(record.readAsStringSync());
-  } on Object catch (e) {
-    // A merge not resolved, too.
-    was = e;
-  }
-  if (was case {
-    'generation': final int g,
-    'behaviourHash': final String h,
-  } when g == generation && h == hash) {
+  final Map<String, Object?> was =
+      jsonDecode(record.readAsStringSync()) as Map<String, Object?>;
+  final int recorded = was['generation']! as int;
+  if (was['behaviourHash'] == schedBehaviourHash(tool) && recorded == inCode) {
+    stdout.writeln('scheduler generation $recorded: nothing to settle');
     return;
   }
-  if (write) {
-    record.writeAsStringSync(now);
-    stdout.write(now);
+  if (!settle) {
+    stdout.writeln(
+      'scheduler generation: not the recorded one ($recorded). It gets its '
+      'number on develop after the merge; there is nothing to do here.',
+    );
+    exitCode = 1;
     return;
   }
-  stderr.writeln(
-    'scheduler generation: fushi/tool/$kSchedGenerationFile does not record '
-    'this scheduler.\n'
-    'recorded: $was\n'
-    'has to be:\n$now'
-    'If the scheduler behaves differently now, first raise kSchedGeneration '
-    'in fushi/tool/$_generationFile above the one on develop; a move or a '
-    'rename keeps it. Then:\n'
-    '  dart fushi/tool/sched_generation.dart --write\n'
-    '  git add fushi/tool/$kSchedGenerationFile',
+  // Also above a number that somebody wrote by hand.
+  final int next = (recorded > inCode ? recorded : inCode) + 1;
+  for (final String path in schedSourceFiles(tool)) {
+    if (path.endsWith('/$_sinceThisFile')) continue;
+    final File f = File(path);
+    final String text = f.readAsStringSync();
+    final String now = _settled(text, next);
+    if (now != text) f.writeAsStringSync(now);
+  }
+  protocol.writeAsStringSync(
+    protocol.readAsStringSync().replaceFirst(
+      kSchedGenerationLine,
+      'const int kSchedGeneration = $next;',
+    ),
   );
-  exitCode = 1;
+  record.writeAsStringSync(
+    '{\n  "generation": $next,\n'
+    '  "behaviourHash": "${schedBehaviourHash(tool)}"\n}\n',
+  );
+  stdout.writeln('scheduler generation $next (was $recorded)');
+}
+
+/// [text] with [next] for every [_sinceThis] in its code, and without the
+/// import that was there for it.
+String _settled(String text, int next) {
+  final RegExp name = RegExp('\\b$_sinceThis\\b');
+  if (!name.hasMatch(text)) return text;
+  return <String>[
+    for (final String l in text.split('\n'))
+      if (l.trimLeft().startsWith('//'))
+        l
+      else if (!(l.startsWith('import ') && l.contains(_sinceThisFile)))
+        l.replaceAll(name, '$next'),
+  ].join('\n');
 }

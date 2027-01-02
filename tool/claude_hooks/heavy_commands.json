@@ -1040,7 +1040,10 @@
     "run_tests.cmd",
     "run_tests.ps1",
     "run_tests.sh",
-    "tools/check.py"
+    "tools/build_release.py",
+    "tools/check.py",
+    "tools/gentle.py",
+    "tools/selftest.py"
   ],
   "clients": [
     "dist_test.dart",

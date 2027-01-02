@@ -1,0 +1,81 @@
+# 合并后给本机调度器取代数（2027-01-02，BUG-7093）。唯一的取号处：分支上谁都不写号。
+#
+# 以前每条改调度器的 PR 自己把 kSchedGeneration 加一、重算行为哈希。两条并行的 PR 必然取到同一个号，
+# 后合的那条要改号、重测、再审一遍（一天半从 86 涨到 114，#6157 / #6180）。现在 PR 只改代码；合进
+# develop 后这里站在**最新尖端**上看守护进程的代码变没变（行为哈希），变了就取下一个号，写进
+# sched_generation.json、kSchedGeneration，以及代码里写着 kSchedSinceThis 的地方。没变就什么都不提交。
+#
+# 取号前拉出来的检出照样是共用调度器的客户端（sched_launch.dart schedMergedUnchanged），不用重拉。
+#
+# 判据无状态：只看尖端自己，不看是哪次 push，所以中间的 run 被新的顶掉也不漏。推送用乐观并发：被拒
+# 就丢掉这次的结果，按新尖端重算，不 rebase。部署密钥、[skip ci] 的来由见 bug-number-settle.yml。
+name: Settle scheduler generation
+
+on:
+  push:
+    branches: ['develop']
+    paths:
+      - 'fushi/tool/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sched-generation-settle
+  cancel-in-progress: false
+
+jobs:
+  settle:
+    runs-on: ubuntu-latest
+    environment: develop-push
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        env:
+          FUSHI_CI_EFFECT: none
+        with:
+          # 推送不用 token（用部署密钥），token 也不留在 .git/config。
+          persist-credentials: false
+          ref: develop
+          fetch-depth: 1
+      # sched_generation.dart 只用 dart:*，不需要 pub get；版本与 bug-number-settle.yml 一致。
+      - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
+        if: ${{ success() }}
+        env:
+          FUSHI_CI_EFFECT: none
+        with:
+          sdk: '3.12.0'
+      - name: Settle on the latest develop tip
+        if: ${{ success() }}
+        env:
+          FUSHI_CI_EFFECT: publish
+          DEVELOP_PUSH_KEY: ${{ secrets.DEVELOP_PUSH_KEY }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          key="$RUNNER_TEMP/develop-push-key"
+          known="$RUNNER_TEMP/github-known-hosts"
+          ( umask 077 && printf '%s\n' "$DEVELOP_PUSH_KEY" > "$key" )
+          echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > "$known"
+          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o UserKnownHostsFile=$known -o StrictHostKeyChecking=yes"
+          remote="git@github.com:${REPO}.git"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          for attempt in 1 2 3 4 5; do
+            git fetch --quiet origin '+refs/heads/develop:refs/remotes/origin/develop'
+            git checkout --quiet -B develop origin/develop
+            git reset --quiet --hard origin/develop
+            git clean --quiet -fd
+            dart fushi/tool/sched_generation.dart --settle
+            if [ -z "$(git status --porcelain)" ]; then
+              exit 0
+            fi
+            git add -A
+            git commit --quiet -m "chore(sched): settle scheduler generation on $(git rev-parse --short=9 origin/develop) [skip ci]"
+            if git push "$remote" HEAD:refs/heads/develop; then
+              exit 0
+            fi
+            echo "::notice::第 ${attempt} 次推送被拒：develop 在取号期间前进了，按新尖端重算"
+          done
+          echo "::error::连续 5 次推送都被拒；下一次改到 fushi/tool 的 push 会补上"
+          exit 1

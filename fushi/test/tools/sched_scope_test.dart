@@ -25,6 +25,7 @@ void main() {
     SchedReleased? released,
     SchedReleased? deployed,
     List<SchedReleased> formerly = const <SchedReleased>[],
+    bool merged = false,
     String mine = 'h-mine',
   }) => schedScope(
     environment: env,
@@ -34,6 +35,7 @@ void main() {
       if (deployed != null) (record: deployed, toolDir: '/deployed'),
     ],
     formerly: (String _) => formerly,
+    merged: (String _) => merged,
     behaviourHash: (String _) => mine,
   );
 
@@ -111,6 +113,24 @@ void main() {
     );
     expect(own.shared, isFalse);
     expect(own.why, contains('git merge origin/develop'));
+  });
+
+  test('a checkout made between a merge and its number, or of a merge that '
+      'never had one, is a client of the shared scheduler (BUG-7093)', () {
+    for (final SchedScope s in <SchedScope>[
+      // Numbered since: the same behaviour, by a higher number.
+      scope(
+        released: (generation: kSchedGeneration + 1, behaviourHash: 'h-mine'),
+      ),
+      // Not yet: the record still has the one before.
+      scope(
+        released: (generation: kSchedGeneration, behaviourHash: 'h-develop'),
+        merged: true,
+      ),
+    ]) {
+      expect((s.shared, s.leads), (true, false));
+      expect(s.stateDir.path, '$heavy/sched');
+    }
   });
 
   test('what was released is read from the history of origin/develop: this '

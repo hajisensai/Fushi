@@ -1168,6 +1168,7 @@ class _Unit {
     memHeavy: unit.memHeavy,
     guessed: unit.guessed,
     spawns: spawns,
+    confirms: purpose == _Purpose.rerun,
   );
 }
 
