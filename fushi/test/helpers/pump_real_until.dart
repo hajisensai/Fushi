@@ -18,7 +18,7 @@ Future<void> pumpRealUntil(
   WidgetTester tester,
   bool Function() done, {
   required String what,
-  Duration? timeout = kDefaultRealWaitTimeout,
+  Duration timeout = kDefaultRealWaitTimeout,
   Duration realStep = const Duration(milliseconds: 1),
   Duration pumpStep = Duration.zero,
   int minRounds = 0,
@@ -40,7 +40,7 @@ Future<void> pumpRealUntilAsync(
   WidgetTester tester,
   Future<bool> Function() done, {
   required String what,
-  Duration? timeout = kDefaultRealWaitTimeout,
+  Duration timeout = kDefaultRealWaitTimeout,
   Duration realStep = const Duration(milliseconds: 1),
   Duration pumpStep = Duration.zero,
   int minRounds = 0,

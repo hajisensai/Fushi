@@ -16,7 +16,7 @@ Future<void> pumpUntilState(
   WidgetTester tester,
   Future<bool> Function() done, {
   required String what,
-  Duration? timeout = kDefaultRealWaitTimeout,
+  Duration timeout = kDefaultRealWaitTimeout,
   Duration step = Duration.zero,
 }) => untilRealAsync(
   () async {
@@ -32,7 +32,7 @@ Future<void> pumpUntilState(
 Future<void> pumpUntilFound(
   WidgetTester tester,
   Finder finder, {
-  Duration? timeout = kDefaultRealWaitTimeout,
+  Duration timeout = kDefaultRealWaitTimeout,
   Duration step = Duration.zero,
 }) => pumpUntilState(
   tester,
@@ -46,7 +46,7 @@ Future<void> pumpUntilFound(
 Future<void> pumpUntilGone(
   WidgetTester tester,
   Finder finder, {
-  Duration? timeout = kDefaultRealWaitTimeout,
+  Duration timeout = kDefaultRealWaitTimeout,
   Duration step = Duration.zero,
 }) => pumpUntilState(
   tester,

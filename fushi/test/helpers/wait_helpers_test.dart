@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -67,6 +66,37 @@ void main() {
       ),
     );
   });
+
+  // 机器速度不是断言：用例自己声明了更长的超时，helper 不能用自己的默认值提前判死。
+  test('untilReal / untilRealAsync：普通 test() 里不传 timeout 就没有自己的总时限', () async {
+    _shortenWidgetTimeout();
+    bool flag = false;
+    Timer(const Duration(milliseconds: 300), () => flag = true);
+    await untilReal(() => flag, what: '比 testWidgets 默认时限更晚才成立的条件');
+    final Stopwatch sw = Stopwatch()..start();
+    await untilRealAsync(
+      () async => sw.elapsed >= const Duration(milliseconds: 300),
+      what: '同上（异步判据）',
+    );
+  });
+
+  testWidgets('untilReal：testWidgets 里不传 timeout 就按默认总时限失败', (
+    WidgetTester tester,
+  ) async {
+    _shortenWidgetTimeout();
+    Object? error;
+    await tester.runAsync(() async {
+      try {
+        await untilReal(() => false, what: '没传时限的永假条件', state: () => '现场快照');
+      } on TestFailure catch (e) {
+        error = e;
+      }
+    });
+    expect(
+      (error! as TestFailure).message,
+      allOf(contains('没传时限的永假条件'), contains('现场快照')),
+    );
+  }, timeout: const Timeout(Duration(seconds: 5)));
 
   test('PendingWait：默认没有自己的时限；测试结束仍没等到时按 what 报失败并放弃', () async {
     FutureOr<void> Function()? end;
@@ -296,6 +326,13 @@ void main() {
       ),
     );
   }, timeout: const Timeout(Duration(seconds: 5)));
+}
+
+/// 把 `testWidgets` 里的默认总时限改到毫秒级，用例结束还原。
+void _shortenWidgetTimeout() {
+  final Duration before = debugWidgetRealWaitTimeout;
+  debugWidgetRealWaitTimeout = const Duration(milliseconds: 60);
+  addTearDown(() => debugWidgetRealWaitTimeout = before);
 }
 
 /// 能从外面看「还有没有监听者」的 [ValueNotifier]（`hasListeners` 是 protected）。
