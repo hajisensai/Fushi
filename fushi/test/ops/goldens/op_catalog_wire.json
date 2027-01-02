@@ -19627,22 +19627,112 @@
     "srs.import-mined": {
       "describe": {
         "id": "srs.import-mined",
-        "summary": "Turn the card-mining history (every sentence ever mined) into review notes in the current profile's default deck (like \"Import from mining history\"). Already imported records are skipped.",
+        "summary": "Turn card-mining history into review notes in the current profile's default deck (like \"Import from mining history\"). Optionally filter by language(s), time range (since/until), or source(s). Omit confirm (or set dryRun=true) to preview counts without writing. Already imported records are skipped.",
         "method": "POST",
         "path": "/api/admin/srs/import-mined",
         "risk": "irreversible",
         "params": [
           {
+            "name": "language",
+            "type": "string",
+            "description": "Only import history matching this BCP-47 language (e.g. ja, en, zh, zh-Hans). Matched by media language first, then unambiguous phonetic script (kana/hangul)."
+          },
+          {
+            "name": "languages",
+            "type": "stringList",
+            "description": "Only import history matching any of these BCP-47 languages (merged with language when both are given)."
+          },
+          {
+            "name": "since",
+            "type": "string",
+            "description": "Include only records mined at or after this time (inclusive; YYYY-MM-DD or ISO-8601 timestamp)."
+          },
+          {
+            "name": "until",
+            "type": "string",
+            "description": "Include only records mined at or before this time (inclusive; YYYY-MM-DD covers the full local day, or ISO-8601 timestamp)."
+          },
+          {
+            "name": "source",
+            "type": "string",
+            "description": "Only import history from this source kind.",
+            "enum": [
+              "book",
+              "video",
+              "audiobook",
+              "lyrics",
+              "game",
+              "manga",
+              "music",
+              "web"
+            ]
+          },
+          {
+            "name": "sources",
+            "type": "stringList",
+            "description": "Only import history from any of these source kinds (book, video, audiobook, lyrics, game, manga, music, web)."
+          },
+          {
+            "name": "dryRun",
+            "type": "boolean",
+            "description": "Preview matching and importable counts without writing notes (also the default when confirm is omitted)."
+          },
+          {
             "name": "confirm",
             "type": "boolean",
-            "description": "User confirmed importing the whole mining history.",
+            "description": "User confirmed importing the matched mining history into the default deck.",
             "userGate": true
           }
         ]
       },
       "modelSchema": {
         "type": "object",
-        "properties": {},
+        "properties": {
+          "language": {
+            "type": "string",
+            "description": "Only import history matching this BCP-47 language (e.g. ja, en, zh, zh-Hans). Matched by media language first, then unambiguous phonetic script (kana/hangul)."
+          },
+          "languages": {
+            "type": "array",
+            "description": "Only import history matching any of these BCP-47 languages (merged with language when both are given).",
+            "items": {
+              "type": "string"
+            }
+          },
+          "since": {
+            "type": "string",
+            "description": "Include only records mined at or after this time (inclusive; YYYY-MM-DD or ISO-8601 timestamp)."
+          },
+          "until": {
+            "type": "string",
+            "description": "Include only records mined at or before this time (inclusive; YYYY-MM-DD covers the full local day, or ISO-8601 timestamp)."
+          },
+          "source": {
+            "type": "string",
+            "description": "Only import history from this source kind.",
+            "enum": [
+              "book",
+              "video",
+              "audiobook",
+              "lyrics",
+              "game",
+              "manga",
+              "music",
+              "web"
+            ]
+          },
+          "sources": {
+            "type": "array",
+            "description": "Only import history from any of these source kinds (book, video, audiobook, lyrics, game, manga, music, web).",
+            "items": {
+              "type": "string"
+            }
+          },
+          "dryRun": {
+            "type": "boolean",
+            "description": "Preview matching and importable counts without writing notes (also the default when confirm is omitted)."
+          }
+        },
         "required": []
       },
       "needsConfirmation": true

@@ -44,6 +44,7 @@ export 'src/mcp/mcp_http.dart';
 export 'src/mcp/mcp_server.dart';
 export 'src/mcp/mcp_stdio_bridge.dart';
 export 'src/process_local_id.dart';
+export 'src/srs_mined_import_filter.dart';
 export 'src/ops/fushi_op.dart';
 export 'src/ops/op_ai_route.dart';
 export 'src/ops/op_catalog.dart';
