@@ -78,7 +78,7 @@ void main() {
       locales.length,
       what: 'translation files',
       atLeast: 14,
-      measured: 16,
+      measured: 17,
     );
 
     final List<String> untranslated = <String>[];

@@ -114,7 +114,7 @@ AppMutex=FushiSingleInstanceMutex,HibikiSingleInstanceMutex
 SetupMutex=FushiSetupInProgressMutex
 
 [Languages]
-; 覆盖 app 的全部 17 种界面语言（fushi/i18n_src/<域>/<语言>.json），守卫
+; 覆盖 app 的全部 18 种界面语言（fushi/i18n_src/<域>/<语言>.json），守卫
 ; fushi/test/build/windows_installer_languages_guard_test.dart 把两边绑在一起。
 ; english 必须排第一：系统语言不在列表里时 Inno 回落到第一项（见 [Setup] 的语言选择三条）。
 ;
@@ -124,13 +124,14 @@ SetupMutex=FushiSetupInProgressMutex
 ;   随附 Arabic / BrazilianPortuguese / Dutch / French / German / Italian / Japanese /
 ;   Korean / Russian / Spanish / Thai / Turkish 等 29 个；缺文件时 ISCC 直接编译失败，
 ;   不会静默少一种语言。
-; - languages\*.isl —— 官方安装包**不随附**的四种，入库钉版本，CI 不依赖编译机恰好装过、
-;   也不在构建时联网取。来源 jrsoftware/issrc @ 88f328ecf6669ffb3d51040de9abdf29994ac22b：
+; - languages\*.isl —— 官方安装包**不随附**的五种，入库钉版本，CI 不依赖编译机恰好装过、
+;   也不在构建时联网取。其中四份来源 jrsoftware/issrc @ 88f328ecf6669ffb3d51040de9abdf29994ac22b：
 ;     Files/Languages/ChineseSimplified.isl     SHA-256 E0B0B350E2245F3C5E65586DFE43D574F6E7F06F2261149ABA284954B3FC9A8D
 ;     Files/Languages/ChineseTraditional.isl    SHA-256 031684FC769259291FD563338B5ABE20B7753C88AB5A2976B83A80788DEB8455
 ;     Files/Languages/Unofficial/Indonesian.isl SHA-256 06232EFFF765902DDF7BE78E39F1C5471B7E35F4C7C537DEEB76692F3B5E208D
 ;     Files/Languages/Unofficial/Vietnamese.isl SHA-256 1ED7F5580DF3A302A6955C72DDBFA8E3C3E24D5ED22EA85F55BAD548859B3A19
 ;   （哈希是上游原文件的；入库后按 .gitattributes 统一 LF，本地文件哈希会不同。）
+;   Hindi.isl 为本仓库维护的印地语（天城文）译本，键集对齐 Inno 6.7.3（UTF-8 无 BOM、LF）。
 ;
 ; 中文两项的顺序有讲究：Inno 先按 LanguageID 精确匹配（zh-CN $0804 → 简体，zh-TW $0404
 ; → 繁体），匹配不上再按**主语言**（低 10 位，中文都是 $04）取列表里第一个。app 的繁体
@@ -144,6 +145,7 @@ Name: "chinesesimplified"; MessagesFile: "languages\ChineseSimplified.isl"
 Name: "dutch"; MessagesFile: "compiler:Languages\Dutch.isl"
 Name: "french"; MessagesFile: "compiler:Languages\French.isl"
 Name: "german"; MessagesFile: "compiler:Languages\German.isl"
+Name: "hindi"; MessagesFile: "languages\Hindi.isl"
 Name: "indonesian"; MessagesFile: "languages\Indonesian.isl"
 Name: "italian"; MessagesFile: "compiler:Languages\Italian.isl"
 Name: "japanese"; MessagesFile: "compiler:Languages\Japanese.isl"

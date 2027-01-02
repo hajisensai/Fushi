@@ -81,6 +81,17 @@ List<String> appUiFontChain({
     if (trimmed.isNotEmpty) chain.add(trimmed);
   }
 
+  if (locale.languageCode == 'hi') {
+    final List<String> devanagari = devanagariFontsFor(
+      platform,
+      CjkFontStyle.sansSerif,
+    );
+    if (chain.isEmpty) {
+      return devanagari;
+    }
+    chain.addAll(devanagari);
+  }
+
   final Map<CjkScript, List<String>> fonts = cjkFontsFor(
     platform,
     CjkFontStyle.sansSerif,

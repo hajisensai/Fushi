@@ -9,10 +9,10 @@ import '../../tool/i18n_source.dart';
 /// 界面文案真相源 `fushi/i18n_src/<域>/<语言>.json` 的布局守卫（拍板
 /// design-arch-i18n-split，2026-11-28）。
 ///
-/// 为什么拆：17 份各 1.6 万 key 的整体 json 是全仓最热的冲突点，靠本地按 key
+/// 为什么拆：18 份各 1.6 万 key 的整体 json 是全仓最热的冲突点，靠本地按 key
 /// 合并驱动（GitHub 网页合并不认）兜着。按 key 前缀拆成域文件后，改不同域的分支
 /// 落在不同文件，合并驱动整类删除。这里钉住让拆分成立的不变量：
-///  1. 每个域都有全部 17 种语言、每份文件是有序的扁平字符串表、字节就是
+///  1. 每个域都有全部 18 种语言、每份文件是有序的扁平字符串表、字节就是
 ///     `encodeI18nJson` 的写法（只经 `i18n_sync.dart` 写）；
 ///  2. 每个 key 都在它按最长前缀该去的那个域里（`i18nDomainOfKey`），同一 key
 ///     不会出现在两个域——路由只由目录名决定，没有另一张表要同步；
@@ -25,8 +25,8 @@ void main() {
   final List<String> domains = source.domains();
   final List<String> locales = source.locales();
 
-  test('17 种语言，每个域都齐', () {
-    expect(locales, hasLength(17));
+  test('18 种语言，每个域都齐', () {
+    expect(locales, hasLength(18));
     expect(locales, contains(kI18nBaseLocale));
     expect(locales, contains(kI18nZhCnLocale));
     expect(domains, contains(kI18nMiscDomain));

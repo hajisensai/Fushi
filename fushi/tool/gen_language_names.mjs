@@ -5,7 +5,7 @@
 import { writeFileSync } from 'node:fs';
 
 const UI = ['en', 'zh-CN', 'zh-HK', 'ja', 'ko', 'es', 'fr', 'de', 'pt-BR', 'ru',
-  'vi', 'th', 'id', 'ar', 'nl', 'it', 'tr'];
+  'vi', 'th', 'id', 'ar', 'nl', 'it', 'tr', 'hi'];
 const LANGUAGES = ('af am ar as az be bg bn bs ca ceb co cs cy da de el en eo es et '
   + 'eu fa fi fil fr fy ga gd gl gu ha haw he hi hmn hr ht hu hy id ig is it iu ja jv '
   + 'ka kk km kn ko ku ky la lb lo lt lv mg mi mk ml mn mr ms mt my nb ne nl no ny or '

@@ -20,7 +20,7 @@ import '../../tool/i18n_source.dart';
 ///  2. 回潮：非 CJK 语言的 json 里不得再出现 万/萬/만 —— 二期的修法会在这里变红。
 const List<String> _myriadMarkers = <String>['万', '萬', '만'];
 
-/// 13 种非 CJK 语言。ja / ko / zh-CN / zh-HK
+/// 14 种非 CJK 语言。ja / ko / zh-CN / zh-HK
 /// 刻意不在此列——它们的译文本来就可以出现这些字。
 const List<String> _nonCjkLocaleFiles = <String>[
   'en', // en（默认）
@@ -28,6 +28,7 @@ const List<String> _nonCjkLocaleFiles = <String>[
   'de',
   'es',
   'fr',
+  'hi',
   'id',
   'it',
   'nl',

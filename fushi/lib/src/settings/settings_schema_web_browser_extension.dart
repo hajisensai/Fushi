@@ -787,6 +787,7 @@ const List<(String, String?)> kWebBrowserExtensionLanguages =
       ('id', 'Bahasa Indonesia'),
       ('th', 'ภาษาไทย'),
       ('ar', 'العربية'),
+      ('hi', 'हिन्दी'),
     ];
 
 List<SettingsSegmentOption<String>> _paletteOptions(SettingsContext? c) {

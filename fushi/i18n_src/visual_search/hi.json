@@ -1,0 +1,13 @@
+{
+  "visual_search_action": "छवि ऑनलाइन खोजें",
+  "visual_search_browser_failed": "परिणाम तैयार हैं, लेकिन कोई ब्राउज़र नहीं खोला जा सका। डिफ़ॉल्ट ब्राउज़र सेट करें और पुनः प्रयास करें।",
+  "visual_search_confirm_body": "केवल ऊपर की क्रॉप की गई छवि ${service} (${host}) पर अपलोड की जाएगी। आपके पुष्टि करने तक कुछ भी नहीं भेजा जाएगा। परिणाम आपके ब्राउज़र में खुलेंगे।",
+  "visual_search_confirm_title": "क्या यह छवि खोज सेवा को भेजें?",
+  "visual_search_confirm_upload": "अपलोड करें और खोजें",
+  "visual_search_no_results": "छवि भेजी गई, लेकिन ${service} ने परिणाम पृष्ठ नहीं लौटाया। पुनः प्रयास करें या कोई अन्य सेवा चुनें।",
+  "visual_search_ocr_offer": "आप टेक्स्ट को क्रॉप करके छवि खोज सेवा से खोज सकते हैं। कुछ भी भेजे जाने से पहले आपको क्रॉप और सेवा दिखाई देगी।",
+  "visual_search_ocr_offer_confirm": "छवि क्रॉप करें",
+  "visual_search_preview_label": "अपलोड करने के लिए क्रॉप की गई छवि",
+  "visual_search_upload_failed": "${service} पर अपलोड नहीं हो सका। अपना नेटवर्क जांचें या कोई अन्य सेवा चुनें।",
+  "visual_search_uploading": "${service} पर अपलोड हो रहा है…"
+}

@@ -86,32 +86,35 @@ void main() {
       int notifyCount = 0;
       appModel.addListener(() => notifyCount++);
 
-      await appModel.setAppLocale('ja');
+      for (final String tag in <String>['ja', 'hi']) {
+        final int before = notifyCount;
+        await appModel.setAppLocale(tag);
 
-      expect(
-        lifecycle.restartCalled,
-        isFalse,
-        reason:
-            'desktop locale switch must NOT restart (mutex race kills '
-            'the app); it must hot-reload instead',
-      );
-      expect(
-        notifyCount,
-        greaterThanOrEqualTo(1),
-        reason:
-            'a hot locale switch must notify listeners so the watching '
-            'root widget rebuilds',
-      );
-      expect(
-        prefs.getPref('app_locale'),
-        'ja',
-        reason: 'the new locale must be persisted',
-      );
-      expect(
-        LocaleSettings.currentLocale.languageCode,
-        'ja',
-        reason: 'LocaleSettings must reflect the new display language',
-      );
+        expect(
+          lifecycle.restartCalled,
+          isFalse,
+          reason:
+              'desktop locale switch must NOT restart (mutex race kills '
+              'the app); it must hot-reload instead ($tag)',
+        );
+        expect(
+          notifyCount,
+          greaterThan(before),
+          reason:
+              'a hot locale switch must notify listeners so the watching '
+              'root widget rebuilds ($tag)',
+        );
+        expect(
+          prefs.getPref('app_locale'),
+          tag,
+          reason: 'the new locale must be persisted ($tag)',
+        );
+        expect(
+          LocaleSettings.currentLocale.languageCode,
+          tag,
+          reason: 'LocaleSettings must reflect the new display language ($tag)',
+        );
+      }
     });
   });
 

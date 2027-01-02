@@ -34,6 +34,12 @@
             "value": "Reprenez votre livre audio ou votre musique d'un toucher."
           }
         },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "एक टैप से अपनी ऑडियोबुक या संगीत फिर से सुनें।"
+          }
+        },
         "id": {
           "stringUnit": {
             "state": "translated",
@@ -139,6 +145,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "Reprendre l’écoute"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "सुनना जारी रखें"
           }
         },
         "id": {
@@ -248,6 +260,12 @@
             "value": "Recherche par caméra"
           }
         },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "कैमरा खोज"
+          }
+        },
         "id": {
           "stringUnit": {
             "state": "translated",
@@ -353,6 +371,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "Reprenez livres, mangas et vidéos là où vous vous êtes arrêté."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "पुस्तकें, मंगा और वीडियो वहीं से शुरू करें जहाँ छोड़ा था।"
           }
         },
         "id": {
@@ -462,6 +486,12 @@
             "value": "Reprendre"
           }
         },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "जारी रखें"
+          }
+        },
         "id": {
           "stringUnit": {
             "state": "translated",
@@ -567,6 +597,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "Ouvrez Fushi une fois pour l’afficher"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "इसे भरने के लिए Fushi को एक बार खोलें"
           }
         },
         "id": {
@@ -676,6 +712,12 @@
             "value": "Votre temps d'étude des cinq dernières semaines en un coup d'œil."
           }
         },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "पिछले पांच हफ़्तों के अध्ययन समय की एक झलक।"
+          }
+        },
         "id": {
           "stringUnit": {
             "state": "translated",
@@ -781,6 +823,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "Carte de chaleur d’étude"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "अध्ययन हीटमैप"
           }
         },
         "id": {
@@ -890,6 +938,12 @@
             "value": "Recherchez un mot par saisie, appareil photo ou presse-papiers."
           }
         },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "टाइप करके, कैमरे से या क्लिपबोर्ड से कोई शब्द खोजें।"
+          }
+        },
         "id": {
           "stringUnit": {
             "state": "translated",
@@ -995,6 +1049,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "Rechercher"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "शब्द खोज"
           }
         },
         "id": {
@@ -1104,6 +1164,12 @@
             "value": "Le profil dont afficher les objectifs et les révisions. Laissez vide pour suivre le profil actif."
           }
         },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "किसके लक्ष्य और समीक्षाएं दिखाएं। सक्रिय प्रोफ़ाइल के लिए खाली छोड़ें।"
+          }
+        },
         "id": {
           "stringUnit": {
             "state": "translated",
@@ -1209,6 +1275,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "Profil"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "प्रोफ़ाइल"
           }
         },
         "id": {
@@ -1318,6 +1390,12 @@
             "value": "Commencer la révision"
           }
         },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "समीक्षा शुरू करें"
+          }
+        },
         "id": {
           "stringUnit": {
             "state": "translated",
@@ -1423,6 +1501,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "Cartes à réviser aujourd'hui, réparties en nouvelles, en apprentissage et révision."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "आज के शेष कार्ड: नए, सीखने वाले और समीक्षा में विभाजित।"
           }
         },
         "id": {
@@ -1532,6 +1616,12 @@
             "value": "Révisions dues"
           }
         },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "शेष समीक्षाएं"
+          }
+        },
         "id": {
           "stringUnit": {
             "state": "translated",
@@ -1637,6 +1727,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "Votre série et les sept derniers jours."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "आपकी स्ट्रीक और पिछले सात दिन।"
           }
         },
         "id": {
@@ -1746,6 +1842,12 @@
             "value": "Série d’étude"
           }
         },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "अध्ययन स्ट्रीक"
+          }
+        },
         "id": {
           "stringUnit": {
             "state": "translated",
@@ -1853,6 +1955,12 @@
             "value": "Un mot que vous avez récemment enregistré ou transformé en carte, avec sa phrase."
           }
         },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "हाल ही में सहेजा गया या कार्ड बनाया गया एक शब्द, उसके वाक्य के साथ।"
+          }
+        },
         "id": {
           "stringUnit": {
             "state": "translated",
@@ -1958,6 +2066,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "Mot du jour"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "आज का शब्द"
           }
         },
         "id": {

@@ -42,7 +42,7 @@ void main() {
         translationLocales.length,
         what: 'i18n_src 下除 en 外的语言',
         atLeast: 12,
-        measured: 16,
+        measured: 17,
       );
     });
 

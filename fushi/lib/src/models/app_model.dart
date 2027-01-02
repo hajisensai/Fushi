@@ -3823,6 +3823,7 @@ class AppModel
       const Locale('nl'),
       const Locale('it'),
       const Locale('tr'),
+      const Locale('hi'),
     ]);
 
     locales = Map<String, Locale>.unmodifiable(

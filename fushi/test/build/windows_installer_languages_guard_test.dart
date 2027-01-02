@@ -283,6 +283,7 @@ const Map<String, String> _kInstallerLanguageOf = <String, String>{
   'nl': 'dutch',
   'fr': 'french',
   'de': 'german',
+  'hi': 'hindi',
   'id': 'indonesian',
   'it': 'italian',
   'ja': 'japanese',

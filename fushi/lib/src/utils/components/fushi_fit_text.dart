@@ -75,7 +75,7 @@ class FushiFitText extends StatelessWidget {
             text,
             style: resolved.copyWith(
               fontSize: size,
-              letterSpacing: -0.04 * size,
+              letterSpacing: fushiFitTitleLetterSpacing(resolved, size),
             ),
             textScaler: TextScaler.noScaling,
             maxLines: maxLines,

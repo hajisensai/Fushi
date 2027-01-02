@@ -63,7 +63,7 @@ void main() {
     );
   });
 
-  test('部分成功文案在 17 个语言文件里齐全（Slang 缺 key 直接编译失败）', () {
+  test('部分成功文案在 18 个语言文件里齐全（Slang 缺 key 直接编译失败）', () {
     int seen = 0;
     for (final String locale in appI18nLocales()) {
       expect(
@@ -73,6 +73,6 @@ void main() {
       );
       seen++;
     }
-    expect(seen, 17);
+    expect(seen, 18);
   });
 }

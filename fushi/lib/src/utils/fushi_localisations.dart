@@ -21,5 +21,6 @@ class FushiLocalisations {
     'nl': 'Nederlands',
     'it': 'Italiano',
     'tr': 'Türkçe',
+    'hi': 'हिन्दी',
   };
 }
