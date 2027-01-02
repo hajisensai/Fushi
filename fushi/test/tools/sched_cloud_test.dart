@@ -715,156 +715,235 @@ void main() {
       );
     });
 
-    test('同一份信箱仓库的并发写入必须互斥（同进程与跨进程），不同仓库互不阻塞（#6336）', () async {
+    test('同一份信箱仓库的写入互斥，别的进程占着锁时等它、到时限就放弃（#6336）', () async {
       final CloudBox cloud = end('cloud');
       final String out = cloudBranch(1, CloudLeg.outbox);
-      final String wanted = cloudWantedBranch(1);
       await cloud.publish(out, <String, String>{
         'beat': await cloud.store('v1'),
       });
-      await cloud.publish(wanted, <String, String>{
-        kCloudStateFile: await cloud.store(
-          const CloudWanted(
-            wake: '0123456789abcdef',
-            desk: null,
-            atMs: 1,
-          ).encode(),
-        ),
-      });
-
-      // 1. Same repo: concurrent fetch / wanted / open / store / publish
-      // must never overlap mutating git operations on the same objects/.
-      final _OverlapTracker tracker = _OverlapTracker();
-      final List<_OverlapBox> shared = <_OverlapBox>[
-        for (int i = 0; i < 4; i++)
-          _OverlapBox(
-            repo: '${tmp.path}/pc.git',
-            remote: mailbox(),
-            scratch: tmp,
-            tracker: tracker,
-          ),
-      ];
-      final List<String> fetched = await Future.wait(<Future<String>>[
-        for (final _OverlapBox b in shared)
-          b.fetch(out).then((Map<String, String> f) => b.read(f['beat']!)),
+      final CloudBox pc = end('pc');
+      await pc.fetch(out);
+      final File script = File('${tmp.path}/hold_lock.dart')
+        ..writeAsStringSync(_holdRepoLockScript);
+      final Process holder = await Process.start(_dartExecutable(), <String>[
+        script.path,
+        '${tmp.path}/pc.git/$kCloudBoxRepoLockName',
       ]);
-      expect(fetched, everyElement('v1'));
-      expect(tracker.maxActive, 1, reason: '同一仓库并发 fetch 不能同时写 objects/');
-
-      tracker.reset();
-      await Future.wait(<Future<Object?>>[
-        shared[0].fetch(out),
-        shared[1].wanted(),
-        shared[2].open(nowMs: DateTime.now().millisecondsSinceEpoch),
-        shared[3].store('same-blob-content'),
-        shared[0].store('same-blob-content'),
-      ]);
+      addTearDown(holder.kill);
       expect(
-        tracker.maxActive,
-        1,
-        reason: '同一仓库的 fetch / wanted / open / store 必须共用同一把锁',
+        await holder.stdout
+            .transform(utf8.decoder)
+            .transform(const LineSplitter())
+            .first,
+        'locked',
       );
 
-      // 2. Distinct repos: must not serialize behind a global lock.
-      final Completer<void> firstEntered = Completer<void>();
-      final Completer<void> secondEntered = Completer<void>();
-      final _BarrierBox boxA = _BarrierBox(
-        repo: '${tmp.path}/pc-a.git',
-        remote: mailbox(),
-        scratch: tmp,
-        onFetchEnter: () async {
-          if (!firstEntered.isCompleted) firstEntered.complete();
-          await secondEntered.future.timeout(const Duration(seconds: 5));
-        },
-      );
-      final _BarrierBox boxB = _BarrierBox(
-        repo: '${tmp.path}/pc-b.git',
-        remote: mailbox(),
-        scratch: tmp,
-        onFetchEnter: () async {
-          if (!secondEntered.isCompleted) secondEntered.complete();
-          await firstEntered.future.timeout(const Duration(seconds: 5));
-        },
-      );
-      await Future.wait(<Future<Map<String, String>>>[
-        boxA.fetch(out),
-        boxB.fetch(out),
-      ]);
-
-      // 3. Cross-process OS file lock: another process holding the repo lock
-      // delays this process's fetch until released, and respects timeout/stop.
+      // Whatever is written here waits for it; nothing else does.
       await cloud.publish(out, <String, String>{
         'beat': await cloud.store('v2'),
       });
-      final File lockScript = File('${tmp.path}/hold_lock.dart')
-        ..writeAsStringSync(_holdRepoLockScript);
-      final Process holder = await Process.start(_dartExecutable(), <String>[
-        lockScript.path,
-        '${tmp.path}/pc.git/$kCloudBoxRepoLockName',
-      ]);
-      addTearDown(() {
-        holder.kill();
+      await pc.tips();
+      bool stored = false, fetched = false;
+      final Future<String> store = pc.store('x').whenComplete(() {
+        stored = true;
       });
-      final String ready = await holder.stdout
-          .transform(utf8.decoder)
-          .transform(const LineSplitter())
-          .first
-          .timeout(const Duration(seconds: 10));
-      expect(ready.trim(), 'locked');
+      final Future<String> fetch = end('pc')
+          .fetch(out)
+          .then((Map<String, String> f) => pc.read(f['beat']!))
+          .whenComplete(() => fetched = true);
+      Matcher gaveUp({required bool ranOut}) => throwsA(
+        isA<CloudBoxGaveUp>().having(
+          (CloudBoxGaveUp e) => e.ranOut,
+          'ranOut',
+          ranOut,
+        ),
+      );
+      await expectLater(
+        pc.git(
+          <String>['hash-object', '-w', '--stdin'],
+          input: 'y',
+          within: const Duration(milliseconds: 300),
+        ),
+        gaveUp(ranOut: true),
+      );
+      // Behind [store] in this process, and not past its turn.
+      final Completer<void> stop = Completer<void>();
+      final Future<String> stopped = pc.git(
+        <String>['hash-object', '-w', '--stdin'],
+        input: 'z',
+        stop: stop.future,
+      );
+      stop.complete();
+      await expectLater(stopped, gaveUp(ranOut: false));
+      expect(stored, isFalse);
+      expect(fetched, isFalse);
 
-      bool done = false;
-      final Future<String> waiting = end('pc').fetch(out).then((
-        Map<String, String> f,
-      ) async {
-        done = true;
-        return end('pc').read(f['beat']!);
+      await holder.stdin.close();
+      expect(await holder.exitCode, 0);
+      await store;
+      expect(await fetch, 'v2');
+    });
+
+    test('锁不上不是「别人占着」：马上说原因，不等到时限（#6336）', () async {
+      final CloudBox pc = end('pc');
+      await pc.store('x');
+      File('${tmp.path}/pc.git/$kCloudBoxRepoLockName').deleteSync();
+      Directory('${tmp.path}/pc.git/$kCloudBoxRepoLockName').createSync();
+      await expectLater(
+        pc.store('y'),
+        throwsA(
+          isA<CloudBoxError>()
+              .having(
+                (CloudBoxError e) => e.message,
+                'message',
+                contains('could not lock'),
+              )
+              .having(
+                (CloudBoxError e) => e is CloudBoxGaveUp,
+                'gave up',
+                isFalse,
+              ),
+        ),
+      );
+    });
+
+    // A cloud machine has one repository: its heartbeat goes out while the
+    // libraries of the others come in.
+    test('取一份还没取完、加一份还没加完：同一仓库的心跳照样出得去（#6336）', () async {
+      final CloudBox cloud = end('cloud');
+      final String code = cloudBranch(1, CloudLeg.code);
+      final String out = cloudBranch(1, CloudLeg.outbox);
+      await cloud.publish(code, <String, String>{
+        'lib': await cloud.store('slow'),
       });
-      await Future<void>.delayed(const Duration(milliseconds: 150));
-      expect(done, isFalse, reason: '另一进程持有仓库锁期间，fetch 不应越锁写 objects/');
+      final CloudBox pc = end('pc');
+      await pc.store('x');
+      final String repo = '${tmp.path}/pc.git';
 
-      // Ceiling expires cleanly while waiting on another process's lock.
-      final CloudBox shortBox = CloudBox(
+      /// Runs [slow], which writes `<name>.at` once it is at it and goes on
+      /// when `<name>.go` is there, and the heartbeat of another one meanwhile.
+      Future<T> during<T>(String name, Future<T> Function() slow) async {
+        bool over = false;
+        final Future<T> ended = slow().whenComplete(() => over = true);
+        unawaited(ended.then<void>((_) {}, onError: (Object _) {}));
+        while (!File('${tmp.path}/$name.at').existsSync()) {
+          if (over) await ended;
+          expect(over, isFalse, reason: '$name was not held up');
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+        }
+        final CloudBox beat = CloudBox(
+          repo: repo,
+          remote: mailbox(),
+          scratch: tmp,
+          ceiling: const Duration(seconds: 20),
+        );
+        await beat.publish(out, <String, String>{
+          'beat': await beat.store('during $name'),
+        });
+        expect(
+          await beat.read((await beat.fetch(out))['beat']!),
+          'during $name',
+        );
+        expect(over, isFalse, reason: '$name ended before the heartbeat');
+        File('${tmp.path}/$name.go').writeAsStringSync('');
+        return ended;
+      }
+
+      String held(String name, String then) =>
+          'touch "${tmp.path}/$name.at"; '
+          'while [ ! -e "${tmp.path}/$name.go" ]; do sleep 0.1; done; $then';
+
+      // The mailbox takes its time to answer.
+      gitAt(<String>['config', 'remote.slow.url', mailbox()], at: repo);
+      gitAt(<String>[
+        'config',
+        'remote.slow.uploadpack',
+        '${held('fetch', 'git-upload-pack').replaceAll(r'\', '/')} "\$@"',
+      ], at: repo);
+      final CloudBox slow = CloudBox(repo: repo, remote: 'slow', scratch: tmp);
+      final Map<String, String> files = await during(
+        'fetch',
+        () => slow.fetch(code),
+      );
+      expect(await pc.read(files['lib']!), 'slow');
+
+      // So do the files that are read.
+      final Directory work = Directory('${tmp.path}/work')..createSync();
+      File('${work.path}/a.slow').writeAsStringSync('added');
+      File(
+        '${work.path}/.gitattributes',
+      ).writeAsStringSync('*.slow filter=slow\n');
+      gitAt(<String>[
+        'config',
+        'filter.slow.clean',
+        held('add', 'cat').replaceAll(r'\', '/'),
+      ], at: repo);
+      final String index = '${tmp.path}/slow.index';
+      await during(
+        'add',
+        () => pc.git(
+          <String>['--git-dir=$repo', '--work-tree=.', 'add', '--', 'a.slow'],
+          at: work.path,
+          index: index,
+        ),
+      );
+      final String tree = (await pc.git(<String>[
+        'write-tree',
+      ], index: index)).trim();
+      expect(await pc.read('$tree:a.slow'), 'added');
+      expect(
+        Directory(
+          '$repo/objects',
+        ).listSync().where((FileSystemEntity e) => e.path.contains('incoming')),
+        isEmpty,
+      );
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test('取到一半失败：仓库里什么都不留（BUG-6948）', () async {
+      final CloudBox pc = end('pc');
+      await pc.store('x');
+      await expectLater(pc.fetch('claude/cloud-9-out'), throwsA(anything));
+      expect(
+        Directory(
+          '${tmp.path}/pc.git/objects',
+        ).listSync().where((FileSystemEntity e) => e.path.contains('incoming')),
+        isEmpty,
+      );
+    });
+
+    test('取来的攒多了照样会收拾：信箱仓库自己 gc（#6336）', () async {
+      final CloudBox cloud = end('cloud');
+      final String out = cloudBranch(1, CloudLeg.outbox);
+      final CloudBox pc = CloudBox(
         repo: '${tmp.path}/pc.git',
         remote: mailbox(),
         scratch: tmp,
-        ceiling: const Duration(milliseconds: 100),
+        tidyEvery: Duration.zero,
       );
-      await expectLater(
-        shortBox.fetch(out),
-        throwsA(
-          isA<CloudBoxGaveUp>().having(
-            (CloudBoxGaveUp e) => e.ranOut,
-            'ranOut',
-            isTrue,
-          ),
-        ),
-      );
-
-      // Stop cancels a lock wait immediately.
-      final Completer<void> stop = Completer<void>();
-      final Future<String> cancelled = end('pc').git(
-        <String>['hash-object', '-w', '--stdin'],
-        input: 'cancelled',
-        stop: stop.future,
-      );
-      await Future<void>.delayed(const Duration(milliseconds: 30));
-      stop.complete();
-      await expectLater(
-        cancelled,
-        throwsA(
-          isA<CloudBoxGaveUp>().having(
-            (CloudBoxGaveUp e) => e.ranOut,
-            'ranOut',
-            isFalse,
-          ),
-        ),
-      );
-
-      // Once the other process lets go, the waiting fetch finishes cleanly.
-      await holder.stdin.close();
-      expect(await holder.exitCode.timeout(const Duration(seconds: 10)), 0);
-      expect(await waiting.timeout(const Duration(seconds: 10)), 'v2');
-    });
+      addTearDown(pc.close);
+      await pc.store('x');
+      // Every fetch is a pack here, and more than two are too many.
+      for (final (String k, String v) in <(String, String)>[
+        ('fetch.unpackLimit', '1'),
+        ('transfer.unpackLimit', '1'),
+        ('gc.autoPackLimit', '2'),
+      ]) {
+        gitAt(<String>['config', k, v], at: '${tmp.path}/pc.git');
+      }
+      int packs() => Directory('${tmp.path}/pc.git/objects/pack')
+          .listSync()
+          .where((FileSystemEntity e) => e.path.endsWith('.pack'))
+          .length;
+      int most = 0;
+      for (int i = 0; i < 40; i++) {
+        final String blob = await cloud.store('$i');
+        await cloud.publish(out, <String, String>{'beat': blob});
+        expect((await pc.fetch(out))['beat'], blob);
+        if (packs() > most) most = packs();
+        if (packs() < most) return;
+      }
+      fail('40 fetches, and all $most packs are still there');
+    }, timeout: const Timeout(Duration(minutes: 2)));
 
     test('同一份信箱仓库几个调度器同时取连跑 50 轮不失败（#6336）', () async {
       final CloudBox cloud = end('cloud');
@@ -905,14 +984,14 @@ void main() {
       final CloudSchedRemote node = over(l, _Machine());
       expect((await node.probe()).reachable, isTrue);
       final Future<({int code, String err, String out})> step = call(l, 'true');
-      // No git can write a ref under a file of that name.
-      final Directory refs = Directory('${tmp.path}/pc.git/refs/cloud-take');
-      if (refs.existsSync()) refs.deleteSync(recursive: true);
-      File(refs.path).writeAsStringSync('');
+      // Nothing can be put into the repository here.
+      final String lock = '${tmp.path}/pc.git/$kCloudBoxRepoLockName';
+      File(lock).deleteSync();
+      Directory(lock).createSync();
       await say(cloud, machine());
       await expectLater(l.look(), throwsA(isA<CloudUnread>()));
       expect((await node.probe()).reachable, isTrue);
-      File(refs.path).deleteSync();
+      Directory(lock).deleteSync();
       bool over_ = false;
       unawaited(step.whenComplete(() => over_ = true));
       await l.look();
@@ -3073,124 +3152,6 @@ class _WakeLink extends CloudLink {
   Future<bool> offer({
     void Function(Map<int, CloudWanted> others)? asked,
   }) async => true;
-}
-
-class _OverlapTracker {
-  int active = 0;
-  int maxActive = 0;
-
-  void reset() {
-    active = 0;
-    maxActive = 0;
-  }
-}
-
-/// Records overlapping repository-mutating git calls on one shared repo.
-class _OverlapBox extends CloudBox {
-  _OverlapBox({
-    required super.repo,
-    required super.remote,
-    required super.scratch,
-    required this.tracker,
-  });
-
-  final _OverlapTracker tracker;
-
-  static bool _isMutating(List<String> args) {
-    final String cmd = args.first;
-    return cmd == 'fetch' ||
-        cmd == 'update-ref' ||
-        cmd == 'write-tree' ||
-        cmd == 'commit-tree' ||
-        cmd == 'mktree' ||
-        (cmd == 'hash-object' && args.contains('-w'));
-  }
-
-  @override
-  Future<String> git(
-    List<String> args, {
-    String? input,
-    String? index,
-    String? at,
-    String? objects,
-    String? lent,
-    Duration? within,
-    Future<void>? stop,
-    void Function()? heard,
-  }) async {
-    if (!_isMutating(args)) {
-      return super.git(
-        args,
-        input: input,
-        index: index,
-        at: at,
-        objects: objects,
-        lent: lent,
-        within: within,
-        stop: stop,
-        heard: heard,
-      );
-    }
-    tracker.active++;
-    if (tracker.active > tracker.maxActive) {
-      tracker.maxActive = tracker.active;
-    }
-    try {
-      await Future<void>.delayed(const Duration(milliseconds: 25));
-      return await super.git(
-        args,
-        input: input,
-        index: index,
-        at: at,
-        objects: objects,
-        lent: lent,
-        within: within,
-        stop: stop,
-        heard: heard,
-      );
-    } finally {
-      tracker.active--;
-    }
-  }
-}
-
-/// Synchronizes entering `git fetch` across two independent repositories to
-/// prove they do not block each other on a global lock.
-class _BarrierBox extends CloudBox {
-  _BarrierBox({
-    required super.repo,
-    required super.remote,
-    required super.scratch,
-    required this.onFetchEnter,
-  });
-
-  final Future<void> Function() onFetchEnter;
-
-  @override
-  Future<String> git(
-    List<String> args, {
-    String? input,
-    String? index,
-    String? at,
-    String? objects,
-    String? lent,
-    Duration? within,
-    Future<void>? stop,
-    void Function()? heard,
-  }) async {
-    if (args.first == 'fetch') await onFetchEnter();
-    return super.git(
-      args,
-      input: input,
-      index: index,
-      at: at,
-      objects: objects,
-      lent: lent,
-      within: within,
-      stop: stop,
-      heard: heard,
-    );
-  }
 }
 
 String _dartExecutable() {

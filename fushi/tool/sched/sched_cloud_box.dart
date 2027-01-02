@@ -48,7 +48,9 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' show min;
 
+import '../disk/file_lock.dart' show tryLockFile;
 import '../test_flow/git_objects.dart'
     show gitAlternateObjectsEnvironment, gitObjectsDirOf, gitObjectsEnvironment;
 import '../test_flow/heavy_project_ops.dart' show kCloudGuestPackages;
@@ -610,361 +612,217 @@ final CloudUplink kCloudUplink = CloudUplink();
 /// git is the push's.
 const String kCloudSending = 'sending the snapshot';
 
-/// Lock file inside a repository's git common directory held exclusively while
-/// any mutating git command writes to that repository's objects or refs.
-/// Never deleted while in use or afterwards: avoids both Windows sharing
-/// violations and POSIX unlink-recreate inode races.
+/// The lock file in a repository's git directory that is held for each short
+/// write of its objects and refs. Two gits that write the same object at the
+/// same moment -- a parentless commit that several schedulers fetch, say --
+/// have one of them fail on Windows ("unable to write file ./objects/...:
+/// Permission denied", #6336). Never deleted: whoever waits for it has it open.
+///
+/// Nothing that talks to another machine or reads at length is done while it is
+/// held: a cloud machine has one such repository for its heartbeat and for
+/// libraries of many MB. Those write beside it ([CloudBox._aside]).
 const String kCloudBoxRepoLockName = 'fushi-cloud-box.lock';
 
-/// Windows `ERROR_SHARING_VIOLATION`.
-const int _windowsSharingViolation = 32;
-
-/// The canonical git common directory (holding `HEAD` and `objects/`) of the
-/// bare repository, checkout, or linked worktree at [path]; null when [path]
-/// is not an existing git repository.
+/// The git directory with the objects and refs of the repository, checkout or
+/// linked worktree at [path]; null: there is none.
 String? _gitCommonDir(String path) {
   String clean(String p) => p.replaceAll(r'\', '/');
   String from(String base, String p) =>
       p.startsWith('/') || RegExp(r'^[A-Za-z]:').hasMatch(p) ? p : '$base/$p';
-  String dir = clean(path);
-  while (dir.length > 1 &&
-      dir.endsWith('/') &&
-      !RegExp(r'^[A-Za-z]:/$').hasMatch(dir)) {
-    dir = dir.substring(0, dir.length - 1);
-  }
-  final String dotGit = '$dir/.git';
-  if (FileSystemEntity.isFileSync(dotGit)) {
-    final String line;
-    try {
-      line = File(dotGit).readAsStringSync().trim();
-    } on FileSystemException {
-      return null;
+  try {
+    String dir = clean(path);
+    final String dotGit = '$dir/.git';
+    if (FileSystemEntity.isFileSync(dotGit)) {
+      final String line = File(dotGit).readAsStringSync().trim();
+      if (!line.startsWith('gitdir:')) return null;
+      dir = from(dir, clean(line.substring(7).trim()));
+    } else if (Directory(dotGit).existsSync()) {
+      dir = dotGit;
     }
-    if (!line.startsWith('gitdir:')) return null;
-    dir = from(dir, clean(line.substring(7).trim()));
     final File common = File('$dir/commondir');
     if (common.existsSync()) {
-      try {
-        dir = from(dir, clean(common.readAsStringSync().trim()));
-      } on FileSystemException {
-        return null;
-      }
+      dir = from(dir, clean(common.readAsStringSync().trim()));
     }
-  } else if (Directory(dotGit).existsSync()) {
-    dir = dotGit;
-  }
-  if (!File('$dir/HEAD').existsSync()) return null;
-  try {
+    if (!File('$dir/HEAD').existsSync()) return null;
     return clean(Directory(dir).resolveSymbolicLinksSync());
   } on FileSystemException {
     return null;
   }
 }
 
-/// Normalized key for an in-process map keyed by a path (existing or not).
-String _repoPathKey(String path) {
-  String p = Directory(path).absolute.path.replaceAll(r'\', '/');
-  while (p.length > 1 &&
-      p.endsWith('/') &&
-      !RegExp(r'^[A-Za-z]:/$').hasMatch(p)) {
-    p = p.substring(0, p.length - 1);
-  }
+/// [path] as a key: the same for one directory, there or not.
+String _pathKey(String path) {
+  final String p = Directory(path).absolute.path.replaceAll(r'\', '/');
   return Platform.isWindows || Platform.isMacOS ? p.toLowerCase() : p;
 }
 
-/// Active repo lock token kept in the current [Zone] so nested mutating git
-/// calls within an already-locked critical section reuse the held lock without
-/// deadlocking. Marked inactive on release so an escaped unawaited future can
-/// never bypass locking.
-final class _HeldRepoLock {
-  _HeldRepoLock(this.key);
-  final String key;
-  bool active = true;
-}
+/// One caller that waits for a lock, for [limit] at most and until nobody wants
+/// it any more.
+final class _LockWait {
+  _LockWait(this.limit, {Future<void>? stop}) {
+    // Once, however often it looks: `stop` may be open for hours.
+    unawaited(stop?.then<void>((_) => _stop(), onError: (Object _) => _stop()));
+  }
 
-final Object _heldRepoLocksKey = Object();
+  final Duration limit;
+  final Stopwatch waited = Stopwatch()..start();
+  bool stopped = false;
+  Completer<void>? _pause;
 
-bool _holdsRepoLock(String key) {
-  final Object? held = Zone.current[_heldRepoLocksKey];
-  if (held is! List<_HeldRepoLock>) return false;
-  return held.any((_HeldRepoLock h) => h.active && h.key == key);
-}
+  Duration get left {
+    final Duration d = limit - waited.elapsed;
+    return d > Duration.zero ? d : Duration.zero;
+  }
 
-/// In-process FIFO queue for one canonical repository lock file: guarantees at
-/// most one async task in this process touches or holds the OS file lock at a
-/// time (avoiding both Windows same-process lock contention and POSIX fcntl's
-/// close-any-fd-releases-all-process-locks behaviour).
-final class _RepoLockGate {
-  final List<Completer<void>> _waiting = <Completer<void>>[];
-  bool _busy = false;
+  void _stop() {
+    stopped = true;
+    wake();
+  }
 
-  Future<void> acquire({
-    required Duration limit,
-    required Stopwatch waited,
-    Future<void>? stop,
-  }) async {
-    if (!_busy) {
-      _busy = true;
-      return;
-    }
-    final Completer<void> mine = Completer<void>();
-    _waiting.add(mine);
-    bool stopped = false;
-    bool timedOut = false;
-    final Duration left = limit - waited.elapsed;
-    final Completer<void> deadline = Completer<void>();
-    final Timer timer = Timer(left.isNegative ? Duration.zero : left, () {
-      if (!deadline.isCompleted) {
-        timedOut = true;
-        deadline.complete();
-      }
-    });
-    try {
-      await Future.any<void>(<Future<void>>[
-        mine.future,
-        deadline.future,
-        if (stop != null)
-          stop.then<void>(
-            (_) {
-              stopped = true;
-            },
-            onError: (_) {
-              stopped = true;
-            },
-          ),
-      ]);
-    } finally {
-      timer.cancel();
-    }
-    if (!mine.isCompleted) {
-      _waiting.remove(mine);
-      if (stopped) {
-        throw CloudBoxGaveUp(
+  /// Ends the [pause] it is in.
+  void wake() {
+    final Completer<void>? p = _pause;
+    _pause = null;
+    p?.complete();
+  }
+
+  /// Waits for [wake] or [most], no longer than is [left].
+  Future<void> pause([Duration? most]) async {
+    if (stopped) return;
+    final Completer<void> p = _pause = Completer<void>();
+    final Timer t = Timer(most != null && most < left ? most : left, wake);
+    await p.future;
+    t.cancel();
+  }
+
+  CloudBoxGaveUp gaveUp() => stopped
+      ? CloudBoxGaveUp(
           'waiting for the mailbox lock was stopped',
           ranOut: false,
+        )
+      : CloudBoxGaveUp(
+          'waiting for the mailbox lock took more than ${limit.inSeconds}s',
+          ranOut: true,
         );
+}
+
+/// Whose turn it is in this process at one lock file: [tryLockFile] may have
+/// one owner at a time in a process.
+final class _LockTurns {
+  static final Map<String, _LockTurns> _all = <String, _LockTurns>{};
+  static _LockTurns of(String file) =>
+      _all.putIfAbsent(_pathKey(file), _LockTurns.new);
+
+  /// The first has it.
+  final List<_LockWait> _line = <_LockWait>[];
+
+  Future<void> take(_LockWait wait) async {
+    _line.add(wait);
+    while (_line.first != wait) {
+      if (wait.stopped || wait.left == Duration.zero) {
+        _line.remove(wait);
+        throw wait.gaveUp();
       }
-      throw CloudBoxGaveUp(
-        'waiting for the mailbox lock took more than ${limit.inSeconds}s',
-        ranOut: true,
-      );
-    }
-    if (stopped) {
-      release();
-      throw CloudBoxGaveUp(
-        'waiting for the mailbox lock was stopped',
-        ranOut: false,
-      );
-    }
-    if (timedOut) {
-      release();
-      throw CloudBoxGaveUp(
-        'waiting for the mailbox lock took more than ${limit.inSeconds}s',
-        ranOut: true,
-      );
+      await wait.pause();
     }
   }
 
-  void release() {
-    if (_waiting.isNotEmpty) {
-      _waiting.removeAt(0).complete();
-    } else {
-      _busy = false;
-    }
-  }
-
-  bool get isIdle => !_busy && _waiting.isEmpty;
-}
-
-final Map<String, _RepoLockGate> _repoGates = <String, _RepoLockGate>{};
-final Map<String, Future<void>> _repoInits = <String, Future<void>>{};
-
-/// Non-blocking exclusive OS lock on [f], or null while another process holds
-/// it. Rethrows real open failures (e.g. read-only directory).
-RandomAccessFile? _tryLockRepoFile(File f) {
-  final RandomAccessFile raf;
-  try {
-    raf = f.openSync(mode: FileMode.append);
-  } on FileSystemException catch (e) {
-    if (Platform.isWindows &&
-        e.osError?.errorCode == _windowsSharingViolation) {
-      return null;
-    }
-    rethrow;
-  }
-  try {
-    raf.lockSync(FileLock.exclusive);
-    return raf;
-  } on FileSystemException {
-    raf.closeSync();
-    return null;
+  void next(_LockWait wait) {
+    _line.remove(wait);
+    if (_line.isNotEmpty) _line.first.wake();
   }
 }
 
-final class _RepoLockLease {
-  _RepoLockLease({
-    required this.key,
-    required this.token,
-    required RandomAccessFile osLock,
-    required _RepoLockGate gate,
-    required this.waited,
-  }) : _osLock = osLock,
-       _gate = gate;
-
-  final String key;
-  final _HeldRepoLock token;
-  final RandomAccessFile _osLock;
-  final _RepoLockGate _gate;
-  final Duration waited;
-  bool _released = false;
-
-  void release() {
-    if (_released) return;
-    _released = true;
-    token.active = false;
-    _osLock.closeSync();
-    _gate.release();
-    if (_gate.isIdle) _repoGates.remove(key);
-  }
-}
-
-/// Acquires the in-process and cross-process exclusive lock for the git
-/// repository at [target], or returns null when [target] is not an existing
-/// git repository or this async chain already holds that repository's lock.
-Future<_RepoLockLease?> _acquireRepoLock(
-  String target, {
+/// Runs [work] as the only one at the repository whose git directory is
+/// [common], of this process and of the others. [waited]: how long that took.
+/// Not to be used within [work]: it would wait for itself.
+Future<T> _locked<T>(
+  String common,
+  Future<T> Function(Duration waited) work, {
   required Duration within,
   Future<void>? stop,
 }) async {
-  final String? commonDir = _gitCommonDir(target);
-  if (commonDir == null) return null;
-  final File lockFile = File('$commonDir/$kCloudBoxRepoLockName');
-  final String key = _repoPathKey(lockFile.path);
-  if (_holdsRepoLock(key)) return null;
-
-  final Stopwatch waited = Stopwatch()..start();
-  final _RepoLockGate gate = _repoGates.putIfAbsent(key, _RepoLockGate.new);
+  final File file = File('$common/$kCloudBoxRepoLockName');
+  final _LockWait wait = _LockWait(within, stop: stop);
+  final _LockTurns turns = _LockTurns.of(file.path);
+  await turns.take(wait);
   try {
-    await gate.acquire(limit: within, waited: waited, stop: stop);
-  } on Object {
-    if (gate.isIdle) _repoGates.remove(key);
-    rethrow;
-  }
-
-  try {
-    int delayMs = 10;
-    while (true) {
-      final RandomAccessFile? osLock;
-      try {
-        osLock = _tryLockRepoFile(lockFile);
-      } on FileSystemException catch (e) {
-        throw CloudBoxError('could not lock ${lockFile.path}: $e');
+    RandomAccessFile? lock;
+    try {
+      // The system has no lock to wait for that can be given up again.
+      for (
+        int ms = 5;
+        (lock = tryLockFile(file)) == null;
+        ms = min(ms * 2, 50)
+      ) {
+        if (wait.stopped || wait.left == Duration.zero) throw wait.gaveUp();
+        await wait.pause(Duration(milliseconds: ms));
       }
-      if (osLock != null) {
-        return _RepoLockLease(
-          key: key,
-          token: _HeldRepoLock(key),
-          osLock: osLock,
-          gate: gate,
-          waited: waited.elapsed,
-        );
-      }
-      final Duration left = within - waited.elapsed;
-      if (left <= Duration.zero) {
-        throw CloudBoxGaveUp(
-          'waiting for the mailbox lock took more than ${within.inSeconds}s',
-          ranOut: true,
-        );
-      }
-      final int napMs = delayMs < left.inMilliseconds
-          ? delayMs
-          : left.inMilliseconds;
-      if (delayMs < 50) delayMs = (delayMs * 2).clamp(10, 50);
-      bool stopped = false;
-      final Completer<void> wake = Completer<void>();
-      final Timer timer = Timer(Duration(milliseconds: napMs), () {
-        if (!wake.isCompleted) wake.complete();
-      });
-      try {
-        await Future.any<void>(<Future<void>>[
-          wake.future,
-          if (stop != null)
-            stop.then<void>(
-              (_) {
-                stopped = true;
-              },
-              onError: (_) {
-                stopped = true;
-              },
-            ),
-        ]);
-      } finally {
-        timer.cancel();
-      }
-      if (stopped) {
-        throw CloudBoxGaveUp(
-          'waiting for the mailbox lock was stopped',
-          ranOut: false,
-        );
-      }
+    } on FileSystemException catch (e) {
+      throw CloudBoxError('could not lock ${file.path}: $e');
     }
-  } on Object {
-    gate.release();
-    if (gate.isIdle) _repoGates.remove(key);
-    rethrow;
+    try {
+      return await work(wait.waited.elapsed);
+    } finally {
+      lock!.closeSync();
+    }
+  } finally {
+    turns.next(wait);
   }
 }
 
-/// Extracts the git subcommand and any explicit `--git-dir` / `-C` path from
-/// [args] before the subcommand.
-({String? subcommand, String? gitDir, String? chdir}) _parseGitCommand(
-  List<String> args,
-) {
+/// The command in [args], after git's own options, and the repository those
+/// name.
+({String? command, String? gitDir}) _gitCommand(List<String> args) {
   String? gitDir;
-  String? chdir;
-  int i = 0;
-  while (i < args.length) {
+  for (int i = 0; i < args.length; i++) {
     final String a = args[i];
-    if (!a.startsWith('-')) {
-      return (subcommand: a, gitDir: gitDir, chdir: chdir);
-    }
-    if (a == '-c' || a == '--work-tree' || a == '--namespace') {
-      i += 2;
-    } else if (a == '-C') {
-      if (i + 1 < args.length) chdir = args[i + 1];
-      i += 2;
-    } else if (a == '--git-dir') {
-      if (i + 1 < args.length) gitDir = args[i + 1];
-      i += 2;
-    } else if (a.startsWith('--git-dir=')) {
-      gitDir = a.substring('--git-dir='.length);
-      i++;
-    } else {
-      i++;
-    }
+    if (!a.startsWith('-')) return (command: a, gitDir: gitDir);
+    if (a.startsWith('--git-dir=')) gitDir = a.substring(10);
+    if (a == '-c') i++;
   }
-  return (subcommand: null, gitDir: gitDir, chdir: chdir);
+  return (command: null, gitDir: gitDir);
 }
 
-/// Whether [subcommand] with [args] writes to the target repository's objects,
-/// refs, or `FETCH_HEAD`.
-bool _writesGitRepo(String? subcommand, List<String> args) =>
-    switch (subcommand) {
-      'fetch' ||
-      'update-ref' ||
-      'write-tree' ||
-      'mktree' ||
-      'commit-tree' ||
-      'add' ||
-      'gc' ||
-      'repack' ||
-      'prune' ||
-      'pack-refs' ||
-      'unpack-objects' ||
-      'index-pack' => true,
-      'hash-object' => args.contains('-w'),
-      _ => false,
-    };
+/// Whether [command] only writes an object or two, or refs.
+bool _writesBriefly(String? command, List<String> args) => switch (command) {
+  'update-ref' || 'write-tree' || 'mktree' || 'commit-tree' => true,
+  'hash-object' => args.contains('-w'),
+  _ => false,
+};
+
+/// Whether [command] writes objects as it gets or reads them: for as long as
+/// the network or the files take.
+bool _writesAtLength(String? command) => command == 'fetch' || command == 'add';
+
+/// Moves the objects in [from] to the object directory [to], under its lock.
+/// What is there already stays: an object's name says what is in it, and
+/// replacing one that somebody reads is what fails on Windows.
+void _moveObjects(String from, String to) {
+  String name(FileSystemEntity e) =>
+      e.path.replaceAll(r'\', '/').split('/').last;
+  for (final Directory d in Directory(from).listSync().whereType<Directory>()) {
+    final String dir = name(d);
+    final bool packs = dir == 'pack';
+    if (!packs && !RegExp(r'^[0-9a-f]{2}$').hasMatch(dir)) continue;
+    final List<File> files = <File>[
+      for (final File f in d.listSync().whereType<File>())
+        if (!packs || name(f).startsWith('pack-'))
+          if (!name(f).startsWith('tmp_')) f,
+    ];
+    if (files.isEmpty) continue;
+    // A pack is one for git once its index is there.
+    bool last(File f) => f.path.endsWith('.idx');
+    final Directory there = Directory('$to/$dir')..createSync();
+    for (final File f in <File>[
+      ...files.where((File f) => !last(f)),
+      ...files.where(last),
+    ]) {
+      final String at = '${there.path}/${name(f)}';
+      if (!File(at).existsSync()) f.renameSync(at);
+    }
+  }
+}
 
 /// One end of the mailbox: a local repository for the objects ([repo]) and
 /// where the mailbox is ([remote]: a URL, or a remote's name in [repo]).
@@ -974,6 +832,7 @@ class CloudBox {
     required this.remote,
     required this.scratch,
     this.ceiling = const Duration(seconds: 90),
+    this.tidyEvery = const Duration(hours: 1),
   });
 
   final String repo;
@@ -984,6 +843,9 @@ class CloudBox {
 
   /// The most one git command may take ([publishTree]'s push has its own).
   final Duration ceiling;
+
+  /// How often what was fetched is packed ([_tidy]).
+  final Duration tidyEvery;
 
   final StepProcesses _steps = StepProcesses();
   int _seq = 0;
@@ -1042,151 +904,219 @@ class CloudBox {
     void Function()? heard,
   }) async {
     if (at == null) await _ensure();
-    final ({String? subcommand, String? gitDir, String? chdir}) parsed =
-        _parseGitCommand(args);
-    final _RepoLockLease? lease = _writesGitRepo(parsed.subcommand, args)
-        ? await _acquireRepoLock(
-            objects != null
-                ? Directory(objects).parent.path
-                : parsed.gitDir ?? parsed.chdir ?? at ?? repo,
-            within: within ?? ceiling,
-            stop: stop,
-          )
-        : null;
-    try {
-      final Process p;
-      try {
-        p = await _steps.start(
-          'git',
-          <String>[
-            // Whatever a session's own git is set to: what a push here goes on
-            // top of is known, and asking the mailbox for more took each of
-            // them two seconds. Only a push reads it. Automatic gc /
-            // maintenance would mutate objects/ outside the repository lock or
-            // be cut off when this command exits.
-            '-c',
-            'push.negotiate=false',
-            '-c',
-            'gc.auto=0',
-            '-c',
-            'maintenance.auto=false',
-            ...args,
-          ],
-          workingDirectory: at ?? repo,
-          environment: <String, String>{
-            ..._env,
-            'GIT_INDEX_FILE': ?index,
-            if (objects != null) ...gitObjectsEnvironment(objects),
-            if (lent != null) ...gitAlternateObjectsEnvironment(lent),
-          },
-        );
-      } on ProcessException catch (e) {
-        // One git that did not run, like any other. (Its full text includes
-        // the arguments.)
-        throw CloudBoxError('git ${args.first} did not start: ${e.message}');
-      }
-      bool stopped = false;
-      bool over = false;
-      unawaited(
-        stop?.then((_) async {
-          if (over) return;
-          stopped = true;
-          await _steps.end(p);
-        }),
+    final ({String? command, String? gitDir}) what = _gitCommand(args);
+    final bool long = _writesAtLength(what.command);
+    if (long || _writesBriefly(what.command, args)) {
+      final String? common = _gitCommonDir(
+        objects != null
+            ? Directory(objects).parent.path
+            : what.gitDir ?? at ?? repo,
       );
-      final Duration rawLimit =
-          (within ?? ceiling) - (lease?.waited ?? Duration.zero);
-      final Duration limit = rawLimit > Duration.zero
-          ? rawLimit
-          : Duration.zero;
-      // Read from the start: git answers a long list while it still reads it.
-      final Future<({ProcessResult result, bool stalled, bool overran})> ended =
-          collectDistProcess(
-            p,
-            stallAfter: silence,
-            ceiling: limit,
-            kill: () => _steps.end(p),
-            afterExit: () => _steps.end(p),
+      if (common != null && !long) {
+        return _locked(
+          common,
+          (Duration waited) => _run(
+            args,
+            input: input,
+            index: index,
+            at: at,
+            objects: objects,
+            lent: lent,
+            within: (within ?? ceiling) - waited,
+            silence: silence,
+            stop: stop,
             heard: heard,
-          );
-      try {
-        if (input != null) p.stdin.add(utf8.encode(input));
-        await p.stdin.close();
-      } on Object {
-        // Broken pipe: the exit code says what happened.
-      }
-      final ({ProcessResult result, bool stalled, bool overran}) done =
-          await ended;
-      over = true;
-      if (stopped) {
-        throw CloudBoxGaveUp('git ${args.first} was stopped', ranOut: false);
-      }
-      final String err = '${done.result.stderr}'.trim();
-      if (done.stalled) {
-        throw CloudBoxGaveUp(
-          'git ${args.first} said nothing for ${silence!.inSeconds}s',
-          ranOut: true,
+          ),
+          within: within ?? ceiling,
+          stop: stop,
         );
       }
-      if (done.overran) {
-        throw CloudBoxGaveUp(
-          'git ${args.first} took more than ${limit.inSeconds}s',
-          ranOut: true,
+      // With [objects] it is beside the repository already.
+      if (common != null && objects == null) {
+        return _aside(
+          common,
+          (String dir) => _run(
+            args,
+            input: input,
+            index: index,
+            at: at,
+            objects: '$dir/objects',
+            lent: '$common/objects',
+            within: within,
+            silence: silence,
+            stop: stop,
+            heard: heard,
+          ),
+          within: within,
+          stop: stop,
         );
       }
-      if (done.result.exitCode != 0) {
-        // Its very last line is often only "the remote end hung up" or advice:
-        // what happened is in the ones it marks.
-        final List<String> lines = <String>[
-          for (final String l in const LineSplitter().convert(err))
-            // Not how far a push got (--progress).
-            if (l.trim().isNotEmpty && !RegExp(r'\d+% \(').hasMatch(l))
-              l.trim(),
-        ];
-        final List<String> marked = <String>[
-          for (final String l in lines)
-            if (RegExp(r'^(error|fatal|remote|!)').hasMatch(l)) l,
-        ];
-        final List<String> why = marked.isEmpty ? lines : marked;
-        throw CloudBoxError(
-          'git ${args.first} failed (${done.result.exitCode}): '
-          '${why.skip(why.length > 4 ? why.length - 4 : 0).join(' | ')}',
-        );
-      }
-      return '${done.result.stdout}';
-    } finally {
-      lease?.release();
     }
+    return _run(
+      args,
+      input: input,
+      index: index,
+      at: at,
+      objects: objects,
+      lent: lent,
+      within: within,
+      silence: silence,
+      stop: stop,
+      heard: heard,
+    );
   }
 
-  /// Runs [work] while holding the in-process and cross-process exclusive lock
-  /// on the git repository at [target]. Reentrant within the same async chain
-  /// via [_heldRepoLocksKey].
-  Future<T> _withRepoLock<T>(
-    String target,
-    Future<T> Function(Duration waited) work, {
+  /// Runs [work] with a directory of its own for the objects it writes at
+  /// length (`<dir>/objects`), and then puts them into the repository whose git
+  /// directory is [common]: only that takes its lock. [dir] is a git directory
+  /// too, with that repository's refs and configuration and a FETCH_HEAD of its
+  /// own. It is where git itself keeps what a push brings until it is whole, by
+  /// the same name: what a process that was ended leaves is swept with that
+  /// (disk/git_leftovers.dart, `git prune`), and a transfer that failed leaves
+  /// nothing.
+  Future<T> _aside<T>(
+    String common,
+    Future<T> Function(String dir) work, {
     Duration? within,
     Future<void>? stop,
   }) async {
-    final _RepoLockLease? lease = await _acquireRepoLock(
-      target,
-      within: within ?? ceiling,
-      stop: stop,
+    final Stopwatch took = Stopwatch()..start();
+    final Duration limit = within ?? ceiling;
+    final Directory dir = Directory(
+      '$common/objects/tmp_objdir-incoming-'
+      '${pid}_${DateTime.now().millisecondsSinceEpoch}_${_taken++}',
     );
-    if (lease == null) return work(Duration.zero);
-    final List<_HeldRepoLock> stack = <_HeldRepoLock>[
-      if (Zone.current[_heldRepoLocksKey] case final List<_HeldRepoLock> prev)
-        ...prev,
-      lease.token,
-    ];
     try {
-      return await runZoned(
-        () => work(lease.waited),
-        zoneValues: <Object, Object>{_heldRepoLocksKey: stack},
+      Directory('${dir.path}/objects').createSync(recursive: true);
+      File('${dir.path}/HEAD').writeAsStringSync('ref: refs/heads/none\n');
+      File('${dir.path}/commondir').writeAsStringSync('$common\n');
+      final T result = await work(dir.path);
+      await _locked(
+        common,
+        (_) async => _moveObjects('${dir.path}/objects', '$common/objects'),
+        within: limit > took.elapsed ? limit - took.elapsed : Duration.zero,
+        stop: stop,
       );
+      return result;
+    } on FileSystemException catch (e) {
+      throw CloudBoxError('what git wrote did not get to $common: $e');
     } finally {
-      lease.release();
+      try {
+        if (dir.existsSync()) dir.deleteSync(recursive: true);
+      } on FileSystemException {
+        // Something still has a file of it open (Windows): swept later.
+      }
     }
+  }
+
+  /// One git process, whoever else is at the same repository.
+  Future<String> _run(
+    List<String> args, {
+    required String? input,
+    required String? index,
+    required String? at,
+    required String? objects,
+    required String? lent,
+    required Duration? within,
+    required Duration? silence,
+    required Future<void>? stop,
+    required void Function()? heard,
+  }) async {
+    final Process p;
+    try {
+      p = await _steps.start(
+        'git',
+        <String>[
+          // Whatever a session's own git is set to: what a push here goes on
+          // top of is known, and asking the mailbox for more took each of them
+          // two seconds. Only a push reads it.
+          '-c',
+          'push.negotiate=false',
+          // It would pack the directory of this one fetch ([_aside]), not the
+          // repository: [_tidy] does that.
+          '-c',
+          'maintenance.auto=false',
+          '-c',
+          'gc.auto=0',
+          ...args,
+        ],
+        workingDirectory: at ?? repo,
+        environment: <String, String>{
+          ..._env,
+          'GIT_INDEX_FILE': ?index,
+          if (objects != null) ...gitObjectsEnvironment(objects),
+          if (lent != null) ...gitAlternateObjectsEnvironment(lent),
+        },
+      );
+    } on ProcessException catch (e) {
+      // One git that did not run, like any other. (Its full text includes the
+      // arguments.)
+      throw CloudBoxError('git ${args.first} did not start: ${e.message}');
+    }
+    bool stopped = false;
+    bool over = false;
+    unawaited(
+      stop?.then((_) async {
+        if (over) return;
+        stopped = true;
+        await _steps.end(p);
+      }),
+    );
+    final Duration limit = within ?? ceiling;
+    // Read from the start: git answers a long list while it still reads it.
+    final Future<({ProcessResult result, bool stalled, bool overran})> ended =
+        collectDistProcess(
+          p,
+          stallAfter: silence,
+          ceiling: limit,
+          kill: () => _steps.end(p),
+          afterExit: () => _steps.end(p),
+          heard: heard,
+        );
+    try {
+      if (input != null) p.stdin.add(utf8.encode(input));
+      await p.stdin.close();
+    } on Object {
+      // Broken pipe: the exit code says what happened.
+    }
+    final ({ProcessResult result, bool stalled, bool overran}) done =
+        await ended;
+    over = true;
+    if (stopped) {
+      throw CloudBoxGaveUp('git ${args.first} was stopped', ranOut: false);
+    }
+    final String err = '${done.result.stderr}'.trim();
+    if (done.stalled) {
+      throw CloudBoxGaveUp(
+        'git ${args.first} said nothing for ${silence!.inSeconds}s',
+        ranOut: true,
+      );
+    }
+    if (done.overran) {
+      throw CloudBoxGaveUp(
+        'git ${args.first} took more than ${limit.inSeconds}s',
+        ranOut: true,
+      );
+    }
+    if (done.result.exitCode != 0) {
+      // Its very last line is often only "the remote end hung up" or advice:
+      // what happened is in the ones it marks.
+      final List<String> lines = <String>[
+        for (final String l in const LineSplitter().convert(err))
+          // Not how far a push got (--progress).
+          if (l.trim().isNotEmpty && !RegExp(r'\d+% \(').hasMatch(l)) l.trim(),
+      ];
+      final List<String> marked = <String>[
+        for (final String l in lines)
+          if (RegExp(r'^(error|fatal|remote|!)').hasMatch(l)) l,
+      ];
+      final List<String> why = marked.isEmpty ? lines : marked;
+      throw CloudBoxError(
+        'git ${args.first} failed (${done.result.exitCode}): '
+        '${why.skip(why.length > 4 ? why.length - 4 : 0).join(' | ')}',
+      );
+    }
+    return '${done.result.stdout}';
   }
 
   /// [repo] is made at the first use, not when a scheduler lists its nodes.
@@ -1196,6 +1126,7 @@ class CloudBox {
       if (File('$repo/HEAD').existsSync() ||
           FileSystemEntity.typeSync('$repo/.git') !=
               FileSystemEntityType.notFound) {
+        await _dropTakes(repo);
         return;
       }
       await _init(repo);
@@ -1208,37 +1139,34 @@ class CloudBox {
 
   /// Makes a repository at [dir] whole or not at all: of two processes that
   /// make the same one, `git init` in it fails for one, or is used by the other
-  /// half made. In-process callers share one initialization.
+  /// half made. In this process they share the one.
   Future<void> _init(String dir) {
-    final String key = _repoPathKey(dir);
-    final Future<void>? ongoing = _repoInits[key];
-    if (ongoing != null) return ongoing;
-    final Future<void> run = () async {
-      if (File('$dir/HEAD').existsSync()) return;
-      final Directory mine = Directory('$dir.new-$pid-${_taken++}');
-      await mine.create(recursive: true);
-      try {
-        await git(<String>['init', '--quiet', '--bare', '.'], at: mine.path);
-        final Directory there = Directory(dir);
-        // What one that was ended left; not what another has just made.
-        if (there.existsSync() && !File('$dir/HEAD').existsSync()) {
-          try {
-            there.deleteSync(recursive: true);
-          } on PathNotFoundException {
-            // Another process cleared it first.
-          }
-        }
-        await mine.rename(dir);
-      } on FileSystemException {
-        if (!File('$dir/HEAD').existsSync()) rethrow;
-      } finally {
-        if (mine.existsSync()) mine.deleteSync(recursive: true);
-      }
-    }();
-    _repoInits[key] = run;
-    return run.whenComplete(() {
-      if (identical(_repoInits[key], run)) _repoInits.remove(key);
+    final String key = _pathKey(dir);
+    return _inits[key] ??= _initNow(dir).whenComplete(() {
+      // The future itself: whoever waits for it has it.
+      unawaited(_inits.remove(key));
     });
+  }
+
+  static final Map<String, Future<void>> _inits = <String, Future<void>>{};
+
+  Future<void> _initNow(String dir) async {
+    if (File('$dir/HEAD').existsSync()) return;
+    final Directory mine = Directory('$dir.new-$pid-${_taken++}');
+    await mine.create(recursive: true);
+    try {
+      await git(<String>['init', '--quiet', '--bare', '.'], at: mine.path);
+      final Directory there = Directory(dir);
+      // What one that was ended left; not what another has just made.
+      if (there.existsSync() && !File('$dir/HEAD').existsSync()) {
+        there.deleteSync(recursive: true);
+      }
+      await mine.rename(dir);
+    } on FileSystemException {
+      if (!File('$dir/HEAD').existsSync()) rethrow;
+    } finally {
+      if (mine.existsSync()) mine.deleteSync(recursive: true);
+    }
   }
 
   /// The object directory of the checkout or repository at [at], for [git].
@@ -1283,141 +1211,84 @@ class CloudBox {
   ///
   /// One fetch of all of them: with a desk for every session there are many.
   Future<List<CloudAsk>> open({required int nowMs}) async {
-    await _ensure();
-    return _withRepoLock(repo, (_) async {
-      await _sweepTakesOnce(repo);
-      await git(<String>[
-        'fetch',
-        '--quiet',
-        '--no-tags',
-        '--no-write-fetch-head',
-        '--prune',
-        remote,
-        '+refs/heads/claude/cloud-*-in:refs/cloud-open/*-in',
-        '+refs/heads/claude/cloud-*-out:refs/cloud-open/*-out',
-      ]);
-      final Map<String, String> refs = <String, String>{
-        for (final String line in (await git(<String>[
-          'for-each-ref',
-          '--format=%(objectname) %(refname)',
-          'refs/cloud-open/',
-        ])).split('\n'))
-          if (line.split(' ') case [final String sha, final String ref])
-            ref.trim().replaceFirst('refs/cloud-open/', 'claude/cloud-'): sha,
-      };
-      Future<String?> state(String? tip) async {
-        if (tip == null) return null;
-        try {
-          return await git(<String>[
-            'cat-file',
-            'blob',
-            '$tip:$kCloudStateFile',
-          ]);
-        } on CloudBoxError {
-          return null;
-        }
+    final Map<String, String> refs = await _fetch(<String>[
+      'claude/cloud-*-in',
+      'claude/cloud-*-out',
+    ]);
+    await _have(refs);
+    Future<String?> state(String? tip) async {
+      if (tip == null) return null;
+      try {
+        return await git(<String>['cat-file', 'blob', '$tip:$kCloudStateFile']);
+      } on CloudBoxError {
+        return null;
       }
+    }
 
-      final List<CloudAsk> found = <CloudAsk>[];
-      for (final MapEntry<String, String> e in refs.entries) {
-        final RegExpMatch? m = _placeBranch.firstMatch(e.key);
-        if (m == null || m[3] != 'in') continue;
-        final int machine = int.parse(m[2]!);
-        if (machine < 1 || machine > kCloudMachinesMost) continue;
-        final CloudIn? want = CloudIn.decode(await state(e.value));
-        final String? wake = want?.wake;
-        if (wake == null || want!.left) continue;
-        final CloudPlace place = (
-          desk: want.pooled ? null : m[1],
-          machine: machine,
-        );
-        final int? at = want.wakeAtMs;
-        if (at != null && nowMs - at >= kCloudWakeKept.inMilliseconds) continue;
-        final String? outTip =
-            refs[cloudBranch(place.machine, CloudLeg.outbox, desk: place.desk)];
-        final CloudOut? last = CloudOut.decode(await state(outTip));
-        if (last?.wake == wake || (last?.wakes.contains(wake) ?? false)) {
-          continue;
-        }
-        // One is there, and another scheduler's: it serves whoever asks.
-        if (last != null &&
-            last.pooled &&
-            !last.closed &&
-            last.protocol == kCloudBoxProtocol &&
-            nowMs - last.atMs < kCloudGone.inMilliseconds) {
-          continue;
-        }
-        found.add((
-          place: place,
-          wake: wake,
-          outTip: outTip,
-          last: last,
-          at: at,
-        ));
+    final List<CloudAsk> found = <CloudAsk>[];
+    for (final MapEntry<String, String> e in refs.entries) {
+      final RegExpMatch? m = _placeBranch.firstMatch(e.key);
+      if (m == null || m[3] != 'in') continue;
+      final int machine = int.parse(m[2]!);
+      if (machine < 1 || machine > kCloudMachinesMost) continue;
+      final CloudIn? want = CloudIn.decode(await state(e.value));
+      final String? wake = want?.wake;
+      if (wake == null || want!.left) continue;
+      final CloudPlace place = (
+        desk: want.pooled ? null : m[1],
+        machine: machine,
+      );
+      final int? at = want.wakeAtMs;
+      if (at != null && nowMs - at >= kCloudWakeKept.inMilliseconds) continue;
+      final String? outTip =
+          refs[cloudBranch(place.machine, CloudLeg.outbox, desk: place.desk)];
+      final CloudOut? last = CloudOut.decode(await state(outTip));
+      if (last?.wake == wake || (last?.wakes.contains(wake) ?? false)) continue;
+      // One is there, and another scheduler's: it serves whoever asks.
+      if (last != null &&
+          last.pooled &&
+          !last.closed &&
+          last.protocol == kCloudBoxProtocol &&
+          nowMs - last.atMs < kCloudGone.inMilliseconds) {
+        continue;
       }
-      found.sort((CloudAsk a, CloudAsk b) {
-        if ((a.at == null) != (b.at == null)) return a.at == null ? 1 : -1;
-        final int byAge = (a.at ?? 0).compareTo(b.at ?? 0);
-        if (byAge != 0) return byAge;
-        final int byPlace = a.place.machine.compareTo(b.place.machine);
-        return byPlace != 0 ? byPlace : a.wake.compareTo(b.wake);
-      });
-      return found;
+      found.add((place: place, wake: wake, outTip: outTip, last: last, at: at));
+    }
+    found.sort((CloudAsk a, CloudAsk b) {
+      if ((a.at == null) != (b.at == null)) return a.at == null ? 1 : -1;
+      final int byAge = (a.at ?? 0).compareTo(b.at ?? 0);
+      if (byAge != 0) return byAge;
+      final int byPlace = a.place.machine.compareTo(b.place.machine);
+      return byPlace != 0 ? byPlace : a.wake.compareTo(b.wake);
     });
+    return found;
   }
 
   /// Who starts which machine, by its number ([cloudWantedBranch]).
   Future<Map<int, CloudWanted>> wanted() async {
-    await _ensure();
-    return _withRepoLock(repo, (_) async {
-      await _sweepTakesOnce(repo);
-      // Refs of this call's own, as in [_taking].
-      final String mine =
-          '$_takes/${DateTime.now().millisecondsSinceEpoch}/$pid-${_taken++}';
-      await git(<String>[
-        'fetch',
-        '--quiet',
-        '--no-tags',
-        '--no-write-fetch-head',
-        remote,
-        '+refs/heads/claude/cloud-*-wanted:$mine/*',
-      ]);
-      final Map<String, String> refs = <String, String>{
-        for (final String line in const LineSplitter().convert(
-          await git(<String>[
-            'for-each-ref',
-            '--format=%(objectname) %(refname)',
-            '$mine/',
-          ]),
-        ))
-          if (line.split(' ') case [final String tip, final String ref])
-            ref: tip,
-      };
+    final Map<String, String> refs = await _fetch(<String>[
+      'claude/cloud-*-wanted',
+    ]);
+    final Map<int, CloudWanted> found = <int, CloudWanted>{};
+    for (final MapEntry(key: String branch, value: String tip)
+        in refs.entries) {
+      final int? machine = int.tryParse(
+        RegExp(r'^claude/cloud-(\d+)-wanted$').firstMatch(branch)?[1] ?? '',
+      );
+      if (machine == null) continue;
+      String? state;
       try {
-        final Map<int, CloudWanted> found = <int, CloudWanted>{};
-        for (final MapEntry(key: String ref, value: String tip)
-            in refs.entries) {
-          final int? machine = int.tryParse(ref.substring(mine.length + 1));
-          if (machine == null) continue;
-          String? state;
-          try {
-            state = await git(<String>[
-              'cat-file',
-              'blob',
-              '$ref:$kCloudStateFile',
-            ]);
-          } on CloudBoxError {
-            // Nothing in it: nobody's.
-          }
-          found[machine] = CloudWanted.decode(state, tip: tip);
-        }
-        return found;
-      } finally {
-        await _refs(
-          <String>[for (final String r in refs.keys) 'delete $r\n'].join(),
-        );
+        state = await git(<String>[
+          'cat-file',
+          'blob',
+          '$tip:$kCloudStateFile',
+        ]);
+      } on CloudBoxError {
+        // Nothing in it: nobody's.
       }
-    });
+      found[machine] = CloudWanted.decode(state, tip: tip);
+    }
+    return found;
   }
 
   /// Deletes the branches of desks made more than [kCloudDeskKept] before
@@ -1442,16 +1313,142 @@ class CloudBox {
     return old.length;
   }
 
-  /// Fetches [branch] and hands [use] a ref that is only this call's, while
-  /// holding the exclusive lock on the target repository so concurrent
-  /// schedulers never write the same `objects/` entry or ref simultaneously
-  /// (BUG-7016, #6336).
+  /// Brings [branches] (a name, or a pattern with `*`) here as they are now;
+  /// the commit of each.
   ///
-  /// [at]: into that repository instead, which is as shared. [kept]: the ref
-  /// that says what is had, instead of `refs/cloud/<branch>`.
+  /// [repo] is of every scheduler of this machine, and two are there whenever
+  /// one replaces another. So no ref of it is written meanwhile: of two fetches
+  /// at once that write the same one fails (2026-12-31: "cannot lock ref", and
+  /// two machines at work were called unreachable), and one that is there before
+  /// its objects are breaks every other git here. What was fetched is read from
+  /// the FETCH_HEAD in the directory it arrives in ([_aside]).
+  ///
+  /// [at]: into that repository instead, which is as shared.
+  Future<Map<String, String>> _fetch(
+    List<String> branches, {
+    String? from,
+    String? at,
+    bool partial = false,
+    Duration? within,
+    Future<void>? stop,
+  }) async {
+    if (at == null) await _ensure();
+    final String target = at ?? repo;
+    final String? common = _gitCommonDir(target);
+    if (common == null) throw CloudBoxError('$target is no git repository');
+    final Map<String, String> found = await _aside(
+      common,
+      (String dir) async {
+        await git(
+          <String>[
+            if (partial) ..._promisor(from ?? remote),
+            'fetch',
+            '--quiet',
+            '--no-tags',
+            '--recurse-submodules=no',
+            // Nor the refs the repository's own configuration names.
+            '--refmap=',
+            if (partial) '--filter=blob:none',
+            partial ? 'origin' : from ?? remote,
+            for (final String b in branches) 'refs/heads/$b',
+          ],
+          at: dir,
+          objects: '$dir/objects',
+          lent: '$common/objects',
+          within: within,
+          stop: stop,
+        );
+        return <String, String>{
+          for (final String l in const LineSplitter().convert(
+            File('$dir/FETCH_HEAD').readAsStringSync(),
+          ))
+            if (RegExp(
+                  r"^([0-9a-f]+)\t[^\t]*\tbranch '([^']+)' of ",
+                ).firstMatch(l)
+                case final RegExpMatch m)
+              m[2]!: m[1]!,
+        };
+      },
+      within: within,
+      stop: stop,
+    );
+    _tidy(target, partial ? _promisor(from ?? remote) : const <String>[]);
+    return found;
+  }
+
+  /// A partial clone of [url], for one command: written to the configuration,
+  /// two fetches at once would fail over that file.
+  static List<String> _promisor(String url) => <String>[
+    '-c',
+    'remote.origin.url=$url',
+    '-c',
+    'remote.origin.promisor=true',
+    '-c',
+    'remote.origin.partialclonefilter=blob:none',
+  ];
+
+  /// Packs what has come to the repository at [at] and drops what is long of no
+  /// use, when git finds it worth it: a fetch does so by itself only in the
+  /// repository it writes to. Beside whatever else runs here, and without the
+  /// lock: a gc has one of its own, and nobody waits for it.
+  void _tidy(String at, List<String> config) {
+    final String key = _pathKey(at);
+    final Stopwatch? since = _tidied[key];
+    if (since == null) _tidied[key] = Stopwatch()..start();
+    if ((since?.elapsed ?? Duration.zero) < tidyEvery) return;
+    since?.reset();
+    unawaited(() async {
+      try {
+        await git(
+          <String>[...config, '-c', 'gc.autoDetach=false', 'gc', '--auto'],
+          at: at,
+          within: const Duration(minutes: 10),
+        );
+      } on CloudBoxError {
+        // Another one is at it, or this box was closed: the next one does.
+      }
+    }());
+  }
+
+  final Map<String, Stopwatch> _tidied = <String, Stopwatch>{};
+
+  /// Notes that the [tips] of an [open] are here, which the next need not be
+  /// sent again, and forgets those that are gone.
+  Future<void> _have(Map<String, String> tips) async {
+    String mine(String branch) =>
+        branch.replaceFirst('claude/cloud-', 'refs/cloud-open/');
+    final Map<String, String> want = <String, String>{
+      for (final MapEntry<String, String> e in tips.entries)
+        mine(e.key): e.value,
+    };
+    final Map<String, String> had = <String, String>{
+      for (final String line in const LineSplitter().convert(
+        await git(<String>[
+          'for-each-ref',
+          '--format=%(objectname) %(refname)',
+          'refs/cloud-open/',
+        ]),
+      ))
+        if (line.split(' ') case [final String sha, final String ref]) ref: sha,
+    };
+    final String changes = <String>[
+      for (final MapEntry<String, String> e in want.entries)
+        if (had[e.key] != e.value) 'update ${e.key} ${e.value}\n',
+      for (final String ref in had.keys)
+        if (!want.containsKey(ref)) 'delete $ref\n',
+    ].join();
+    if (changes.isNotEmpty) await _refs(changes);
+  }
+
+  /// Fetches [branch] and hands [use] its commit.
+  ///
+  /// [at]: as in [_fetch]. [kept]: the ref that says what is had here already,
+  /// which the next fetch need not be sent again, instead of
+  /// `refs/cloud/<branch>` (which the machine's own scripts read too,
+  /// tool/cloud_worker.dart: there is one process there).
   Future<T> _taking<T>(
     String branch,
-    Future<T> Function(String ref) use, {
+    Future<T> Function(String commit) use, {
     String? from,
     String? at,
     String? kept,
@@ -1459,67 +1456,26 @@ class CloudBox {
     Duration? within,
     Future<void>? stop,
   }) async {
-    if (at == null) await _ensure();
-    final String target = at ?? repo;
-    return _withRepoLock(
-      target,
-      (Duration waited) async {
-        await _sweepTakesOnce(target);
-        Duration? left() {
-          if (within == null) return null;
-          final Duration d = within - waited;
-          return d > Duration.zero ? d : Duration.zero;
-        }
-
-        final String ref =
-            '$_takes/${DateTime.now().millisecondsSinceEpoch}/$pid-${_taken++}';
-        // Every push has its own commit without a parent: there is no history
-        // to leave out.
-        // For a partial fetch, supply the promisor config via `-c` so that
-        // concurrent ones never race to rewrite the repository's `config`.
-        await git(
-          <String>[
-            if (partial) ...<String>[
-              '-c',
-              'remote.origin.url=${from ?? remote}',
-              '-c',
-              'remote.origin.promisor=true',
-              '-c',
-              'remote.origin.partialclonefilter=blob:none',
-            ],
-            'fetch',
-            '--quiet',
-            '--no-tags',
-            '--no-write-fetch-head',
-            '--recurse-submodules=no',
-            if (partial) '--filter=blob:none',
-            partial ? 'origin' : from ?? remote,
-            '+refs/heads/$branch:$ref',
-          ],
-          at: at,
-          within: left(),
-          stop: stop,
-        );
-        try {
-          return await use(ref);
-        } finally {
-          final String mine = 'delete $ref\n';
-          final String have = kept ?? 'refs/cloud/$branch';
-          if (!await _refs('update $have $ref\n$mine', at: at)) {
-            // Another process is at the same one and has it. What stays even
-            // so, [_dropTakes] has later.
-            await _refs(mine, at: at);
-          }
-        }
-      },
+    final String? commit = (await _fetch(
+      <String>[branch],
+      from: from,
+      at: at,
+      partial: partial,
       within: within,
       stop: stop,
-    );
+    ))[branch];
+    if (commit == null)
+      throw CloudBoxError('git fetch did not say what it got');
+    try {
+      return await use(commit);
+    } finally {
+      // Another process may be at the same one: then it has it.
+      await _refs('update ${kept ?? 'refs/cloud/$branch'} $commit\n', at: at);
+    }
   }
 
   /// Of all the boxes of this process.
   static int _taken = 0;
-  static const String _takes = 'refs/cloud-take';
 
   /// Whether the refs could be changed, all of [changes] or none.
   Future<bool> _refs(String changes, {String? at}) async {
@@ -1531,14 +1487,16 @@ class CloudBox {
     }
   }
 
-  /// What [_taking] of a process that ended in the middle left.
-  Future<void> _dropTakes(String repo) => _withRepoLock(repo, (_) async {
+  /// Refs that a fetch of generation 124 and older made for itself, and left
+  /// when it was ended in the middle: what they name stays for as long. To go
+  /// once no machine runs a checkout that old.
+  Future<void> _dropTakes(String repo) async {
     final int now = DateTime.now().millisecondsSinceEpoch;
     try {
       final String out = await git(<String>[
         'for-each-ref',
         '--format=%(refname)',
-        _takes,
+        'refs/cloud-take',
       ], at: repo);
       for (final String ref in const LineSplitter().convert(out)) {
         final int? at = int.tryParse(ref.split('/').elementAtOrNull(2) ?? '');
@@ -1548,17 +1506,11 @@ class CloudBox {
     } on CloudBoxError {
       // The next process does.
     }
-  });
-
-  final Set<String> _sweptRepos = <String>{};
-
-  Future<void> _sweepTakesOnce(String target) async {
-    if (_sweptRepos.add(_repoPathKey(target))) {
-      await _dropTakes(target);
-    }
   }
 
-  /// Longer than any fetch takes ([copyFrom]'s has ten minutes).
+  bool _basesSwept = false;
+
+  /// Longer than any of those fetches took.
   static const Duration _takeKept = Duration(hours: 1);
 
   /// The files of [branch] as pushed now: path -> blob.
@@ -1586,44 +1538,26 @@ class CloudBox {
     required String as,
     required String expect,
     required Duration within,
-  }) async {
-    final Stopwatch took = Stopwatch()..start();
-    final String commit = await _taking(
-      branch,
-      (String ref) async => (await git(<String>[
-        'rev-parse',
-        '--verify',
-        ref,
-      ], within: within)).trim(),
-      from: from.remote,
-      kept: 'refs/cloud/$as',
-      within: within,
-    );
-    final Duration left = within - took.elapsed;
-    await git(<String>[
+  }) => _taking(
+    branch,
+    (String ref) => git(<String>[
       'push',
       '--no-verify',
       '--quiet',
       '--force-with-lease=refs/heads/$as:$expect',
       remote,
-      '$commit:refs/heads/$as',
-    ], within: left > Duration.zero ? left : Duration.zero);
-  }
+      '$ref:refs/heads/$as',
+    ], within: within),
+    from: from.remote,
+    kept: 'refs/cloud/$as',
+    within: within,
+  );
 
   Future<String> read(String blob) => git(<String>['cat-file', 'blob', blob]);
 
   /// Stores [text]; what [publish] takes.
-  Future<String> store(String text) async {
-    await _ensure();
-    return _withRepoLock(
-      repo,
-      (_) async => (await git(<String>[
-        'hash-object',
-        '-w',
-        '--stdin',
-      ], input: text)).trim(),
-    );
-  }
+  Future<String> store(String text) async =>
+      (await git(<String>['hash-object', '-w', '--stdin'], input: text)).trim();
 
   /// Makes [branch] hold exactly [files] (path -> blob). [expect]: only if
   /// the branch's tip still is that (empty: only if there is no such
@@ -1636,25 +1570,22 @@ class CloudBox {
 
   /// The tree of [files] (path -> blob).
   Future<String> _treeOf(Map<String, String> files) async {
-    await _ensure();
-    return _withRepoLock(repo, (_) async {
-      final File index = File(
-        '${scratch.path}/${repo.split(RegExp(r'[/\\]')).last}-$pid-${_seq++}.index',
+    final File index = File(
+      '${scratch.path}/${repo.split(RegExp(r'[/\\]')).last}-$pid-${_seq++}.index',
+    );
+    try {
+      await git(
+        <String>['update-index', '--add', '--index-info'],
+        index: index.path,
+        input: <String>[
+          for (final MapEntry<String, String> e in files.entries)
+            '100644 ${e.value}\t${e.key}\n',
+        ].join(),
       );
-      try {
-        await git(
-          <String>['update-index', '--add', '--index-info'],
-          index: index.path,
-          input: <String>[
-            for (final MapEntry<String, String> e in files.entries)
-              '100644 ${e.value}\t${e.key}\n',
-          ].join(),
-        );
-        return (await git(<String>['write-tree'], index: index.path)).trim();
-      } finally {
-        if (index.existsSync()) index.deleteSync();
-      }
-    });
+      return (await git(<String>['write-tree'], index: index.path)).trim();
+    } finally {
+      if (index.existsSync()) index.deleteSync();
+    }
   }
 
   /// Makes [branch] a commit of [tree], the whole of a checkout, an object of
@@ -1989,6 +1920,9 @@ class CloudBox {
     try {
       if (!File('$dir/HEAD').existsSync()) {
         await _init(dir);
+      } else if (!_basesSwept) {
+        _basesSwept = true;
+        await _dropTakes(dir);
       }
       final String base = await _taking(
         tips.keys.first,
@@ -2148,24 +2082,16 @@ class CloudBox {
     Future<void>? stop,
     void Function()? heard,
   }) async {
-    if (commit == null) {
-      if (objects == null) await _ensure();
-      commit = await _withRepoLock(
-        objects != null ? Directory(objects).parent.path : repo,
-        (_) async => (await git(
-          <String>[
-            'commit-tree',
-            tree,
-            if (parent != null) ...<String>['-p', parent],
-          ],
-          objects: objects,
-          lent: lent,
-          input: '$branch\n',
-        )).trim(),
-        within: within,
-        stop: stop,
-      );
-    }
+    commit ??= (await git(
+      <String>[
+        'commit-tree',
+        tree,
+        if (parent != null) ...<String>['-p', parent],
+      ],
+      objects: objects,
+      lent: lent,
+      input: '$branch\n',
+    )).trim();
     if (_placeBranch.firstMatch(branch)?[3] == 'guest' &&
         mayUploadGuest?.call() != true) {
       throw CloudBoxError('guest snapshot upload is not authorized');
@@ -2208,34 +2134,25 @@ class CloudBox {
     required Map<String, ({String? tip, CloudIn read})> inboxes,
     required Map<String, String> said,
   }) async {
-    await _ensure();
-    final ({String last, Map<String, String> marks}) built =
-        await _withRepoLock(repo, (_) async {
-          Future<String> commit(
-            String branch,
-            Map<String, String> files,
-          ) async => (await git(<String>[
-            'commit-tree',
-            await _treeOf(files),
-          ], input: '$branch\n')).trim();
-          final String last = await commit(outbox, said);
-          final Map<String, String> marks = <String, String>{
-            for (final MapEntry<String, ({String? tip, CloudIn read})> e
-                in inboxes.entries)
-              e.key: await commit(e.key, <String, String>{
-                kCloudStateFile: await store(
-                  CloudIn(
-                    wake: e.value.read.wake,
-                    left: true,
-                    pooled: e.value.read.pooled,
-                  ).encode(),
-                ),
-              }),
-          };
-          return (last: last, marks: marks);
-        });
-    final String last = built.last;
-    final Map<String, String> marks = built.marks;
+    Future<String> commit(String branch, Map<String, String> files) async =>
+        (await git(<String>[
+          'commit-tree',
+          await _treeOf(files),
+        ], input: '$branch\n')).trim();
+    final String last = await commit(outbox, said);
+    final Map<String, String> marks = <String, String>{
+      for (final MapEntry<String, ({String? tip, CloudIn read})> e
+          in inboxes.entries)
+        e.key: await commit(e.key, <String, String>{
+          kCloudStateFile: await store(
+            CloudIn(
+              wake: e.value.read.wake,
+              left: true,
+              pooled: e.value.read.pooled,
+            ).encode(),
+          ),
+        }),
+    };
     try {
       await git(<String>[
         'push',
