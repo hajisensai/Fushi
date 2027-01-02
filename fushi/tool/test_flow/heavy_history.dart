@@ -64,6 +64,7 @@ class HeavyHistoryEntry {
     this.via,
     this.scope,
     this.run,
+    this.cpu,
     this.hereWhy,
   });
 
@@ -125,6 +126,10 @@ class HeavyHistoryEntry {
   /// back: for whoever looks at what this machine spent its time on.
   final String? hereWhy;
 
+  /// The processor time of all the run ran; null where the OS does not say and
+  /// in lines from before 2027-01.
+  final Duration? cpu;
+
   /// The booking class this run's peak is a sample of.
   int? get bookingClassMb => staticMb ?? bookMb;
 
@@ -145,6 +150,7 @@ class HeavyHistoryEntry {
     if (scope != null) 'scope': scope,
     if (run != null) 'run': run,
     if (hereWhy != null) 'hereWhy': hereWhy,
+    if (cpu != null) 'cpuMs': cpu!.inMilliseconds,
   };
 
   /// Null for a line that is not an entry (cut off, another format).
@@ -197,6 +203,9 @@ class HeavyHistoryEntry {
       via: tool is String ? tool : null,
       scope: j['scope'] is String ? j['scope']! as String : null,
       run: j['run'] is String ? j['run']! as String : null,
+      cpu: j['cpuMs'] is int
+          ? Duration(milliseconds: j['cpuMs']! as int)
+          : null,
     );
   }
 }

@@ -365,9 +365,14 @@ class SchedHeld {
     ...?_worktree?.childEnvironment,
   };
 
-  Future<void> release({int? exitCode, int? peakMb, Duration? ran}) async {
+  Future<void> release({
+    int? exitCode,
+    int? peakMb,
+    Duration? ran,
+    Duration? cpu,
+  }) async {
     _worktree?.release();
-    await lease.release(exitCode: exitCode, peakMb: peakMb, ran: ran);
+    await lease.release(exitCode: exitCode, peakMb: peakMb, ran: ran, cpu: cpu);
   }
 }
 
@@ -549,6 +554,7 @@ class _HandoverJobHandle implements SchedJobHandle {
     int? exitCode,
     Duration? ran,
     int? peakMb,
+    Duration? cpu,
     String? infra,
   }) {
     final String? own = _own(task);
@@ -558,6 +564,7 @@ class _HandoverJobHandle implements SchedJobHandle {
       exitCode: exitCode,
       ran: ran,
       peakMb: peakMb,
+      cpu: cpu,
       infra: infra,
     );
   }

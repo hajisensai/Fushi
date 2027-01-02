@@ -372,6 +372,8 @@ class SchedNode {
     this.cannotPrepare = const <String>{},
     this.warm = const <int, String>{},
     this.foreignBookedMb = 0,
+    this.cpuMilli,
+    this.cpuOthersMilli = 0,
     this.foreignSlots = 0,
     this.foreignLanes = const <int>{},
     this.foreignWorktrees = const <SchedWorktree>{},
@@ -439,6 +441,8 @@ class SchedNode {
     cannotPrepare: cannotPrepare,
     warm: warm ?? this.warm,
     foreignBookedMb: foreignBookedMb,
+    cpuMilli: cpuMilli,
+    cpuOthersMilli: cpuOthersMilli,
     foreignSlots: foreignSlots,
     foreignLanes: foreignLanes,
     foreignWorktrees: foreignWorktrees,
@@ -643,6 +647,15 @@ class SchedNode {
   /// Light lanes (kLightSlotBase + i) someone else holds (transition layer):
   /// taken for analyze like [foreignSlots] are for the rest.
   final Set<int> foreignLanes;
+
+  /// Its processors, in thousandths of a core; null: work is not booked against
+  /// them there.
+  final int? cpuMilli;
+
+  /// How much of [cpuMilli] is busy beyond what the work of this scheduler
+  /// there has booked: programs that are no scheduled run, other schedulers'
+  /// work, and runs that take more than they booked.
+  final int cpuOthersMilli;
 
   /// Worktrees held exclusively by local tasks of other schedulers (from
   /// grant / slot records): no worktree-exclusive run on the same checkout
@@ -1049,6 +1062,27 @@ int schedMemHeavyMost(int ceilingMb) {
 int schedMemHeavyNeedMb(int heavy) =>
     heavy <= 0 ? 0 : kDistTestBatchBaseMb + heavy * kDistMemHeavySuiteMb;
 
+/// What work takes of a machine beside its place: memory, and processors in
+/// thousandths of a core. Both are booked, kept free for who waits longest and
+/// fitted by one rule (sched_policy.dart schedBudgetFits).
+class SchedTake {
+  const SchedTake({this.mb = 0, this.cpu = 0});
+  final int mb;
+  final int cpu;
+
+  static const SchedTake none = SchedTake();
+
+  SchedTake operator +(SchedTake o) =>
+      SchedTake(mb: mb + o.mb, cpu: cpu + o.cpu);
+  SchedTake operator *(int n) => SchedTake(mb: mb * n, cpu: cpu * n);
+
+  @override
+  bool operator ==(Object other) =>
+      other is SchedTake && other.mb == mb && other.cpu == cpu;
+  @override
+  int get hashCode => Object.hash(mb, cpu);
+}
+
 /// Half a refused batch of [units], at least one (SchedJob.memShortUnits).
 int schedHalfBatch(int units) => units > 1 ? units ~/ 2 : 1;
 
@@ -1072,6 +1106,7 @@ class SchedJob {
     required this.memMb,
     required this.capMb,
     this.memMeasured = false,
+    this.cpuMilli = 0,
     this.memScope,
     this.analyzesTrees = false,
     this.light = false,
@@ -1187,6 +1222,19 @@ class SchedJob {
   /// placement fits and a placement books (sched_policy.dart _slotBar,
   /// start).
   int bookMbOn(SchedNode node) => schedRoomBookMb(memMbOn(node), node);
+
+  /// What one batch keeps busy on this machine (sched_cpu.dart), in thousandths
+  /// of a core.
+  final int cpuMilli;
+
+  /// [bookMbOn], and [cpuMilli] held to what [node] has.
+  SchedTake takeOn(SchedNode node) => SchedTake(
+    mb: bookMbOn(node),
+    cpu: switch (node.cpuMilli) {
+      final int all => cpuMilli < all ? cpuMilli : all,
+      null => 0,
+    },
+  );
 
   /// An analyze of directories of the app, and not of the app as a whole nor
   /// of some files: left to a cloud machine (sched_policy.dart _sparedBar).
@@ -1307,7 +1355,11 @@ class SchedRunning {
     this.preparing,
     this.guest = false,
     this.threads = 0,
+    this.cpuMilli = 0,
   });
+
+  /// What it has of [SchedNode.cpuMilli].
+  final int cpuMilli;
 
   /// Of a [SchedJobKind.guest] job ([SchedNode.guestMost]).
   final bool guest;
@@ -1366,6 +1418,7 @@ class SchedPlacement {
     required this.slot,
     required this.units,
     required this.memMb,
+    this.cpuMilli = 0,
     required this.estMs,
     this.light = false,
     this.duplicateOf,
@@ -1380,6 +1433,7 @@ class SchedPlacement {
   final int slot;
   final List<int> units;
   final int memMb;
+  final int cpuMilli;
   final int estMs;
   final bool light;
 

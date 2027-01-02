@@ -909,12 +909,14 @@ class SessionJob implements SchedJobHandle {
     int? exitCode,
     Duration? ran,
     int? peakMb,
+    Duration? cpu,
     String? infra,
   }) => _here?.localDone(
     task,
     exitCode: exitCode,
     ran: ran,
     peakMb: peakMb,
+    cpu: cpu,
     infra: infra,
   );
 

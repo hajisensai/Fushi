@@ -94,6 +94,7 @@ import 'sched_accounts.dart';
 import 'sched_claude_accounts.dart' show SchedClaudeAccounts;
 import 'sched_cloud_standing.dart';
 import 'sched_compile.dart';
+import 'sched_cpu.dart';
 import 'sched_exes.dart';
 import 'sched_health.dart';
 import 'sched_peaks.dart';
@@ -450,6 +451,9 @@ class _Job {
     required this.via,
     SchedWorktree? localCopies,
     required this.locksWorktree,
+    required this.worktreeRoot,
+    this.cpuKeySaid,
+    this.cpuAsk,
     this.copiesTree,
     this.compile,
     this.compileSaid = false,
@@ -510,6 +514,13 @@ class _Job {
   /// mix of everything native, and stays apart ([memScope]).
   final bool compileSaid;
 
+  /// SchedLeaseWire.cpuKey and .cpuMilli.
+  final String? cpuKeySaid;
+  final int? cpuAsk;
+
+  /// What its processor use is measured and booked as (SchedCpuBook).
+  String get cpuKey => cpuKeySaid ?? memKey;
+
   /// The compiler threads it needs to start, and keeps
   /// ([SchedLeaseWire.threads]).
   final int threads;
@@ -551,6 +562,9 @@ class _Job {
 
   /// Whichever it is: the worktree that a batch of it here takes the lock of.
   SchedWorktree? get worktree => _exclusive ?? _copies;
+
+  /// [worktree] as a path: a key is none (heavy_worktree_key.dart).
+  final String? worktreeRoot;
 
   /// The tree those checkouts are of.
   final String? copiesTree;
@@ -727,6 +741,7 @@ class _Task {
     required this.slot,
     required this.units,
     required this.memMb,
+    required this.cpuMilli,
     required this.startedUs,
     required this.estMs,
     required this.light,
@@ -746,6 +761,9 @@ class _Task {
   final int slot;
   final List<int> units;
   final int memMb;
+
+  /// What it books of this machine's processors.
+  final int cpuMilli;
   int startedUs;
   int estMs;
 
@@ -774,6 +792,12 @@ class _Task {
 
   /// When it was over; null while it runs.
   int? endedUs;
+
+  /// The processor time it took, as its client measured it.
+  int? cpuUsedMs;
+
+  /// Every processor was busy at some time while it ran here.
+  bool crowded = false;
 
   /// Remote: when its slot was ready and its run began; 0 before.
   int ranUs = 0;
@@ -966,6 +990,13 @@ class _RemoteNode {
           );
   }
 
+  /// How much longer everything takes there for how full it is
+  /// (SchedProbe.loadMilli, as long as a memory figure counts): at least 1.
+  double slowedAt(int nowUs) =>
+      nowUs - _state.loadUs > kSchedMemIdleFresh.inMicroseconds
+      ? 1
+      : math.max(1, (_state.loadMilli ?? 0) / 1000);
+
   /// What its worker's admission could grant now with no fushi work on the
   /// machine (schedRemoteRoomMb of its last fresh `mem_idle_mb`), null when
   /// it has not said lately (kSchedMemIdleFresh).
@@ -1132,6 +1163,8 @@ class SchedDaemon {
     int? localBudgetMb,
     bool budgetUnlimited = false,
     SchedMemoryProbe? memoryProbe,
+    int? cores,
+    int? Function()? cpuBusy,
     int? compileThreads,
     SchedJobserverFn? jobserver,
     this.compat = true,
@@ -1208,6 +1241,17 @@ class SchedDaemon {
                 (env['FUSHI_HEAVY_BUDGET_MB'] ?? '').isNotEmpty
             ? null
             : _readMemory);
+    // Of a budget that is given the processors are no part unless they are.
+    cpuCores =
+        cores ??
+        (budgetUnlimited || localBudgetMb != null
+            ? null
+            : Platform.numberOfProcessors);
+    _cpuBusy =
+        cpuBusy ??
+        (cores != null || cpuCores == null
+            ? null
+            : SchedCpuMeter(cpuCores!).read);
     _compile = SchedCompilePool(
       threads: compileThreads ?? Platform.numberOfProcessors,
       heavyDir: this.heavyDir,
@@ -2201,6 +2245,8 @@ class SchedDaemon {
       // scripts predate the sampler or nothing measures there.
       'peakNone': peakMb == null ? peakNone : null,
       'overCapMb': overCapMb,
+      'cpuMilli': t.cpuMilli == 0 ? null : t.cpuMilli,
+      'cpuMs': t.cpuUsedMs,
       'testedMs': t.pace?.tookMs,
       'weightMs': t.pace?.weightMs,
       'overheadMs': t.overheadMs,
@@ -2696,6 +2742,9 @@ class SchedDaemon {
       light: r.light,
       worktreeExclusive: r.worktreeExclusive ? r.worktree : null,
       locksWorktree: r.locksWorktree,
+      worktreeRoot: r.worktreeRoot,
+      cpuKeySaid: r.cpuKey,
+      cpuAsk: r.cpuMilli,
       runKey: r.runKey,
       waitMax: r.waitMax,
       maxRun: null,
@@ -2887,6 +2936,7 @@ class SchedDaemon {
       light: r.light,
       worktreeExclusive: r.worktreeExclusive ? r.worktree : null,
       locksWorktree: r.locksWorktree,
+      worktreeRoot: r.worktreeRoot,
       // A test job writes its checkout wherever it runs: one that does not
       // ask for the worktree to itself has checkouts of its own
       // (kSchedLocalCopiesGeneration).
@@ -3310,6 +3360,9 @@ class SchedDaemon {
     // comes before the next scan.
     if (j.localAllowed) {
       _lookAtMemory();
+      if (!_jobs.values.any((_Job o) => !identical(o, j))) {
+        _lookAtCpu(kick: false);
+      }
       _lookAtLocks();
     }
     final Duration? waitMax = j.waitMax;
@@ -3416,11 +3469,34 @@ class SchedDaemon {
     j.pending.clear();
     for (final String id in j.tasks.toList()) {
       final _Task? t = _tasks[id];
-      if (t != null) _finishTask(t, exitCode: exitCode, peakMb: peakMb);
+      if (t != null) {
+        _noteCpu(j, t, m);
+        _finishTask(t, exitCode: exitCode, peakMb: peakMb);
+      }
     }
     _dropJob(j.key);
     s.jobs.remove(j.key);
     _kick();
+  }
+
+  /// What [t] took of this machine's processors, by its client's word (`cpuMs`
+  /// of a run that lasted from its grant to now).
+  void _noteCpu(_Job j, _Task t, Map<String, Object?> m) {
+    final Duration? cpu = schedMs(m['cpuMs']);
+    if (cpu == null || (j.compile?.usesJobserver ?? false)) return;
+    // Of a lease the run itself; of a batch all of it, compiling included.
+    final Duration ran =
+        (j.isLease ? schedMs(m['ranMs']) : null) ??
+        Duration(microseconds: _nowUs - t.startedUs);
+    t.cpuUsedMs = cpu.inMilliseconds;
+    // Who had to share the processors kept fewer busy than it would have:
+    // booked at that, more of it would be let in the fuller the machine is.
+    if (t.crowded && schedCpuMilli(cpu, ran) < t.cpuMilli) return;
+    try {
+      _cpuBook.note(j.cpuKey, cpu: cpu, ran: ran);
+    } on FileSystemException catch (e) {
+      _log('$kSchedCpuFile: $e');
+    }
   }
 
   void _onLocalDone(_Session s, Map<String, Object?> m) {
@@ -3434,6 +3510,7 @@ class SchedDaemon {
     final Duration? ran = schedMs(m['ranMs']);
     final String? infra = m['infra'] as String?;
     final bool wasKilled = t.killed;
+    if (infra == null && !wasKilled && exitCode != null) _noteCpu(j, t, m);
     if (infra == null && exitCode != null && ran != null) {
       _notePace(j, t, exitCode: exitCode, ran: ran);
     }
@@ -4125,7 +4202,13 @@ class SchedDaemon {
     lightSlots: kLightSlotCount,
     memBudgetMb: budgetMb,
     attended: attended,
-    speed: _liveSpeed(kSchedLocalNode, now),
+    // Whatever has the processors slows all that runs here: tests show it in
+    // what they take ([_liveSpeed]), a compile or a program of somebody else's
+    // only in what is asked of them together.
+    speed: math.max(
+      _liveSpeed(kSchedLocalNode, now),
+      _factor(kSchedLocalNode, SchedJobKind.test) * _cpuSlowed,
+    ),
     loadMs: _loadMsOn(kSchedLocalNode, now),
     measuredMb: _measuredOn(kSchedLocalNode),
     guestMost: heavyGuestMost(Platform.numberOfProcessors),
@@ -4145,6 +4228,8 @@ class SchedDaemon {
         if (f.worktree != null) f.worktree!,
     },
     lockedWorktrees: _locked,
+    cpuMilli: cpuCores == null ? null : cpuCores! * 1000,
+    cpuOthersMilli: _cpuOthers,
   );
 
   /// The worktrees of waiting work whose lock somebody has who has no slot of
@@ -4159,16 +4244,25 @@ class SchedDaemon {
     final Set<SchedWorktree> ours = <SchedWorktree>{
       for (final _Task t in _tasks.values) ?t.worktreeExclusive,
     };
+    final Map<SchedWorktree, String> wanted = <SchedWorktree, String>{
+      for (final _Job j in _jobs.values)
+        if (!j.ended &&
+            j.localAllowed &&
+            j.locksWorktree &&
+            j.pending.isNotEmpty)
+          if ((j.worktree, j.worktreeRoot) case (
+            final SchedWorktree w,
+            final String root,
+          ))
+            w: root,
+    };
     final Set<SchedWorktree> now = <SchedWorktree>{
-      for (final SchedWorktree w in <SchedWorktree>{
-        for (final _Job j in _jobs.values)
-          if (!j.ended &&
-              j.localAllowed &&
-              j.locksWorktree &&
-              j.pending.isNotEmpty)
-            ?j.worktree,
-      })
-        if (!ours.contains(w) && heavyWorktreeLockHeld(w.key)) w,
+      for (final MapEntry<SchedWorktree, String>(
+            key: SchedWorktree w,
+            value: String root,
+          )
+          in wanted.entries)
+        if (!ours.contains(w) && heavyWorktreeLockHeld(root)) w,
     };
     if (now.length == _locked.length && now.containsAll(_locked)) return;
     _log(
@@ -4223,7 +4317,10 @@ class SchedDaemon {
               n.healthy || w.there || w.coming ? null : _reserveWhy(p),
             _ => null,
           },
-          speed: _liveSpeed(n.name, now),
+          speed: math.max(
+            _liveSpeed(n.name, now),
+            _factor(n.name, SchedJobKind.test) * n.slowedAt(now),
+          ),
           overheadMs: schedOverheadMs(
             _overheads[schedMeasuredAs(n.name)] ?? const <int>[],
           ),
@@ -4579,6 +4676,7 @@ class SchedDaemon {
           },
       avoidWhy: j.avoidWhy,
       memMb: _beyondParentMb(j),
+      cpuMilli: _cpuMilliOf(j),
       capMb: j.localCapMb,
       memMeasured: j.memMeasured || _parentOf(j) != null,
       memScope: j.memScope,
@@ -4631,6 +4729,90 @@ class SchedDaemon {
           if (e.value.congested && _nowUs < e.value.untilUs) e.key,
       },
     );
+  }
+
+  /// What a batch of [j] books of this machine's processors: a compile the
+  /// threads that are its own (the pool lends it what the rest leaves), one that
+  /// only starts such compiles nothing, all else what runs of its key kept busy.
+  int _cpuMilliOf(_Job j) => cpuCores == null
+      ? 0
+      : switch (j.compile) {
+          HeavyCompile.coordinator => 0,
+          HeavyCompile.jobserver || HeavyCompile.fixed => j.threads * 1000,
+          HeavyCompile.shared || HeavyCompile.sharedFixed || null => switch ((
+            _cpuBook.of(j.cpuKey),
+            j.cpuAsk,
+          )) {
+            (final int measured, final int ask) => math.min(measured, ask),
+            (final int? measured, final int? ask) =>
+              measured ?? ask ?? schedCpuGuess(j.kind, cpuCores!),
+          },
+        };
+
+  /// This machine's cores, when work is booked against them.
+  late final int? cpuCores;
+  late final SchedCpuBook _cpuBook = SchedCpuBook(heavyDir);
+  late final int? Function()? _cpuBusy;
+
+  /// SchedNode.cpuOthersMilli, in whole cores: less is no news.
+  int _cpuOthers = 0;
+
+  /// How many times over what runs here, all of it, asks for the processors: at
+  /// least 1.
+  double _cpuSlowed = 1;
+
+  Map<String, String> _startCompile(HeavyCompile how, _Job j, _Task t) {
+    _keepBooked(starting: t);
+    return _compile.start(
+      t.id,
+      how,
+      amongOthers:
+          _jobs[_parentOf(j)?.job]?.compile == HeavyCompile.coordinator,
+      waiting: _compileWaits,
+      own: j.threads,
+    );
+  }
+
+  /// The pool lends compiles what the other work here has not booked.
+  void _keepBooked({_Task? starting}) {
+    int milli = 0;
+    for (final _Task t in _tasks.values) {
+      if (t.local && t != starting && _compile.givenTo(t.id) == 0) {
+        milli += t.cpuMilli;
+      }
+    }
+    _compile.kept = (milli / 1000).ceil();
+  }
+
+  void _lookAtCpu({bool kick = true}) {
+    final int? busy = _cpuBusy?.call();
+    if (cpuCores == null) return;
+    _cpuBook.refresh();
+    _keepBooked();
+    int booked = 0;
+    for (final _Task t in _tasks.values) {
+      if (!t.local) continue;
+      booked += math.max(t.cpuMilli, _compile.givenTo(t.id) * 1000);
+    }
+    if (busy == null) return;
+    if (busy >= cpuCores! * 950) {
+      for (final _Task t in _tasks.values) {
+        if (t.local) t.crowded = true;
+      }
+    }
+    final int others = math.max(0, busy - booked) ~/ 1000 * 1000;
+    _cpuSlowed = math.max(1, (booked + others) / (cpuCores! * 1000));
+    if (others == _cpuOthers) return;
+    final bool more = others < _cpuOthers;
+    _cpuOthers = others;
+    if (_jobs.values.any((_Job j) => j.localAllowed && j.pending.isNotEmpty)) {
+      _event(
+        'cpu',
+        '${others ~/ 1000} of $cpuCores cores busy beyond the '
+            '${(booked / 1000).toStringAsFixed(1)} booked',
+      );
+    }
+    if (more && kick) _kick();
   }
 
   _Task? _parentOf(_Job j) => j.parent == null ? null : _tasks[j.parent];
@@ -4708,6 +4890,7 @@ class SchedDaemon {
           duplicateOf: t.duplicateOf,
           guest: t.kind == SchedJobKind.guest,
           threads: t.local ? _compile.ownOf(t.id) : 0,
+          cpuMilli: t.cpuMilli,
           preparing:
               t.preparing &&
                   t.duplicateOf == null &&
@@ -5041,6 +5224,7 @@ class SchedDaemon {
             slot: slot,
             units: units,
             memMb: p.memMb,
+            cpuMilli: p.cpuMilli,
             startedUs: now,
             estMs: p.estMs,
             light: p.light,
@@ -5084,15 +5268,7 @@ class SchedDaemon {
         kHeavyLeaseEnv: '${j.session.pid}/${t.id}',
         kSchedCompileEnv: '$port:$kSchedProtocol:$kSchedGeneration:$token',
         kSchedCompileStateEnv: stateDir.path,
-        if (how != null)
-          ..._compile.start(
-            t.id,
-            how,
-            amongOthers:
-                _jobs[_parentOf(j)?.job]?.compile == HeavyCompile.coordinator,
-            waiting: _compileWaits,
-            own: j.threads,
-          ),
+        if (how != null) ..._startCompile(how, j, t),
       };
       // The next thread that is free is news to who still waits.
       _compileFree = false;
@@ -5149,7 +5325,7 @@ class SchedDaemon {
       }
       if (!_fitsBudget(p)) {
         _log(
-          'local budget no longer fits $p (others took memory since the '
+          'local budget no longer fits $p (others took some of it since the '
           'last look); not starting it',
         );
         return null;
@@ -5308,11 +5484,11 @@ class SchedDaemon {
   /// and what others hold now (the policy's rule, sched_policy.dart
   /// _slotBar).
   bool _fitsBudget(SchedPlacement p) {
-    int booked = 0;
+    SchedTake booked = SchedTake.none;
     bool compiles = false;
     for (final _Task t in _tasks.values) {
       if (!t.local) continue;
-      booked += t.memMb;
+      booked += SchedTake(mb: t.memMb, cpu: t.cpuMilli);
       compiles = compiles || _compile.ownOf(t.id) > 0;
     }
     // Native work waits for other compiles alone (sched_policy.dart
@@ -5324,11 +5500,16 @@ class SchedDaemon {
       final int? threads = _jobs[p.job]?.threads;
       if (threads == null || _compile.spare < threads) return false;
       if (p.memMb == 0) return true;
+      return schedMemoryFits(
+        _localNode(_nowUs),
+        booked: booked,
+        need: SchedTake(mb: p.memMb),
+      );
     }
     return schedBudgetFits(
       _localNode(_nowUs),
-      bookedMb: booked,
-      needMb: p.memMb,
+      booked: booked,
+      need: SchedTake(mb: p.memMb, cpu: p.cpuMilli),
     );
   }
 
@@ -5352,6 +5533,7 @@ class SchedDaemon {
     if (_stopped) return;
     _setForeign(_underAdmission(_readForeign));
     _lookAtMemory();
+    _lookAtCpu();
     _lookAtLocks();
     _scanRemoteClaims();
   }
@@ -5687,6 +5869,8 @@ class SchedDaemon {
             remoteMemory.add('${n.name} ${w.why}');
             remoteMayFree = true;
           }
+        case SchedWaitKind.cpu:
+          localWhy = 'processors: ${w.why}';
         case SchedWaitKind.worktree:
           localWhy = w.why;
       }
@@ -5704,7 +5888,7 @@ class SchedDaemon {
     ];
     final bool memoryOnly =
         !open &&
-        byNode[kSchedLocalNode]?.kind == SchedWaitKind.memory &&
+        (byNode[kSchedLocalNode]?.kind.ofBudget ?? false) &&
         !remoteMayFree;
     return (
       parts.isEmpty ? 'behind earlier jobs' : parts.join('; '),
@@ -6982,6 +7166,11 @@ class SchedDaemon {
           s
             ..memIdleMb = idle
             ..memIdleUs = at;
+        }
+        if (probe.loadMilli case final int load?) {
+          s
+            ..loadMilli = load
+            ..loadUs = at;
         }
         // A cloud probe carries the heartbeat even when the next costly
         // SSH executable probe is not due. Keep the shared record in sync.

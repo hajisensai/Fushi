@@ -1,0 +1,11 @@
+## BUG-7130 · 准入只看槽位和内存，不看处理器，多进程脚本同时放行拖慢全机
+- **报告**：2027-01-01（反馈 qKNzIwCwrb：vitest、`node --test` 与测试批次同时放行，成片超时；反馈 soyVDNmfrU：本机被 cargo 占满时仍往本机派测试）
+- **真实性**：✅ 真 bug。
+  - `fushi/tool/sched/sched_policy.dart` `schedBudgetFits` 只比内存；槽和轻槽都不说明一份活会占几个核。`node --test` 与 vitest 各按核数起进程，几份同时在轻槽里就是核数的几倍。7 天记录回放（16 核）：同一时刻最多要 45 核。
+  - `fushi/tool/sched/sched_daemon.dart` `_liveSpeed` 只拿在跑的测试修正速度，cargo、cmake、analyze 和调度器以外的程序占满本机时，它仍算快机器；远端的负载完全不看。
+- **[x] ① 已修复**
+  - 处理器与内存合成一份资源（`SchedTake`），同一条规则准入、预留。按实测的 CPU 时间入账，多进程工具首次按它会起的进程数，轻槽也算；整机忙闲里超出自己那部分记给别人。
+  - 编译不等核（等了会死锁），线程池改为只借出别的活没订走的。
+  - 本机速度计入所有在跑的活和外来负载，远端 SSH 节点按探测到的每核负载。
+- **[x] ② 已加自动化测试** — `sched_cpu_test.dart`（准入、轻槽、外来负载、不饿死、本机满编译时测试改派、并行数判断、测量、实测入账、回放改前改后）、`sched_compile_test.dart`（借线程）、`sched_remote_ssh_test.dart`（探测）。
+- **备注**：云机与 shim 节点不报负载。带过滤的 cargo 仍只在本机跑。

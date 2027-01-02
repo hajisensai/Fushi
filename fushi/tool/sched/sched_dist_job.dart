@@ -1824,6 +1824,7 @@ class _TestJob {
           ? schedBatchTested(ran.elapsed, run.lines)
           : ran.elapsed,
       peakMb: run.peakMb,
+      cpu: run.cpu,
       infra: run.cancelled ? null : run.infraError,
     );
     if (run.cancelled || _over) {

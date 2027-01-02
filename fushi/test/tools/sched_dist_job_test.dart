@@ -118,6 +118,7 @@ class FakeHandle implements SchedJobHandle {
     int? exitCode,
     Duration? ran,
     int? peakMb,
+    Duration? cpu,
     String? infra,
   }) {
     localDones.add((task: task, exitCode: exitCode));

@@ -62,6 +62,7 @@ class SchedLocalRun {
     this.infraError,
     this.cancelled = false,
     this.peakMb,
+    this.cpu,
   });
 
   final int exitCode;
@@ -77,6 +78,9 @@ class SchedLocalRun {
   /// Peak committed memory of the batch's process trees (Job Objects), when
   /// the OS says.
   final int? peakMb;
+
+  /// The processor time of all it ran, when the OS says.
+  final Duration? cpu;
 }
 
 /// One batch for [SchedLocalExecutor.start].
@@ -758,6 +762,7 @@ class _LocalBatch implements SchedLocalBatch {
       infraError: cancelled ? 'cancelled' : infraError,
       cancelled: cancelled,
       peakMb: peak,
+      cpu: _processes.cpuTime?.call(),
     );
   }
 }

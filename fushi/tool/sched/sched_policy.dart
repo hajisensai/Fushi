@@ -497,6 +497,7 @@ Duration? schedEta(
                 slot: r.slot,
                 units: const <int>[],
                 memMb: r.memMb,
+                cpuMilli: r.cpuMilli,
                 startedUs: r.startedUs,
                 estMs: prep.estMs,
                 light: r.light,
@@ -712,6 +713,7 @@ SchedRunning _projectedRun(
   slot: p.slot,
   units: p.foreseen,
   memMb: p.memMb,
+  cpuMilli: p.cpuMilli,
   startedUs: nowUs,
   estMs: p.estMs,
   light: p.light,
@@ -858,6 +860,7 @@ SchedRunning? _withoutUnits(SchedRunning r, List<int> taken) {
     slot: r.slot,
     units: <int>[for (final SchedUnit u in left) u.id],
     memMb: r.memMb,
+    cpuMilli: r.cpuMilli,
     startedUs: r.startedUs,
     estMs: r.estMs,
     light: r.light,
@@ -1146,8 +1149,14 @@ enum SchedWaitKind {
   /// A slot is free but the job's booking does not fit next to what runs.
   memory,
 
+  /// The same of its processors: what runs there has them.
+  cpu,
+
   /// A run of the same worktree is going on this machine.
-  worktree,
+  worktree;
+
+  /// What is booked there keeps the job off, and ends with what runs.
+  bool get ofBudget => this == memory || this == cpu;
 }
 
 /// Why [job] does not start on [node] now ([schedWaits]).
@@ -2063,6 +2072,7 @@ _Run _runOf(SchedRunning r, int nowUs) => _Run(
   slot: r.slot,
   light: r.light,
   memMb: r.memMb,
+  cpuMilli: r.cpuMilli,
   startedUs: r.startedUs,
   endUs: schedExpectedEndUs(r, nowUs),
   readyUs: schedExpectedReadyUs(r, nowUs),
@@ -2122,22 +2132,19 @@ List<({double fromMs, double speed})> _slotsFrom(
   // until when.
   free.sort();
   final int ours = math.max(0, free.length - node.foreignSlots);
-  final int needMb = jobs
+  final SchedTake need = jobs
       .reduce(
         (SchedJob a, SchedJob b) =>
             _weightOf(b.pending) > _weightOf(a.pending) ? b : a,
       )
-      .bookMbOn(node);
-  int fit(int bookedMb) {
-    if (node.memRoomOrBudgetMb == null) return node.slots;
+      .takeOn(node);
+  int fit(SchedTake booked) {
+    if (node.memRoomOrBudgetMb == null && node.cpuMilli == null) {
+      return node.slots;
+    }
     int n = 0;
     while (n < node.slots &&
-        schedBudgetFits(
-          node,
-          bookedMb: bookedMb + n * needMb,
-          needMb: needMb,
-          reservedMb: 0,
-        )) {
+        schedBudgetFits(node, booked: booked + need * n, need: need)) {
       n++;
     }
     return n;
@@ -2146,12 +2153,12 @@ List<({double fromMs, double speed})> _slotsFrom(
   final int now = fit(
     runs
         .where((_Run r) => r.node == node.name)
-        .fold<int>(0, (int mb, _Run r) => mb + r.memMb),
+        .fold<SchedTake>(SchedTake.none, (SchedTake t, _Run r) => t + r.take),
   );
   final List<double> from = (<double>[
     ...running,
     ...free.take(math.min(ours, now)),
-  ]..sort()).take(math.max(1, fit(0))).toList();
+  ]..sort()).take(math.max(1, fit(SchedTake.none))).toList();
   if (guest && node.guestMost != null) {
     // A free regular slot may still have to wait for a guest permit.
     final int most = node.guestMost!;
@@ -2358,7 +2365,7 @@ bool _hurried(
   List<SchedUnit> pending,
   List<SchedNode> nodes,
   List<_Run> runs, {
-  int Function(SchedNode node)? reserved,
+  SchedTake Function(SchedNode node)? reserved,
 }) =>
     job.kind == SchedJobKind.test &&
     job.waitLeft != null &&
@@ -2366,7 +2373,7 @@ bool _hurried(
       (SchedNode n) =>
           n.cloud &&
           _nodeBar(job, n, now: true) == null &&
-          _slotBar(job, n, runs, reserved?.call(n) ?? 0) == null &&
+          _slotBar(job, n, runs, reserved?.call(n) ?? SchedTake.none) == null &&
           pending.any((SchedUnit u) => _unitBar(job, u, n) == null),
     );
 
@@ -2408,7 +2415,8 @@ String? _copyBar(
         _unitBar(job, unit, n) != null) {
       continue;
     }
-    if (unit.platforms == null || _slotBar(job, n, runs, 0) == null) {
+    if (unit.platforms == null ||
+        _slotBar(job, n, runs, SchedTake.none) == null) {
       return 'this worktree already has a run going; left to ${n.name}';
     }
   }
@@ -2429,7 +2437,11 @@ class _Run {
     this.readyUs,
     this.guest = false,
     this.threads = 0,
+    this.cpuMilli = 0,
   });
+
+  final int cpuMilli;
+  SchedTake get take => SchedTake(mb: memMb, cpu: cpuMilli);
 
   /// Of a guest job ([SchedNode.guestMost]).
   final bool guest;
@@ -2498,9 +2510,9 @@ bool _takesNoPlace(SchedJob job, SchedNode node) =>
   if (need > 0 &&
       !schedBudgetFits(
         node,
-        bookedMb: booked,
-        needMb: need,
-        reservedMb: reservedMb,
+        booked: SchedTake(mb: booked),
+        need: SchedTake(mb: need),
+        reserved: SchedTake(mb: reservedMb),
       )) {
     return (
       kind: SchedWaitKind.memory,
@@ -2536,7 +2548,11 @@ int schedCompileNeed(SchedWorld world) {
     final int mb = j.bookMbOn(node);
     if (compiles &&
         mb > 0 &&
-        !schedBudgetFits(node, bookedMb: booked, needMb: mb)) {
+        !schedBudgetFits(
+          node,
+          booked: SchedTake(mb: booked),
+          need: SchedTake(mb: mb),
+        )) {
       continue;
     }
     if (least == 0 || j.threads < least) least = j.threads;
@@ -2548,7 +2564,7 @@ int schedCompileNeed(SchedWorld world) {
 typedef _Slot = ({int slot, bool light});
 
 /// What batches take of a machine.
-typedef _Taken = ({int mb, int slots, int lanes});
+typedef _Taken = ({SchedTake take, int slots, int lanes});
 
 /// A batch that would start, in a light lane or a slot.
 typedef _Starts = ({_JobState job, bool light});
@@ -2565,18 +2581,18 @@ typedef _Starts = ({_JobState job, bool light});
   SchedJob job,
   SchedNode node,
   List<_Run> runs,
-  int reservedMb,
+  SchedTake reserved,
 ) {
   if (_takesNoPlace(job, node)) {
-    return _compileBar(job, node, runs, reservedMb);
+    return _compileBar(job, node, runs, reserved.mb);
   }
   final Set<int> regular = <int>{};
   final Set<int> lanes = <int>{};
-  int booked = 0;
+  SchedTake booked = SchedTake.none;
   for (final _Run r in runs) {
     if (r.node == node.name) {
       (r.light ? lanes : regular).add(r.slot);
-      booked += r.memMb;
+      booked += r.take;
     }
   }
   final SchedWorktree? wx = job.worktreeExclusive;
@@ -2619,47 +2635,79 @@ typedef _Starts = ({_JobState job, bool light});
       why: '$most run(s) of other repositories going here, the most at once',
     );
   }
-  final int? budget = node.memRoomOrBudgetMb;
-  final int need = job.bookMbOn(node);
-  if (budget != null &&
-      !schedBudgetFits(
-        node,
-        bookedMb: booked,
-        needMb: need,
-        reservedMb: reservedMb,
-      )) {
-    final int taken = booked + node.foreignBookedMb;
+  final SchedTake need = job.takeOn(node);
+  if (!schedMemoryFits(node, booked: booked, need: need, reserved: reserved)) {
+    final int taken = booked.mb + node.foreignBookedMb;
     return (
       kind: SchedWaitKind.memory,
       why:
-          '$taken/$budget MB booked, needs $need MB'
-          '${reservedMb > 0 ? ' ($reservedMb MB held for a job ahead of it)' : ''}',
+          '$taken/${node.memRoomOrBudgetMb} MB booked, needs ${need.mb} MB'
+          '${reserved.mb > 0 ? ' (${reserved.mb} MB held for a job ahead of it)' : ''}',
+    );
+  }
+  if (!schedCpuFits(node, booked: booked, need: need, reserved: reserved)) {
+    return (
+      kind: SchedWaitKind.cpu,
+      why:
+          '${_cores(booked.cpu + node.cpuOthersMilli)} of '
+          '${_cores(node.cpuMilli!)} cores busy or booked, needs '
+          '${_cores(need.cpu)}'
+          '${reserved.cpu > 0 ? ' (${_cores(reserved.cpu)} held for a job ahead of it)' : ''}',
     );
   }
   return null;
 }
 
-/// Whether a batch booking [needMb] fits [node]'s budget next to the
-/// [bookedMb] this scheduler's tasks book there, what others booked there
-/// ([SchedNode.foreignBookedMb]) and [reservedMb] held for a job waiting
-/// longer. A node without a budget (RAM unknown) always fits. The one
-/// budget rule: the policy's slot choice and the daemon's last check before
-/// starting a local task (sched_daemon.dart _fitsBudget) both ask this.
-/// Slots someone else holds on a remote node carry memory nobody here
-/// booked: the node's worker admits by what the machine really has
-/// (worker_proc.sh wp_mem_admit). A remote node's budget here is held to
-/// its room (SchedNode.memRoomOrBudgetMb): what its worker admits with no
-/// fushi work there, which already counts this scheduler's own work there
-/// as free, so the bookings of that work are summed against it.
+String _cores(int milli) => (milli / 1000).toStringAsFixed(1);
+
+/// Whether a batch that takes [need] fits [node] next to what this scheduler's
+/// tasks [booked] there, what others have there and what is [reserved] for a job
+/// waiting longer: its memory ([schedMemoryFits]) and its processors
+/// ([schedCpuFits]). The one budget rule: the policy's slot choice and the
+/// daemon's last check before starting a local task (sched_daemon.dart
+/// _fitsBudget) both ask this.
 bool schedBudgetFits(
   SchedNode node, {
-  required int bookedMb,
-  required int needMb,
-  int reservedMb = 0,
+  required SchedTake booked,
+  required SchedTake need,
+  SchedTake reserved = SchedTake.none,
+}) =>
+    schedMemoryFits(node, booked: booked, need: need, reserved: reserved) &&
+    schedCpuFits(node, booked: booked, need: need, reserved: reserved);
+
+/// A node without a budget (RAM unknown) always fits. Slots someone else holds
+/// on a remote node carry memory nobody here booked: the node's worker admits
+/// by what the machine really has (worker_proc.sh wp_mem_admit). A remote
+/// node's budget here is held to its room (SchedNode.memRoomOrBudgetMb): what
+/// its worker admits with no fushi work there, which already counts this
+/// scheduler's own work there as free, so the bookings of that work are summed
+/// against it.
+bool schedMemoryFits(
+  SchedNode node, {
+  required SchedTake booked,
+  required SchedTake need,
+  SchedTake reserved = SchedTake.none,
 }) {
   final int? budget = node.memRoomOrBudgetMb;
   return budget == null ||
-      bookedMb + node.foreignBookedMb + needMb <= budget - reservedMb;
+      booked.mb + node.foreignBookedMb + need.mb <= budget - reserved.mb;
+}
+
+/// Processors can be shared out thinner where memory cannot, so this keeps
+/// nobody off for good: with none of this scheduler's work there, and none kept
+/// free for, a batch starts however busy others have the machine, and what
+/// waits here waits for a batch that runs (#qKNzIwCwrb).
+bool schedCpuFits(
+  SchedNode node, {
+  required SchedTake booked,
+  required SchedTake need,
+  SchedTake reserved = SchedTake.none,
+}) {
+  final int? all = node.cpuMilli;
+  return all == null ||
+      need.cpu == 0 ||
+      booked.cpu + reserved.cpu == 0 ||
+      booked.cpu + node.cpuOthersMilli + need.cpu <= all - reserved.cpu;
 }
 
 /// The slot [job] would take on [node] given [runs], or null when
@@ -2668,10 +2716,10 @@ _Slot? _slotFor(
   SchedJob job,
   SchedNode node,
   List<_Run> runs,
-  int reservedMb,
+  SchedTake reserved,
   String? commit,
 ) {
-  if (_slotBar(job, node, runs, reservedMb) != null) return null;
+  if (_slotBar(job, node, runs, reserved) != null) return null;
   final Set<int> regular = <int>{};
   final Set<int> lanes = <int>{};
   for (final _Run r in runs) {
@@ -3051,7 +3099,7 @@ class _Round {
   /// would (what others hold there stays taken).
   ({int freeUs, _Slot slot})? freeOn(_JobState s, SchedNode node) {
     final String? commit = extras.jobCommit[s.job.id];
-    final int reserved = reservedOn(node, s);
+    final SchedTake reserved = reservedOn(node, s);
     if (_slotFor(s.job, node, runs, reserved, commit) != null) return null;
     final List<_Run> left = <_Run>[...runs];
     final List<_Run> there = <_Run>[
@@ -3085,7 +3133,8 @@ class _Round {
         eligibleOn(o, node).isNotEmpty,
   );
 
-  /// Whether this machine's memory, and nothing else, keeps [s] off it now:
+  /// Whether this machine's memory or processors, and nothing else, keep [s]
+  /// off it now:
   /// it may run here, a unit of it is eligible, a slot is free, and what
   /// is booked leaves no room for one batch of it (no reservation counted:
   /// what really runs). A gate job reserves on that alone; a normal one
@@ -3096,7 +3145,7 @@ class _Round {
       if (!n.local) continue;
       if (_nodeBar(s.job, n, now: true) != null) return false;
       if (eligibleOn(s, n).isEmpty) return false;
-      return _slotBar(s.job, n, runs, 0)?.kind == SchedWaitKind.memory;
+      return _slotBar(s.job, n, runs, SchedTake.none)?.kind.ofBudget ?? false;
     }
     return false;
   }
@@ -3257,14 +3306,14 @@ class _Round {
         for (final _JobState o in _waitersAt(node, light: light).now)
           if (!without.contains(o)) o,
     }.toList()..sort(_fairOrder);
-    int booked = _nativeMbOn(node);
+    SchedTake booked = _nativeTakeOn(node);
     int slots = node.slots - node.foreignSlots - node.busySlots.length;
     int lanes = _lanesFree(node, const <_Run>[]);
     final Set<SchedWorktree> held = <SchedWorktree>{
       if (node.local) ...node.foreignWorktrees,
     };
     for (final _Run r in beside) {
-      booked += r.memMb;
+      booked += r.take;
       r.light ? lanes-- : slots--;
       if (r.worktreeExclusive case final SchedWorktree w) held.add(w);
     }
@@ -3274,11 +3323,7 @@ class _Round {
       for (final _JobState o in line)
         if ((stays || _mayClaim(o, node)) &&
             (slots > 0 || o.job.light && lanes > 0) &&
-            !schedBudgetFits(
-              node,
-              bookedMb: booked,
-              needMb: o.job.bookMbOn(node),
-            ))
+            !schedBudgetFits(node, booked: booked, need: o.job.takeOn(node)))
           o,
     };
     // [holdsAgainst], by who claims here and not by who does as things are: one
@@ -3302,20 +3347,23 @@ class _Round {
                   node.worktreesTakenFor(o.job).contains(w)))) {
         return false;
       }
-      final int mb = o.job.bookMbOn(node);
+      final SchedTake take = o.job.takeOn(node);
       if (!schedBudgetFits(
         node,
-        bookedMb: booked,
-        needMb: mb,
-        reservedMb: claims
+        booked: booked,
+        need: take,
+        reserved: claims
             .where((_JobState c) => against(c, o))
-            .fold<int>(0, (int mb, _JobState c) => mb + c.job.bookMbOn(node)),
+            .fold<SchedTake>(
+              SchedTake.none,
+              (SchedTake t, _JobState c) => t + c.job.takeOn(node),
+            ),
       )) {
         if (stays || _mayClaim(o, node)) claims.add(o);
         return false;
       }
       claims.remove(o);
-      booked += mb;
+      booked += take;
       light ? lanes-- : slots--;
       if (w != null) held.add(w);
       had[o] = (had[o] ?? 0) + 1;
@@ -3351,9 +3399,9 @@ class _Round {
                   world.nowUs) >
           kSchedReserveAfter.inMicroseconds;
 
-  int _nativeMbOn(SchedNode node) => runs
+  SchedTake _nativeTakeOn(SchedNode node) => runs
       .where((_Run r) => r.node == node.name && r.atOnce)
-      .fold<int>(0, (int mb, _Run r) => mb + r.memMb);
+      .fold<SchedTake>(SchedTake.none, (SchedTake t, _Run r) => t + r.take);
 
   /// The light lanes of [node] that neither others nor [taken] have.
   static int _lanesFree(SchedNode node, Iterable<_Run> taken) => <int>[
@@ -3456,6 +3504,7 @@ class _Round {
       slot: -1,
       light: light,
       memMb: s.job.bookMbOn(node),
+      cpuMilli: s.job.takeOn(node).cpu,
       startedUs: world.nowUs,
       endUs: endUs,
       worktreeExclusive: null,
@@ -3498,7 +3547,7 @@ class _Round {
         final List<_Run> more = <_Run>[...part, r];
         final List<String> takes = <String>[
           for (final _Run o in more)
-            '${o.light} ${o.memMb} ${o.worktreeExclusive}',
+            '${o.light} ${o.memMb} ${o.cpuMilli} ${o.worktreeExclusive}',
         ]..sort();
         parts.putIfAbsent(takes.join('|'), () => more);
       }
@@ -3508,21 +3557,21 @@ class _Round {
 
   final List<_JobState> states;
 
-  /// Memory [s] must leave free on [node]: what the reserving jobs that hold
+  /// What [s] must leave free on [node], memory and processors: what the reserving jobs that hold
   /// against it ([holdsAgainst]) hold. A job past the node's limit holds
   /// nothing: it can never run there. What an urgent job leaves the others
   /// while it is their turn is [leavesRoom]'s to say, who knows which of them
   /// comes next: an ordinary job's claim, which the merge gate passes over
   /// again and again, would keep that memory idle for nobody.
-  int reservedOn(SchedNode node, _JobState s) {
-    int sum = 0;
+  SchedTake reservedOn(SchedNode node, _JobState s) {
+    SchedTake sum = SchedTake.none;
     final bool last = s.urgent && !s.job.quick && !leads(s, node);
     for (final _JobState r in states) {
       if (!r.holds.contains(node.name) || identical(r, s)) continue;
       if (_memoryLimitBar(r.job, node) != null) continue;
       if (last && !r.urgent || !holdsAgainst(r, s, node)) continue;
       if (r.urgent && _besideOf(r, s, node)) continue;
-      sum += r.job.bookMbOn(node);
+      sum += r.job.takeOn(node);
     }
     return sum;
   }
@@ -3540,32 +3589,34 @@ class _Round {
   bool _besideOf(_JobState r, _JobState s, SchedNode node) {
     final int allSlots = node.slots - node.foreignSlots - node.busySlots.length;
     final int allLanes = _lanesFree(node, const <_Run>[]);
-    final int needMb = r.job.bookMbOn(node);
+    final SchedTake need = r.job.takeOn(node);
     bool fits(_Taken t) =>
         (t.slots < allSlots || r.job.light && t.lanes < allLanes) &&
-        schedBudgetFits(node, bookedMb: t.mb, needMb: needMb);
-    _Taken plus(_Taken t, int mb, {required bool light}) => (
-      mb: t.mb + mb,
+        schedBudgetFits(node, booked: t.take, need: need);
+    _Taken plus(_Taken t, SchedTake more, {required bool light}) => (
+      take: t.take + more,
       slots: t.slots + (light ? 0 : 1),
       lanes: t.lanes + (light ? 1 : 0),
     );
-    final int sMb = s.job.bookMbOn(node);
+    final SchedTake sTake = s.job.takeOn(node);
     final bool sLight = s.job.light && _lanesFree(node, runs) > 0;
     // What each part of what runs takes. Native work, in nobody's place, may be
     // there as long as any.
-    Set<_Taken> parts = <_Taken>{(mb: _nativeMbOn(node), slots: 0, lanes: 0)};
+    Set<_Taken> parts = <_Taken>{
+      (take: _nativeTakeOn(node), slots: 0, lanes: 0),
+    };
     for (final _Run o in runs) {
       if (o.node != node.name || o.atOnce) continue;
       parts = <_Taken>{
         ...parts,
         for (final _Taken t in parts)
-          if (plus(t, o.memMb, light: o.light) case final _Taken more
+          if (plus(t, o.take, light: o.light) case final _Taken more
               when fits(more))
             more,
       };
     }
     return parts.every(
-      (_Taken t) => !fits(t) || fits(plus(t, sMb, light: sLight)),
+      (_Taken t) => !fits(t) || fits(plus(t, sTake, light: sLight)),
     );
   }
 
@@ -4044,7 +4095,7 @@ class _Round {
         ? _lanesFree(node, const <_Run>[]) == 0
         : node.slots - node.foreignSlots - node.busySlots.length <= 0;
     return taken ||
-        !schedBudgetFits(node, bookedMb: 0, needMb: job.bookMbOn(node));
+        !schedBudgetFits(node, booked: SchedTake.none, need: job.takeOn(node));
   }
 
   SchedPlacement start(
@@ -4054,7 +4105,7 @@ class _Round {
     bool ahead = false,
     Set<String> takenFrom = const <String>{},
   }) {
-    final int mem = s.job.bookMbOn(c.node);
+    final SchedTake take = s.job.takeOn(c.node);
     final int ready = _prepareMs(
       s.job,
       c.node,
@@ -4078,7 +4129,8 @@ class _Round {
         node: c.node.name,
         slot: c.slot.slot,
         light: c.slot.light,
-        memMb: mem,
+        memMb: take.mb,
+        cpuMilli: take.cpu,
         startedUs: world.nowUs,
         endUs: world.nowUs + c.estMs * 1000,
         worktreeExclusive: c.node.local
@@ -4103,7 +4155,8 @@ class _Round {
       slot: c.slot.slot,
       units: <int>[for (final SchedUnit u in units) u.id],
       foreseen: <int>[for (final SchedUnit u in c.units) u.id],
-      memMb: mem,
+      memMb: take.mb,
+      cpuMilli: take.cpu,
       estMs: c.estMs,
       prepareMs: ready,
       takenFrom: takenFrom,
@@ -4353,6 +4406,7 @@ SchedJob _jobWith(
   avoid: j.avoid,
   avoidWhy: j.avoidWhy,
   memMb: j.memMb,
+  cpuMilli: j.cpuMilli,
   capMb: j.capMb,
   memMeasured: j.memMeasured,
   memScope: j.memScope,

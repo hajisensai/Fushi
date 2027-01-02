@@ -915,6 +915,7 @@ const Set<String> kSchedDelegateMessages = <String>{
 const Map<String, Set<String>> kSchedDelegateOptional = <String, Set<String>>{
   'submit': <String>{'urgent', 'locksWorktree', 'sinceMs', 'soFar'},
   'failed': <String>{'left', 'seq', 'soFar'},
+  'localDone': <String>{'cpuMs'},
   'cancel': <String>{'begun'},
   'remoteDone': <String>{'infra'},
 };
@@ -985,12 +986,14 @@ const Map<String, List<String>> kSchedMessageFields = <String, List<String>>{
     'via',
     'urgent',
     'locksWorktree',
+    'cpuKey',
+    'cpuMilli',
     'compile',
     'threads',
     'parent',
     'sinceMs',
   ],
-  'release': <String>['id', 'exitCode', 'peakMb', 'ranMs'],
+  'release': <String>['id', 'exitCode', 'peakMb', 'ranMs', 'cpuMs'],
   'submit': <String>[
     'id',
     'kind',
@@ -1018,7 +1021,15 @@ const Map<String, List<String>> kSchedMessageFields = <String, List<String>>{
     'sinceMs',
     'soFar',
   ],
-  'localDone': <String>['id', 'task', 'exitCode', 'ranMs', 'peakMb', 'infra'],
+  'localDone': <String>[
+    'id',
+    'task',
+    'exitCode',
+    'ranMs',
+    'peakMb',
+    'cpuMs',
+    'infra',
+  ],
   'giveBack': <String>['id', 'task', 'noCopies'],
   'more': <String>['id', 'seq', 'units', 'avoid'],
   'cancel': <String>['id', 'begun'],
@@ -1168,6 +1179,8 @@ Map<String, Object?> schedLeaseMessage({
   required String? via,
   String? urgent,
   bool locksWorktree = false,
+  String? cpuKey,
+  int? cpuMilli,
   HeavyCompile? compile,
   int? threads,
   String? parent,
@@ -1188,6 +1201,8 @@ Map<String, Object?> schedLeaseMessage({
   'via': via,
   'urgent': urgent,
   'locksWorktree': locksWorktree ? true : null,
+  'cpuKey': cpuKey,
+  'cpuMilli': cpuMilli,
   'compile': compile?.name,
   'threads': threads,
   'parent': parent,
@@ -1212,6 +1227,8 @@ class SchedLeaseWire {
     required this.via,
     this.urgent,
     this.locksWorktree = false,
+    this.cpuKey,
+    this.cpuMilli,
     this.compile,
     this.threads = 1,
     this.parent,
@@ -1244,6 +1261,10 @@ class SchedLeaseWire {
   /// none while somebody else holds that. An older client does not say: it may
   /// be the child of who holds it.
   final bool locksWorktree;
+
+  /// As SchedLeaseRequest.cpuKey and .cpuMilli.
+  final String? cpuKey;
+  final int? cpuMilli;
 
   /// How it compiles; null: not at all, or the client does not say
   /// (heavy_budget.dart heavyCompileUnsaid).
@@ -1283,6 +1304,11 @@ class SchedLeaseWire {
     via: j['via'] as String?,
     urgent: _reason(j['urgent']),
     locksWorktree: j['locksWorktree'] == true,
+    cpuKey: j['cpuKey'] as String?,
+    cpuMilli: switch (j['cpuMilli']) {
+      final int n when n > 0 => n,
+      _ => null,
+    },
     compile: switch (j['compile']) {
       final String name => HeavyCompile.values.asNameMap()[name],
       _ => null,

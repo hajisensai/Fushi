@@ -178,6 +178,7 @@ void main() {
     expect(kSchedDelegateOptional, <String, Set<String>>{
       'submit': <String>{'urgent', 'locksWorktree', 'sinceMs', 'soFar'},
       'failed': <String>{'left', 'seq', 'soFar'},
+      'localDone': <String>{'cpuMs'},
       'cancel': <String>{'begun'},
       'remoteDone': <String>{'infra'},
     });

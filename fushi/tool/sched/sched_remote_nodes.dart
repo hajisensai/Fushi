@@ -84,6 +84,10 @@ class SchedRemoteNodeState {
   int? memIdleMb;
   int memIdleUs = 0;
 
+  /// SchedProbe.loadMilli, and when it was said.
+  int? loadMilli;
+  int loadUs = 0;
+
   /// When the last probe started, and when one last came back.
   int lastProbeUs = 0;
   int probedUs = 0;
@@ -158,6 +162,8 @@ class SchedRemoteNodeState {
     'ownPlatformOnly': ownPlatformOnly,
     'memIdleMb': memIdleMb,
     'memIdleUs': memIdleUs,
+    'loadMilli': loadMilli,
+    'loadUs': loadUs,
     'lastProbeUs': lastProbeUs,
     'probedUs': probedUs,
     'exes': exes.toList()..sort(),
@@ -227,6 +233,8 @@ class SchedRemoteNodeState {
       ..ownPlatformOnly = data['ownPlatformOnly'] == true
       ..memIdleMb = data['memIdleMb'] is int ? data['memIdleMb'] as int : null
       ..memIdleUs = integer('memIdleUs')
+      ..loadMilli = data['loadMilli'] is int ? data['loadMilli'] as int : null
+      ..loadUs = integer('loadUs')
       ..lastProbeUs = integer('lastProbeUs')
       ..probedUs = integer('probedUs')
       ..exes = <String>{

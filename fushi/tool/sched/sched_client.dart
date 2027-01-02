@@ -80,6 +80,8 @@ class SchedLeaseRequest {
     this.via,
     this.urgent,
     this.locksWorktree,
+    this.cpuKey,
+    this.cpuMilli,
     required this.compile,
   });
 
@@ -123,6 +125,14 @@ class SchedLeaseRequest {
   /// this run.
   final bool? locksWorktree;
 
+  /// What its processor use is measured and booked as; null: its kind.
+  final String? cpuKey;
+
+  /// The most it books of them, in thousandths of a core, and what it does
+  /// until one of [cpuKey] was measured here (heavy_workspace_run.dart
+  /// heavyCpuAsk); null: its kind's guess (sched_cpu.dart schedCpuGuess).
+  final int? cpuMilli;
+
   /// How it compiles (heavy_compile.dart heavyCompileOf); null: not at all.
   /// To be said by everyone: a native one that leaves it out is taken for an
   /// older client's (heavy_budget.dart heavyCompileUnsaid).
@@ -144,6 +154,8 @@ class SchedLeaseRequest {
     via: via,
     urgent: urgent,
     locksWorktree: locksWorktree,
+    cpuKey: cpuKey,
+    cpuMilli: cpuMilli,
     compile: compile,
   );
 }
@@ -168,8 +180,14 @@ abstract class SchedLease {
   Map<String, String> get childEnvironment;
 
   /// Frees the capacity. [exitCode] / [peakMb] / [ran] go into the daemon's
-  /// task journal. Idempotent.
-  Future<void> release({int? exitCode, int? peakMb, Duration? ran});
+  /// task journal; [cpu], the processor time of all it ran, is what the next
+  /// one of its key books ([SchedLeaseRequest.cpuKey]). Idempotent.
+  Future<void> release({
+    int? exitCode,
+    int? peakMb,
+    Duration? ran,
+    Duration? cpu,
+  });
 }
 
 /// What a job runs and where it may run.
@@ -472,6 +490,7 @@ abstract class SchedJobHandle {
     int? exitCode,
     Duration? ran,
     int? peakMb,
+    Duration? cpu,
     String? infra,
   });
 
@@ -1716,6 +1735,8 @@ class _DaemonClient implements SchedClient {
           request.worktreeExclusive,
           request.worktreeRoot,
         ),
+        cpuKey: request.cpuKey,
+        cpuMilli: request.cpuMilli,
         compile: request.compile,
         parent: parent,
         since: since,
@@ -1930,7 +1951,12 @@ class _DaemonLease implements SchedLease {
   Map<String, String> get childEnvironment => Map<String, String>.of(_env);
 
   @override
-  Future<void> release({int? exitCode, int? peakMb, Duration? ran}) async {
+  Future<void> release({
+    int? exitCode,
+    int? peakMb,
+    Duration? ran,
+    Duration? cpu,
+  }) async {
     if (_released) return;
     _released = true;
     _hold?.release();
@@ -1940,6 +1966,7 @@ class _DaemonLease implements SchedLease {
         'exitCode': exitCode,
         'peakMb': peakMb,
         'ranMs': ran?.inMilliseconds,
+        'cpuMs': cpu?.inMilliseconds,
       }),
     );
   }
@@ -2099,6 +2126,7 @@ class _DaemonJob implements SchedJobHandle {
     int? exitCode,
     Duration? ran,
     int? peakMb,
+    Duration? cpu,
     String? infra,
   }) {
     _granted.remove(task);
@@ -2110,6 +2138,7 @@ class _DaemonJob implements SchedJobHandle {
         'exitCode': exitCode,
         'ranMs': ran?.inMilliseconds,
         'peakMb': peakMb,
+        'cpuMs': cpu?.inMilliseconds,
         'infra': infra,
       }),
     );
@@ -2333,6 +2362,7 @@ class _DeferredJob implements SchedJobHandle {
     int? exitCode,
     Duration? ran,
     int? peakMb,
+    Duration? cpu,
     String? infra,
   }) => _then(
     (SchedJobHandle h) => h.localDone(
@@ -2340,6 +2370,7 @@ class _DeferredJob implements SchedJobHandle {
       exitCode: exitCode,
       ran: ran,
       peakMb: peakMb,
+      cpu: cpu,
       infra: infra,
     ),
   );
@@ -2407,7 +2438,12 @@ class _OffLease implements SchedLease {
   @override
   Map<String, String> get childEnvironment => const <String, String>{};
   @override
-  Future<void> release({int? exitCode, int? peakMb, Duration? ran}) async {}
+  Future<void> release({
+    int? exitCode,
+    int? peakMb,
+    Duration? ran,
+    Duration? cpu,
+  }) async {}
 }
 
 class _OffJob implements SchedJobHandle {
@@ -2459,6 +2495,7 @@ class _OffJob implements SchedJobHandle {
     int? exitCode,
     Duration? ran,
     int? peakMb,
+    Duration? cpu,
     String? infra,
   }) {
     if (!_live.remove(task) || _over) return;
