@@ -1093,15 +1093,14 @@ class SchedEventRelay {
     Stream<SchedJobEvent> from,
     void Function(SchedJobEvent e) onEvent,
   ) {
-    final StreamSubscription<SchedJobEvent> sub = from.listen(
+    _from = from.listen(
       onEvent,
       onError: (Object e, StackTrace st) {
         if (!_ctl.isClosed) _ctl.addError(e, st);
       },
       onDone: () => unawaited(_close()),
     );
-    _from = sub;
-    if (_held) sub.pause();
+    if (_held) _from?.pause();
   }
 
   Future<void> detach() async {

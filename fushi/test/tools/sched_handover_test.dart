@@ -648,6 +648,7 @@ void main() {
         from.add(const SchedJobEnded(SchedJobCancelled()));
         await pumpEventQueue();
         expect((out.last, relay.over), ('SchedJobEnded', true));
+        await sub.cancel();
       },
     );
   });
