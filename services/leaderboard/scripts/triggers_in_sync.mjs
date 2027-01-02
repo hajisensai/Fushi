@@ -11,6 +11,7 @@
 // 退出码：0 = 一致；1 = 不一致（需要 triggers deploy）；2 = 核不了（同样需要 triggers deploy）。
 
 import { pathToFileURL } from 'node:url';
+import { enableEnvProxy, envFetch } from './env_proxy.mjs';
 
 /**
  * 纯比较：wrangler 配置 vs 线上状态。返回不一致的原因列表（空 = 一致），或 throw 表示核不了。
@@ -52,7 +53,7 @@ export function triggerDrift(config, live) {
 
 /** 读 Cloudflare API 的 result；非 success 直接 throw（调用方按「核不了」处理）。 */
 async function cfResult(path, token) {
-  const res = await fetch(`https://api.cloudflare.com/client/v4${path}`, {
+  const res = await envFetch()(`https://api.cloudflare.com/client/v4${path}`, {
     headers: { Authorization: `Bearer ${token}` },
   });
   const body = await res.json().catch(() => null);
@@ -105,5 +106,6 @@ async function main(argv) {
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+  enableEnvProxy();
   process.exitCode = await main(process.argv);
 }

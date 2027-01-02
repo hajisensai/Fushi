@@ -12,6 +12,7 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { wranglerProxyEnv } from './env_proxy.mjs';
 
 export const SERVICE_DIR = fileURLToPath(new URL('..', import.meta.url));
 export const DATABASE = 'fushi-leaderboard';
@@ -84,6 +85,7 @@ export function wrangler(args, { binary = false, serviceDir = SERVICE_DIR, spawn
   const fullArgs = args.includes('--config') ? args : [...args, '--config', join(serviceDir, 'wrangler.toml')];
   const res = spawn(process.execPath, [bin, ...fullArgs], {
     cwd: serviceDir,
+    env: wranglerProxyEnv(process.env),
     encoding: binary ? 'buffer' : 'utf8',
     maxBuffer: 64 * 1024 * 1024,
   });

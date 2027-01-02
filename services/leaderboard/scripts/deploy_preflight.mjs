@@ -16,6 +16,7 @@
 
 import { readdirSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { enableEnvProxy, envFetch } from './env_proxy.mjs';
 import { DATABASE, parseWranglerJsonValue, wrangler } from './wrangler.mjs';
 
 const CONFIG = fileURLToPath(new URL('../wrangler.toml', import.meta.url));
@@ -81,7 +82,7 @@ export function wranglerJson(args, opts = {}) {
 async function compareCommits(base, head) {
   const { GITHUB_REPOSITORY: repo, GITHUB_TOKEN: token } = process.env;
   if (!repo) throw new Error('缺 GITHUB_REPOSITORY');
-  const res = await fetch(`https://api.github.com/repos/${repo}/compare/${base}...${head}?per_page=1`, {
+  const res = await envFetch()(`https://api.github.com/repos/${repo}/compare/${base}...${head}?per_page=1`, {
     headers: { Accept: 'application/vnd.github+json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
   });
   return res.ok ? (await res.json()).status : null;
@@ -116,6 +117,7 @@ async function main(argv) {
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   try {
+    enableEnvProxy();
     process.exitCode = await main(process.argv);
   } catch (e) {
     console.log(`::error::部署前置核对失败：${e instanceof Error ? e.message : String(e)}`);
