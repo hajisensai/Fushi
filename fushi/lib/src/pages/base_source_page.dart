@@ -950,6 +950,7 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
   late final Listenable _popupListenable = Listenable.merge([
     _popup,
     _isSearchingNotifier,
+    appModel.shortcutRegistry,
   ]);
 
   /// Phase B 尺寸拖拽的预览态（基准逻辑像素，未缩放）。非空 = 正在拖把手，[popupMaxWidth]
@@ -1243,11 +1244,13 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
         top: popupTopReserve,
         bottom: popupBottomReserve,
       ),
+      shortcutSurface: dictionaryPopupInputSurface,
       child: _withPopupSettingsPanel(
         visible: item.visible && _popupHidingDialogDepth == 0,
         builder: (VoidCallback? openSettings) => DictionaryPopupLayer(
           // 本页的弹窗栈由 [_popup] 登记为弹窗动作的执行体（栈顶可见层）。
           shortcutRouting: DictionaryPopupShortcutRouting.stack,
+          shortcutSurface: dictionaryPopupInputSurface,
           onLookupMined: () {
             final DictionaryPopupLookup lookup = _popup.lookupOf(item);
             return (Map<String, String> fields, MinePopupResult result) {

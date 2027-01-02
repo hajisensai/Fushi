@@ -401,3 +401,22 @@ resource type reached Dart.
 - Dart: `WindowsWebResourceRequest` (subclass of `WebResourceRequest` with
   `resourceContext`, enum `WindowsWebResourceContext`) is what the controller
   decodes every native request map into.
+
+## Host pointer-scroll interceptor before `SendMouseInput` (Issue #6277, 2027-01-02)
+
+WebView2 composition mode forwards mouse wheels via
+`ICoreWebView2CompositionController::SendMouseInput`, whose
+`COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS` enum has no `Alt` bit (and
+`VirtualKeyState` only tracks mouse buttons). When the pointer hovers inside
+the in-app dictionary popup on Windows, `Alt+wheel` (the default
+prev/next-entry shortcut) therefore arrived at DOM `wheel` listeners with
+`altKey: false` and degenerated into ordinary scrolling, while hovering outside
+the popup hit `LookupDismissBarrier` in Flutter and worked.
+
+- `lib/src/in_app_webview/custom_platform_view.dart`: added
+  `WebViewPointerScrollInterceptor` (`InheritedWidget`, exported from
+  `lib/src/in_app_webview/main.dart`). On `PointerScrollEvent`,
+  `CustomPlatformView` asks `WebViewPointerScrollInterceptor.maybeConsume`
+  before forwarding `_setScrollDelta`, and otherwise registers `_setScrollDelta`
+  with `GestureBinding.instance.pointerSignalResolver` so a single wheel event
+  cannot fire both WebView scrolling and an ancestor fallback handler.

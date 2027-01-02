@@ -1924,7 +1924,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
         // BUG-6140：键桥只装在 spread 文档里；章节文档（书内脚本所在）发来的 onSpreadKey
         // 一律不认——它能直达任意快捷键动作。
         if (_lyrics.mode || !_spreadDocumentLoaded) return null;
-        final InputBinding? binding = InputBinding.deserialize(event.token);
+        final InputBinding? binding = InputBinding.fromBridgeToken(event.token);
         if (binding == null) return null;
         final ShortcutAction? bound = resolveSpreadKeyBridgeAction(
           appModel.shortcutRegistry,

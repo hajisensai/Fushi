@@ -1141,7 +1141,7 @@ List<String> spreadKeyBridgeTokens(
           binding.modifiers.isEmpty) {
         continue;
       }
-      final String token = binding.serialize();
+      final String token = binding.bridgeToken;
       if (!tokens.contains(token)) tokens.add(token);
     }
   }
@@ -5332,7 +5332,7 @@ $liveConfigJs
         false) {
       return true;
     }
-    final InputBinding? binding = InputBinding.deserialize(token);
+    final InputBinding? binding = InputBinding.fromBridgeToken(token);
     if (binding != null &&
         binding.modifiers.isEmpty &&
         directionalPageTurnSideForKey(binding.key) != null) {
