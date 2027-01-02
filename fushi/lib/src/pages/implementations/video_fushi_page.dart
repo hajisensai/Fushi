@@ -8908,12 +8908,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// Start fresh at the explicit continue action; review playback never feeds
   /// the watch coverage ledger, completion callbacks, or study clock.
   void _ensureWatchTracker(VideoPlayerController controller, String title) {
-    if (_sourceReviewActive ||
-        _unattendedOpen.pending ||
-        _discLearningBlocked) {
-      return;
-    }
-    // 动态与观看统计同一个身份点；回看与原盘菜单在上一行就拒了（两者都不报动态：回看态
+    if (_sourceReviewActive || _discLearningBlocked) return;
+    if (_unattendedOpen.pending) return;
+    // 动态与观看统计同一个身份点；回看与原盘菜单在上面就拒了（两者都不报动态：回看态
     // 只会从开页起、到「继续观看」止，进原盘菜单时 [_presence] 已随采集器一起清掉）。
     _syncVideoPresence(controller, title);
     // 每次 load 按当前身份建 / 复用观看统计采集器（换片复用同一 controller 实例）。
@@ -9328,9 +9325,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     required VideoProgressSource source,
     int? durationMs,
   }) {
-    if (_sourceReviewActive || _unattendedOpenBlocks(posMs)) {
-      return Future<int?>.value();
-    }
+    if (_sourceReviewActive) return Future<int?>.value();
+    if (_unattendedOpenBlocks(posMs)) return Future<int?>.value();
     return VideoProgressStore.of(appModel.database).record(
       key,
       posMs,
