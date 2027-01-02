@@ -8,6 +8,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
+import '../helpers/dir_links.dart';
 import '../helpers/native_registry.dart';
 import '../helpers/source_guard.dart';
 import '../helpers/workflow_yaml.dart';
@@ -156,6 +157,8 @@ void main() {
   );
 
   test('tool/native_crates_test.py 通过（登记表 check + 手写接线棘轮 + 源码键）', () {
+    // Windows 上它也跑 native_libs.ps1 的那几条，里面用 junction 造路径别名。
+    requireDirLinks();
     final ProcessResult r = runPython(repo, <String>[
       p.join(repo, 'tool', 'native_crates_test.py'),
       '--verbose',

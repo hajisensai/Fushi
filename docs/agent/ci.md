@@ -231,7 +231,7 @@ Linux 静态 torrent bridge。规则：
 
 **主人的电脑也看着这条队**：托管的清理 job 自己要排队，积压时轮不到。所以开发机每 10 分钟的巡检（`ci_red_watch.mjs --sweep`）用主人的登录跑 `node tool/ci_queue.mjs sweep`，与上面兜底的那一步是同一份判据：
 
-- 撤：PR 已关的（含 fork 与已删 fork）；PR 推了新提交、且看得见新提交那条 run 的；`develop` 上非发版 workflow 被新提交取代的旧运行（尚无在跑的 run 时留最早和最新的、撤中间；已有在跑的 run 时撤排在后面的旧 `pending`、比最新在跑更旧的等待 run 与重叠的旧在跑 run）。发版 workflow（`release*.yml`）、最新提交、`main`、手动触发的不碰（手动发版缺机器时另由 `staleReleases` 让路）。普通 cancel 停不下的，下一次强制。
+- 撤：PR 已关的（含 fork 与已删 fork）；PR 推了新提交、且看得见新提交那条 run 的；`develop` 上非发版 workflow 被新提交取代的旧运行（尚无在跑的 run 时留最早和最新的、撤中间；已有在跑的 run 时撤排在后面的旧 `pending`、比最新在跑更旧的等待 run 与重叠的旧在跑 run）。发版 workflow（`release*.yml`）、最新提交、`main`、手动触发的、有人点了重跑的（`run_attempt` 大于 1）不碰（手动发版缺机器时另由 `staleReleases` 让路）。普通 cancel 停不下的，下一次强制。
 - 看：还要的 run 等机器超过 40 分钟，登记成反馈「[调度体检] GitHub Actions 排队积压」，最久的一条降到 20 分钟以内自动结案。等自己并发组里前一条的（`pending`）不算。
 - 现看：`node tool/ci_queue.mjs sweep --dry-run`。云端会话只能干跑，没有撤 run 的权限。电脑关着时只剩并发组和托管的兜底。
 

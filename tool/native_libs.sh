@@ -31,7 +31,7 @@
 #                                         place already (tool/native_release_store.py restore): not built again.
 #
 # The stamp rule (where, what, when it holds) is implemented once, in tool/native_crates.py
-# (stamp-check / stamp-write / host-stale); tool/native_libs.ps1 calls the same commands.
+# (stamp-check / stamp-write / place / host-stale); tool/native_libs.ps1 calls the same commands.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd -P)"
@@ -117,15 +117,27 @@ if [ "$mode" = --release ]; then
   exit 0
 fi
 
-# Copies <rel> from the first sibling worktree whose stamp holds for <tree>; prints that worktree.
+# `place`: 0 placed, 1 nothing placed because the source no longer is <tree>'s library (exit 3); anything else
+# (no room, no permission) is an error and ends this.
+placed() {
+  local rc=0
+  nc place "$@" || rc=$?
+  case "$rc" in 0) return 0 ;; 3) return 1 ;; esac
+  echo "error: tool/native_crates.py place $* failed (exit $rc)" >&2
+  exit "$rc"
+}
+
+# Copies <rel>, with its stamp, from the first sibling worktree whose stamp holds for <tree>; $copied_from is that
+# worktree then. Not printed: called in $(...), an error would end the subshell only and pass for "no sibling has it".
+copied_from=""
 copy_from_sibling() {
-  local rel="$1" tree="$2" line wt src tmp
+  local rel="$1" tree="$2" line wt src
   local -a candidates=()
   while IFS= read -r line; do
     case "$line" in
       "worktree "*)
         wt="$(cd "${line#worktree }" 2>/dev/null && pwd -P)" || continue
-        [ "$wt" = "$ROOT_DIR" ] && continue
+        if [ "$wt" = "$ROOT_DIR" ] || [ "$wt" -ef "$ROOT_DIR" ]; then continue; fi
         [ -f "$wt/$rel" ] && candidates+=("$wt/$rel")
         ;;
     esac
@@ -133,16 +145,11 @@ copy_from_sibling() {
   [ "${#candidates[@]}" -gt 0 ] || return 1
   while IFS= read -r src; do
     [ -n "$src" ] || continue
-    mkdir -p "$(dirname "$rel")"
-    tmp="$rel.$$.$RANDOM.tmp"
-    cp "$src" "$tmp"
-    # Rechecked after copying: a sibling that started rebuilding meanwhile changed size / mtime.
-    if nc stamp-check "$tree" "$src" >/dev/null; then
-      mv -f "$tmp" "$rel"
-      echo "${src%/"$rel"}"
+    # Not placed: the sibling started rebuilding it meanwhile.
+    if placed "$tree" "$src" "$rel"; then
+      copied_from="${src%/"$rel"}"
       return 0
     fi
-    rm -f "$tmp"
   done < <(nc stamp-check "$tree" "${candidates[@]}" || true)
   return 1
 }
@@ -167,25 +174,20 @@ store="${FUSHI_NATIVE_CACHE:-$HOME/.cache/fushi-native-cache}"
 keep_trees=16
 stored() { echo "$store/$(dirname "$1")/$2/$(basename "$1")"; }
 store_put() {
-  local rel="$1" tree="$2" dst tmp old
+  local rel="$1" tree="$2" dst old
   dst="$(stored "$rel" "$tree")"
   [ ! -s "$dst" ] || return 0
-  mkdir -p "$(dirname "$dst")"
-  tmp="$dst.$$.$RANDOM.tmp"
-  cp "$rel" "$tmp"
-  mv -f "$tmp" "$dst"
+  # Someone else put the library of another source there meanwhile: the store knows a library by its path alone.
+  placed "$tree" "$rel" "$dst" --to-store || return 0
   ls -t "$store/$(dirname "$rel")" | sed "1,${keep_trees}d" | while IFS= read -r old; do
     rm -rf "${store:?}/$(dirname "$rel")/$old"
   done
 }
 store_take() {
-  local rel="$1" tree="$2" src tmp
+  local rel="$1" tree="$2" src
   src="$(stored "$rel" "$tree")"
   [ -s "$src" ] || return 1
-  mkdir -p "$(dirname "$rel")"
-  tmp="$rel.$$.$RANDOM.tmp"
-  cp "$src" "$tmp"
-  mv -f "$tmp" "$rel"
+  placed "$tree" "$src" "$rel" --from-store || return 1
   # Used now: the store keeps the latest.
   touch "$(dirname "$src")"
 }
@@ -204,7 +206,7 @@ crate_key() {
 
 # Everything short of compiling: 0 when the libraries of <crate> are in place, 1 when it has to be compiled.
 restore_crate() {
-  local crate="$1" tree="$2" libs="$3" rel src_wt missing="" from=""
+  local crate="$1" tree="$2" libs="$3" rel missing="" from=""
   [ -n "$tree" ] || return 1
   for rel in $libs; do
     nc stamp-check "$tree" "$rel" >/dev/null || missing="$missing $rel"
@@ -217,13 +219,12 @@ restore_crate() {
   for rel in $missing; do
     if store_take "$rel" "$tree"; then
       from="this machine's store"
-    elif src_wt="$(copy_from_sibling "$rel" "$tree")"; then
-      from="$src_wt"
+    elif copy_from_sibling "$rel" "$tree"; then
+      from="$copied_from"
       store_put "$rel" "$tree"
     else
       return 1
     fi
-    nc stamp-write "$rel" "$tree"
   done
   echo "OK native/$crate copied from $from (same source ${tree:0:10}); not built"
 }
@@ -236,6 +237,11 @@ if [ "$mode" = --compile ]; then
   if restore_crate "$crate" "$tree" "$libs"; then exit 0; fi
   [ -n "$tree" ] || echo "native/$crate has uncommitted changes: building it from the work tree (not stamped)"
   build_crate "$crate"
+  # The source moved on during the minutes it took: this is not <tree>'s library, for nobody.
+  if [ -n "$tree" ] && [ "$(crate_key "$crate")" != "$tree" ]; then
+    echo "native/$crate changed while it was being built: not stamped, not stored, built again next time"
+    tree=""
+  fi
   for rel in $libs; do
     [ -f "$rel" ] || { echo "error: native/$crate built without $rel" >&2; exit 1; }
     if [ -n "$tree" ]; then

@@ -162,6 +162,9 @@ void main() {
       ('test/tools/suite_load_stall_test.dart', 'wmi'),
       // 只调产品函数，自己一个字没写（BUG-6861）。
       ('test/tools/heavy_analyze_path_test.dart', 'dir-links'),
+      // 起的 Python 脚本里才建 junction：经 helpers/dir_links.dart 声明。
+      ('test/build/native_libs_ps1_windows_test.dart', 'dir-links'),
+      ('test/build/native_crate_registry_guard_test.dart', 'dir-links'),
     ]) {
       expect(_caps(path), contains(cap), reason: path);
     }
