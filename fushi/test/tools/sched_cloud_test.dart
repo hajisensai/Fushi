@@ -907,7 +907,16 @@ void main() {
     test('取到一半失败：仓库里什么都不留（BUG-6948）', () async {
       final CloudBox pc = end('pc');
       await pc.store('x');
-      await expectLater(pc.fetch('claude/cloud-9-out'), throwsA(anything));
+      await expectLater(
+        pc.fetch('claude/cloud-9-out'),
+        throwsA(
+          isA<CloudBoxError>().having(
+            (CloudBoxError e) => e.message,
+            'message',
+            startsWith('git fetch failed (128): '),
+          ),
+        ),
+      );
       expect(
         Directory(
           '${tmp.path}/pc.git/objects',

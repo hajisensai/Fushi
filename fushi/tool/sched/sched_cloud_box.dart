@@ -1020,6 +1020,7 @@ class CloudBox {
     required Future<void>? stop,
     required void Function()? heard,
   }) async {
+    final String name = _gitCommand(args).command ?? args.first;
     final Process p;
     try {
       p = await _steps.start(
@@ -1043,7 +1044,7 @@ class CloudBox {
     } on ProcessException catch (e) {
       // One git that did not run, like any other. (Its full text includes the
       // arguments.)
-      throw CloudBoxError('git ${args.first} did not start: ${e.message}');
+      throw CloudBoxError('git $name did not start: ${e.message}');
     }
     bool stopped = false;
     bool over = false;
@@ -1074,18 +1075,18 @@ class CloudBox {
         await ended;
     over = true;
     if (stopped) {
-      throw CloudBoxGaveUp('git ${args.first} was stopped', ranOut: false);
+      throw CloudBoxGaveUp('git $name was stopped', ranOut: false);
     }
     final String err = '${done.result.stderr}'.trim();
     if (done.stalled) {
       throw CloudBoxGaveUp(
-        'git ${args.first} said nothing for ${silence!.inSeconds}s',
+        'git $name said nothing for ${silence!.inSeconds}s',
         ranOut: true,
       );
     }
     if (done.overran) {
       throw CloudBoxGaveUp(
-        'git ${args.first} took more than ${limit.inSeconds}s',
+        'git $name took more than ${limit.inSeconds}s',
         ranOut: true,
       );
     }
@@ -1103,7 +1104,7 @@ class CloudBox {
       ];
       final List<String> why = marked.isEmpty ? lines : marked;
       throw CloudBoxError(
-        'git ${args.first} failed (${done.result.exitCode}): '
+        'git $name failed (${done.result.exitCode}): '
         '${why.skip(why.length > 4 ? why.length - 4 : 0).join(' | ')}',
       );
     }
