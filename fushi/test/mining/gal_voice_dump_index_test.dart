@@ -287,6 +287,21 @@ void main() {
     expect(index.snapshot.byName, contains(added.name));
   });
 
+  test('a file the app wrote is indexed before any watcher event', () async {
+    nextEntries = const <GalVoiceDumpEntry>[];
+    await index.startSession();
+    final GalVoiceDumpEntry written = entry('200000_new_voice.ogg');
+    incrementalEntries[written.name] = written;
+
+    // macOS FSEvents 攒批上报：这里一条系统通知都还没来。
+    index.noteWritten(written.path);
+    await index.synchronize();
+
+    expect(index.snapshot.byName, contains(written.name));
+    expect(scanCalls, 1, reason: '只补这一个文件，不整目录重扫');
+    expect(entryLoadCalls, 1);
+  });
+
   test('incremental matcher preserves the established pairing rules', () async {
     const List<String> oggNames = <String>[
       '9780_legacy.ogg',
