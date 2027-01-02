@@ -1,9 +1,9 @@
 // 守卫：FushiWidgets（主屏小组件扩展）在 iOS / macOS 签名链路上的两处不变式。
 //
 // 1. iOS：扩展 target 的 build configuration 不得在 target 级写签名设置。Xcode 里
-//    target 级设置优先于 base configuration（ios/Flutter/FushiWidgets.xcconfig）；CI 往
-//    xcconfig 追加 `CODE_SIGN_STYLE = Manual` + PROVISIONING_PROFILE_SPECIFIER，target 级的
-//    `CODE_SIGN_STYLE = Automatic` 会把前者盖掉，签名 IPA 构建直接报「FushiWidgets is
+//    target 级设置优先于 base configuration（ios/Flutter/FushiWidgets.xcconfig）；本地手动签名
+//    写在 xcconfig 里的 `CODE_SIGN_STYLE = Manual` + PROVISIONING_PROFILE_SPECIFIER 会被 target 级的
+//    `CODE_SIGN_STYLE = Automatic` 盖掉，签名 IPA 构建直接报「FushiWidgets is
 //    automatically signed, but provisioning profile … has been manually specified」
 //    （2026-11-04 develop 尖端 release-desktop ios job 真红）。Runner 同理不写。
 // 2. macOS：tool/apple/macos_widgets_sign.sh 生成给 codesign 用的展开副本时，残留
@@ -16,8 +16,6 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-
-import '../helpers/workflow_yaml.dart';
 
 import '../helpers/source_guard.dart';
 
@@ -36,7 +34,7 @@ List<String> _widgetsBuildSettings(String pbxproj) {
 }
 
 void main() {
-  test('iOS FushiWidgets target 级不写签名设置，CI 的 xcconfig 手动签名才生效', () {
+  test('iOS FushiWidgets target 级不写签名设置，xcconfig 里的手动签名才生效', () {
     final String pbxproj = _read('ios/Runner.xcodeproj/project.pbxproj');
     final List<String> configs = _widgetsBuildSettings(pbxproj);
     expect(
@@ -59,29 +57,13 @@ void main() {
           ).hasMatch(settings),
           isFalse,
           reason:
-              'FushiWidgets 的 target 级 $key 会盖掉 CI 追加到 '
-              'FushiWidgets.xcconfig 的手动签名',
+              'FushiWidgets 的 target 级 $key 会盖掉 '
+              'FushiWidgets.xcconfig 里的手动签名',
         );
       }
     }
     // 工程级 TargetAttributes 的 ProvisioningStyle 同样会让 Xcode 认定为自动签名。
     expect(pbxproj.contains('ProvisioningStyle'), isFalse);
-  });
-
-  test('CI 往 FushiWidgets.xcconfig 追加的是手动签名四件套', () {
-    final String workflow = workflowRuns('release-desktop.yml', 'ios');
-    final String injected = RegExp(
-      r'^[ \t]*\{[ \t]*\n((?:[ \t]*echo [^\n]*\n)+)[ \t]*\} >> fushi/ios/Flutter/FushiWidgets\.xcconfig',
-      multiLine: true,
-    ).allMatches(workflow).single.group(1)!;
-    for (final String line in const <String>[
-      'echo "CODE_SIGN_STYLE = Manual"',
-      r'echo "DEVELOPMENT_TEAM = $APPLE_TEAM_ID"',
-      r'echo "PROVISIONING_PROFILE_SPECIFIER = $WIDGETS_PROFILE_NAME"',
-      'echo "CODE_SIGN_IDENTITY = Apple Distribution"',
-    ]) {
-      expect(injected, contains(line));
-    }
   });
 
   test('widgets_target.rb 重建 iOS target 时不写 CODE_SIGN_STYLE', () {

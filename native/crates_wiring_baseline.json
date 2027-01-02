@@ -222,7 +222,7 @@
   },
   "verify_abi_calls": {
     ".github/actions/setup-fushi-compute/action.yml": 1,
-    ".github/workflows/_build-ios.yml": 35,
+    ".github/workflows/_build-ios.yml": 21,
     ".github/workflows/_build-macos.yml": 7,
     ".github/workflows/build-multiplatform.yml": 4,
     ".github/workflows/native-cache-warm.yml": 1,

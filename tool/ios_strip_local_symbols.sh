@@ -2,9 +2,8 @@
 # 对一个 iOS .app 里的每个 Mach-O（主程序、Frameworks/*.framework、PlugIns/*.appex、散落 dylib）
 # 做 `strip -x`：只去本地符号（= Xcode 的 STRIP_STYLE=non-global），导出符号一个不动。
 #
-# BUG-4656：`flutter build ios --release --no-codesign` 走 Xcode 的 build 动作，
-# DEPLOYMENT_POSTPROCESSING=NO，Runner 工程上的 STRIP_STYLE 不执行；CocoaPods 嵌入的预编译
-# framework 也不 strip。未签名 IPA（GitHub Release 侧载包）因此带着约 27 MB 本地符号表；TestFlight 的 archive 只 strip 了 Runner，嵌入的预编译 framework 仍带约 10 MB。
+# BUG-4656：Xcode 的 archive 动作只 strip 了 Runner，CocoaPods 嵌入的预编译 framework 仍带约 10 MB
+# 本地符号表。两个 IPA 都出自那份归档，打包和签名之前在归档里做一次（签名会因 strip 失效，所以在签名前）。
 # 崩溃符号化靠 CI 单独上传的 dSYM，本地符号表对包没有用处。
 #
 # 失败口径：strip 前后每个二进制的「已定义全局符号」集合必须完全相同；Runner 里 Dart FFI 要

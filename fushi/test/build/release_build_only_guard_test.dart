@@ -159,8 +159,8 @@ void main() {
 
     for (final String step in const <String>[
       'Import iOS distribution certificate',
-      'Install provisioning profile and signing xcconfig',
-      'Build signed iOS App Store IPA',
+      'Install provisioning profiles and select entitlements',
+      'Sign the iOS archive and export the App Store IPA',
       'Upload signed TestFlight IPA artifact',
     ]) {
       // 只认 if 的「选择」部分：步骤各自点名的前序依赖（!cancelled() /
