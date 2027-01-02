@@ -260,6 +260,12 @@ kCoverPathDerivers = <String, (CoverDeriverRole, String)>{
         'videoCoverFileName 目的地后交给 downloadVideoCoverToPath（'
         'video_cover_extractor）收口落盘，本文件自己不写字节。',
   ),
+  '../packages/fushi_engine/lib/media/video/youtube_metadata_backfill.dart': (
+    CoverDeriverRole.derivesPathOnly,
+    'YouTube 在线视频元数据异步补取（#6306）：派生 VideoStorage.coversDir 与 '
+        'videoCoverFileName 目的地后交给 downloadVideoCoverToPath（'
+        'video_cover_extractor）收口落盘，本文件自己不写字节。',
+  ),
   'lib/src/sync/sync_orchestrator/stream_videos.part.dart': (
     CoverDeriverRole.derivesPathOnly,
     '互联拉下来的流媒体书补封面：只派生 VideoStorage.coversDir 交给 '
