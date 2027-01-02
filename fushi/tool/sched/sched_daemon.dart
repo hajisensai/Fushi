@@ -131,8 +131,7 @@ import 'sched_stats.dart'
         readSchedTasks,
         schedJournals,
         schedReadPaces,
-        schedBatchOverheadMs,
-        schedFirstTestMs,
+        SchedRunnerClock,
         schedMeasuredBookMb,
         schedOverheadMs;
 import 'sched_work.dart';
@@ -736,7 +735,7 @@ class _Task {
   final int? copyPrepareMs;
 
   /// Remote test batch that came to a verdict: what of its run was not its
-  /// tests (sched_stats.dart schedBatchOverheadMs).
+  /// tests (sched_stats.dart SchedRunnerClock).
   int? overheadMs;
 
   /// Its node's pace, where it tells ([SchedDaemon._notePace]).
@@ -5780,7 +5779,7 @@ class SchedDaemon {
     bool began() =>
         lastEvent != null ||
         (j.kind != SchedJobKind.test && j.kind != SchedJobKind.itest);
-    int? loadMs;
+    final SchedRunnerClock runner = SchedRunnerClock();
     final SchedNodeFaultScan faults = SchedNodeFaultScan(n.remote.platform);
     try {
       r = await n.remote.run(
@@ -5804,7 +5803,7 @@ class SchedDaemon {
                 !line.contains('"type":"error"')) {
               told.add(line);
             }
-            loadMs ??= schedFirstTestMs(line);
+            runner.add(line);
           }
           faults.add(line);
           if (!t.killed) {
@@ -6034,17 +6033,18 @@ class SchedDaemon {
         );
       }
       if (j.kind == SchedJobKind.test) {
-        final int? overhead = schedBatchOverheadMs(r.ran, lastEvent);
+        final int? overhead = runner.overheadMs(r.ran);
         if (overhead != null) {
           t.overheadMs = overhead;
           _noteMs(_overheads, n.name, overhead);
-          if (loadMs case final int ms) _noteMs(_loads, n.name, ms);
+          if (runner.loadMs case final int ms) _noteMs(_loads, n.name, ms);
         }
       }
       final Duration tested =
           j.kind != SchedJobKind.test || t.overheadMs == null
           ? r.ran
-          : r.ran - Duration(milliseconds: t.overheadMs! + (loadMs ?? 0));
+          : r.ran -
+                Duration(milliseconds: t.overheadMs! + (runner.loadMs ?? 0));
       _notePace(j, t, exitCode: r.exitCode, ran: tested);
       _finishTask(t, exitCode: r.exitCode, peakMb: peak, peakNone: r.peakNone);
       final _Job? live = _jobs[j.key];

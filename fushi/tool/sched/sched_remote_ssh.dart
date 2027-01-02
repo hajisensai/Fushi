@@ -402,6 +402,9 @@ class _Slot {
   /// Claimed for the daemon's batch: from ready() until yieldSlot().
   bool inUse = false;
 
+  /// How many batches took it beside a push ([SshSchedRemote._readyBeside]).
+  int besides = 0;
+
   /// The run id this machine's lock on the slot goes under; kept when the
   /// lock is lost (taken again under it), forgotten by a release.
   String? tenure;
@@ -1009,6 +1012,12 @@ class SshSchedRemote implements SchedRemote, SchedPushes {
   }) {
     final _Slot s = _slot(slot);
     if (_closed) return Future<void>.error(_closedFailure(s));
+    if (_readyBeside(s, snapshot)) {
+      s
+        ..inUse = true
+        ..besides += 1;
+      return Future<void>.value();
+    }
     final _Work w = s.readying = _Work();
     s.readiesQueued++;
     // A batch does not wait for snapshots nothing runs of yet (BUG-6496).
@@ -1035,6 +1044,33 @@ class SshSchedRemote implements SchedRemote, SchedPushes {
       if (identical(s.readying, w)) s.readying = null;
     });
   }
+
+  /// Nothing to get ready for [snapshot] on [s], and what goes on there is the
+  /// push of another one: neither waits for the other. Ending it, as a batch
+  /// that has something to do there does, made every batch of a warm slot undo
+  /// what was being sent for the next job (BUG-7124).
+  bool _readyBeside(_Slot s, SchedSnapshot snapshot) {
+    final _Work? w = s.work;
+    return w != null &&
+        w.push != null &&
+        !w.stopped &&
+        s.readiesQueued == 0 &&
+        s.claim.claimed &&
+        !snapshot.guest &&
+        _isReady(s, snapshot.commit);
+  }
+
+  /// [s] is as the last batch of [commit] left it.
+  bool _isReady(_Slot s, String commit) =>
+      s.unsettled == null &&
+      s.held &&
+      s.warm == commit &&
+      !_stale(s) &&
+      (_shim || s.scripts == _workerFiles().files?.version);
+
+  bool _stale(_Slot s) =>
+      s.confirmed == null ||
+      _clock().difference(s.confirmed!) > kSchedLockRefresh;
 
   Future<void> _readyLoop(
     _Slot s,
@@ -1064,9 +1100,8 @@ class SshSchedRemote implements SchedRemote, SchedPushes {
     SchedSnapshot snapshot,
     void Function(String line) log,
   ) async {
-    final bool stale =
-        s.confirmed == null ||
-        _clock().difference(s.confirmed!) > kSchedLockRefresh;
+    if (_isReady(s, snapshot.commit)) return;
+    final bool stale = _stale(s);
     if (s.unsettled != null) {
       // The last step's far end may still run (BUG-5980): ended by the
       // reclaim before this batch goes, whichever scheduler here left it.
@@ -1074,9 +1109,6 @@ class SshSchedRemote implements SchedRemote, SchedPushes {
       await _take(s, log);
       if (_closed) throw _closedFailure(s);
     } else if (s.held && s.warm == snapshot.commit && !stale) {
-      if (_shim || s.scripts == _workerFiles().files?.version) {
-        return;
-      }
       // develop's scripts changed: installed by the take below.
       await _take(s, log);
       return;
@@ -1605,8 +1637,7 @@ class SshSchedRemote implements SchedRemote, SchedPushes {
       // yieldSlot()), whose claim stays. Else claimed for this push
       // only -- never kept, so a prefetch does not keep the slot from
       // the other schedulers here.
-      final bool mine = s.claim.claimed;
-      if (!mine && !_enter(s)) {
+      if (!_enter(s)) {
         log('prefetch to ${_inUseWhy(s)}; skipped');
         return false;
       }
@@ -1618,7 +1649,9 @@ class SshSchedRemote implements SchedRemote, SchedPushes {
         return true;
       } finally {
         s.work = null;
-        mine ? _save(s) : _leave(s);
+        // A batch may have begun or ended here meanwhile ([_readyBeside],
+        // [yieldSlot]): the claim is its while it is in use.
+        s.inUse ? _save(s) : _leave(s);
       }
     }
 
@@ -2341,7 +2374,14 @@ class SshSchedRemote implements SchedRemote, SchedPushes {
   @override
   Future<void> yieldSlot(int slot) {
     final _Slot s = _slot(slot);
-    return _serial(s, () async => _leave(s));
+    // Said at once: a push that is at it lets the claim go by it. A batch that
+    // took the slot beside that push before this one's turn in the queue keeps
+    // it.
+    s.inUse = false;
+    final int use = s.besides;
+    return _serial(s, () async {
+      if (s.besides == use) _leave(s);
+    });
   }
 
   @override

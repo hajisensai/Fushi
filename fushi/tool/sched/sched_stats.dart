@@ -273,23 +273,55 @@ const int kSchedMeasuredMinSamples = kHeavyMeasuredMinSamples;
 /// ([schedOverheadMs]).
 const int kSchedOverheadSamples = 9;
 
-/// How much of a test batch that ran for [ran] was not its tests: the way
-/// there and back, starting and ending the process. [lastEvent] is the last
-/// line of `--reporter json` it sent, whose `done` says how long the runner
-/// had been at work; null for anything else.
-int? schedBatchOverheadMs(Duration ran, String? lastEvent) {
-  if (lastEvent == null) return null;
-  final Object? event;
-  try {
-    event = jsonDecode(lastEvent);
-  } on FormatException {
-    return null;
+/// What the runner (`--reporter json`) of a batch says of its own time, fed
+/// every line the batch sends.
+///
+/// Only the runner's own events count. Others follow its last one: a Linux
+/// node ends with a `fushiReads` line (suite_reads.sh), so that reading the
+/// last line alone never found what a batch takes besides its tests there
+/// (BUG-7123).
+class SchedRunnerClock {
+  int? _worked;
+  int? _load;
+  int? _first;
+  bool _going = false;
+
+  void add(String line) {
+    if (!line.startsWith('{')) return;
+    _first ??= schedFirstTestMs(line);
+    if (!line.contains('"type":"start"') && !line.contains('"type":"done"')) {
+      return;
+    }
+    final Object? event;
+    try {
+      event = jsonDecode(line);
+    } on FormatException {
+      return;
+    }
+    switch (event) {
+      case {'type': 'start'}:
+        _going = true;
+      case {'type': 'done', 'time': final int time} when time > 0:
+        _going = false;
+        _worked = (_worked ?? 0) + time;
+        if (_first case final int first) _load = (_load ?? 0) + first;
+        _first = null;
+    }
   }
-  if (event case {'type': 'done', 'time': final int time}) {
-    final int ms = ran.inMilliseconds - time;
-    return time > 0 && ms >= 0 ? ms : null;
+
+  /// How long the runner was at work before its first test, over every run of
+  /// it ([schedFirstTestMs]); null when no run got to one.
+  int? get loadMs => _load;
+
+  /// How much of a batch that ran for [ran] was not its runner's: the way
+  /// there and back, starting and ending the process. Null when a run of the
+  /// runner did not get to its end.
+  int? overheadMs(Duration ran) {
+    final int? worked = _worked;
+    if (worked == null || _going) return null;
+    final int ms = ran.inMilliseconds - worked;
+    return ms >= 0 ? ms : null;
   }
-  return null;
 }
 
 /// When the test that [line] says to begin did; null for any other line, and

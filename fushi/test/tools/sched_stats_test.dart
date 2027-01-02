@@ -75,6 +75,46 @@ void main() {
     expect(schedBatchTested(ran, run.sublist(0, 3)), ran, reason: 'cut off');
   });
 
+  test('a batch\'s own time is its runner\'s, whatever the node says after it '
+      '(BUG-7123)', () {
+    SchedRunnerClock fed(List<String> lines) {
+      final SchedRunnerClock c = SchedRunnerClock();
+      lines.forEach(c.add);
+      return c;
+    }
+
+    List<String> run(int first, int done) => <String>[
+      '{"protocolVersion":"0.1.1","type":"start","time":0}',
+      '{"test":{"id":1,"name":"loading a"},"type":"testStart","time":1}',
+      '{"test":{"id":2,"name":"b"},"type":"testStart","time":$first}',
+      '{"test":{"id":2},"messageType":"print","message":"\\"type\\":\\"done\\"",'
+          '"type":"print","time":$first}',
+      '{"success":true,"type":"done","time":$done}',
+    ];
+    const Duration ran = Duration(seconds: 90);
+    const String reads = '{"type":"fushiReads","data":"H4sI"}';
+    final SchedRunnerClock one = fed(<String>[...run(12000, 40000), reads]);
+    expect(one.overheadMs(ran), 50000);
+    expect(one.loadMs, 12000);
+    final SchedRunnerClock two = fed(<String>[
+      ...run(12000, 40000),
+      ...run(3000, 20000),
+      reads,
+    ]);
+    expect(two.overheadMs(ran), 30000, reason: 'every run of the runner');
+    expect(two.loadMs, 15000);
+    expect(
+      fed(<String>[
+        ...run(12000, 40000),
+        ...run(3000, 20000).take(3),
+      ]).overheadMs(ran),
+      isNull,
+      reason: 'cut off in its second run',
+    );
+    expect(fed(<String>[reads]).overheadMs(ran), isNull);
+    expect(one.overheadMs(const Duration(seconds: 30)), isNull);
+  });
+
   group('SchedTaskOutcome.of', () {
     test('stopped wins, then busy, then infra, then the exit code', () {
       expect(
