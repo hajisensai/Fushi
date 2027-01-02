@@ -480,7 +480,7 @@ void main() {
     test(
       'dictionaryPopupKeyToken 经 physicalKey 归一化 Shift+符号键并匹配 bridgeToken',
       () {
-        final DictionaryPopupInputSpec spec = const DictionaryPopupInputSpec(
+        const DictionaryPopupInputSpec spec = DictionaryPopupInputSpec(
           keyTokens: <String>['Shift+BracketRight', 'Numpad2'],
         );
         expect(
