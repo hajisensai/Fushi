@@ -8,13 +8,13 @@
   "notes": "Manual Apple beta/test build from develop @ 8082046. Beta/test releases are prerelease and never Latest.",
   "assets": [
     {
-      "name": "fushi-3.5.0-beta.42325-macos-arm64.zip",
-      "browser_download_url": "https://github.com/hajisensai/Fushi/releases/download/v3.5.0-beta.42325/fushi-3.5.0-beta.42325-macos-arm64.zip",
-      "releaseSequence": 42325,
-      "tag": "v3.5.0-beta.42325",
-      "version": "3.5.0-beta.42325",
-      "size": 299985180,
-      "sha256": "88aabcfac4c27a817e64c87e974813436da8b3c781cda0cf96a6b84cab2429e0",
+      "name": "fushi-3.5.0-beta.42336-macos-arm64.zip",
+      "browser_download_url": "https://github.com/hajisensai/Fushi/releases/download/v3.5.0-beta.42336/fushi-3.5.0-beta.42336-macos-arm64.zip",
+      "releaseSequence": 42336,
+      "tag": "v3.5.0-beta.42336",
+      "version": "3.5.0-beta.42336",
+      "size": 300806159,
+      "sha256": "f30b26700a2a728b46722ac797839fd79a90357e5f866b16f63c37b7bb372e5f",
       "dbSchemaVersion": 195
     },
     {
