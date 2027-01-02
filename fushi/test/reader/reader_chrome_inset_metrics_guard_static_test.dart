@@ -36,8 +36,7 @@ void main() {
       // body padding。initialize() 按初始 inset（底栏/顶栏尚未占位）取的快照若不在这里
       // 重算，首次就绪补发 inset 后整页插图比列高多出一条 chrome 高，Blink 把整块 <img>
       // 切到相邻三列：前一页底部一条、本页主体、后一页顶部一条。
-      const String marker =
-          'setChromeInsets: function(topPx, bottomPx, leftPx, rightPx)';
+      const String marker = 'setChromeInsets: function(';
       for (final String mode in const <String>[
         'mode_paginated',
         'mode_continuous',

@@ -562,8 +562,10 @@ install: function(C) {
               + ' scrollX=' + window.scrollX + ' scrollY=' + window.scrollY);
           } catch (err) {}
         }
+        // GitHub #6444: lookup is independent of dock visibility. Let selectText
+        // hit-test text vs blank before Dart can reveal the bars/reflow the page.
         if (tapGate && window.fushiSelection &&
-            (shiftTap || (tapGate.chrome && tapGate.lookup))) {
+            (shiftTap || tapGate.lookup)) {
           // BUG-712 ①（查词时延）：门控通过时 JS 直接选词——与旧链 Dart onTap→
           // _selectTextAt→evaluateJavascript(selectText) 跑的是完全同一个 selectText
           // （命中→onTextSelected、空白→onTapEmpty、链接/同字 toggle→静默），只是

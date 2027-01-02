@@ -1234,7 +1234,9 @@ extension _ReaderChrome on _ReaderFushiPageState {
     _rebuild(() {
       _showChrome = !_showChrome;
     });
-    _applyChromeInsets();
+    _applyChromeInsets(
+      preserveDockedPosition: !_floatingToolbars && !_lyrics.mode,
+    );
     // BUG-712 ①：chrome 可见性是 JS 侧点词门控镜像的一半，翻转即同步。
     _syncTapGateJs();
     // TODO-700 T8: the bottom chrome bar is wrapped in ExcludeFocus (see
@@ -1301,8 +1303,10 @@ extension _ReaderChrome on _ReaderFushiPageState {
     _focusOwnership.reclaim(FocusReclaimCause.chromeToggled);
   }
 
-  Future<void> _applyChromeInsets() async {
-    if (_controller == null || !_readerContentReady) return;
+  Future<void> _applyChromeInsets({bool preserveDockedPosition = false}) async {
+    final InAppWebViewController? controller = _controller;
+    if (controller == null || !_readerContentReady) return;
+    final int generation = _navigateGeneration;
     // TODO-975：底栏预留经单一真相源 _readerBottomReserve（悬浮态恒 0、挤压态含底栏高
     // + 系统 inset），取代散落的 `_showChrome ? height+inset : inset` 三元式。
     final double top = _readerTopOffset;
@@ -1319,26 +1323,35 @@ extension _ReaderChrome on _ReaderFushiPageState {
           'bar=$_bottomChromeReserve footerBand=$_statusFooterBand '
           'floating=$_bottomBarFloating showChrome=$_showChrome',
     );
-    await _controller!.evaluateJavascript(
+    bool isCurrent() =>
+        mounted &&
+        identical(_controller, controller) &&
+        _navigateGeneration == generation &&
+        top == _readerTopOffset &&
+        bottom == _readerBottomReserve &&
+        left == _viewport.leftInset &&
+        right == _viewport.rightInset;
+    await controller.evaluateJavascript(
       source: ReaderPaginationScripts.setChromeInsetsInvocation(
         top,
         bottom,
         left,
         right,
+        preserveDockedPosition,
       ),
     );
-    if (!mounted || _controller == null) return;
+    if (!isCurrent()) return;
     // Keep the cursor's "is on the current page" viewport in sync with the chrome
     // (it changes the usable bottom inset) so the next enter()/move() lands inside
     // the visible page, and re-measure the ring for the reflow.
-    await _controller!.evaluateJavascript(
+    await controller.evaluateJavascript(
       source: ReaderCaretScripts.initInvocation(
         color: _caretRingColorCss(),
         insetTop: top,
         insetBottom: bottom,
       ),
     );
-    await _caretRefresh();
+    if (isCurrent()) await _caretRefresh();
   }
 
   /// BUG-467（TODO-975 回归修复）：内容首次就绪时确定性补下一次 chrome insets。

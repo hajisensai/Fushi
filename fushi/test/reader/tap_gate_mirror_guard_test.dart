@@ -46,9 +46,7 @@ void main() {
   });
 
   test('tap branch does the JS-side direct select with an onTap fallback', () {
-    final int gateCheck = webviewPart.indexOf(
-      'shiftTap || (tapGate.chrome && tapGate.lookup)',
-    );
+    final int gateCheck = webviewPart.indexOf('shiftTap || tapGate.lookup');
     final int directSelect = webviewPart.indexOf(
       'window.fushiSelection.selectText(x, y, tapGate.maxLen || 400, false);',
     );

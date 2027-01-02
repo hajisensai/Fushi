@@ -33,6 +33,7 @@ void main() {
         .split(')')
         .first
         .split(',')
+        .take(4)
         .map(double.parse)
         .toList();
     return (top: args[0], bottom: args[1]);
@@ -80,6 +81,12 @@ void main() {
       await reader.settle();
       final ({double top, double bottom}) hidden = lastInsets(reader);
       expect(hidden.top, lessThan(shown.top), reason: '收起后顶栏的位置还给正文');
+      expect(
+        reader.evaluated.lastWhere(
+          (String js) => js.contains('setChromeInsets('),
+        ),
+        endsWith(', true)'),
+      );
 
       tester
           .widget<ReaderStatusFooter>(find.byType(ReaderStatusFooter))

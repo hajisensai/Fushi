@@ -2349,13 +2349,11 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
 
   /// 挤压态顶栏 / 底栏此刻是否展开占位——布局判据（绘制、预留、独立文档留白）
   /// 一律读它，而不是裸 [_showChrome]：栏被关掉时必须不在，但 [_showChrome]
-  /// 本身还是 JS 点词门控的镜像，不能为了藏栏去翻它（翻了点正文就变成「唤栏」
-  /// 而不是查词）。
+  /// 本身还区分已展开与暂时收起；永久关掉栏时不改变这个状态。
   bool get _chromeBarsExpanded => _showChrome && !_toolbarsHidden;
 
-  /// JS 点词门控（`__fushiTapGate.chrome` / setup 的 `showChrome`）与 onTap 的
-  /// 「点正文 = 唤出挤压态 chrome」判据：为真时点正文直接查词。栏被关掉时唤不
-  /// 出来，点正文必须照常查词，哪怕关掉前栏是收起的。
+  /// 栏可用状态（保留给 setup / JS 镜像）与关闭单击查词时 onTap 的唤栏判据。
+  /// GitHub #6444：单击查词是否开启独立于栏显隐，由 highlightOnTap 决定。
   bool get _tapGateChrome => _showChrome || _toolbarsHidden;
 
   // TODO-975: floating chrome (顶部进度 / 底栏) 的「被点击唤出、临时可见」态。挤压

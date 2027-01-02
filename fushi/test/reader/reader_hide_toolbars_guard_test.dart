@@ -101,7 +101,13 @@ void main() {
       ),
     );
     expect(src, contains('showChrome: _tapGateChrome,'));
-    expect(src, contains('if (!event.shiftKey && !_tapGateChrome) {'));
+    expect(
+      src,
+      matches(
+        r'if \(!event\.shiftKey &&\s*!_tapGateChrome &&\s*'
+        r'!ReaderFushiSource\.instance\.highlightOnTap\) \{',
+      ),
+    );
   });
 
   group('VN 空白点在栏关掉时只推进', () {
