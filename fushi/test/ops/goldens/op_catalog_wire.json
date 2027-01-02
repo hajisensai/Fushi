@@ -26175,7 +26175,7 @@
     "video.subtitle.generate": {
       "describe": {
         "id": "video.subtitle.generate",
-        "summary": "Generate Japanese or Mandarin subtitles for a video or a whole collection with on-device ASR, optionally proofread by the LLM assigned to subtitle proofreading (sends ASR text, lines of subtitles that come with the video and, when the provider accepts images, still frames of the video; billed by the provider). Writes .ja.srt or .zh.srt files. Returns a job id (video.job.get).",
+        "summary": "Generate Japanese or Mandarin subtitles for a video or a whole collection with on-device ASR, optionally proofread by the LLM assigned to subtitle proofreading (sends ASR text, lines of subtitles that come with the video and, when the provider accepts images, still frames of the video; billed by the provider). Writes .ja.srt or .zh.srt files. Look for an online subtitle first (video.subtitle.fetch, video.subtitle.search) and use this only when none fits and the user agreed, or when the user asked for speech recognition. Returns a job id (video.job.get).",
         "method": "POST",
         "path": "/api/admin/video/subtitle-gen",
         "risk": "irreversible",

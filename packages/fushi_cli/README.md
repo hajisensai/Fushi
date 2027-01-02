@@ -35,7 +35,15 @@ fushi_cli mcp               # MCP server（stdio）：让外部 AI 客户端调�
 默认关，需在 app 设置里打开并生成配对令牌（环境变量 `FUSHI_MCP_TOKEN`）；消息转给控制
 通道的 `/mcp`，那里只认配对令牌、不认控制通道 token。
 
-AI 代理做有声书、有声漫画、字幕这类多步任务，照 [`docs/ai/`](../../docs/ai/README.md) 的流程走；`fushi_cli guide [主题]` 直接输出同一份内容，不需要 app 在运行。改了 `docs/ai/` 后运行 `dart packages/fushi_cli/tool/gen_ai_guide.dart` 重新生成。
+AI 代理做有声书、有声漫画、字幕这类多步任务，照 [`docs/ai/`](../../docs/ai/README.md) 的流程走；`fushi_cli guide [主题]` 直接输出同一份内容，不需要 app 在运行。
+
+改 `docs/ai/`：
+
+- 流程页固定按「必须遵守 → 停下来问用户 →（选做法）→ 做法 → 验收 → MCP 对照」写；硬规则和必须问用户的情况写进前两节，不要只埋在步骤里。
+- 章节用名字互相引用，不编 A / B / C。标题里不用标点，GitHub 和官网生成的锚点才一致。
+- 新增流程：加一个文件，在 `docs/ai/README.md` 的任务表里登记。
+- 改完运行 `dart packages/fushi_cli/tool/gen_ai_guide.dart` 重新生成内置的那份。命令、结构、链接由 `test/ai_docs_commands_test.dart` 检查，内置的那份由 `test/ai_guide_test.dart` 检查。
+- 官网 `fushi.moe/ai` 的页面由官网仓从这里同步，不在那边手改。
 
 按域的命令（`fushi_cli <域> --help` 看子命令，`fushi_cli <域> <命令> --help` 看选项）：
 

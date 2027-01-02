@@ -1,8 +1,33 @@
 # 备份、恢复、换设备
 
-恢复会改动整个资料库，并让 Fushi 重启。先备份，再动手。
+先读[总入口](README.md)的规则。
 
-## A. 备份
+## 必须遵守
+
+1. **先备份，再恢复。** 恢复会改动整个资料库，并让 Fushi 重启。
+2. **拿不准就用 `--merge`。** `--replace` 会换掉本机的资料库。
+3. **同步有冲突时让用户逐本决定。** 不要用 `--conflicts keep-local` 或 `keep-remote` 整批裁决，除非用户明确这样要求。
+4. **账号登录、互联配对、API key 让用户自己在 app 里填。**
+
+## 停下来问用户
+
+| 什么时候 | 问什么 | 得到同意后 |
+|---|---|---|
+| 备份要带上视频和音频 | 大概多大，放得下吗 | `backup create --all` |
+| 恢复 | 合并还是替换 | `--merge --yes` 或 `--replace --yes` |
+| 回到还原点 | 回到哪一个，会补回什么 | `point-restore --yes` |
+| 同步有冲突 | 每一本保留哪边 | `compare-apply --yes` |
+
+## 选做法
+
+| 用户想要 | 走哪条 |
+|---|---|
+| 留一份备份 | [备份](#备份) |
+| 找回丢失或改坏的内容 | [恢复](#恢复) |
+| 搬到新电脑 | [换设备](#换设备) |
+| 几台设备保持一致 | [多设备同步](#多设备同步) |
+
+## 备份
 
 ```bash
 fushi_cli storage usage --json
@@ -15,7 +40,7 @@ fushi_cli backup info "E:\backup\FILE.zip" --json
 - 做完用 `backup info` 看一遍，确认要的分类都在里面。
 - 自动备份的状态：`backup auto`；立即做一份：`backup auto-run`。
 
-## B. 恢复
+## 恢复
 
 先问用户要哪一种：
 
@@ -37,7 +62,7 @@ fushi_cli backup points --json
 fushi_cli backup point-restore POINT_ID --fill --yes
 ```
 
-## C. 换设备
+## 换设备
 
 1. 旧设备：`backup create --all`，把文件复制过去。
 2. 新设备：装好 Fushi，`backup info` 确认能读，再 `backup restore`。
@@ -46,7 +71,7 @@ fushi_cli backup point-restore POINT_ID --fill --yes
 
 只搬一本有声书或一卷有声漫画，不用整库备份，见 [audiobook.md](audiobook.md) 和 [manga-audio.md](manga-audio.md) 的导出导入。
 
-## D. 多设备同步
+## 多设备同步
 
 ```bash
 fushi_cli sync ls --json

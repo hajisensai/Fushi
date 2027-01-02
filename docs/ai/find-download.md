@@ -1,16 +1,35 @@
 # 找资源、下载、追更
 
-先问清三件事：作品的准确名字、要哪几集或哪几卷、下到哪个库。只下载用户指明的内容，不要顺手多下。
+先读[总入口](README.md)的规则。
+
+## 必须遵守
+
+1. **先问清三件事再搜**：作品的准确名字、要哪几集或哪几卷、下到哪个库。
+2. **只下载用户指明的内容**，不要顺手多下。
+3. **入库种类不能漏。** `dl add` 的 `--kind` 决定下完按什么入库。
+4. **一直没速度就换一个资源**，不要反复重试。
+5. **扩展仓库地址由用户给。** 扩展会执行第三方代码，不要自己找仓库来装。
+
+## 停下来问用户
+
+| 什么时候 | 问什么 | 得到同意后 |
+|---|---|---|
+| 有几个资源都合适 | 列出字幕组、分辨率、体积 | `get` |
+| 要装扩展 | 扩展的名字和来源 | `ext install` |
+| 签名者未受信任 | 签名者是谁 | `--trust-signer` |
+| 删任务时连文件一起删 | 要不要删文件 | `dl rm --delete-files` |
+
+## 选做法
 
 | 用户想要 | 走哪条 |
 |---|---|
-| 动画、电影、剧集的种子 | [A. 视频](#a-视频) |
-| 电子书、有声书、漫画、游戏 | [B. 书、漫画、游戏](#b-书漫画游戏) |
-| 从已装的在线源看或下 | [C. 在线源](#c-在线源) |
-| 手里已经有磁力链接、种子文件或网址 | [D. 已有链接](#d-已有链接) |
-| 以后出新集自动下 | [E. 追更](#e-追更) |
+| 动画、电影、剧集的种子 | [视频](#视频) |
+| 电子书、有声书、漫画、游戏 | [书籍漫画游戏](#书籍漫画游戏) |
+| 从已装的在线源看或下 | [在线源](#在线源) |
+| 手里已经有磁力链接、种子文件或网址 | [已有链接](#已有链接) |
+| 以后出新集自动下 | [追更](#追更) |
 
-## A. 视频
+## 视频
 
 ```bash
 fushi_cli anime search "作品名" --json
@@ -23,7 +42,7 @@ fushi_cli anime get TORRENT_ID --subtitles bestEffort --json
 - 选种看四点：标题与季数对得上、包含要的集、有人做种、体积合理。有几个都合适时，把字幕组、分辨率、体积列给用户选。
 - 搜不到就用 `--query` 换原文标题或罗马字。
 
-## B. 书、漫画、游戏
+## 书籍漫画游戏
 
 ```bash
 fushi_cli discover sources --json
@@ -31,9 +50,11 @@ fushi_cli discover search "书名" --domain book --json
 fushi_cli discover get RESULT_ID --json
 ```
 
-`--domain` 可选 `book`、`audiobook`、`manga`、`game`。下完会自动入库。服务器上的 EPUB / PDF 默认进书架；结果里 `canImportAsManga` 为 true 且用户说它是漫画时，`discover get` 加 `--as-manga`。 结果里 `canStream` 为 true 的有声书可以不下载直接听：`fushi_cli discover stream RESULT_ID --json` 把它放上书架并返回 `key`，再用 `fushi_cli library open KEY` 打开。
+`--domain` 可选 `book`、`audiobook`、`manga`、`game`。下完会自动入库。服务器上的 EPUB / PDF 默认进书架；结果里 `canImportAsManga` 为 true 且用户说它是漫画时，`discover get` 加 `--as-manga`。
 
-## C. 在线源
+结果里 `canStream` 为 true 的有声书可以不下载直接听：`fushi_cli discover stream RESULT_ID --json` 把它放上书架并返回 `key`，再用 `fushi_cli library open KEY` 打开。
+
+## 在线源
 
 ```bash
 fushi_cli source ls --kind manga --json
@@ -54,7 +75,7 @@ fushi_cli source dl SOURCE_ID URL --kind manga --chapters 1-10
 
 - 提示签名者未受信任时，把签名者告诉用户，用户同意后才加 `--trust-signer`。
 
-## D. 已有链接
+## 已有链接
 
 ```bash
 fushi_cli dl targets --json
@@ -64,7 +85,7 @@ fushi_cli dl add "D:\torrents\show.torrent" --kind movie --files 0,2 --json
 
 `--kind` 决定下完按什么入库，不要漏：视频用 `movie` 或 `tv`，其他用 `novel`、`audiobook`、`game`、`manga`。
 
-## E. 追更
+## 追更
 
 ```bash
 fushi_cli sub ls --json
@@ -77,7 +98,9 @@ fushi_cli sub items SUBSCRIPTION_ID --json
 - 已经有前几集时用 `--start-after`，否则会从头下。
 - 建好后马上 `sub check`，再看 `sub items`，确认匹配到的是对的作品和版本。
 
-## 看进度与验收
+## 验收
+
+看进度：
 
 ```bash
 fushi_cli dl get JOB_ID --json
@@ -85,10 +108,9 @@ fushi_cli dl detail JOB_ID --json
 fushi_cli dl retry JOB_ID
 ```
 
-- 一直没有速度，多半是没人做种，换一个资源，不要反复重试。
+- 一直没有速度，多半是没人做种，换一个资源。
 - 下完后用 `library ls --search` 确认已经入库，集数齐全。名字或季集认错时，接着做 [library.md](library.md)。
 - 视频没有字幕时，接着做 [subtitles.md](subtitles.md)。
-- `dl rm --delete-files` 会删掉文件，先问用户。
 
 ## MCP 对照
 
