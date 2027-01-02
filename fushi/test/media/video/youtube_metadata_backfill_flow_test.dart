@@ -412,12 +412,12 @@ void main() {
         CoverOrigin.autoFrame,
       );
     }
-    expect(
-      coversDir.listSync().where(
-        (FileSystemEntity f) => f.path.contains('.tmp.'),
-      ),
-      isEmpty,
-    );
+    final List<String> files = pathProviderDir
+        .listSync(recursive: true)
+        .map((FileSystemEntity f) => f.path)
+        .toList();
+    expect(files, contains(startsWith(coversDir.path)));
+    expect(files.where((String f) => f.contains('.tmp.')), isEmpty);
   });
 
   test('冷却偏好登记为设备本地状态，且视频库打开 / 刷新 / 关库接线完整', () {
