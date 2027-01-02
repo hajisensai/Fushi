@@ -1,9 +1,10 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart' show MethodDeclaration;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/backup_merge/backup_merge_engine.dart';
 
-import '../helpers/dart_decl_ast.dart' show DartSource;
+import '../helpers/dart_decl_ast.dart' show DartSource, DeclKind;
 
 /// BUG-816 regression guard (source scan): the LAN pairing `token` and sync
 /// baselines live in their OWN tables (`fushi_paired_peers` / `sync_baselines`),
@@ -160,9 +161,19 @@ void main() {
       reason: '整包备份不再带复习库整库快照（那会带上本机身份与私钥）',
     );
 
-    final String reapplyBody = DartSource.file(
+    final DartSource restore = DartSource.file(
       'lib/src/sync/backup_service/restore.part.dart',
-    ).bodyCode('_reapplyDeviceLocalTablesFromBak');
+    );
+    final MethodDeclaration reapply =
+        restore.declaration(
+              '_reapplyDeviceLocalTablesFromBak',
+              owner: 'BackupRestoreService',
+              kind: DeclKind.method,
+            )
+            as MethodDeclaration;
+    expect(reapply.isStatic, isTrue);
+    expect(reapply.returnType?.toSource(), 'Future<bool>');
+    final String reapplyBody = restore.code(reapply.body);
     expect(
       reapplyBody,
       contains('clearLegacySrsDeviceLocalTables'),

@@ -10,6 +10,7 @@
 // 本文件：widget 测试断言两阶段 UI（导入期遮罩 / 退出前确认按钮）+ 源码守卫锁住接线。
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart' show MethodInvocation;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -19,7 +20,7 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart'
     show FushiLinearProgressIndicator;
 
-import '../helpers/dart_decl_ast.dart' show DartSource;
+import '../helpers/dart_decl_ast.dart' show DartSource, nodesOf;
 
 void main() {
   group('BackupImportOverlayView（修①/修②：两阶段遮罩）', () {
@@ -312,9 +313,23 @@ void main() {
     });
 
     test('backup.part：先 beginBackupImport 再 closeDatabase（遮罩→关库顺序）', () {
+      // 只检查内层顺序会漏掉入口或辅助函数在确认前抢先换根、关库的情况。
+      final List<MethodInvocation> calls = nodesOf<MethodInvocation>(
+        backup.unit,
+      );
+      for (final String name in <String>[
+        'beginBackupValidating',
+        'beginBackupImport',
+        'swapDatabaseFiles',
+      ]) {
+        expect(
+          calls.where((MethodInvocation call) => call.methodName.name == name),
+          hasLength(1),
+          reason: '$name 只能在导入流程内调用一次',
+        );
+      }
       final String src = flow;
       final int beginIdx = src.indexOf('appModel.beginBackupImport()');
-      // 关库收在换库的唯一入口 swapDatabaseFiles 里（拍板 design-db-swap-handover）。
       final int closeIdx = src.indexOf(
         'await appModel.swapDatabaseFiles<void>(',
       );
