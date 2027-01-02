@@ -2847,6 +2847,41 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
         remoteState != null &&
         !remoteState.failed &&
         _remotePlaceholdersAllowed;
+    // #6352：本地书 / 纯 SRT 有声书刚通过同步或导入进入本帧列表，而远端占位态
+    // （snapState ?? _lastRemoteState）尚未完成重拉时，必须按当前帧实时本地键
+    // 立即去重（与视频库页 `_remoteEpisodesMirroredLocally` 同口径），否则本地卡与
+    // 陈旧远端占位卡会在网格中相邻出现两张同封面卡片，直到进出页面触发对账才恢复。
+    final Set<String> liveLocalBookKeys = <String>{
+      for (final MediaItem item in allEpubBooksForBorrow)
+        if (_parseBookKey(item.mediaIdentifier)
+            case final String k) ...<String>[
+          k,
+          if (_epubUidByKey[k] case final String uid when uid.isNotEmpty) uid,
+        ],
+      for (final SrtBook srt in allSrtBooks)
+        if (srt.bookKey.isNotEmpty) srt.bookKey,
+    };
+    final Set<String> liveLocalSrtUids = <String>{
+      for (final SrtBook srt in allSrtBooks) srt.uid,
+    };
+    bool isRemoteBookMirroredLocally(RemoteBookInfo b) {
+      if (liveLocalBookKeys.contains(sanitizeTtuFilename(b.title))) return true;
+      final String? hostKey = b.bookKey;
+      if (hostKey != null &&
+          hostKey.isNotEmpty &&
+          liveLocalBookKeys.contains(hostKey)) {
+        return true;
+      }
+      if (liveLocalBookKeys.contains(b.downloadId)) return true;
+      if (b.hasMangaChapters &&
+          liveLocalBookKeys.contains(
+            InterconnectMangaCatalog.localBookKeyFor(b.downloadId),
+          )) {
+        return true;
+      }
+      return false;
+    }
+
     // BUG-2327：远端占位卡同样过搜索——它们与本地卡混排在同一网格里，搜索时
     // 本地卡被裁、远端卡还满屏，用户看到的就是「搜索不生效」。
     final List<RemoteBookInfo> remoteBooks = <RemoteBookInfo>[
@@ -2855,6 +2890,7 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
           // 对端上锁的书（本次会话未解锁）不出占位卡。
           if (!deletes.hidesBook(remoteState, b) &&
               !_landedRemoteDownloadIds.contains(b.downloadId) &&
+              !isRemoteBookMirroredLocally(b) &&
               !visibility.hidesRemoteBook(b) &&
               _matchesShelfSearch(<String>[b.title]))
             b,
@@ -2865,6 +2901,7 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
       if (showRemote)
         for (final RemoteAudiobookInfo b in remoteState.srtAudiobooks)
           if (!deletes.hidesSrt(remoteState, b) &&
+              !liveLocalSrtUids.contains(b.identity) &&
               !visibility.hidesRemoteAudiobook(b) &&
               _matchesShelfSearch(<String>[b.title ?? b.identity]))
             b,
@@ -2904,6 +2941,7 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
             for (final RemoteBookInfo b in remoteState.books)
               if (!deletes.hidesBook(remoteState, b) &&
                   !_landedRemoteDownloadIds.contains(b.downloadId) &&
+                  !isRemoteBookMirroredLocally(b) &&
                   !visibility.hidesRemoteBook(b))
                 b,
         ],
@@ -2911,6 +2949,7 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
           if (showRemote)
             for (final RemoteAudiobookInfo b in remoteState.srtAudiobooks)
               if (!deletes.hidesSrt(remoteState, b) &&
+                  !liveLocalSrtUids.contains(b.identity) &&
                   !visibility.hidesRemoteAudiobook(b))
                 b,
         ],
@@ -3306,16 +3345,19 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
               isWideItem: (int i) => groups[i].collection != null,
               itemBuilder:
                   (BuildContext context, int i, FushiCoverBlockSize size) =>
-                      FushiCoverBlockScope(
-                        size: size,
-                        child: ShelfGridCellInset(
-                          inset: 0,
-                          child: LibraryReorderCell(
-                            index: i,
-                            child: _buildShelfGroupCard(
-                              groups[i],
-                              epubCoverUrisByBookKey,
-                              block: size,
+                      KeyedSubtree(
+                        key: ValueKey<String>(unitKeys[i]),
+                        child: FushiCoverBlockScope(
+                          size: size,
+                          child: ShelfGridCellInset(
+                            inset: 0,
+                            child: LibraryReorderCell(
+                              index: i,
+                              child: _buildShelfGroupCard(
+                                groups[i],
+                                epubCoverUrisByBookKey,
+                                block: size,
+                              ),
                             ),
                           ),
                         ),
@@ -3338,6 +3380,9 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     required List<String> unitKeys,
     required bool dragReorderable,
   }) {
+    final Map<String, int> unitIndexByKey = <String, int>{
+      for (int i = 0; i < unitKeys.length; i++) unitKeys[i]: i,
+    };
     return <Widget>[
       // 2026-10-25 库页定版：书架 / 漫画库的条目材质是光面书皮（单本）/ 扇形
       // （合集），墨水屏由 [shelfCoverMaterialOf] 自动退回描边封面框。只包网格：
@@ -3359,7 +3404,14 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
                   childAspectRatio: cellAspectRatio,
                 ),
                 itemCount: groups.length,
+                findChildIndexCallback: (Key key) {
+                  if (key is ValueKey<String>) {
+                    return unitIndexByKey[key.value];
+                  }
+                  return null;
+                },
                 itemBuilder: (_, int i) => FushiStaggeredEntrance(
+                  key: ValueKey<String>(unitKeys[i]),
                   index: i,
                   child: LibraryReorderCell(
                     index: i,
