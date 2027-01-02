@@ -1441,7 +1441,9 @@ class AppModel
     );
   }
 
-  /// 媒体源共享的数据库引用：本代关闭时清掉（只清仍指向本代连接的那份）。
+  /// 媒体源共享的数据库引用：本代关闭时只撤活跃连接（[MediaSource.detachDatabase]），
+  /// 不再接受 SQL 与偏好写入/重载；已装载的偏好读快照归 [_mediaSourcePrefsSlot] 管，
+  /// 与 [prefsRepo] 同寿命（[PrefsCore.dispose] 保证关库后缓存仍可读）。
   void _attachMediaSourceDatabase(DatabaseSession session) {
     session.own<FushiDatabase>(
       () {
@@ -1449,7 +1451,7 @@ class AppModel
         MediaSource.setDatabase(database);
         return database;
       },
-      MediaSource.clearDatabase,
+      MediaSource.detachDatabase,
       label: 'MediaSource.setDatabase',
     );
   }
@@ -1700,6 +1702,13 @@ class AppModel
   @loadState
   PreferencesRepository? _prefsRepo;
 
+  /// 媒体源偏好读缓存槽位：与 [_prefsRepo] 同寿命（登记在 [_processLifetime] 上），
+  /// 下一代经 [_adoptLoadedPrefs] 整体替换，[dispose] 时撤掉。
+  final OwnedSlot<PrefsCore> _mediaSourcePrefsSlot = OwnedSlot<PrefsCore>(
+    'mediaSourcePrefs',
+    MediaSource.releasePreferences,
+  );
+
   /// 唯一的赋值口：只收已装载的仓库（没装载就交出 = 门放行后一读就抛），先
   /// `await loadFromDb()`（或 `core.load()`）再交出。
   ///
@@ -1708,6 +1717,10 @@ class AppModel
   void _adoptLoadedPrefs(PreferencesRepository repo) {
     repo.core.requireLoaded();
     _prefsRepo = repo;
+    _mediaSourcePrefsSlot.replace(_processLifetime, () {
+      MediaSource.retainPreferences(repo.core, ownedBy: repo.usesDatabase);
+      return repo.core;
+    });
     // 分词 / 匹配长度的扫描窗口按当前查词语言取出厂值（[FushiDicts.scanLengthReader]）。
     repo.lookupLanguageReader = () => effectiveLookupLanguage();
     // 要用户自备凭据的游戏资料源现取这一代偏好（没填就不发请求）。

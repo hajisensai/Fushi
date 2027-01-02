@@ -115,12 +115,53 @@ abstract class MediaSource {
   /// any source is initialised.
   static FushiDatabase? _sharedDb;
 
+  /// 已装载偏好缓存的独立引用（由 [AppModel._adoptLoadedPrefs] 经
+  /// [retainPreferences] 交出，与 `AppModel.prefsRepo` 同寿命）。关库 / 换库途中
+  /// [_sharedDb] 立即清空（停止后续 SQL 与偏好写入/重载），而 [PrefsCore.dispose]
+  /// 保证已装载缓存仍可读——已挂载的查词弹窗层与页面在退出帧里重建时读到的仍是
+  /// 真实用户偏好，不会误抛「在接数据库之前被读写」，也不会退回假默认值。
+  static PrefsCore? _retainedPrefs;
+
+  /// [_retainedPrefs] 所属连接的归属判据，供测试夹具调 [clearDatabase] 时一并撤干净。
+  static bool Function(FushiDatabase db)? _retainedPrefsOwnedBy;
+
   /// Call from [AppModel.initialise] before initialising media sources.
   static void setDatabase(FushiDatabase db) => _sharedDb = db;
 
-  /// [setDatabase] 的反向：[db] 这一代连接关闭时调，只清仍指向它的那份。
-  static void clearDatabase(FushiDatabase db) {
+  /// [setDatabase] 的反向（会话关闭用）：[db] 这一代连接开始关闭时只撤活跃连接，
+  /// 停止后续 SQL 与偏好写入/重载；若已经 [retainPreferences] 交出过已装载的偏好缓存，
+  /// 同步读继续走它（与 `AppModel.prefsRepo` 同口径），直到下一代替换或 [releasePreferences]。
+  static void detachDatabase(FushiDatabase db) {
     if (identical(_sharedDb, db)) _sharedDb = null;
+  }
+
+  /// 测试夹具的完全清理：[detachDatabase] 之外，若保留的偏好缓存也属于 [db] 则一并清掉，
+  /// 避免没有走 `AppModel.dispose` 的测试把缓存漏到后续用例。
+  static void clearDatabase(FushiDatabase db) {
+    detachDatabase(db);
+    if (_retainedPrefsOwnedBy?.call(db) ?? false) {
+      _retainedPrefs = null;
+      _retainedPrefsOwnedBy = null;
+    }
+  }
+
+  /// 登记一份已装载的共享偏好缓存（由 `AppModel._adoptLoadedPrefs` 调用）。
+  /// 没装载的 [PrefsCore] 会在入口直接抛 [PrefsNotLoadedError]。
+  static void retainPreferences(
+    PrefsCore prefs, {
+    bool Function(FushiDatabase db)? ownedBy,
+  }) {
+    prefs.requireLoaded();
+    _retainedPrefs = prefs;
+    _retainedPrefsOwnedBy = ownedBy;
+  }
+
+  /// [retainPreferences] 的反向（`AppModel.dispose` 调用）：只清仍指向 [prefs] 的那份。
+  static void releasePreferences(PrefsCore prefs) {
+    if (identical(_retainedPrefs, prefs)) {
+      _retainedPrefs = null;
+      _retainedPrefsOwnedBy = null;
+    }
   }
 
   /// 测试夹具判「来源偏好接没接库」（没接就由测试显式接一份内存库）。
@@ -137,10 +178,21 @@ abstract class MediaSource {
   /// 副本——本类只是它上面 `src:<uniqueKey>:` 命名空间的视图，所以切 Profile、别的进程
   /// 改过、作品会话进出之后不存在「来源缓存还没刷新」这一态。
   ///
-  /// 没接数据库（[setDatabase] 之前、[clearDatabase] 之后）就读写直接抛，与
-  /// `PrefsCore` 没装载就读同口径：没有「落到进程内存、读默认值、写不落库」的回退分支。
+  /// 写 / 重载只走活跃连接 [_prefs]；没接数据库（[setDatabase] 之前、[detachDatabase] /
+  /// [clearDatabase] 之后）直接抛，没有「落到进程内存、读默认值、写不落库」的回退分支。
   /// 测试显式 [setDatabase] 一个内存库。
   static PrefsCore get _prefs => appPrefsCore(_preferenceDatabase);
+
+  /// 同步读入口：活跃连接优先（换代后新连接没装载前仍抛 [PrefsNotLoadedError]，绝不拿
+  /// 上一代充数）；连接已开始关闭而 [AppModel.prefsRepo] 仍持有已装载快照时继续读它；
+  /// 两者皆无则与 [_prefs] 同口径抛 [InvariantError]。
+  static PrefsCore get _readPrefs {
+    final FushiDatabase? db = _sharedDb;
+    if (db != null) return appPrefsCore(db);
+    final PrefsCore? retained = _retainedPrefs;
+    if (retained != null) return retained;
+    return _prefs;
+  }
 
   static FushiDatabase get _preferenceDatabase {
     final FushiDatabase? db = _sharedDb;
@@ -175,7 +227,7 @@ abstract class MediaSource {
 
   /// Get the preference value for a certain parameter [key] for this source.
   T getPreference<T>({required String key, required T defaultValue}) {
-    final Object? value = _prefs.getUntyped(_dbPrefKey(key));
+    final Object? value = _readPrefs.getUntyped(_dbPrefKey(key));
     if (value is T) return value;
     if (T == double && value is int) return value.toDouble() as T;
     return defaultValue;
@@ -187,7 +239,7 @@ abstract class MediaSource {
   /// 默认按平台（Windows/Linux false）、触摸半边默认 true。
   @protected
   T? readStoredPreference<T>(String key) {
-    final Object? value = _prefs.getUntyped(_dbPrefKey(key));
+    final Object? value = _readPrefs.getUntyped(_dbPrefKey(key));
     return value is T ? value : null;
   }
 
