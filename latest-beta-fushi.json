@@ -38,6 +38,16 @@
       "dbSchemaVersion": 195
     },
     {
+      "name": "fushi-3.5.0-beta.42325-linux-x86_64.flatpak",
+      "browser_download_url": "https://github.com/hajisensai/Fushi/releases/download/v3.5.0-beta.42325/fushi-3.5.0-beta.42325-linux-x86_64.flatpak",
+      "releaseSequence": 42325,
+      "tag": "v3.5.0-beta.42325",
+      "version": "3.5.0-beta.42325",
+      "size": 274141664,
+      "sha256": "a8887adae49665826e1d996ce3a0cf077bb453c06d6733814472abc2d6a0338c",
+      "dbSchemaVersion": 195
+    },
+    {
       "name": "fushi-3.5.0-beta.42325-macos-arm64.dmg",
       "browser_download_url": "https://github.com/hajisensai/Fushi/releases/download/v3.5.0-beta.42325/fushi-3.5.0-beta.42325-macos-arm64.dmg",
       "releaseSequence": 42325,
