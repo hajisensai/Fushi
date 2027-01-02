@@ -9,6 +9,12 @@ const kGreenUnitFile = '.unit-already-green';
 // This separate stop signal never counts as a completed shard.
 const kMovedUnitFile = '.unit-pr-moved';
 const kMovedUnitReason = 'pull request moved to a different commit';
+
+/// Left by a dist_test run in its output directory once at most one in
+/// [kHandedOutShare] of its suites still waits for a machine: the gate starts
+/// the next unit then, not when the last re-run of this one is in (BUG-7126).
+const String kHandedOutFile = '.suites-handed-out';
+const int kHandedOutShare = 10;
 const kGreenUnitReason = 'matching unit already passed on this commit';
 
 bool isGreenWatchUnit(String? outputDir, Map<String, String> env) =>

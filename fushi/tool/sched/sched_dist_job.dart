@@ -49,6 +49,8 @@ import '../test_flow/hosted_queue.dart'
         kHostedStartedFile,
         kHostedYieldReason,
         kGreenUnitFile,
+        kHandedOutFile,
+        kHandedOutShare,
         kGreenUnitReason,
         kMovedUnitFile,
         kMovedUnitReason;
@@ -1118,6 +1120,11 @@ class _Red {
   /// The machines the re-run out now is kept off besides the red one.
   Set<String> spared = <String>{};
 
+  /// A re-run of it is out. Each red goes on by itself as soon as its own is
+  /// back: in rounds, one slow machine's held up what was asked for all the
+  /// others (BUG-7126).
+  bool out = false;
+
   /// No machine but one already green can take it: that one again.
   bool sameAgain = false;
 
@@ -1237,6 +1244,10 @@ class _TestJob {
   late final SchedJobHandle _handle;
   final Map<int, _Unit> _units = <int, _Unit>{};
   final Set<int> _pending = <int>{};
+
+  /// The suites no machine has taken yet ([_handedOut]).
+  final Set<int> _waiting = <int>{};
+  bool _saidHandedOut = false;
   int _nextUnit = 1;
   int _nextBatch = 1;
 
@@ -1378,7 +1389,22 @@ class _TestJob {
     );
     _units[unit.id] = unit;
     _pending.add(unit.id);
+    if (purpose != _Purpose.rerun) _waiting.add(unit.id);
     return unit;
+  }
+
+  /// [ids] are at a machine, or have none. Once next to nothing of the run
+  /// waits for one any more, says so to whoever feeds the machines one run
+  /// after another ([kHandedOutFile]): what is left is a tail no other run
+  /// has to wait for.
+  void _handedOut(Iterable<int> ids) {
+    _waiting.removeAll(ids);
+    if (_saidHandedOut ||
+        _waiting.length * kHandedOutShare > plan.units.length) {
+      return;
+    }
+    _saidHandedOut = true;
+    File('${log.dir.path}/$kHandedOutFile').writeAsStringSync('');
   }
 
   void _on(SchedJobEvent e) {
@@ -1397,6 +1423,7 @@ class _TestJob {
         if (!_handle.localBegan(e.task)) return;
         final SchedLocalTask task = SchedLocalTask(e.task);
         _localTasks[e.task] = task;
+        _handedOut(e.units);
         late final Future<void> flow;
         flow = _runLocal(e, task).whenComplete(() => _localFlows.remove(flow));
         _localFlows.add(flow);
@@ -1417,6 +1444,7 @@ class _TestJob {
           DateTime.now(),
         );
         _remote[e.task] = t;
+        _handedOut(e.units);
         log.say(
           '[${schedSlotLabel(e.node, e.slot)}] batch ${t.batch}: ${e.units.length} suite(s)',
         );
@@ -2192,6 +2220,7 @@ class _TestJob {
   void _unplaceable(SchedUnplaceable e) {
     final List<_Unit> instead = <_Unit>[];
     for (final int id in e.units) {
+      _handedOut(<int>[id]);
       if (!_pending.remove(id)) continue;
       final _Unit u = _units[id]!;
       if (_instead.contains(id)) {
@@ -2243,8 +2272,11 @@ class _TestJob {
   /// After every change: asks for the classification re-runs once all
   /// first results are in, and ends the job once those are in too.
   void _advance() {
-    if (_over || _pending.isNotEmpty || _localTasks.isNotEmpty) return;
-    if (_askReruns()) return;
+    if (_over) return;
+    if (_pending.any((int id) => _units[id]!.purpose != _Purpose.rerun)) return;
+    if (_reds == null && _localTasks.isNotEmpty) return;
+    _askReruns();
+    if (_pending.isNotEmpty || _localTasks.isNotEmpty) return;
     unawaited(_finish());
   }
 
@@ -2296,13 +2328,14 @@ class _TestJob {
   /// was red on: until it is red again, or green as often as it takes for the
   /// red to be that machine's own (dist_node_fault.dart), or nobody can say.
   /// One at a time per suite, so that each is a batch of its own, and a real
-  /// red costs one. False when none is asked for.
-  bool _askReruns() {
+  /// red costs one.
+  void _askReruns() {
     final List<_Red> open = <_Red>[
       for (final _Red red in _reds ??= _firstReds())
-        if (!red.closed && (red.others.isEmpty || red.verdict.open)) red,
+        if (!red.out && !red.closed && (red.others.isEmpty || red.verdict.open))
+          red,
     ];
-    if (open.isEmpty) return false;
+    if (open.isEmpty) return;
     final List<_Unit> asked = <_Unit>[
       for (final _Red red in open)
         _add(
@@ -2327,7 +2360,7 @@ class _TestJob {
     // A unit has one node to avoid per message: the others go ahead of it, so
     // that they are known before it can be placed.
     for (final _Unit u in asked) {
-      final _Red red = u.red!;
+      final _Red red = u.red!..out = true;
       red.spared = red.sameAgain
           ? <String>{}
           : <String>{for (final DistSuiteRun g in red.verdict.greens) g.node};
@@ -2339,7 +2372,6 @@ class _TestJob {
       <SchedUnit>[for (final _Unit u in asked) u.sched],
       avoid: <int, String>{for (final _Unit u in asked) u.id: u.red!.run.node},
     );
-    return true;
   }
 
   /// Whether [red]'s next run has to be on its own platform, where alone a
@@ -2354,6 +2386,7 @@ class _TestJob {
               red.run.platform == distHostPlatform()));
 
   DistRerunOutcome _rerunSaid(_Red red, DistBatchResult r) {
+    red.out = false;
     if (r.infraError != null) {
       if (!red.verdict.open) return DistRerunOutcome.redOnBoth;
       _wasted(red, 'the re-run on ${r.worker} came to nothing');
@@ -2390,6 +2423,7 @@ class _TestJob {
   /// The scheduler has no node for [red]'s re-run: one it was green on again,
   /// or, for the report, one of any platform; else it stays red.
   void _noRerunNode(_Red red, String why) {
+    red.out = false;
     if (red.spared.isNotEmpty) {
       red.sameAgain = true;
       return;

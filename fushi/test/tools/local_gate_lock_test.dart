@@ -101,6 +101,40 @@ ProcessResult _git(String cwd, List<String> args) {
 }
 
 void main() {
+  test('a live run says what it is at and for how long, and where its time '
+      'went (BUG-7125)', () {
+    final Directory dir = Directory.systemTemp.createTempSync('fushi_now_');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final GateRunLock lock =
+        (acquireGateRunLock(dir: dir, sha: _sha) as GateLockAcquired).lock;
+    lock
+      ..begin('setup')
+      ..end('setup')
+      ..begin('tests')
+      ..begin('unit 3');
+    final List<String> now = gatesNow(
+      dir,
+      now: DateTime.now().add(const Duration(minutes: 5)),
+      held: (Directory _, String sha) => sha == _sha,
+    );
+    expect(now.first, allOf(contains(_sha.substring(0, 12)), contains('5m')));
+    expect(now.skip(1), <Matcher>[
+      startsWith('  tests: 5m'),
+      startsWith('  unit 3: 5m'),
+    ]);
+    expect(lock.timeTable().map((String l) => l.split('  ').last), <String>[
+      'setup',
+      'tests',
+      'unit 3',
+    ]);
+    expect(gatesNow(dir, held: (Directory _, String _) => false), isEmpty);
+    lock.release();
+    expect(
+      dir.listSync().where((FileSystemEntity e) => e.path.endsWith('.now')),
+      isEmpty,
+    );
+  });
+
   late Directory scratch;
   late Directory locks;
   setUp(() {

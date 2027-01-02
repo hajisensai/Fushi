@@ -395,81 +395,93 @@ void main() {
     }
   });
 
-  test(
-    '$_script --print-dart：设了 FLUTTER_ROOT、PATH 上没有 flutter 也选中 SDK 自带的 dart',
-    () {
-      final Directory sdk = Directory.systemTemp.createTempSync(
-        'fushi_fake_sdk',
+  test('$_script --print-dart：设了 FLUTTER_ROOT、PATH 上没有 flutter 也选中 SDK 自带的 dart', () {
+    final Directory sdk = Directory.systemTemp.createTempSync('fushi_fake_sdk');
+    addTearDown(() => sdk.deleteSync(recursive: true));
+    final File dart = File('${sdk.path}/bin/dart')
+      ..createSync(recursive: true)
+      ..writeAsStringSync('#!/bin/sh\n');
+    if (!Platform.isWindows) {
+      expect(Process.runSync('chmod', <String>['+x', dart.path]).exitCode, 0);
+    }
+    final String bash = Platform.isWindows
+        ? resolveBash()
+        : (Process.runSync('sh', <String>['-c', 'command -v bash']).stdout
+                  as String)
+              .trim();
+    // PATH 只剩 bash 自己所在的目录（Windows：Git 的 bin/，没有 flutter），选择只能靠 FLUTTER_ROOT。
+    final String path = Platform.isWindows
+        ? File(bash).parent.path
+        : '/usr/bin:/bin';
+    // 脚本先认本 checkout 的 SDK 条目记录（<脚本>/../.dart_tool/fushi_flutter_root，
+    // flutter_sdk_store.dart 写）：跑一份放在临时「仓库」里的副本，记录由本用例控制，
+    // 不受真 checkout 的条目影响。
+    final String repo = '${sdk.path}/repo';
+    File(
+      '../$_script',
+    ).copySync((File('$repo/$_script')..createSync(recursive: true)).path);
+    String printDart() {
+      // Windows 上 FLUTTER_ROOT 是反斜杠路径（CI 的 flutter-action、bootstrap.ps1 都这么设），POSIX 上
+      // 是正斜杠路径：两种都得原样认出来（2026-12：`${FLUTTER_ROOT//\//}` 把 POSIX 路径的 / 全删了）。
+      final ProcessResult printed = Process.runSync(
+        bash,
+        <String>['$repo/$_script'.replaceAll(r'\', '/'), '--print-dart'],
+        workingDirectory: repo,
+        environment: <String, String>{'FLUTTER_ROOT': sdk.path, 'PATH': path},
       );
-      addTearDown(() => sdk.deleteSync(recursive: true));
-      final File dart = File('${sdk.path}/bin/dart')
-        ..createSync(recursive: true)
-        ..writeAsStringSync('#!/bin/sh\n');
-      if (!Platform.isWindows) {
-        expect(Process.runSync('chmod', <String>['+x', dart.path]).exitCode, 0);
-      }
-      final String bash = Platform.isWindows
-          ? resolveBash()
-          : (Process.runSync('sh', <String>['-c', 'command -v bash']).stdout
-                    as String)
-                .trim();
-      // PATH 只剩 bash 自己所在的目录（Windows：Git 的 bin/，没有 flutter），选择只能靠 FLUTTER_ROOT。
-      final String path = Platform.isWindows
-          ? File(bash).parent.path
-          : '/usr/bin:/bin';
-      // 脚本先认本 checkout 的 SDK 条目记录（<脚本>/../.dart_tool/fushi_flutter_root，
-      // flutter_sdk_store.dart 写）：跑一份放在临时「仓库」里的副本，记录由本用例控制，
-      // 不受真 checkout 的条目影响。
-      final String repo = '${sdk.path}/repo';
-      File(
-        '../$_script',
-      ).copySync((File('$repo/$_script')..createSync(recursive: true)).path);
-      String printDart() {
-        // Windows 上 FLUTTER_ROOT 是反斜杠路径（CI 的 flutter-action、bootstrap.ps1 都这么设），POSIX 上
-        // 是正斜杠路径：两种都得原样认出来（2026-12：`${FLUTTER_ROOT//\//}` 把 POSIX 路径的 / 全删了）。
-        final ProcessResult printed = Process.runSync(
-          bash,
-          <String>['$repo/$_script'.replaceAll(r'\', '/'), '--print-dart'],
-          workingDirectory: repo,
-          environment: <String, String>{'FLUTTER_ROOT': sdk.path, 'PATH': path},
-        );
-        expect(printed.exitCode, 0, reason: '${printed.stderr}');
-        return (printed.stdout as String).trim();
-      }
+      expect(printed.exitCode, 0, reason: '${printed.stderr}');
+      return (printed.stdout as String).trim();
+    }
 
-      final String fromRoot = '${sdk.path.replaceAll(r'\', '/')}/bin/dart';
-      expect(printDart(), fromRoot, reason: '没有条目记录：选 FLUTTER_ROOT 的 dart');
+    final String fromRoot = '${sdk.path.replaceAll(r'\', '/')}/bin/dart';
+    expect(printDart(), fromRoot, reason: '没有条目记录：选 FLUTTER_ROOT 的 dart');
 
-      // 记录指向完整条目（清单最后写）：条目的 dart 胜过 FLUTTER_ROOT。
-      final String entry = '${sdk.path.replaceAll(r'\', '/')}/entry';
-      final File entryDart = File('$entry/bin/dart')
-        ..createSync(recursive: true)
-        ..writeAsStringSync('#!/bin/sh\n');
-      if (!Platform.isWindows) {
-        expect(
-          Process.runSync('chmod', <String>['+x', entryDart.path]).exitCode,
-          0,
-        );
-      }
-      File('$repo/.dart_tool/fushi_flutter_root')
-        ..createSync(recursive: true)
-        ..writeAsStringSync('$entry\n');
-      expect(printDart(), fromRoot, reason: '条目没有清单（没建完）：不认，落回 FLUTTER_ROOT');
-      File('$entry/bin/cache/fushi-sdk-entry.json')
-        ..createSync(recursive: true)
-        ..writeAsStringSync('{}');
-      expect(printDart(), '$entry/bin/dart', reason: '完整条目优先于 FLUTTER_ROOT');
-
-      final String analyze = read('tool/analyze_standalone.sh');
+    // 记录指向完整条目（清单最后写）：条目的 dart 胜过 FLUTTER_ROOT。
+    final String entry = '${sdk.path.replaceAll(r'\', '/')}/entry';
+    final File entryDart = File('$entry/bin/dart')
+      ..createSync(recursive: true)
+      ..writeAsStringSync('#!/bin/sh\n');
+    if (!Platform.isWindows) {
       expect(
-        analyze,
-        contains('tool/pub_get_standalone.sh" --print-dart'),
-        reason:
-            'tool/analyze_standalone.sh 要经 $_script --print-dart 取 dart，SDK 选择不另抄一份',
+        Process.runSync('chmod', <String>['+x', entryDart.path]).exitCode,
+        0,
       );
-      expect(analyze, isNot(contains('FLUTTER_ROOT')));
-    },
-  );
+    }
+    File('$repo/.dart_tool/fushi_flutter_root')
+      ..createSync(recursive: true)
+      ..writeAsStringSync('$entry\n');
+    expect(printDart(), fromRoot, reason: '条目没有清单（没建完）：不认，落回 FLUTTER_ROOT');
+    File('$entry/bin/cache/fushi-sdk-entry.json')
+      ..createSync(recursive: true)
+      ..writeAsStringSync('{}');
+    expect(printDart(), '$entry/bin/dart', reason: '完整条目优先于 FLUTTER_ROOT');
+
+    // SDK 里有自带的 dart 就用它：启动器要先抢整份 SDK 的启动锁，抢不到会一声不吭地一直等（BUG-7125）。
+    final File bundled =
+        File(
+            '$entry/bin/cache/dart-sdk/bin/dart${Platform.isWindows ? '.exe' : ''}',
+          )
+          ..createSync(recursive: true)
+          ..writeAsStringSync('#!/bin/sh\n');
+    if (!Platform.isWindows) {
+      Process.runSync('chmod', <String>['+x', bundled.path]);
+    }
+    File('../tool/git_hooks/git_env.sh').copySync(
+      (File(
+        '$repo/tool/git_hooks/git_env.sh',
+      )..createSync(recursive: true)).path,
+    );
+    expect(printDart(), bundled.path, reason: '条目自带的 dart 胜过它的启动器');
+
+    final String analyze = read('tool/analyze_standalone.sh');
+    expect(
+      analyze,
+      contains('tool/pub_get_standalone.sh" --print-dart'),
+      reason:
+          'tool/analyze_standalone.sh 要经 $_script --print-dart 取 dart，SDK 选择不另抄一份',
+    );
+    expect(analyze, isNot(contains('FLUTTER_ROOT')));
+  });
 
   test('每个装依赖的入口都调 $_script', () {
     for (final MapEntry<String, String> e in _resolvers.entries) {

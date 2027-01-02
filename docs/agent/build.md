@@ -93,6 +93,8 @@ flutter build apk --release --target-platform android-arm64 --split-per-abi
 
 ### 新 worktree 第一次 flutter test（2026-11-20）
 
+初始化卡住时先看 `<检出>/.dart_tool/fushi_setup_steps.jsonl`，或在本仓任何检出里跑 `dart tool/heavy.dart --status`：每一步什么时候开始、慢的时候在等什么（网络、锁、本机编译）、在等哪把锁和谁拿着都写在里面（`tool/setup_steps.ps1` / `setup_steps.sh` 写，`fushi/tool/test_flow/setup_steps.dart` 读，BUG-7125）。新增一步就先调 `Write-SetupStep` / `setup_step`；跑在初始化里的 Dart 工具拿文件锁用 `test_flow/said_lock.dart` 的 `lockSaying`，不直接 `FileLock.blocking*`。初始化里不经 SDK 的启动器（`bin/dart`、`bin/flutter` 和它们的 `.bat`）起 Dart：启动器先抢整份 SDK 的启动锁，全机的检出共用它，抢不到时不出声地一直等。
+
 `tool/setup_worktree.ps1` 在 bootstrap 之后跑 `fushi/tool/worktree_seed.dart` 的两步，都只影响速度，不影响结果；失败时打黄字、退出码原样报出，worktree 照常可用。
 
 - **以前那条「从兄弟 worktree 拷 `fushi/build/test_cache` 的 dill」预热已删除**：它从来没起作用。`test/flutter_test_config.dart` import 了 `package:fushi`，所以任何 fushi 测试编出的 dill 都带源 worktree 绝对路径下的 fushi/lib、packages/*、third_party/*。front_end（Dart 3.13.5 `incremental_compiler.dart` 的 `_initializeFromDill`）发现某个 `package:` 库的路径和本 worktree 的 package_config 对不上，就抛 `PackageChangedError`，被静默吞掉，然后**丢掉整份 dill 冷编**。旧注释里「只重编路径不同的库、复用 SDK 与 pub 部分」的说法是错的；每个 worktree 白拷约 680 MB，首编反而更慢（实测 86 s，冷编 72 s）。

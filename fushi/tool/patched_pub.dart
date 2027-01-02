@@ -48,6 +48,7 @@ import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
 
+import 'test_flow/said_lock.dart';
 import 'test_flow/sha256_hex.dart';
 
 /// Repo-relative directory holding the per-checkout links (gitignored via `.dart_tool/`).
@@ -613,11 +614,15 @@ Future<void> linkAll(PatchedPubEnv env) async {
   final List<PatchTarget> targets = readTargets(env.repoRoot);
   final Directory linkDir = Directory('${env.repoRoot}/$kLinkDir')
     ..createSync(recursive: true);
-  final RandomAccessFile lock = File(
-    '${env.repoRoot}/$kLinkDir.lock',
-  ).openSync(mode: FileMode.append);
+  final String lockPath = '${env.repoRoot}/$kLinkDir.lock';
+  final RandomAccessFile lock = File(lockPath).openSync(mode: FileMode.append);
   try {
-    lock.lockSync(FileLock.blockingExclusive);
+    lockSaying(
+      lock,
+      path: lockPath,
+      what: 'the patched packages of this checkout being linked',
+      log: env.log,
+    );
     await withStoreShared(env, () async {
       await _linkAllLocked(env, targets, linkDir);
       _registerCheckout(env, targets);
@@ -849,11 +854,16 @@ Future<T> withStoreShared<T>(
   Future<T> Function() body,
 ) async {
   Directory(env.store).createSync(recursive: true);
-  final RandomAccessFile lock = File(
-    '${env.store}/$_gcLockName',
-  ).openSync(mode: FileMode.append);
+  final String lockPath = '${env.store}/$_gcLockName';
+  final RandomAccessFile lock = File(lockPath).openSync(mode: FileMode.append);
   try {
-    lock.lockSync(FileLock.blockingShared);
+    lockSaying(
+      lock,
+      path: lockPath,
+      what: 'the store of patched packages being cleaned up',
+      shared: true,
+      log: env.log,
+    );
     return await body();
   } finally {
     lock.closeSync();

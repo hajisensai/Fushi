@@ -35,3 +35,22 @@ fushi_use_sdk_entry() {
   export FLUTTER_ROOT="$entry"
   export PATH="$posix/bin:$PATH"
 }
+
+# fushi_flutter_tool <args>: the flutter tool of the entry in FLUTTER_ROOT,
+# started as its launcher starts it (bin/internal/shared.{sh,bat}) but without
+# the launcher: that one first takes the SDK's lock, shared by every checkout of
+# the machine, and waits for it without end (BUG-7125). What it is for, bringing
+# the tool up to date, an entry does not need: it is recorded only once it is
+# built. One without a compiled tool still starts by the launcher, which makes it.
+fushi_flutter_tool() {
+  local root="${FLUTTER_ROOT//\\//}" dart
+  for dart in "$root/bin/cache/dart-sdk/bin/dart.exe" "$root/bin/cache/dart-sdk/bin/dart" ""; do
+    [ -z "$dart" ] || [ ! -x "$dart" ] || break
+  done
+  if [ -z "$dart" ] || [ ! -f "$root/bin/cache/flutter_tools.snapshot" ]; then
+    flutter "$@"
+    return
+  fi
+  "$dart" "--packages=$root/packages/flutter_tools/.dart_tool/package_config.json" \
+    "$root/bin/cache/flutter_tools.snapshot" "$@"
+}

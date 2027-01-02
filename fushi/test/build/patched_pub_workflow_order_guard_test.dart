@@ -327,7 +327,7 @@ runs:
         'tool/bootstrap.ps1',
         _code(read('tool/bootstrap.ps1')),
         'ci/apply-patches.sh',
-        r'& $flutter pub get',
+        r'& $flutterProgram @flutterArgs',
       );
       ordered(
         'fushi/tool/dist_test/worker_prepare.sh',

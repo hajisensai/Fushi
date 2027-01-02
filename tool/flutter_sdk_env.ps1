@@ -43,3 +43,34 @@ function Use-FushiFlutterSdk {
     $launcher = if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) { 'flutter.bat' } else { 'flutter' }
     return (Join-Path $bin $launcher)
 }
+
+# The Dart binary of the SDK at $SdkRoot, never its launcher (bin/dart.bat): the
+# launcher first takes the SDK's lock, which every checkout on the machine
+# shares, and spins for it without a word and without end (shared.bat
+# :acquire_lock, BUG-7125). An entry is recorded only once it is built, so there
+# is nothing for the launcher to bring up to date.
+function Get-FushiSdkDart {
+    [OutputType([string])]
+    param([Parameter(Mandatory = $true)][string]$SdkRoot)
+
+    $windows = [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT
+    $dart = Join-Path $SdkRoot ('bin/cache/dart-sdk/bin/' + $(if ($windows) { 'dart.exe' } else { 'dart' }))
+    if (-not (Test-Path -LiteralPath $dart -PathType Leaf)) { throw "$dart is missing: the Flutter SDK at $SdkRoot is not complete." }
+    return $dart
+}
+
+# How to start the flutter tool of $SdkRoot without the launcher, as the launcher
+# itself would (bin/internal/shared.bat): the program and its first arguments. An
+# SDK without a compiled tool gets the launcher, which makes it.
+function Get-FushiFlutterTool {
+    [OutputType([string[]])]
+    param([Parameter(Mandatory = $true)][string]$SdkRoot)
+
+    $snapshot = Join-Path $SdkRoot 'bin/cache/flutter_tools.snapshot'
+    $packages = Join-Path $SdkRoot 'packages/flutter_tools/.dart_tool/package_config.json'
+    if ((Test-Path -LiteralPath $snapshot -PathType Leaf) -and (Test-Path -LiteralPath $packages -PathType Leaf)) {
+        return @((Get-FushiSdkDart -SdkRoot $SdkRoot), "--packages=$packages", $snapshot)
+    }
+    $launcher = if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) { 'flutter.bat' } else { 'flutter' }
+    return @((Join-Path $SdkRoot "bin/$launcher"))
+}
