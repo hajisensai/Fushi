@@ -806,7 +806,7 @@ const int kSchedProtocol = 1;
 ///
 /// 122: building the desktop mihon sidecar is heavy work of its own
 /// (test_flow/heavy_commands.dart). Message fields unchanged.
-const int kSchedGeneration = 123;
+const int kSchedGeneration = 124;
 
 /// In place of a generation, for a peer that is this very code: it knows
 /// everything this one does, also what has no number yet (that is
