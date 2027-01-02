@@ -47,6 +47,8 @@
   "popup_advanced_mining_fields_preview_failed": "Tidak dapat membuat nilai bidang. Bidang yang dibiarkan kosong akan diisi otomatis.",
   "popup_advanced_mining_fields_section": "Bidang kartu",
   "popup_advanced_mining_frame_modifier_hint": "Tahan Shift untuk menggeser 10 bingkai",
+  "popup_advanced_mining_full_blur": "Full-image blur",
+  "popup_advanced_mining_full_blur_hint": "Blur the whole card image by default; hover to reveal and click to zoom in Anki.",
   "popup_advanced_mining_image_clip_needs_audio": "Klip video memerlukan audio kalimat",
   "popup_advanced_mining_image_first_frame": "Frame pertama ${time}",
   "popup_advanced_mining_image_frame_back": "Frame sebelumnya",

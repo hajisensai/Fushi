@@ -47,6 +47,8 @@
   "popup_advanced_mining_fields_preview_failed": "Не удалось создать значения полей. Пустые поля будут заполнены автоматически.",
   "popup_advanced_mining_fields_section": "Поля карточки",
   "popup_advanced_mining_frame_modifier_hint": "Удерживайте Shift, чтобы сдвигать на 10 кадров",
+  "popup_advanced_mining_full_blur": "Full-image blur",
+  "popup_advanced_mining_full_blur_hint": "Blur the whole card image by default; hover to reveal and click to zoom in Anki.",
   "popup_advanced_mining_image_clip_needs_audio": "Для видеофрагмента нужно аудио предложения",
   "popup_advanced_mining_image_first_frame": "Первый кадр ${time}",
   "popup_advanced_mining_image_frame_back": "Предыдущий кадр",

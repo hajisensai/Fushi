@@ -88,6 +88,35 @@ void main() {
       expect(handoff?.reading, '');
       expect(handoff?.matched, '雨');
     });
+
+    test('parseAdvancedMiningBridgeFields 解析随参数带回的词条制卡载荷', () {
+      final Map<String, String>? fields = parseAdvancedMiningBridgeFields(
+        <Object?>[
+          <String, Object?>{
+            'entryIndex': 0,
+            'expression': '見る',
+            'fields': <String, Object?>{
+              'expression': '見る',
+              'reading': 'みる',
+              'glossary': '<div>desc</div>',
+              'freqHarmonicRank': 42,
+            },
+          },
+        ],
+      );
+      expect(fields, <String, String>{
+        'expression': '見る',
+        'reading': 'みる',
+        'glossary': '<div>desc</div>',
+        'freqHarmonicRank': '42',
+      });
+      expect(
+        parseAdvancedMiningBridgeFields(<Object?>[
+          <String, Object?>{'expression': '見る'},
+        ]),
+        isNull,
+      );
+    });
   });
 
   group('resolveOverlayHandoffSource', () {
@@ -238,10 +267,12 @@ void main() {
       );
     });
 
-    test('入口只给默认制卡路径的卡，门控在 renderPopup 之前写', () {
+    test('入口开放给默认桌面路径与自定义高级制卡委托，门控在 renderPopup 之前写', () {
       expect(
         controller,
-        contains("route.source!='galCard'&&_currentMiningHandler==null;"),
+        contains(
+          "_currentAdvancedMiningHandler!=null||(route.source!='galCard'&&_currentMiningHandler==null);",
+        ),
       );
       expect(
         controller,
@@ -249,15 +280,51 @@ void main() {
           'advancedMiningHandoff:_advancedMiningHandoffAvailable(route),',
         ),
       );
+      expect(
+        controller,
+        contains(
+          'advancedMiningIncludePayload:_currentAdvancedMiningHandler!=null,',
+        ),
+      );
       final int flag = render.indexOf(
         r'window.advancedMiningEnabled=$advancedMiningHandoff;',
       );
+      final int payloadFlag = render.indexOf(
+        r'window.advancedMiningIncludePayload=$advancedMiningIncludePayload;',
+      );
       expect(flag, greaterThan(0));
+      expect(payloadFlag, greaterThan(flag));
       expect(
         render.indexOf('window.renderPopup&&window.renderPopup();'),
-        greaterThan(flag),
+        greaterThan(payloadFlag),
       );
       expect(injection, contains('t.popup_advanced_mining_open_in_app'));
+
+      // Galgame 台词浮窗与游戏内嵌查词卡均接通高级制卡委托，关窗后自动最小化主窗交还焦点。
+      final String galOverlay = read(
+        'lib/src/lookup/gal_hook_text_overlay_controller.dart',
+      );
+      final String galIngame = read(
+        'lib/src/lookup/gal_ingame_lookup_controller.dart',
+      );
+      expect(
+        galOverlay,
+        contains('advancedMiningResolver:_ingameAdvancedMiningHandlerFor,'),
+      );
+      expect(
+        galOverlay,
+        contains(
+          'advancedMiningHandler:_overlayAdvancedMiningHandlerFor(entry),',
+        ),
+      );
+      expect(
+        galOverlay,
+        contains('awaitDesktopLookupService.instance.minimizeMainWindow();'),
+      );
+      expect(
+        galIngame,
+        contains('advancedMiningHandler:_advancedMiningResolver?.call('),
+      );
     });
 
     test(

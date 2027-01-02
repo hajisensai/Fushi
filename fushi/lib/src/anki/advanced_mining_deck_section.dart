@@ -99,9 +99,24 @@ AdvancedMiningDeckSection presetAdvancedMiningDeckSection(
 
 Future<AdvancedMiningDeckSection> _loadAdvancedMiningDeckSection(
   WidgetRef ref,
+) => _loadAdvancedMiningDeckSectionWith(ref.read);
+
+/// 供无 [WidgetRef] 的顶层宿主（如应用外 galgame 查词卡直弹主窗对话框）复用同一份
+/// 卡组组装逻辑，通过 `ProviderScope.containerOf(navigatorContext, listen: false)`
+/// 传入 [container]。
+Future<AdvancedMiningDeckSection> loadAdvancedMiningDeckSectionFromContainer(
+  ProviderContainer container, {
+  MiningRequestOverrides? preset,
+}) async => presetAdvancedMiningDeckSection(
+  await _loadAdvancedMiningDeckSectionWith(container.read),
+  preset,
+);
+
+Future<AdvancedMiningDeckSection> _loadAdvancedMiningDeckSectionWith(
+  T Function<T>(ProviderListenable<T>) read,
 ) async {
-  if (ref.read(miningDestinationProvider).landsInLocalReview) {
-    final SrsMiningChoices? choices = await ref.read(
+  if (read(miningDestinationProvider).landsInLocalReview) {
+    final SrsMiningChoices? choices = await read(
       srsMiningChoicesProvider.future,
     );
     return buildSrsAdvancedMiningDeckSection(
@@ -112,13 +127,13 @@ Future<AdvancedMiningDeckSection> _loadAdvancedMiningDeckSection(
             .firstOrNull
             ?.$1;
         if (id == null) return;
-        await ref.read(preferencesRepositoryProvider).setSrsMiningDeckId(id);
+        await read(preferencesRepositoryProvider).setSrsMiningDeckId(id);
       },
     );
   }
-  final AnkiSettings settings = await ref
-      .read(ankiRepositoryProvider)
-      .loadSettings();
+  final AnkiSettings settings = await read(
+    ankiRepositoryProvider,
+  ).loadSettings();
   return buildAdvancedMiningDeckSection(
     settings,
     setDefaultDeck: (String deckName) async {
@@ -126,7 +141,7 @@ Future<AdvancedMiningDeckSection> _loadAdvancedMiningDeckSection(
         (AnkiDeck d) => d.name == deckName,
       );
       if (deck == null) return;
-      await ref.read(ankiViewModelProvider.notifier).selectDeck(deck);
+      await read(ankiViewModelProvider.notifier).selectDeck(deck);
     },
   );
 }
@@ -233,13 +248,40 @@ Future<AdvancedMiningFieldsSection?> loadAdvancedMiningFieldsSection(
   Future<Map<String, String>?> Function()? fetchPayload,
   String Function()? fallbackSentence,
   MiningRequestOverrides? preset,
+}) => _loadAdvancedMiningFieldsSectionWith(
+  ref.read,
+  fetchPayload: fetchPayload,
+  fallbackSentence: fallbackSentence,
+  preset: preset,
+);
+
+/// [loadAdvancedMiningFieldsSection] 的 [ProviderContainer] 入口，与 [WidgetRef]
+/// 入口共用同一份实现。
+Future<AdvancedMiningFieldsSection?>
+loadAdvancedMiningFieldsSectionFromContainer(
+  ProviderContainer container, {
+  Future<Map<String, String>?> Function()? fetchPayload,
+  String Function()? fallbackSentence,
+  MiningRequestOverrides? preset,
+}) => _loadAdvancedMiningFieldsSectionWith(
+  container.read,
+  fetchPayload: fetchPayload,
+  fallbackSentence: fallbackSentence,
+  preset: preset,
+);
+
+Future<AdvancedMiningFieldsSection?> _loadAdvancedMiningFieldsSectionWith(
+  T Function<T>(ProviderListenable<T>) read, {
+  Future<Map<String, String>?> Function()? fetchPayload,
+  String Function()? fallbackSentence,
+  MiningRequestOverrides? preset,
 }) async {
-  final BaseAnkiRepository repository = ref.read(ankiRepositoryProvider);
+  final BaseAnkiRepository repository = read(ankiRepositoryProvider);
   // 入口按钮的方案换了笔记类型 / 字段模板时，列的是那套映射（与落卡同一个 forRequest）。
   final AnkiSettings settings = (await repository.loadSettings()).forRequest(
     preset,
   );
-  final AppModel appModel = ref.read(appProvider);
+  final AppModel appModel = read(appProvider);
   return buildAdvancedMiningFieldsSection(
     settings,
     remembered: appModel.prefsRepo.advancedMiningVisibleFields,

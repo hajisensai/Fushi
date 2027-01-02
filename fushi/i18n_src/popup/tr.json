@@ -47,6 +47,8 @@
   "popup_advanced_mining_fields_preview_failed": "Alan değerleri üretilemedi. Boş bırakılan alanlar otomatik doldurulur.",
   "popup_advanced_mining_fields_section": "Kart alanları",
   "popup_advanced_mining_frame_modifier_hint": "10 kare kaydırmak için Shift basılı tutun",
+  "popup_advanced_mining_full_blur": "Full-image blur",
+  "popup_advanced_mining_full_blur_hint": "Blur the whole card image by default; hover to reveal and click to zoom in Anki.",
   "popup_advanced_mining_image_clip_needs_audio": "Video klip için cümle sesi gerekir",
   "popup_advanced_mining_image_first_frame": "İlk kare ${time}",
   "popup_advanced_mining_image_frame_back": "Önceki kare",

@@ -1389,11 +1389,15 @@ class AdvancedMiningController extends ChangeNotifier {
   /// 原位（框外的码自然被裁掉）。
   List<MiningMosaicRegion> mosaicRegions = const <MiningMosaicRegion>[];
 
-  /// 此刻的图片选择能不能打码：静态截图分区抓到图就能；漫画选了「不要」时不能；
-  /// 视频选了任一图片方式且取得到帧就能——动图 / 片段打了码由宿主降级为「字幕开头」
-  /// 静帧（逐帧打码做不到所见即所得），对话框里如实提示（[mosaicForcesStill]）。
+  /// Galgame 静态截图分区的「全图打码」开关（可逆模糊：鼠标移到卡片图片上取消打码、
+  /// 点击图片照常走放大层，不破坏原图也不强制将动图 / 视频片段降为静图）。
+  bool blurStillImage = false;
+
+  /// 此刻的图片选择能不能局部马赛克打码：漫画选了「不要」时不能；视频选了任一图片
+  /// 方式且取得到帧就能——动图 / 片段打了码由宿主降级为「字幕开头」静帧（逐帧打码
+  /// 做不到所见即所得），对话框里如实提示（[mosaicForcesStill]）。Galgame 静态截图
+  /// 分区已改用「全图打码」（[blurStillImage]），不再走局部马赛克。
   bool get mosaicApplicable {
-    if (stillSection != null) return stillImageBytes != null;
     if (mangaSection != null) return cropChoice != MangaCropChoice.none;
     if (videoSection != null) {
       return videoImageMode != null &&
@@ -1429,6 +1433,12 @@ class AdvancedMiningController extends ChangeNotifier {
   void clearMosaic() {
     if (locked || mosaicRegions.isEmpty) return;
     mosaicRegions = const <MiningMosaicRegion>[];
+    _notify();
+  }
+
+  void setBlurStillImage(bool value) {
+    if (locked || blurStillImage == value) return;
+    blurStillImage = value;
     _notify();
   }
 
@@ -1500,6 +1510,7 @@ class AdvancedMiningController extends ChangeNotifier {
     _stillDeltaMs.clear();
     videoImageMode = _defaultVideoImageMode;
     mosaicRegions = const <MiningMosaicRegion>[];
+    blurStillImage = false;
     // 手改的字段回到预填值 = 回到按映射自动生成（显示哪些字段是用户的长期偏好，不还原）。
     for (final MapEntry<String, TextEditingController> e
         in _fieldControllers.entries) {
@@ -1603,6 +1614,11 @@ class AdvancedMiningController extends ChangeNotifier {
       coverFrameAtMs: coverFrame,
       crop: crop,
       mosaic: mosaic,
+      blurImage:
+          !omitImage &&
+          stillSection != null &&
+          stillImageBytes != null &&
+          blurStillImage,
       fieldValues: editedFieldValues,
       fieldTemplates: preset.fieldTemplates,
       noteTypeName: preset.noteTypeName,

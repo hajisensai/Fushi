@@ -26,6 +26,7 @@ import 'dart:math' as math;
 
 import 'package:characters/characters.dart';
 import 'package:flutter/foundation.dart';
+import 'package:fushi/src/lookup/advanced_mining_handoff.dart';
 import 'package:fushi/src/lookup/global_lookup_channel.dart';
 import 'package:fushi/src/sync/desktop_foreground_guard.dart';
 import 'package:fushi/src/lookup/global_lookup_controller.dart';
@@ -54,6 +55,14 @@ typedef GalIngameLookupPreferenceReader =
 /// 没有合法 seq 时才允许文本回退。找不到对应行返回 null（卡照样能建，只是没有 gal 媒体）。
 typedef GalIngameMiningResolver =
     OverlayMiningHandler? Function(String line, {required int? textGeneration});
+
+/// 按 native 文本代数给出游戏内查词卡的「高级制卡」委托（收起卡片 → 冻结游戏截图 →
+/// 唤起主窗直弹高级制卡框 → 关窗后最小化主窗交还焦点给游戏）。
+typedef GalIngameAdvancedMiningResolver =
+    OverlayAdvancedMiningHandler? Function(
+      String line, {
+      required int? textGeneration,
+    });
 
 /// Test-only replacement for the shared popup lookup pipeline. Production
 /// instances leave this null and continue to call GlobalLookupController.
@@ -130,6 +139,7 @@ class GalIngameLookupController {
 
   AppModel? _appModel;
   GalIngameMiningResolver? _miningResolver;
+  GalIngameAdvancedMiningResolver? _advancedMiningResolver;
   bool _started = false;
 
   /// galgame 会话是否在跑（由台词浮窗控制器的会话同步喂进来，不另起第二个监听）。
@@ -351,11 +361,13 @@ class GalIngameLookupController {
   Future<void> start({
     required AppModel appModel,
     GalIngameMiningResolver? miningResolver,
+    GalIngameAdvancedMiningResolver? advancedMiningResolver,
     GalIngameLookupPreferenceReader? preferenceReader,
   }) async {
     if (!isSupported) return;
     _appModel = appModel;
     _miningResolver = miningResolver;
+    _advancedMiningResolver = advancedMiningResolver;
     _preferenceReader = preferenceReader ?? _preferenceReader;
     if (_started) return;
     _started = true;
@@ -412,6 +424,10 @@ class GalIngameLookupController {
       () => GlobalLookupChannel.gamepadAction(action, dy: dy),
     );
   }
+
+  /// 主动收起当前游戏内查词卡并等待 native dismiss 回执（点开高级制卡前先藏掉卡片，
+  /// 确保冻结的游戏静帧里没有查词卡和高亮遮挡）。
+  Future<void> dismissActiveLookup() => _terminateCurrentLookup();
 
   @visibleForTesting
   Future<void> stopForTesting() async {
@@ -1300,6 +1316,10 @@ class GalIngameLookupController {
         sentence: hit.line,
         hostModule: ModuleId.games,
         miningHandler: _miningResolver?.call(
+          hit.line,
+          textGeneration: hit.textGeneration > 0 ? hit.textGeneration : null,
+        ),
+        advancedMiningHandler: _advancedMiningResolver?.call(
           hit.line,
           textGeneration: hit.textGeneration > 0 ? hit.textGeneration : null,
         ),

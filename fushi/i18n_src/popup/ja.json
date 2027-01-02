@@ -47,6 +47,8 @@
   "popup_advanced_mining_fields_preview_failed": "フィールドの値を生成できませんでした。空欄のフィールドは自動で入力されます。",
   "popup_advanced_mining_fields_section": "カードのフィールド",
   "popup_advanced_mining_frame_modifier_hint": "Shift で 10 フレームずつ移動",
+  "popup_advanced_mining_full_blur": "Full-image blur",
+  "popup_advanced_mining_full_blur_hint": "Blur the whole card image by default; hover to reveal and click to zoom in Anki.",
   "popup_advanced_mining_image_clip_needs_audio": "動画クリップには文の音声が必要です",
   "popup_advanced_mining_image_first_frame": "最初のフレーム ${time}",
   "popup_advanced_mining_image_frame_back": "前のフレーム",

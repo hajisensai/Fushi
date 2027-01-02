@@ -47,6 +47,8 @@
   "popup_advanced_mining_fields_preview_failed": "Impossible de générer les valeurs des champs. Les champs laissés vides sont remplis automatiquement.",
   "popup_advanced_mining_fields_section": "Champs de la carte",
   "popup_advanced_mining_frame_modifier_hint": "Maintenez Maj pour avancer de 10 images",
+  "popup_advanced_mining_full_blur": "Full-image blur",
+  "popup_advanced_mining_full_blur_hint": "Blur the whole card image by default; hover to reveal and click to zoom in Anki.",
   "popup_advanced_mining_image_clip_needs_audio": "Un extrait vidéo nécessite l'audio de la phrase",
   "popup_advanced_mining_image_first_frame": "Première image ${time}",
   "popup_advanced_mining_image_frame_back": "Image précédente",
