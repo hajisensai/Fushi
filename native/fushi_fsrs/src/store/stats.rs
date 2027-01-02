@@ -766,10 +766,12 @@ pub(crate) fn rows_with(
                 ])
             })
             .collect();
-        let maturity: Vec<Value> = v
-            .maturity
+        // 原始有效复习投影的成熟事件（含不可见卡，供投影回归测试核对投影表本身；统计页曲线只看 View::maturity）。
+        let maturity: Vec<Value> = snap
+            .reviews
             .iter()
-            .map(|&(card, day, delta)| json!([id_of(card), day, delta]))
+            .filter(|r| r.maturity != 0)
+            .map(|r| json!([id_of(r.card), ctx.day.index(r.at), r.maturity]))
             .collect();
         Ok(json!({
             "today": v.today,
@@ -999,8 +1001,9 @@ struct View {
 }
 
 impl View {
-    /// [decks] = 只看这些牌组里的卡（复习与成熟变化按卡跟随；不可见的归属卡不属于任何牌组）；None = 全部（含归属到
-    /// 不可见卡的复习）。
+    /// [decks] = 只看这些牌组里的卡（复习与成熟变化按卡跟随；不可见的归属卡不属于任何牌组）；None = 全部（复习含
+    /// 归属到不可见卡的历史记录，成熟变化只计仍在库里的可见卡：删卡没有对应的 -1 事件，计入会导致成熟卡曲线终点
+    /// 永久高于当前成熟卡数）。
     fn build(
         s: &Snapshot,
         ctx: &Ctx,
@@ -1048,34 +1051,36 @@ impl View {
                     && language.is_none_or(|l| l == c.language)
             })
             .collect();
-        let keep = |card: usize| -> bool {
-            if card < selected.len() {
-                selected[card]
-            } else {
-                decks.is_none() && language.is_none_or(str::is_empty)
-            }
-        };
+        let keep_extra_reviews = decks.is_none() && language.is_none_or(str::is_empty);
         let cards = (0..s.cards.len()).filter(|&i| selected[i]).collect();
         let mut reviews = Vec::new();
         let mut maturity = Vec::new();
         for r in &s.reviews {
-            if !keep(r.card) {
+            let (in_reviews, in_maturity) = if r.card < selected.len() {
+                let hit = selected[r.card];
+                (hit, hit)
+            } else {
+                (keep_extra_reviews, false)
+            };
+            if !in_reviews && !in_maturity {
                 continue;
             }
             let day = ctx.day.index(r.at);
-            if let Some(rating) = r.rating {
-                reviews.push(Review {
-                    card: r.card,
-                    at: r.at,
-                    day,
-                    hour: (r.at + r.off * 60_000).rem_euclid(DAY_MS) / HOUR_MS,
-                    rating,
-                    kind: r.kind,
-                    dur: r.dur,
-                    early: r.prev_due.is_some_and(|p| p > day),
-                });
+            if in_reviews {
+                if let Some(rating) = r.rating {
+                    reviews.push(Review {
+                        card: r.card,
+                        at: r.at,
+                        day,
+                        hour: (r.at + r.off * 60_000).rem_euclid(DAY_MS) / HOUR_MS,
+                        rating,
+                        kind: r.kind,
+                        dur: r.dur,
+                        early: r.prev_due.is_some_and(|p| p > day),
+                    });
+                }
             }
-            if r.maturity != 0 {
+            if in_maturity && r.maturity != 0 {
                 maturity.push((r.card, day, r.maturity));
             }
         }
@@ -1386,7 +1391,10 @@ fn report(s: &Snapshot, ctx: &Ctx, req: &Value) -> Value {
             .iter()
             .map(|c| c.language.as_str())
             .collect::<std::collections::BTreeSet<_>>();
-        if !s.extra.is_empty() {
+        if s.reviews
+            .iter()
+            .any(|r| r.card >= s.cards.len() && r.rating.is_some())
+        {
             languages.insert("");
         }
         result["sourceLanguages"] = json!(languages);
@@ -1604,7 +1612,12 @@ fn aggregate(
             buttons[g][(r.rating as usize).clamp(1, 4) - 1] += 1;
         }
     }
-    let mut events: Vec<(i64, i64)> = v.maturity.iter().map(|&(_, d, x)| (d, x)).collect();
+    let mut events: Vec<(i64, i64)> = v
+        .maturity
+        .iter()
+        .filter(|&&(card, _, _)| card < s.cards.len())
+        .map(|&(_, d, x)| (d, x))
+        .collect();
     events.sort_by_key(|e| e.0);
     let mut mature_at = Vec::with_capacity(spans.len());
     let (mut running, mut ei) = (0i64, 0usize);
