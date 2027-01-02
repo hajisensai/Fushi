@@ -1203,10 +1203,10 @@ class WiringRatchetTest(FixtureTest):
 # puts them in the global scope). A script block rebound with GetNewClosure() looks commands up in
 # "its module, then global" and finds none of them in the first form.
 CALL_PS1 = r"""
-param([string]$Target, [string]$Script, [string]$Work, [switch]$Worker)
+param([string]$Target, [string]$Script, [string]$Work, [switch]$Worker, [switch]$Reader)
 $ErrorActionPreference = 'Stop'
 if ($Work) {
-    & $Target -Script $Script -Work $Work -Worker:$Worker -Caller $PSCommandPath
+    & $Target -Script $Script -Work $Work -Worker:$Worker -Reader:$Reader -Caller $PSCommandPath
 }
 else {
     & $Target
@@ -1218,9 +1218,13 @@ exit 0
 # Seeds the libraries of one worktree from its sibling, from several processes at once, with the functions
 # of tool/native_libs.ps1 (dot-sourced from its AST: the script's main part must not run). Every copy goes
 # through Copy-NativeFromSibling and is stamped with Write-NativeStamp, as Install-NativeTestCrate /
-# Install-NativeAndroidCrate do. With -Caller the workers are started through CALL_PS1 too.
+# Install-NativeAndroidCrate do. Concurrent -Reader processes simultaneously hammer stamp-check and
+# Copy-NativeFile on the destination library + `.source` stamp (reproducing the exact Windows
+# ERROR_SHARING_VIOLATION / BUG-6898 collision if any reader lacks FILE_SHARE_DELETE or if
+# Copy-NativeFromSibling fails to skip itself across a path alias like 8.3 short paths / junctions).
+# With -Caller the workers are started through CALL_PS1 too.
 SEED_RACE_PS1 = r"""
-param([string]$Script, [string]$Work, [switch]$Worker, [string]$Caller, [int]$Count = 6, [int]$Rounds = 15)
+param([string]$Script, [string]$Work, [switch]$Worker, [switch]$Reader, [string]$Caller, [int]$Count = 6, [int]$Rounds = 15)
 $ErrorActionPreference = 'Stop'
 $tokens = $null; $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($Script, [ref]$tokens, [ref]$errors)
@@ -1231,7 +1235,7 @@ $defs = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language
         Where-Object { $wanted -contains $_.Name })
 if ($defs.Count -ne $wanted.Count) { throw "tool/native_libs.ps1 no longer defines: $($wanted -join ', ')" }
 . ([scriptblock]::Create((($defs | ForEach-Object { $_.Extent.Text }) -join "`n")))
-# The temp name + atomic rename (New-NativeTempPath / Move-NativeFileIntoPlace) are tool/native_atomic.ps1's,
+# The temp name + share-delete copy + atomic rename + path identity are tool/native_atomic.ps1's,
 # shared with every build_windows_dll.ps1; the script dot-sources it the same way.
 . (Join-Path (Split-Path -Parent $Script) 'native_atomic.ps1')
 # The stamp rule is tool/native_crates.py's (stamp-check / stamp-json); the functions reach it as the script does.
@@ -1243,7 +1247,29 @@ $NativeStampPaths = [Collections.Generic.Dictionary[string,string]]::new([String
 $tree = 'a-source-tree'
 $self = Join-Path $Work 'wt'
 $sibling = Join-Path $Work 'sibling'
+$doneFlag = Join-Path $Work 'done.flag'
 $rels = 'native\x\prebuilt\android\arm64-v8a\lib.so', 'native\x\prebuilt\windows-x64\lib.dll'
+if ($Reader) {
+    trap { Add-Content -LiteralPath (Join-Path $Work 'errors.log') -Value "$PID reader: $($_.Exception.Message)"; exit 1 }
+    $probe = Join-Path $Work "reader-$PID.tmp"
+    try {
+        while (-not (Test-Path -LiteralPath $doneFlag)) {
+            foreach ($rel in $rels) {
+                $lib = Join-Path $self $rel
+                $null = Test-NativeStamp -Lib $lib -Tree $tree
+                if (Test-Path -LiteralPath $lib) {
+                    Copy-NativeFile -Source $lib -Destination $probe
+                }
+            }
+        }
+    }
+    finally {
+        if (Test-Path -LiteralPath $probe) {
+            try { Remove-Item -LiteralPath $probe -Force -ErrorAction Stop } catch { }
+        }
+    }
+    exit 0
+}
 if ($Worker) {
     trap { Add-Content -LiteralPath (Join-Path $Work 'errors.log') -Value "$PID $($_.Exception.Message)"; exit 1 }
     for ($i = 0; $i -lt $Rounds; $i++) {
@@ -1251,6 +1277,9 @@ if ($Worker) {
             $lib = Join-Path $self $rel
             $from = Copy-NativeFromSibling -RepoRoot $self -Crate 'x' -RelLib $rel -Lib $lib -Tree $tree
             if (-not $from) { throw "not copied: $rel" }
+            if (-not (Test-SameNativePath -PathA $from -PathB $sibling)) {
+                throw "copied from wrong worktree: $from (expected $sibling)"
+            }
             Write-NativeStamp -Lib $lib -Tree $tree
         }
     }
@@ -1290,6 +1319,33 @@ if (Copy-NativeFileIntoPlace -Source (Join-Path $sibling $rels[0]) -Lib $jni -So
     throw 'a copy whose source no longer matches was installed'
 }
 if (Test-Path -LiteralPath $jni) { throw 'destination exists after a rejected copy' }
+# Path alias regression (BUG-6898: 8.3 short paths like RUNNER~1 vs git's runneradmin, or junctions):
+# Copy-NativeFromSibling must exclude $self by filesystem identity, never picking itself as a sibling.
+$alias = Join-Path $Work 'wt-junction'
+New-Item -ItemType Junction -Path $alias -Target $self | Out-Null
+try {
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $jni) | Out-Null
+    [IO.File]::WriteAllBytes($jni, $bytes)
+    Write-NativeStamp -Lib $jni -Tree 'self-only-tree'
+    if (Copy-NativeFromSibling -RepoRoot $alias -Crate 'x' -RelLib $rels[0] -Lib (Join-Path $alias $rels[0]) -Tree 'self-only-tree') {
+        throw 'Copy-NativeFromSibling copied from itself through a path alias'
+    }
+    $aliasFrom = Copy-NativeFromSibling -RepoRoot $alias -Crate 'x' -RelLib $rels[0] -Lib (Join-Path $alias $rels[0]) -Tree $tree
+    if (-not $aliasFrom -or -not (Test-SameNativePath -PathA $aliasFrom -PathB $sibling)) {
+        throw "Copy-NativeFromSibling via alias returned unexpected source: $aliasFrom"
+    }
+}
+finally {
+    if (Test-Path -LiteralPath $alias) { [IO.Directory]::Delete($alias, $false) }
+    Remove-NativeFile -Path $jni
+    Remove-NativeFile -Path (Get-NativeStampPath -Lib $jni)
+}
+$readers = 1..2 | ForEach-Object {
+    $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File')
+    if ($Caller) { $arguments += @($Caller, '-Target', $PSCommandPath) } else { $arguments += @($PSCommandPath) }
+    $arguments += @('-Script', $Script, '-Work', $Work, '-Reader')
+    Start-Process powershell -PassThru -WindowStyle Hidden -ArgumentList $arguments
+}
 $procs = 1..$Count | ForEach-Object {
     $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File')
     if ($Caller) { $arguments += @($Caller, '-Target', $PSCommandPath) } else { $arguments += @($PSCommandPath) }
@@ -1297,8 +1353,10 @@ $procs = 1..$Count | ForEach-Object {
     Start-Process powershell -PassThru -WindowStyle Hidden -ArgumentList $arguments
 }
 $procs | Wait-Process
+[IO.File]::WriteAllText($doneFlag, 'done')
+$readers | Wait-Process
 $want = (Get-FileHash -LiteralPath (Join-Path $sibling $rels[0])).Hash
-"failed=$(@($procs | Where-Object { $_.ExitCode -ne 0 }).Count)"
+"failed=$(@(@($procs) + @($readers) | Where-Object { $_.ExitCode -ne 0 }).Count)"
 "jni=$((Get-FileHash -LiteralPath $jni).Hash -eq $want)"
 "desktop=$((Get-FileHash -LiteralPath $desktop).Hash -eq $want)"
 "jni_stamp=$(Test-NativeStamp -Lib $jni -Tree $tree)"
@@ -1306,6 +1364,195 @@ $want = (Get-FileHash -LiteralPath (Join-Path $sibling $rels[0])).Hash
 "jni_dir=$((Get-ChildItem -LiteralPath (Split-Path -Parent $jni) | ForEach-Object Name) -join ',')"
 "desktop_dir=$((Get-ChildItem -LiteralPath (Split-Path -Parent $desktop) | ForEach-Object Name) -join ',')"
 "stamps_dir=$((Get-ChildItem -LiteralPath (Join-Path $self 'native\x\prebuilt\android-stamps\arm64-v8a') | ForEach-Object Name) -join ',')"
+"""
+
+# Windows contract probe for tool/native_atomic.ps1: verifies share-delete POSIX rename,
+# ERROR_SHARING_VIOLATION diagnostics (step + holder PID), read-only protection, OpenFileById
+# (BUG-6407) hard-link replacement, junction path identity, and POSIX delete.
+ATOMIC_CONTRACT_PS1 = r"""
+param([string]$AtomicScript, [string]$Work)
+$ErrorActionPreference = 'Stop'
+. $AtomicScript
+
+# 1. Target held with FileShare.ReadWrite | FileShare.Delete: Move-NativeFileIntoPlace succeeds
+#    and the open reader keeps reading the old complete content.
+$t1 = Join-Path $Work 'share-delete.source'
+$s1 = Join-Path $Work 'share-delete.source.new.tmp'
+[IO.File]::WriteAllText($t1, 'old-stamp')
+[IO.File]::WriteAllText($s1, 'new-stamp')
+$h1 = [IO.File]::Open($t1, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+try {
+    Move-NativeFileIntoPlace -Temp $s1 -Destination $t1
+    $reader = New-Object IO.StreamReader($h1)
+    $oldRead = $reader.ReadToEnd()
+    if ($oldRead -ne 'old-stamp') { throw "open reader saw unexpected text: $oldRead" }
+}
+finally {
+    $h1.Dispose()
+}
+if ([IO.File]::ReadAllText($t1) -ne 'new-stamp') { throw 'target did not receive new content' }
+
+# 2. Target held WITHOUT FileShare.Delete: Move-NativeFileIntoPlace fails with Win32 error 32
+#    and reports both the failing step and the holding PID via FileProcessIdsUsingFileInformation.
+$t2 = Join-Path $Work 'no-share-delete.source'
+$s2 = Join-Path $Work 'no-share-delete.source.new.tmp'
+[IO.File]::WriteAllText($t2, 'locked-stamp')
+[IO.File]::WriteAllText($s2, 'replacement')
+$h2 = [IO.File]::Open($t2, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+$err2 = ''
+try {
+    try {
+        Move-NativeFileIntoPlace -Temp $s2 -Destination $t2
+        throw 'expected ERROR_SHARING_VIOLATION'
+    }
+    catch {
+        $err2 = $_.Exception.Message
+    }
+}
+finally {
+    $h2.Dispose()
+}
+if ($err2 -notmatch 'Win32 错误 32') { throw "expected Win32 32, got: $err2" }
+if ($err2 -notmatch 'SetFileInformationByHandle\(FileRenameInfoEx\)') { throw "missing step in diagnostic: $err2" }
+if ($err2 -notmatch "target:.*open by pids \[.*\b$PID\b") { throw "missing holder PID $PID in diagnostic: $err2" }
+if (Test-Path -LiteralPath $s2) { throw 'temp file leaked after failed rename' }
+
+# 3. Read-only target: must fail with Win32 error 5 and leave no .old.tmp behind.
+$t3 = Join-Path $Work 'readonly.source'
+$s3 = Join-Path $Work 'readonly.source.new.tmp'
+[IO.File]::WriteAllText($t3, 'ro')
+[IO.File]::SetAttributes($t3, [IO.FileAttributes]::ReadOnly)
+[IO.File]::WriteAllText($s3, 'new')
+$err3 = ''
+try {
+    try {
+        Move-NativeFileIntoPlace -Temp $s3 -Destination $t3
+        throw 'expected ERROR_ACCESS_DENIED on read-only target'
+    }
+    catch {
+        $err3 = $_.Exception.Message
+    }
+}
+finally {
+    [IO.File]::SetAttributes($t3, [IO.FileAttributes]::Normal)
+}
+if ($err3 -notmatch 'Win32 错误 5') { throw "expected Win32 5 on read-only target, got: $err3" }
+if (Test-Path -LiteralPath ($s3 + '.old.tmp')) { throw '.old.tmp leaked after read-only rejection' }
+
+# 4. Target held via OpenFileById (BUG-6407 AV kernel driver handle): hard-link swap succeeds
+#    and leaves no .old.tmp behind.
+if (-not ('Fushi.NativeLibs.TestOpenById' -as [type])) {
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+
+namespace Fushi.NativeLibs
+{
+    public static class TestOpenById
+    {
+        [StructLayout(LayoutKind.Sequential)]
+        private struct BY_HANDLE_FILE_INFORMATION
+        {
+            public uint FileAttributes;
+            public uint CreationTimeLow;
+            public uint CreationTimeHigh;
+            public uint LastAccessTimeLow;
+            public uint LastAccessTimeHigh;
+            public uint LastWriteTimeLow;
+            public uint LastWriteTimeHigh;
+            public uint VolumeSerialNumber;
+            public uint FileSizeHigh;
+            public uint FileSizeLow;
+            public uint NumberOfLinks;
+            public uint FileIndexHigh;
+            public uint FileIndexLow;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct FILE_ID_DESCRIPTOR
+        {
+            public uint Size;
+            public int Type;
+            public uint FileIdLow;
+            public uint FileIdHigh;
+            public long Pad;
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern SafeFileHandle CreateFileW(
+            string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool GetFileInformationByHandle(SafeFileHandle file, out BY_HANDLE_FILE_INFORMATION info);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern SafeFileHandle OpenFileById(
+            SafeFileHandle volumeHint, ref FILE_ID_DESCRIPTOR fileId, uint access, uint share, IntPtr security, uint flags);
+
+        public static SafeFileHandle Open(string path)
+        {
+            using (SafeFileHandle hint = CreateFileW(path, 0x80000000u, 7u, IntPtr.Zero, 3u, 0u, IntPtr.Zero))
+            {
+                if (hint.IsInvalid) throw new InvalidOperationException("CreateFileW Win32 " + Marshal.GetLastWin32Error().ToString());
+                BY_HANDLE_FILE_INFORMATION info;
+                if (!GetFileInformationByHandle(hint, out info)) throw new InvalidOperationException("GetFileInformationByHandle Win32 " + Marshal.GetLastWin32Error().ToString());
+                FILE_ID_DESCRIPTOR desc = new FILE_ID_DESCRIPTOR();
+                desc.Size = 24;
+                desc.Type = 0;
+                desc.FileIdLow = info.FileIndexLow;
+                desc.FileIdHigh = info.FileIndexHigh;
+                SafeFileHandle byId = OpenFileById(hint, ref desc, 0x80000000u, 7u, IntPtr.Zero, 0u);
+                if (byId.IsInvalid) throw new InvalidOperationException("OpenFileById Win32 " + Marshal.GetLastWin32Error().ToString());
+                return byId;
+            }
+        }
+    }
+}
+'@
+}
+$t4 = Join-Path $Work 'by-id.source'
+$s4 = Join-Path $Work 'by-id.source.new.tmp'
+[IO.File]::WriteAllText($t4, 'before-by-id')
+[IO.File]::WriteAllText($s4, 'after-by-id')
+$h4 = [Fushi.NativeLibs.TestOpenById]::Open($t4)
+try {
+    Move-NativeFileIntoPlace -Temp $s4 -Destination $t4
+}
+finally {
+    $h4.Dispose()
+}
+if ([IO.File]::ReadAllText($t4) -ne 'after-by-id') { throw 'OpenFileById replacement content mismatch' }
+if (Test-Path -LiteralPath ($s4 + '.old.tmp')) { throw '.old.tmp leaked after OpenFileById replacement' }
+
+# 5. Test-SameNativePath matches across a directory junction and rejects distinct dirs.
+$d1 = Join-Path $Work 'dir-a'
+$d2 = Join-Path $Work 'dir-b'
+$j1 = Join-Path $Work 'dir-a-junction'
+New-Item -ItemType Directory -Force -Path $d1, $d2 | Out-Null
+New-Item -ItemType Junction -Path $j1 -Target $d1 | Out-Null
+try {
+    if (-not (Test-SameNativePath -PathA $d1 -PathB $j1)) { throw 'Test-SameNativePath failed on junction' }
+    if (Test-SameNativePath -PathA $d1 -PathB $d2) { throw 'Test-SameNativePath matched distinct directories' }
+}
+finally {
+    if (Test-Path -LiteralPath $j1) { [IO.Directory]::Delete($j1, $false) }
+}
+
+# 6. Remove-NativeFile unlinks immediately while a FILE_SHARE_DELETE reader holds the file.
+$t6 = Join-Path $Work 'posix-del.source'
+[IO.File]::WriteAllText($t6, 'bye')
+$h6 = [IO.File]::Open($t6, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+try {
+    Remove-NativeFile -Path $t6
+    if (Test-Path -LiteralPath $t6) { throw 'Remove-NativeFile left file visible while share-delete handle open' }
+}
+finally {
+    $h6.Dispose()
+}
+# Removing an already-absent file is a no-op.
+Remove-NativeFile -Path $t6
+'ok'
 """
 
 # How a script is started: `-File <script>` (gradle's ensureFushiAndroidNative, the dist worker) or `&`
@@ -1389,6 +1636,63 @@ class NativeLibsSeedingTest(unittest.TestCase):
             self.assertEqual(out.get("jni_dir"), "lib.so")
             self.assertEqual(out.get("desktop_dir"), "lib.dll,lib.dll.source")
             self.assertEqual(out.get("stamps_dir"), "lib.so.source")
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_windows_file_ops_share_delete_and_canonicalize_self(self) -> None:
+        # Cross-platform contract guard (BUG-6898): every native library copy on Windows shares
+        # FILE_SHARE_DELETE (no bare Copy-Item in native_atomic.ps1 / native_libs.ps1),
+        # Copy-NativeFromSibling excludes itself by filesystem identity (Test-SameNativePath), and
+        # Move-NativeFileIntoPlace includes POSIX semantics, BUG-6407 hard-link handling, and
+        # FileProcessIdsUsingFileInformation diagnostics.
+        def ps_code(name: str) -> str:
+            text = (ROOT / "tool" / name).read_text(encoding="utf-8-sig")
+            text = re.sub(r"<#.*?#>", "", text, flags=re.S)
+            return "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
+
+        atomic = ps_code("native_atomic.ps1")
+        libs = ps_code("native_libs.ps1")
+        self.assertNotIn("Copy-Item", atomic)
+        self.assertNotIn("Copy-Item", libs)
+        self.assertIn("FileShare.ReadWrite | FileShare.Delete", atomic)
+        self.assertIn("FileRenameInfoEx", atomic)
+        self.assertIn("CreateHardLinkW", atomic)
+        self.assertIn("FileProcessIdsUsingFileInformation", atomic)
+        self.assertIn("GetFileInformationByHandle", atomic)
+        self.assertIn("Test-SameNativePath", libs)
+        self.assertIn("Copy-NativeFile", libs)
+        self.assertIn("Remove-NativeFile", libs)
+
+    def test_atomic_rename_diagnostics_and_share_delete_contract(self) -> None:
+        if sys.platform != "win32":
+            self.skipTest("tool/native_atomic.ps1 only runs on Windows hosts (Win32 NTFS semantics)")
+        powershell = shutil.which("powershell")
+        assert powershell is not None
+        tmp = Path(tempfile.mkdtemp(prefix="native-atomic-contract-"))
+        try:
+            probe = tmp / "probe.ps1"
+            probe.write_text(ATOMIC_CONTRACT_PS1, encoding="utf-8-sig")
+            work = tmp / "work"
+            work.mkdir()
+            done = run(
+                [
+                    powershell,
+                    "-NoProfile",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-File",
+                    str(probe),
+                    "-AtomicScript",
+                    str(ROOT / "tool" / "native_atomic.ps1"),
+                    "-Work",
+                    str(work),
+                ],
+                tmp,
+                check=False,
+            )
+            log = done.stdout.decode("mbcs", "replace") + done.stderr.decode("mbcs", "replace")
+            self.assertEqual(done.returncode, 0, log)
+            self.assertEqual(done.stdout.decode("mbcs", "replace").strip(), "ok")
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
@@ -1850,6 +2154,188 @@ class HostStaleTest(FixtureTest):
         self.tool("stamp-write", str(lib))
         self.assertFalse(Path(str(lib) + ".source").exists())
 
+    def test_stamp_reads_and_writes_use_win32_share_delete_and_posix_rename(self) -> None:
+        # Cross-platform unit test for the Windows kernel32 path in tool/native_crates.py (BUG-6898):
+        # plain CPython open() lacks FILE_SHARE_DELETE and plain os.replace() uses classic MoveFileEx.
+        import ctypes
+
+        # 1. _read_text_sharing_delete passes FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE
+        #    and decodes multi-chunk UTF-8 BOM payloads while closing the handle on both success & error.
+        payload = ("\ufeff" + '{"tree":"abc","length":1,"mtimeUtcTicks":2}').encode("utf-8")
+        chunks = [payload[:13], payload[13:], b""]
+        opened = []
+        closed = []
+
+        class FakeK32:
+            def __init__(self, fail_read: bool = False) -> None:
+                self.fail_read = fail_read
+                self.idx = 0
+                self.rename_calls: List[Any] = []
+                self.disp_calls: List[Any] = []
+                self.hardlinks: List[Any] = []
+                self.deleted: List[str] = []
+                self.attrs = 0x80
+                self.rename_results: List[int] = [0]
+                self.disp_result = 0
+                self.last_error = 0
+
+            def CreateFileW(self, path, access, share, sec, disp, flags, template):
+                opened.append((path, access, share, disp, flags))
+                return 100 + len(opened)
+
+            def ReadFile(self, handle, buf, size, out_read, overlapped):
+                if self.fail_read:
+                    self.last_error = 5
+                    return 0
+                data = chunks[self.idx]
+                self.idx += 1
+                ctypes.memmove(buf, data, len(data))
+                out_read._obj.value = len(data)
+                return 1
+
+            def CloseHandle(self, handle):
+                closed.append(handle)
+                return 1
+
+            def SetFileInformationByHandle(self, handle, info_class, buf, size):
+                raw = ctypes.string_at(buf, size)
+                if info_class == native_crates._WIN32_FILE_RENAME_INFO_EX:
+                    self.rename_calls.append((handle, raw))
+                    err = self.rename_results.pop(0) if self.rename_results else 0
+                    self.last_error = err
+                    return 1 if err == 0 else 0
+                if info_class == native_crates._WIN32_FILE_DISPOSITION_INFO_EX:
+                    self.disp_calls.append((handle, raw))
+                    self.last_error = self.disp_result
+                    return 1 if self.disp_result == 0 else 0
+                raise AssertionError(f"unexpected info_class {info_class}")
+
+            def GetFileAttributesW(self, path):
+                return self.attrs
+
+            def CreateHardLinkW(self, new_name, existing_name, sec):
+                self.hardlinks.append((new_name, existing_name))
+                return 1
+
+            def DeleteFileW(self, path):
+                self.deleted.append(path)
+                return 1
+
+        k32 = FakeK32()
+        with (
+            mock.patch.object(native_crates.os, "name", "nt"),
+            mock.patch.object(native_crates, "_win32_kernel32", return_value=(k32, -1)),
+            mock.patch.object(native_crates, "_win32_last_error", side_effect=lambda: k32.last_error),
+        ):
+            text = native_crates._read_text_sharing_delete("C:/wt/a.dll.source")
+            self.assertEqual(json.loads(text), {"tree": "abc", "length": 1, "mtimeUtcTicks": 2})
+            self.assertEqual(opened[-1][1], native_crates._WIN32_GENERIC_READ)
+            self.assertEqual(opened[-1][2], 0x7)
+            self.assertEqual(len(closed), len(opened))
+
+            # Handle still closes when ReadFile fails.
+            k32_err = FakeK32(fail_read=True)
+            with (
+                mock.patch.object(native_crates, "_win32_kernel32", return_value=(k32_err, -1)),
+                mock.patch.object(native_crates, "_win32_last_error", side_effect=lambda: k32_err.last_error),
+            ):
+                with self.assertRaises(OSError):
+                    native_crates._read_text_sharing_delete("C:/wt/a.dll.source")
+            self.assertEqual(len(closed), len(opened))
+
+            # 2. _replace_file_atomic encodes FILE_RENAME_INFO with REPLACE_IF_EXISTS | POSIX_SEMANTICS.
+            k32.rename_results = [0]
+            native_crates._replace_file_atomic("tmp.source", "dst.source")
+            self.assertEqual(opened[-1][1], native_crates._WIN32_DELETE | native_crates._WIN32_SYNCHRONIZE)
+            self.assertEqual(opened[-1][2], 0x7)
+            self.assertEqual(opened[-1][4], native_crates._WIN32_FILE_FLAG_OPEN_REPARSE_POINT)
+            _, rename_buf = k32.rename_calls[-1]
+            ptr_size = ctypes.sizeof(ctypes.c_void_p)
+            self.assertEqual(int.from_bytes(rename_buf[0:4], "little"), 0x3)
+            name_len = int.from_bytes(rename_buf[ptr_size * 2 : ptr_size * 2 + 4], "little")
+            dst_utf16 = rename_buf[ptr_size * 2 + 4 : ptr_size * 2 + 4 + name_len].decode("utf-16-le")
+            self.assertEqual(dst_utf16, os.path.abspath("dst.source"))
+
+            # Non-NTFS errors (1, 50, 87) fall back to os.replace; ERROR_SHARING_VIOLATION (32) raises.
+            for err in (1, 50, 87):
+                k32.rename_results = [err]
+                with mock.patch.object(native_crates.os, "replace") as fallback:
+                    native_crates._replace_file_atomic("tmp.source", "dst.source")
+                    fallback.assert_called_once()
+            k32.rename_results = [32]
+            with mock.patch.object(native_crates.os, "replace") as fallback:
+                with self.assertRaises(OSError):
+                    native_crates._replace_file_atomic("tmp.source", "dst.source")
+                fallback.assert_not_called()
+
+            # BUG-6407: ERROR_ACCESS_DENIED (5) runs temporary hard-link swap on writable target and
+            # unlinks the temporary link, but refuses read-only targets without creating a hard link.
+            k32.hardlinks.clear()
+            k32.disp_calls.clear()
+            k32.attrs = 0x80
+            k32.rename_results = [5, 0]
+            native_crates._replace_file_atomic("tmp.source", "dst.source")
+            self.assertEqual(len(k32.hardlinks), 1)
+            self.assertTrue(k32.hardlinks[0][0].endswith(".old.tmp"))
+            self.assertEqual(int.from_bytes(k32.disp_calls[-1][1], "little"), 0x3)
+
+            k32.hardlinks.clear()
+            k32.attrs = native_crates._WIN32_FILE_ATTRIBUTE_READONLY
+            k32.rename_results = [5]
+            with self.assertRaises(OSError):
+                native_crates._replace_file_atomic("tmp.source", "dst.source")
+            self.assertEqual(k32.hardlinks, [])
+
+            # 3. _remove_file_if_exists uses FileDispositionInfoEx and falls back on non-NTFS.
+            k32.disp_calls.clear()
+            k32.disp_result = 0
+            native_crates._remove_file_if_exists("dst.source")
+            self.assertEqual(int.from_bytes(k32.disp_calls[-1][1], "little"), 0x3)
+            k32.disp_result = 50
+            with mock.patch.object(native_crates.os, "remove") as rm_fallback:
+                native_crates._remove_file_if_exists("dst.source")
+                rm_fallback.assert_called_once()
+            self.assertEqual(len(closed), len(opened))
+
+    def test_stamp_write_and_check_concurrent_workers(self) -> None:
+        # Concurrent stamp-write and stamp-check against the exact same `.source` file must never
+        # collide (on Windows this exercises live Win32 FILE_SHARE_DELETE reads + POSIX rename).
+        import threading
+
+        lib = self.tmp / "concurrent.dll"
+        lib.write_bytes(b"z" * 64)
+        tree = "concurrent-tree+raw_sql"
+        native_crates.stamp_write(str(lib), tree)
+        stop = threading.Event()
+        errors: List[BaseException] = []
+
+        def reader() -> None:
+            try:
+                while not stop.is_set():
+                    if not native_crates.stamp_holds(str(lib), tree):
+                        raise AssertionError("stamp_holds returned False during concurrent atomic replace")
+            except BaseException as exc:
+                errors.append(exc)
+
+        def writer() -> None:
+            try:
+                for _ in range(80):
+                    native_crates.stamp_write(str(lib), tree)
+            except BaseException as exc:
+                errors.append(exc)
+
+        readers = [threading.Thread(target=reader) for _ in range(3)]
+        writers = [threading.Thread(target=writer) for _ in range(3)]
+        for t in readers + writers:
+            t.start()
+        for t in writers:
+            t.join()
+        stop.set()
+        for t in readers:
+            t.join()
+        self.assertEqual(errors, [])
+        self.assertTrue(native_crates.stamp_holds(str(lib), tree))
+
 
 class NativeLibsShTest(FixtureTest):
     """The real tool/native_libs.sh in a throwaway repo: build when the stamps do not match, skip when they
@@ -2008,6 +2494,40 @@ test -z "$FUSHI_B_FEATURES" && test -z "$FUSHI_B_ID_AUDIT_VARIANT" || exit 9
         self.assertNotEqual(done.returncode, 0)
         self.assertIn(b"key fushi_b failed", done.stderr)
         self.assertNotIn(b"uncommitted", done.stdout + done.stderr)
+
+    def test_sibling_copy_skips_self_through_symlink(self) -> None:
+        # Path alias regression (same class as BUG-6898): copy_from_sibling must exclude $ROOT_DIR
+        # even when invoked through a symlink pointing at the same worktree.
+        platform = "macos" if sys.platform == "darwin" else "linux"
+        prebuilt = "macos" if platform == "macos" else "linux-x64"
+        self.write(
+            "native/fushi_a/b.sh",
+            f"#!/usr/bin/env bash\nset -eu\nmkdir -p \"$(dirname \"$0\")/prebuilt/{prebuilt}\"\n"
+            f"printf 'fresh' > \"$(dirname \"$0\")/prebuilt/{prebuilt}/libfushi_a.so\"\n",
+        )
+        self.commit("portable fake build")
+        alias = Path(tempfile.mkdtemp(prefix="native-libs-sh-alias-")) / "wt-link"
+        self.addCleanup(shutil.rmtree, alias.parent, ignore_errors=True)
+        try:
+            os.symlink(self.tmp, alias, target_is_directory=True)
+        except OSError:
+            self.skipTest("symlinks unavailable on this host")
+        rel = f"native/fushi_a/prebuilt/{prebuilt}/libfushi_a.so"
+        lib = self.tmp / rel
+        lib.parent.mkdir(parents=True, exist_ok=True)
+        lib.write_bytes(b"self-lib")
+        # Stamp self for an unrelated tree: copy_from_sibling invoked with $alias must skip self
+        # (not return self as a sibling!).
+        self.tool("stamp-write", str(lib), "other-tree")
+        assert self.bash is not None
+        probe = (
+            f'ROOT_DIR="{alias}"; py="{sys.executable}"; '
+            'nc() { "$py" "$ROOT_DIR/tool/native_crates.py" "$@"; }; '
+            'eval "$(sed -n \'/^copy_from_sibling()/,/^}/p\' "$ROOT_DIR/tool/native_libs.sh")"; '
+            f'if copy_from_sibling "{rel}" "other-tree"; then echo SELF_COPIED; exit 1; fi'
+        )
+        done = run([self.bash, "-c", probe], alias, check=False)
+        self.assertEqual(done.returncode, 0, done.stdout.decode() + done.stderr.decode())
 
 
 if __name__ == "__main__":
