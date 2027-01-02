@@ -328,6 +328,45 @@ flutter:
       expect(await holds(r, () => c.write('fushi/assets/two.txt', 'n')), true);
     });
 
+    test(
+      'a bundled asset declared by both app and dependency takes the app file',
+      () async {
+        c.write(
+          'fushi/pubspec.yaml',
+          'name: fushi\nflutter:\n  assets: [packages/eng/own/o.txt]\n',
+        );
+        c.write(
+          'packages/eng/pubspec.yaml',
+          'name: eng\nflutter:\n  assets: [own/]\n',
+        );
+        c.write('fushi/packages/eng/own/o.txt', 'from-app');
+        c.write('packages/eng/own/o.txt', 'from-eng');
+        final SuiteReads r = suiteLooks(
+          looks: <SuiteLook, List<String>>{
+            SuiteLook.read: <String>[
+              'fushi/build/unit_test_assets/packages/eng/own/o.txt',
+            ],
+          },
+        );
+        expect(
+          await holds(
+            r,
+            () => c.write('fushi/packages/eng/own/o.txt', 'from-app-edited'),
+          ),
+          isFalse,
+          reason: 'app file wins in flutter_tools, so editing it invalidates',
+        );
+        expect(
+          await holds(
+            r,
+            () => c.write('packages/eng/own/o.txt', 'from-eng-edited'),
+          ),
+          isTrue,
+          reason: 'shadowed dependency file does not enter the bundle',
+        );
+      },
+    );
+
     test('of the bundle: a listing, the manifest, the licenses', () async {
       c.write(
         'fushi/pubspec.yaml',

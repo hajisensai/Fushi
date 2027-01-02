@@ -13,12 +13,30 @@ import 'package:yaml/yaml.dart' show YamlList, YamlMap, loadYaml;
 
 enum AssetKind { asset, shader, font }
 
+/// One entry of an asset's `transformers:` list (`AssetTransformerEntry`).
+typedef AssetTransformer = ({String package, List<String> args});
+
+bool _sameTransformers(List<AssetTransformer> a, List<AssetTransformer> b) {
+  if (identical(a, b)) return true;
+  if (a.length != b.length) return false;
+  for (int i = 0; i < a.length; i++) {
+    if (a[i].package != b[i].package) return false;
+    final List<String> argsA = a[i].args;
+    final List<String> argsB = b[i].args;
+    if (argsA.length != argsB.length) return false;
+    for (int j = 0; j < argsA.length; j++) {
+      if (argsA[j] != argsB[j]) return false;
+    }
+  }
+  return true;
+}
+
 /// One entry of a pubspec's `flutter:` section.
 class DeclaredAsset {
   const DeclaredAsset(
     this.uri,
     this.kind, {
-    this.transformed = false,
+    this.transformers = const <AssetTransformer>[],
     this.deferred = false,
   });
 
@@ -26,8 +44,11 @@ class DeclaredAsset {
   final Uri uri;
   final AssetKind kind;
 
+  /// The transformer chain applied to this asset.
+  final List<AssetTransformer> transformers;
+
   /// Whether its content goes through a program on the way.
-  final bool transformed;
+  bool get transformed => transformers.isNotEmpty;
 
   /// Of a deferred component: in the bundle of the package itself only.
   final bool deferred;
@@ -88,14 +109,29 @@ class DeclaredAssets {
       final List<Object?> by = e is YamlMap
           ? list(e['transformers'], 'transformers')
           : const <Object?>[];
+      final List<AssetTransformer> transformers = <AssetTransformer>[];
       for (final Object? t in by) {
-        if (t case {'package': final String name}) programs.add(name);
+        if (t case {'package': final String name} when name.isNotEmpty) {
+          programs.add(name);
+          final List<String> args = <String>[
+            for (final Object? a in list(t['args'], 'args'))
+              if (a is String)
+                a
+              else
+                throw FormatException(
+                  'a transformer arg that is no string: $a',
+                ),
+          ];
+          transformers.add((package: name, args: args));
+        } else {
+          throw FormatException('a transformer without a package: $t');
+        }
       }
       assets.add(
         DeclaredAsset(
           uri,
           kind,
-          transformed: by.isNotEmpty,
+          transformers: transformers,
           deferred: deferred,
         ),
       );
@@ -175,9 +211,23 @@ class PlacedAsset {
 /// The bundle of one package.
 class PlannedBundle {
   PlannedBundle(Iterable<PlacedAsset> placed) {
+    // Matches flutter_tools `ManifestAssetBundle._setIfConfigurationChanged`:
+    // first entry wins for each bundle path unless a later entry has a
+    // different transformer chain.
+    final Map<String, List<AssetTransformer>> configs =
+        <String, List<AssetTransformer>>{};
     for (final PlacedAsset p in placed) {
       if (p.name.isEmpty || p.outside) continue;
-      files.addAll(p.variants);
+      final List<AssetTransformer> config = p.declared.transformers;
+      for (final MapEntry<String, String> v in p.variants.entries) {
+        final List<AssetTransformer>? existing = configs[v.key];
+        if (existing == null || !_sameTransformers(existing, config)) {
+          files[v.key] = v.value;
+          configs[v.key] = config;
+        }
+      }
+      // Matches `_createAssetManifest`: later duplicate entries overwrite the
+      // manifest variant list for the same entry path.
       manifest[p.name] = p.variants.keys.toList();
     }
     for (final String f in files.keys) {
