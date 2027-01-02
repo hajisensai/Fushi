@@ -66,6 +66,20 @@ List<(String, String)> _commandsIn(File file) {
   return found;
 }
 
+/// 代码块之外的行。
+List<String> _proseLines(File file) {
+  final List<String> out = <String>[];
+  bool fenced = false;
+  for (final String line in file.readAsLinesSync()) {
+    if (line.trim().startsWith('```')) {
+      fenced = !fenced;
+    } else if (!fenced) {
+      out.add(line);
+    }
+  }
+  return out;
+}
+
 /// 命令写得对返回 null，否则返回哪里不对。
 String? _problemOf(String command) {
   final List<String> words = _tokenize(command).skip(1).toList();
@@ -165,5 +179,111 @@ void main() {
     }
     expect(checked, greaterThan(20), reason: '没扫到对照表');
     expect(missing, isEmpty, reason: missing.join('\n'));
+  });
+
+  /// 公共说明，不是流程页。
+  const Set<String> notWorkflows = <String>{
+    'README.md',
+    'ai-route.md',
+    'reference.md',
+  };
+  List<String> headingsOf(File f) => <String>[
+    for (final String line in _proseLines(f))
+      if (line.startsWith('## ')) line.substring(3).trim(),
+  ];
+
+  test('流程页的固定小节齐全、顺序一致', () {
+    final List<String> problems = <String>[];
+    for (final File doc in docs) {
+      final String name = doc.uri.pathSegments.last;
+      if (notWorkflows.contains(name)) continue;
+      final List<String> headings = headingsOf(doc);
+      if (headings.length < 5 ||
+          headings[0] != '必须遵守' ||
+          headings[1] != '停下来问用户' ||
+          headings[headings.length - 2] != '验收' ||
+          headings.last != 'MCP 对照') {
+        problems.add('$name: $headings');
+      }
+    }
+    expect(
+      problems,
+      isEmpty,
+      reason:
+          '流程页要以「必须遵守」「停下来问用户」开头，以「验收」「MCP 对照」结尾\n'
+          '${problems.join('\n')}',
+    );
+  });
+
+  test('流程页都在总入口的任务表里', () {
+    final String index = File(
+      '${root.path}/docs/ai/README.md',
+    ).readAsStringSync();
+    for (final File doc in docs) {
+      final String name = doc.uri.pathSegments.last;
+      if (name != 'README.md') expect(index, contains(']($name'), reason: name);
+    }
+  });
+
+  test('标题不带标点，页内和跨页链接都指向存在的小节', () {
+    // 标点在 GitHub 上被删掉、在官网上变成连字符：不带标点两边的锚点才相同。
+    final Map<String, Set<String>> anchors = <String, Set<String>>{};
+    final List<String> problems = <String>[];
+    for (final File doc in docs) {
+      final String name = doc.uri.pathSegments.last;
+      final List<String> headings = headingsOf(doc);
+      for (final String h in headings) {
+        if (!RegExp(
+          r'^[\p{L}\p{N}]+( [\p{L}\p{N}]+)*$',
+          unicode: true,
+        ).hasMatch(h)) {
+          problems.add('$name: 标题带标点「$h」');
+        }
+      }
+      anchors[name] = <String>{
+        for (final String h in headings) h.toLowerCase().replaceAll(' ', '-'),
+      };
+    }
+    int checked = 0;
+    for (final File doc in docs) {
+      final String name = doc.uri.pathSegments.last;
+      for (final RegExpMatch m in RegExp(
+        r'\]\(([^)\s#]*)#([^)\s]+)\)',
+      ).allMatches(doc.readAsStringSync())) {
+        if (m[1]!.contains('/')) continue;
+        checked++;
+        final String target = m[1]!.isEmpty ? name : m[1]!;
+        if (!(anchors[target]?.contains(m[2]) ?? false)) {
+          problems.add('$name: ${m[0]}');
+        }
+      }
+    }
+    expect(checked, greaterThan(20), reason: '没扫到链接');
+    expect(problems, isEmpty, reason: problems.join('\n'));
+  });
+
+  test('配字幕：自动下载的每条 sub-fill 都关掉识别，识别排在下载之后', () {
+    final File doc = File('${root.path}/docs/ai/subtitles.md');
+    final List<String> headings = headingsOf(doc);
+    expect(headings.indexOf('手动搜索'), greaterThan(headings.indexOf('自动下载')));
+    for (final String later in <String>['下载不到怎么办', '语音识别']) {
+      expect(
+        headings.indexOf(later),
+        greaterThan(headings.indexOf('手动搜索')),
+        reason: later,
+      );
+    }
+    final String section = doc
+        .readAsStringSync()
+        .split('\n## 自动下载\n')[1]
+        .split('\n## ')
+        .first;
+    final Iterable<String> fills = section
+        .split('\n')
+        .where((String l) => l.startsWith('fushi_cli video sub-fill --lang'));
+    expect(fills, isNotEmpty);
+    for (final String line in fills) {
+      expect(line, allOf(contains('--no-ocr'), contains('--no-generate')));
+    }
   });
 }

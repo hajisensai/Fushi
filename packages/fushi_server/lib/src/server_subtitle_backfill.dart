@@ -29,6 +29,7 @@ import 'package:fushi_engine/media/video/metadata/video_source_scrape_coordinato
 import 'package:fushi_engine/media/video/subtitle/download_subtitle_retry.dart';
 import 'package:fushi_engine/media/video/subtitle/library_video_subtitle_backfill.dart';
 import 'package:fushi_engine/media/video/subtitle/scraped_work_subtitle_backfill.dart';
+import 'package:fushi_engine/media/video/subtitle/subtitle_user_choices.dart';
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_backfill.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show VideoSubtitleBackfillReport;
@@ -90,6 +91,7 @@ class ServerSubtitleBackfill {
         config.subtitleLanguage,
       ),
       defaultContentLanguage: serverDefaultContentLanguage(prefs),
+      preferredFormat: () => SubtitleUserChoices.read(prefs).format,
       // 真下载前由 AI 在候选里挑先下哪几条；提供商每次调用时现解析（WebUI 改了
       // `ai:` 段即生效），没配 / 失败都退回本地顺序。
       aiReorder: aiSubtitleBackfillReorder(

@@ -20,6 +20,7 @@ import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/profile/combo/fushi_settings_tree.dart';
+import 'package:fushi_engine/media/video/subtitle/subtitle_user_choices.dart';
 import 'package:fushi_engine/profile/combo/settings_tree.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path/path.dart' as p;
@@ -612,6 +613,22 @@ Map<String, _Case> _cases(Directory temp) {
       _videos,
       (_Names n, _Work w) => <String, Object?>{'bookUid': n.id(w)},
     ),
+    'video.subtitle.check': subtitle(),
+    'video.subtitle.choice.ask': _Case(
+      _videos,
+      (_Names n, _Work w) => <String, Object?>{
+        'question': 'missing',
+        'bookUids': <String>[n.id(w)],
+      },
+    ),
+    // 不在库里的（远端 / 流）也能记，所以上锁的同样照记、回答一样；识别时另外查锁。
+    'video.subtitle.choice.skip-search': _Case(
+      _videos,
+      (_Names n, _Work w) => <String, Object?>{
+        'bookUids': <String>[n.id(w)],
+      },
+      unlocked: false,
+    ),
     'video.subtitle.fill': _Case(
       videoWorks,
       (_Names n, _Work w) => <String, Object?>{
@@ -809,6 +826,12 @@ void main() {
     File(p.join(temp.path, 'image.png')).writeAsBytesSync(fakeJpeg(1));
     File(p.join(temp.path, 'sub.srt')).writeAsStringSync('');
     await seed();
+    // 上锁那部锁之前搜过字幕：解锁后「问用户」才走得到弹窗，上锁时要与没搜过的一样。
+    subtitleSearchLedger.recordSearch(
+      _locked.id(_Work.video),
+      'ja',
+      SubtitleSearchFinding.none,
+    );
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(
           const MethodChannel('plugins.flutter.io/path_provider'),
@@ -1971,6 +1994,8 @@ const Map<String, String> _noWorks = <String, String>{
   // 参数全可选、但至少要点一部：按键取的归上面按键那组用例
   'video.files.organize.plan': '要给 items 或 work',
   'video.subtitle.glossary.get': '要给 bookUid 或 collectionId',
+  'video.subtitle.check': '要给 bookUid 或 collectionId',
+  'video.subtitle.choice.get': '用户固定的字幕格式与找不到时怎么办，不带作品',
   // 正在播上锁作品时 409，由下面「正在播放 / 阅读」那条用例钉住；这里的假播放器不放轨道
   'video.player.audio.list': '见上',
   'video.player.subtitle.list': '见上',

@@ -46,21 +46,35 @@ void _addLanguageOption(ArgParser parser) {
   );
 }
 
-void _configureFetch(ArgParser parser) => _addLanguageOption(parser);
+const List<String> kSubtitleFormatChoices = <String>['any', 'ass', 'srt'];
+
+void addSubtitleFormatOption(ArgParser parser) => parser.addOption(
+  'format',
+  allowed: kSubtitleFormatChoices,
+  help: '这一次先要哪种格式（缺省按用户固定的选项）',
+);
+
+void _configureFetch(ArgParser parser) {
+  _addLanguageOption(parser);
+  addSubtitleFormatOption(parser);
+}
 
 CtlRequestSpec _buildFetch(CtlCommandContext context) {
   final String? lang = context.option('lang');
+  final String? format = context.option('format');
   return CtlRequestSpec.post(
     _fetchPath,
     body: <String, Object?>{
       'bookUid': context.positional(0, 'bookUid'),
       if (lang != null) 'language': lang,
+      if (format != null) 'format': format,
     },
   );
 }
 
 void _configureSearch(ArgParser parser) {
   _addLanguageOption(parser);
+  addSubtitleFormatOption(parser);
   parser
     ..addOption('query', valueHelp: '词', help: '换个检索词（作品身份 id 照旧带上）')
     ..addOption('episode', valueHelp: 'n', help: '按这一集搜（缺省取文件名里的集号；电影不带）');
@@ -69,6 +83,7 @@ void _configureSearch(ArgParser parser) {
 CtlRequestSpec _buildSearch(CtlCommandContext context) {
   final String? lang = context.option('lang');
   final String? query = context.option('query');
+  final String? format = context.option('format');
   final String? episode = context.option('episode');
   int? episodeNumber;
   if (episode != null) {
@@ -84,6 +99,7 @@ CtlRequestSpec _buildSearch(CtlCommandContext context) {
       if (lang != null) 'language': lang,
       if (query != null && query.trim().isNotEmpty) 'query': query.trim(),
       if (episodeNumber != null) 'episode': episodeNumber,
+      if (format != null) 'format': format,
     },
   );
 }

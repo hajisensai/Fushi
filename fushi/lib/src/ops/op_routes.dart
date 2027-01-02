@@ -51,6 +51,7 @@ import 'package:fushi/src/ops/ctl_tts_routes.dart';
 import 'package:fushi/src/ops/ctl_tts_studio_routes.dart';
 import 'package:fushi/src/ops/ctl_url_import_routes.dart';
 import 'package:fushi/src/ops/ctl_video_cover_routes.dart';
+import 'package:fushi/src/ops/ctl_video_subtitle_choice_routes.dart';
 import 'package:fushi/src/ops/ctl_video_iptv_routes.dart';
 import 'package:fushi/src/ops/ctl_video_routes.dart';
 import 'package:fushi/src/ops/ctl_video_subtitle_transcript_routes.dart';
@@ -201,6 +202,7 @@ List<CtlRoute> buildDomainOpRoutes(OpContext context) {
     ..._routesOf(buildUrlImportOps(kit)),
     ..._routesOf(buildVideoIptvOps(context)),
     ..._routesOf(buildVideoCoverOps(context)),
+    ..._routesOf(buildVideoSubtitleChoiceOps(context)),
     ...buildWebCtlRoutes(context),
     ..._routesOf(buildWebFeedsOps(context)),
     ..._routesOf(buildWebSearchOps(kit)),

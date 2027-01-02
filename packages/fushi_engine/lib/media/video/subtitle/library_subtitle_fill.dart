@@ -11,7 +11,7 @@
 ///    **版本适配**：本地 ASR 转录一遍当参照，把 TV 版字幕逐句重定时到 BD 的时间轴
 ///    （BD 与 TV 版台词大体相同，差在剪辑），命中率不够就判「不是这个版本」改用
 ///    下一档；
-/// 4. 下不到、不是这个版本，或原盘成员没法核对版本（关了生成 / 重定时、识别失败），
+/// 4. 下不到、不是这个版本，或原盘成员没法核对版本（关了重定时、识别失败），
 ///    内封图形轨（PGS / VobSub）是目标语言 → 离线 OCR 成 SRT
 ///    （OCR 会认错字，排在人工做的字幕后面，2026-12-30 用户拍板）；
 /// 5. 都没有 → 本地 ASR 生成（不校对、不发 AI 请求）。
@@ -48,6 +48,7 @@ import 'package:fushi_engine/media/video/subtitle/library_video_subtitle_backfil
 import 'package:fushi_engine/media/video/subtitle/subtitle_content_language.dart';
 import 'package:fushi_engine/media/video/subtitle/subtitle_language_preference.dart'
     show normalizeSubtitleLanguageCode;
+import 'package:fushi_engine/media/video/subtitle/subtitle_user_choices.dart';
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_backfill.dart';
 import 'package:fushi_engine/media/video/video_duration_probe.dart';
 import 'package:fushi_engine/media/video/video_local_files.dart'
@@ -408,6 +409,8 @@ class LibrarySubtitleFillOptions {
     this.retimeDiscDownloads = true,
     this.dryRun = false,
     this.minGenerateDurationMs = kSubtitleFillMinGenerateDurationMs,
+    this.format,
+    this.recognizeBlock,
   });
 
   /// 目标语言（[normalizeSubtitleLanguageCode] 值域，如 `ja`）。
@@ -424,6 +427,14 @@ class LibrarySubtitleFillOptions {
 
   /// 比这还短的条目不生成（片头片尾无字版、PV、菜单动画）。
   final int minGenerateDurationMs;
+
+  /// 这一次先要哪种格式；null = 用户固定的那个。
+  final SubtitleFormatChoice? format;
+
+  /// 这一集现在能不能识别（图形字幕 / 语音）；回 null = 可以。外部 AI 发起的都带着它；
+  /// 用户自己在界面上点的不带，照界面上的勾选来。
+  final SubtitleRecognizeBlock? Function(String bookUid, String language)?
+  recognizeBlock;
 }
 
 /// 短于 5 分钟的条目不跑 ASR 生成：原盘里这类多半是 NCOP / NCED / CM / PV，
@@ -639,13 +650,16 @@ class LibrarySubtitleFill {
     }
 
     final List<String> notes = <String>[];
+    SubtitleRecognizeBlock? blocked() =>
+        options.recognizeBlock?.call(item.bookUid, wanted);
     // 内封图形轨 OCR：没有可用的下载件时才用。没有这种轨 / 关了 / 失败回 null。
     Future<SubtitleFillOutcome?> tryOcr({
       required bool mayTake,
       List<String> extraFiles = const <String>[],
     }) async {
       if (coverage.kind != SubtitleCoverageKind.embeddedGraphic ||
-          !options.allowOcr) {
+          !options.allowOcr ||
+          blocked() != null) {
         return null;
       }
       try {
@@ -692,11 +706,19 @@ class LibrarySubtitleFill {
       final SubtitleBackfillTarget? target = built.target;
       if (target == null) {
         notes.add('download: ${built.reason}');
+        service.ledger.recordSearch(
+          item.bookUid,
+          wanted,
+          SubtitleSearchFinding.failed,
+        );
       } else {
         // 判缺已经按语言判过了：库里的别种语言选择不挡这次下载。
         final SubtitleBackfillResult result = await runCancellableWork(
           cancel.whenCancelled,
-          () => service.backfill(target.withoutExistingSubtitleBlock()),
+          () => service.backfill(
+            target.withoutExistingSubtitleBlock(),
+            format: options.format,
+          ),
         );
         if (result.installed) {
           downloaded = result.installedPath;
@@ -709,6 +731,11 @@ class LibrarySubtitleFill {
       }
     } else if (options.allowDownload) {
       notes.add('download: no online subtitle source is configured');
+      (service?.ledger ?? subtitleSearchLedger).recordSearch(
+        item.bookUid,
+        wanted,
+        SubtitleSearchFinding.failed,
+      );
     }
     // 已经下到盘上的字幕不能因为取消就丢出报告（撤销按报告删文件、还原选择）：
     // 有下载就按「下载」收尾，没有才在这里停。
@@ -746,13 +773,11 @@ class LibrarySubtitleFill {
         );
       }
 
-      if (cancel.isCancelled ||
-          !(item.isDisc &&
-              options.retimeDiscDownloads &&
-              options.allowGenerate)) {
+      if (cancel.isCancelled || !(item.isDisc && options.retimeDiscDownloads)) {
         return finishUnverified();
       }
-      // 原盘版本适配：ASR 稿既是参照，也是命中率不够时的退路——只识别一遍。
+      // 原盘版本适配：先识别一遍当参照。命中率不够时它能不能顶上当字幕是另一回事，看
+      // [LibrarySubtitleFillOptions.allowGenerate] 与用户的选择。
       final SubtitleFillProduct reference;
       try {
         reference = await host.generate(item, wanted, cancel);
@@ -765,6 +790,7 @@ class LibrarySubtitleFill {
         );
         return finishUnverified();
       }
+      bool otherVersion = false;
       try {
         final SubtitleFillRetimed retimed = await host.retime(
           item,
@@ -791,6 +817,7 @@ class LibrarySubtitleFill {
           'retime: only ${retimed.matchPercent}% of lines matched; '
           'the downloaded subtitle is not this version',
         );
+        otherVersion = true;
         await _deleteQuietly(retimed.path);
       } on SubtitlePipelineCancelled {
         // 下载件与 ASR 稿都已在盘上：用下载件收尾，ASR 稿记进报告供撤销。
@@ -806,6 +833,37 @@ class LibrarySubtitleFill {
         );
       } on Object catch (error) {
         notes.add('retime: $error');
+      }
+      final SubtitleRecognizeBlock? block = blocked();
+      // ASR 稿只是拿来核对版本的，没同意用它当字幕：连同它登记上的选择一起收回。
+      final bool referenceIsSubtitle = block == null && options.allowGenerate;
+      if (!referenceIsSubtitle) {
+        if (reference.registered) {
+          await database.updateVideoBookSubtitleSource(
+            item.bookUid,
+            book.subtitleSource,
+          );
+        }
+        await _deleteQuietly(reference.path);
+        // 重定时没做成只是没核对上，不等于版本不对：与识别失败同样收尾。
+        if (!otherVersion) return finishUnverified();
+        await _deleteQuietly(downloaded);
+        try {
+          final SubtitleFillOutcome? recognized = await tryOcr(
+            mayTake: mayTake,
+          );
+          if (recognized != null) return recognized;
+        } on SubtitlePipelineCancelled {
+          notes.add('ocr: cancelled');
+        }
+        return _outcome(
+          item,
+          SubtitleFillAction.failed,
+          detail: block == null
+              ? 'the download is not this version and generation is off'
+              : _blockedDetail(block),
+          notes: notes,
+        );
       }
       await _deleteQuietly(downloaded);
       try {
@@ -825,6 +883,20 @@ class LibrarySubtitleFill {
         reference.path,
         mayTake: mayTake && !reference.registered,
         alreadyRegistered: reference.registered,
+        notes: notes,
+      );
+    }
+
+    // 真有东西可识别才值得去问用户：没有图形轨又太短的（片头片尾、PV），选了识别也还是跳过。
+    final bool canRecognize =
+        (coverage.kind == SubtitleCoverageKind.embeddedGraphic &&
+            options.allowOcr) ||
+        (options.allowGenerate && longEnough);
+    if (blocked() case final SubtitleRecognizeBlock block? when canRecognize) {
+      return _outcome(
+        item,
+        SubtitleFillAction.failed,
+        detail: _blockedDetail(block),
         notes: notes,
       );
     }
@@ -983,6 +1055,14 @@ class LibrarySubtitleFill {
     plan: plan,
     notes: notes,
   );
+
+  static String _blockedDetail(SubtitleRecognizeBlock block) => switch (block) {
+    SubtitleRecognizeBlock.notSearched =>
+      'not searched online yet; nothing was recognized',
+    SubtitleRecognizeBlock.needsAnswer =>
+      'no subtitle was installed; the user has to choose what to do '
+          '(video.subtitle.choice.ask)',
+  };
 
   static Future<void> _deleteQuietly(String path) async {
     try {

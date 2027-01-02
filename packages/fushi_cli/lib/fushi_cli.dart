@@ -88,6 +88,7 @@ export 'src/ops/specs/subscription_ops.dart';
 export 'src/ops/specs/tts_studio_ops.dart';
 export 'src/ops/specs/url_import_ops.dart';
 export 'src/ops/specs/video_cover_ops.dart';
+export 'src/ops/specs/video_subtitle_choice_ops.dart';
 export 'src/ops/specs/video_discovery_ops.dart';
 export 'src/ops/specs/video_iptv_ops.dart';
 export 'src/ops/specs/video_subtitle_transcript_ops.dart';

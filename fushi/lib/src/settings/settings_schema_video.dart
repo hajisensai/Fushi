@@ -39,6 +39,7 @@ import 'package:fushi/src/media/video/video_subtitle_obscure_mode.dart';
 import 'package:fushi/src/media/video/video_pause_ocr_scope.dart';
 import 'package:fushi/src/media/video/subtitle_style_preview.dart';
 import 'package:fushi/src/media/video/subtitle_touch_lookup.dart';
+import 'package:fushi_engine/media/video/subtitle/subtitle_user_choices.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_config.dart';
 import 'package:fushi/src/media/video/metadata/video_scrape_cleanup_action.dart';
 import 'package:fushi/src/media/video/metadata/video_scrape_cleanup_service.dart'
@@ -3500,6 +3501,60 @@ SettingsSection _videoSubtitleBehaviorSection() => SettingsSection(
         );
       },
       defaultValue: true,
+    ),
+    // 固定的字幕选项：弹窗里勾了「以后都这样」存的也是这两项。
+    SettingsSegmentedItem<String>(
+      id: 'video.subtitle.preferred_format',
+      title: t.video_setting_subtitle_format,
+      subtitle: t.video_setting_subtitle_format_hint,
+      icon: FushiIcons.subtitles,
+      // 外部 AI 只能经 Fushi 弹窗让用户定，不能自己改。
+      userOnly: true,
+      options: <SettingsSegmentOption<String>>[
+        SettingsSegmentOption<String>(
+          value: 'ask',
+          label: t.video_setting_subtitle_ask,
+        ),
+        SettingsSegmentOption<String>(value: 'ass', label: 'ASS'),
+        SettingsSegmentOption<String>(value: 'srt', label: 'SRT'),
+        SettingsSegmentOption<String>(
+          value: 'any',
+          label: t.video_setting_subtitle_format_any,
+        ),
+      ],
+      defaultValue: 'ask',
+      selected: (SettingsContext c) =>
+          SubtitleUserChoices.read(c.prefs).format?.name ?? 'ask',
+      onChanged: (SettingsContext c, String v) =>
+          c.prefs.set(kSubtitleFormatChoicePref, v == 'ask' ? '' : v),
+    ),
+    // 只管外部 AI 与命令行，界面上的按钮照旧。
+    SettingsSegmentedItem<String>(
+      id: 'video.subtitle.missing_action',
+      title: t.video_setting_subtitle_missing,
+      subtitle: t.video_setting_subtitle_missing_hint,
+      icon: FushiIcons.subtitles,
+      // 外部 AI 只能经 Fushi 弹窗让用户定，不能自己改。
+      userOnly: true,
+      options: <SettingsSegmentOption<String>>[
+        SettingsSegmentOption<String>(
+          value: 'ask',
+          label: t.video_setting_subtitle_ask,
+        ),
+        SettingsSegmentOption<String>(
+          value: 'recognize',
+          label: t.video_subtitle_choice_missing_recognize,
+        ),
+        SettingsSegmentOption<String>(
+          value: 'leave',
+          label: t.video_subtitle_choice_missing_leave,
+        ),
+      ],
+      defaultValue: 'ask',
+      selected: (SettingsContext c) =>
+          SubtitleUserChoices.read(c.prefs).missing?.name ?? 'ask',
+      onChanged: (SettingsContext c, String v) =>
+          c.prefs.set(kSubtitleMissingChoicePref, v == 'ask' ? '' : v),
     ),
     // BUG-2728 的自动上传：远端（互联 host）视频上导入 / 重定时的字幕上传到
     // host 并设为该集默认——会改掉所有 peer 看到的默认字幕，所以要能关。

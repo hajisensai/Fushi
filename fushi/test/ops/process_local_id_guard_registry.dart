@@ -55,6 +55,12 @@ const Map<String, String> processLocalIdGuardIdSources = <String, String>{
 /// 按字符串 / 整数键的表（键：`<文件>#<类名 / 函数名>.<变量名>`，顶层变量只有变量
 /// 名）：表的键从哪来。
 const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
+  // 「先找现成字幕、再识别」的账本：键是调用方点名的视频（数据库里的 bookUid，前面带语言），
+  // 不是进程内发号。
+  '../packages/fushi_engine/lib/media/video/subtitle/subtitle_user_choices.dart#SubtitleSearchLedger._searched':
+      'language + database bookUid named by the caller',
+  '../packages/fushi_engine/lib/media/video/subtitle/subtitle_user_choices.dart#SubtitleSearchLedger._answers':
+      'database bookUid named by the caller',
   // YouTube 在线视频元数据补取失败退避账本：键是数据库里的 bookUid，不是进程内发号（#6306）。
   '../packages/fushi_engine/lib/media/video/youtube_metadata_backfill.dart#YoutubeMetadataBackfill._failures':
       'per-video backoff table keyed by database bookUid (not a minted process-local id)',

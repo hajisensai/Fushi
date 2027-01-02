@@ -8,10 +8,13 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show VideoSubtitleBackfillReport;
 
 import 'package:fushi_engine/media/video/subtitle/library_video_subtitle_backfill.dart';
+import 'package:fushi_engine/media/video/subtitle/subtitle_user_choices.dart';
 import 'package:fushi_engine/media/video/subtitle/subtitle_work_identity.dart';
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_backfill.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/ops/ctl_library_lookup.dart';
+import 'package:fushi/src/ops/ctl_video_subtitle_fill_routes.dart'
+    show subtitleFormatParam;
 import 'package:fushi/src/ops/op_context.dart';
 
 /// 在线字幕（Jimaku / OpenSubtitles / SubDL）的控制通道路由（CLI：`fushi_cli video
@@ -30,6 +33,7 @@ List<CtlRoute> buildVideoSubtitleFetchCtlRoutes(OpContext context) {
     service: () => appModel().downloadCenter.videoSubtitleBackfillService,
     seriesLanguage: (String key) =>
         appModel().downloadCenter.seriesSubtitleLanguage(key),
+    preferredFormat: () => SubtitleUserChoices.read(context.preferences).format,
   );
   final OpGate video = context.gates.video;
   return <CtlRoute>[
@@ -67,7 +71,11 @@ class CtlVideoSubtitleFetchHandlers {
     required this.database,
     required this.service,
     required this.seriesLanguage,
+    this.preferredFormat,
   });
+
+  /// 用户固定的字幕格式（搜索结果按它排）。
+  final SubtitleFormatChoice? Function()? preferredFormat;
 
   final FushiDatabase Function() database;
   final VideoSubtitleBackfillService? Function() service;
@@ -77,15 +85,28 @@ class CtlVideoSubtitleFetchHandlers {
       ProcessLocalTable<CtlSubtitleSearchHit>('vs', capacity: 500);
 
   /// 字幕运行时随下载管线起停；没起来或一个来源都没配时如实拒绝。
-  VideoSubtitleBackfillService _requireService() {
+  ///
+  /// [bookUid]：为哪一集搜的；没来源也记一笔「没搜成」。
+  VideoSubtitleBackfillService _requireService({
+    String? bookUid,
+    String? language,
+  }) {
     final VideoSubtitleBackfillService? current = service();
     if (current == null || current.registry.providers.isEmpty) {
+      if (bookUid != null) _searchFailed(bookUid, language);
       throw const CtlFailure.rejected(
         '没有可用的在线字幕来源（设置 › 视频 › 字幕：填 Jimaku key 或配 OpenSubtitles）',
       );
     }
     return current;
   }
+
+  static void _searchFailed(String bookUid, String? language) =>
+      subtitleSearchLedger.recordSearch(
+        bookUid,
+        language,
+        SubtitleSearchFinding.failed,
+      );
 
   /// `subtitle-fetch`：与刮削后自动补字幕同一条路。
   Future<Object?> fetch(CtlCall call) async {
@@ -96,10 +117,14 @@ class CtlVideoSubtitleFetchHandlers {
     final VideoSubtitleBackfillReport? report =
         await backfillLibraryVideoSubtitle(
           database: database(),
-          service: _requireService(),
+          service: _requireService(
+            bookUid: bookUid,
+            language: call.optString('language'),
+          ),
           videoId: bookUid,
           confirmedIdentities: DownloadConfirmedIdentityResolver(database()),
           language: call.optString('language'),
+          format: subtitleFormatParam(call),
           seriesLanguage: seriesLanguage,
         );
     if (report == null) throw CtlFailure.notFound('视频不存在：$bookUid');
@@ -109,6 +134,7 @@ class CtlVideoSubtitleFetchHandlers {
       if (report.installedPath != null) 'installedPath': report.installedPath,
       if (report.language != null) 'language': report.language,
       if (report.detail != null) 'detail': report.detail,
+      'searchLanguage': ?report.searchLanguage,
     }, failed: report.outcome == SubtitleBackfillOutcome.failed.name);
   }
 
@@ -126,6 +152,7 @@ class CtlVideoSubtitleFetchHandlers {
         );
     final SubtitleBackfillTarget? target = built.target;
     if (target == null) {
+      _searchFailed(bookUid, call.optString('language'));
       throw CtlFailure.rejected(
         '拿不出这个视频的作品身份：${built.reason}（先 video scrape / video identify）',
       );
@@ -140,7 +167,12 @@ class CtlVideoSubtitleFetchHandlers {
     if (await CtlLibraryLookup(database()).video(bookUid) == null) {
       throw CtlFailure.notFound('视频不存在：$bookUid');
     }
-    final VideoSubtitleBackfillService backfill = _requireService();
+    final VideoSubtitleBackfillService backfill = _requireService(
+      bookUid: bookUid,
+      language: call.optString('language'),
+    );
+    final SubtitleFormatChoice? format =
+        subtitleFormatParam(call) ?? preferredFormat?.call();
     final SubtitleBackfillTarget target = await _target(call, bookUid);
     final ProviderBatchResult<VideoSubtitleCandidate> result;
     try {
@@ -155,8 +187,13 @@ class CtlVideoSubtitleFetchHandlers {
     return <String, Object?>{
       'bookUid': bookUid,
       'title': target.media.title,
+      'searchLanguage': ?backfill.searchLanguageOf(target),
       'candidates': <Map<String, Object?>>[
-        for (final VideoSubtitleCandidate candidate in result.items)
+        for (final VideoSubtitleCandidate candidate in rankBySubtitleFormat(
+          result.items,
+          format,
+          subtitleCandidateFormat,
+        ))
           <String, Object?>{
             'id': _hits.put((target: target, candidate: candidate)).value,
             ...ctlSubtitleCandidateJson(candidate),

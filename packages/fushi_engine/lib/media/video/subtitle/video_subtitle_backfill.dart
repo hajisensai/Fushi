@@ -38,6 +38,7 @@ import 'package:fushi_engine/media/video/subtitle/video_subtitle_registry.dart';
 import 'package:fushi_engine/media/video/subtitle/embedded_reference_subtitle_sync.dart';
 import 'package:fushi_engine/media/video/subtitle/subtitle_language_preference.dart';
 import 'package:fushi_engine/media/video/subtitle/subtitle_timing_check.dart';
+import 'package:fushi_engine/media/video/subtitle/subtitle_user_choices.dart';
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_provider.dart';
 import 'package:fushi_engine/media/video/video_duration_probe.dart';
 import 'package:fushi_engine/media/video/video_sidecar.dart'
@@ -184,9 +185,18 @@ class VideoSubtitleBackfillService {
     this.maxCandidates = 4,
     this.aiReorder,
     this.subtitleAligner,
-  }) : preferredLanguages = List<String>.unmodifiable(preferredLanguages);
+    this.preferredFormat,
+    SubtitleSearchLedger? ledger,
+  }) : ledger = ledger ?? subtitleSearchLedger,
+       preferredLanguages = List<String>.unmodifiable(preferredLanguages);
 
   final VideoSubtitleRegistry registry;
+
+  /// 用户固定的字幕格式（每次现读）；null = 不按格式排。
+  final SubtitleFormatChoice? Function()? preferredFormat;
+
+  /// 每次搜索的结论记在这里，「没搜过就识别」据此拦下。
+  final SubtitleSearchLedger ledger;
 
   /// 写 sidecar 前按视频内嵌字幕轨对时间轴；null = 不对齐。
   final AutomaticSubtitleAligner? subtitleAligner;
@@ -204,7 +214,13 @@ class VideoSubtitleBackfillService {
   /// 真下载前的可选重排（AI）。null = 按语言偏好排完就取前 [maxCandidates] 条。
   final SubtitleBackfillReorder? aiReorder;
 
-  Future<SubtitleBackfillResult> backfill(SubtitleBackfillTarget target) async {
+  /// [format] 只管这一次，不给就用 [preferredFormat]。
+  Future<SubtitleBackfillResult> backfill(
+    SubtitleBackfillTarget target, {
+    SubtitleFormatChoice? format,
+  }) async {
+    final SubtitleFormatChoice? wantedFormat =
+        format ?? preferredFormat?.call();
     if (target.hasExistingSubtitle) {
       return const SubtitleBackfillResult(
         SubtitleBackfillOutcome.alreadyHasSubtitle,
@@ -234,12 +250,14 @@ class VideoSubtitleBackfillService {
       request = await _request(target, video);
       result = await registry.search(request);
     } on Object catch (error) {
+      _recordSearch(target, SubtitleSearchFinding.failed);
       return SubtitleBackfillResult(
         SubtitleBackfillOutcome.failed,
         detail: 'subtitle search failed: $error',
       );
     }
     if (result.items.isEmpty) {
+      _recordSearch(target, _findingOf(result, usable: 0));
       return SubtitleBackfillResult(
         SubtitleBackfillOutcome.noCandidate,
         detail: registry.describeEmptySearch(result, request: request),
@@ -289,10 +307,10 @@ class VideoSubtitleBackfillService {
     }
     // 语言没标的候选（压缩包、文件名没写语言）也在 eligible 里，下载后按正文核；
     // 标了且对上的排前面先试。
-    List<VideoSubtitleCandidate> ordered = rankByPreferredLanguage(
+    List<VideoSubtitleCandidate> ordered = rankSubtitleCandidates(
       eligible,
-      ranking,
-      (VideoSubtitleCandidate c) => c.language,
+      language: ranking,
+      format: wantedFormat,
     );
     // AI 重排只在语言排序之后、截 maxCandidates 之前插一刀：它决定的是「先下哪几条」，
     // 不改集合也不改上限。失败 / 未配置 / 返回的不是全量排列都退回本地顺序。
@@ -305,7 +323,15 @@ class VideoSubtitleBackfillService {
         );
         if (reordered.length == ordered.length &&
             reordered.toSet().containsAll(ordered)) {
-          ordered = reordered;
+          // 用户固定的格式压过 AI 的排序；没固定时 AI 说了算。
+          ordered =
+              wantedFormat == null || wantedFormat == SubtitleFormatChoice.any
+              ? reordered
+              : rankSubtitleCandidates(
+                  reordered,
+                  language: ranking,
+                  format: wantedFormat,
+                );
         }
       } on Object catch (error) {
         fushiDebugPrint(
@@ -314,66 +340,97 @@ class VideoSubtitleBackfillService {
         );
       }
     }
+    bool downloadFailed = false;
     final int limit = ordered.length < maxCandidates
         ? ordered.length
         : maxCandidates;
-    for (int i = 0; i < limit; i++) {
-      final VideoSubtitleCandidate candidate = ordered[i];
-      final VideoSubtitleDownload download;
-      try {
-        download = await registry.download(candidate);
-      } on Object catch (error) {
-        lastRejection = 'download failed: $error';
-        continue;
-      }
-      final String text = await decodeTextBytes(download.bytes);
-      final String? languageRejection = _rejectDownloadedLanguage(
-        download,
-        text,
-        preferred,
-      );
-      if (languageRejection != null) {
-        lastRejection = languageRejection;
-        fushiDebugPrint(
-          '[subtitle-backfill] rejected "${candidate.fileName}" for '
-          '${target.bookUid}: $languageRejection',
-        );
-        continue;
-      }
-      final SubtitleTimingCheck check = checkSubtitleTiming(
-        summarizeSubtitleTiming(text),
-        video: duration,
-      );
-      if (check.rejected) {
-        lastRejection = check.detail;
-        fushiDebugPrint(
-          '[subtitle-backfill] rejected "${candidate.fileName}" for '
-          '${target.bookUid}: ${check.detail}',
-        );
-        continue;
-      }
-      try {
-        final String dest = await _sidecarDest(target, video, download);
-        if (!await _writeSidecar(target, video, download, dest)) {
-          return _sameNameExists(dest);
+    // 结论等试完再记，而且只记一次。
+    SubtitleSearchFinding finding = _findingOf(result, usable: ordered.length);
+    try {
+      for (int i = 0; i < limit; i++) {
+        final VideoSubtitleCandidate candidate = ordered[i];
+        final VideoSubtitleDownload download;
+        try {
+          download = await registry.download(candidate);
+        } on Object catch (error) {
+          lastRejection = 'download failed: $error';
+          downloadFailed = true;
+          continue;
         }
-        return SubtitleBackfillResult(
-          SubtitleBackfillOutcome.installed,
-          installedPath: dest,
-          language: download.language,
+        final String text = await decodeTextBytes(download.bytes);
+        final String? languageRejection = _rejectDownloadedLanguage(
+          download,
+          text,
+          preferred,
         );
-      } on Object catch (error) {
-        return SubtitleBackfillResult(
-          SubtitleBackfillOutcome.failed,
-          detail: 'sidecar write failed: $error',
+        if (languageRejection != null) {
+          lastRejection = languageRejection;
+          fushiDebugPrint(
+            '[subtitle-backfill] rejected "${candidate.fileName}" for '
+            '${target.bookUid}: $languageRejection',
+          );
+          continue;
+        }
+        final SubtitleTimingCheck check = checkSubtitleTiming(
+          summarizeSubtitleTiming(text),
+          video: duration,
         );
+        if (check.rejected) {
+          lastRejection = check.detail;
+          fushiDebugPrint(
+            '[subtitle-backfill] rejected "${candidate.fileName}" for '
+            '${target.bookUid}: ${check.detail}',
+          );
+          continue;
+        }
+        try {
+          final String dest = await _sidecarDest(target, video, download);
+          if (!await _writeSidecar(target, video, download, dest)) {
+            return _sameNameExists(dest);
+          }
+          return SubtitleBackfillResult(
+            SubtitleBackfillOutcome.installed,
+            installedPath: dest,
+            language: download.language,
+          );
+        } on Object catch (error) {
+          return SubtitleBackfillResult(
+            SubtitleBackfillOutcome.failed,
+            detail: 'sidecar write failed: $error',
+          );
+        }
       }
+      // 能下的都试过、都不是这个视频的：等于没有。还有没试的或下载失败的不能这么说。
+      if (limit == ordered.length && !downloadFailed) {
+        finding = _findingOf(result, usable: 0);
+      }
+    } finally {
+      _recordSearch(target, finding);
     }
     return SubtitleBackfillResult(
       SubtitleBackfillOutcome.allCandidatesRejected,
       detail: lastRejection,
     );
   }
+
+  void _recordSearch(
+    SubtitleBackfillTarget target,
+    SubtitleSearchFinding finding,
+  ) => ledger.recordSearch(target.bookUid, searchLanguageOf(target), finding);
+
+  /// 给 [target] 找的是哪种语言的字幕：搜索按它记账，接着识别也要用同一种；null = 没限定。
+  String? searchLanguageOf(SubtitleBackfillTarget target) =>
+      target.explicitLanguage ?? preferredLanguages.firstOrNull;
+
+  /// 有来源报错时，空结果不能当成没有。
+  static SubtitleSearchFinding _findingOf(
+    ProviderBatchResult<VideoSubtitleCandidate> result, {
+    required int usable,
+  }) => usable > 0
+      ? SubtitleSearchFinding.found
+      : result.failures.isEmpty
+      ? SubtitleSearchFinding.none
+      : SubtitleSearchFinding.failed;
 
   /// 自动补与手动搜共用的检索请求：身份、季集号、语言硬过滤、文件指纹。
   ///
@@ -418,9 +475,28 @@ class VideoSubtitleBackfillService {
       throw FileSystemException('video file is gone', target.videoPath);
     }
     final File video = File(target.videoPath);
-    return registry.search(
-      await _request(target, video, query: query, episode: episode),
+    final ProviderBatchResult<VideoSubtitleCandidate> result;
+    try {
+      result = await registry.search(
+        await _request(target, video, query: query, episode: episode),
+      );
+    } on Object {
+      _recordSearch(target, SubtitleSearchFinding.failed);
+      rethrow;
+    }
+    _recordSearch(
+      target,
+      _findingOf(
+        result,
+        usable: result.items
+            .where(
+              (VideoSubtitleCandidate c) =>
+                  !checkSubtitleWork(target.media, c).rejected,
+            )
+            .length,
+      ),
     );
+    return result;
   }
 
   /// 手动挑：用户点名的这一条直接下载落 sidecar，跳过作品 / 语言 / 时长的自动拒收

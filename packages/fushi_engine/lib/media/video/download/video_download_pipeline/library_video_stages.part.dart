@@ -1484,10 +1484,10 @@ final class _LibraryVideoStages extends _VideoDownloadFormStages {
       contentMetadataLanguage: facts.primaryAudioLanguage,
       globalDefaultContentLanguage: languages.defaultContentLanguage,
     );
-    final List<VideoSubtitleCandidate> ordered = rankByPreferredLanguage(
+    final List<VideoSubtitleCandidate> ordered = rankSubtitleCandidates(
       candidates,
-      preferredLanguage,
-      (VideoSubtitleCandidate c) => c.language,
+      language: preferredLanguage,
+      format: languages.format,
     );
     String? lastRejection;
     String? lastDownloadError;

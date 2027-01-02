@@ -5,6 +5,7 @@ import 'package:fushi_engine/media/video/subtitle/library_subtitle_fill.dart'
 import 'package:fushi_engine/media/video/subtitle/subtitle_language_preference.dart'
     show normalizeSubtitleLanguageCode;
 
+import 'package:fushi_engine/media/video/subtitle/subtitle_user_choices.dart';
 import 'package:fushi/src/media/video/subtitle/library_subtitle_fill_controller.dart';
 import 'package:fushi/src/media/video/subtitle/library_subtitle_fill_entry.dart';
 import 'package:fushi/src/models/app_model.dart';
@@ -23,6 +24,7 @@ List<CtlRoute> buildVideoSubtitleFillCtlRoutes(OpContext context) {
   final CtlVideoSubtitleFillHandlers handlers = CtlVideoSubtitleFillHandlers(
     controller: () => librarySubtitleFillController(appModel()),
     database: () => appModel().database,
+    missingChoice: () => SubtitleUserChoices.read(context.preferences).missing,
   );
   final OpGate video = context.gates.video;
   return <CtlRoute>[
@@ -48,6 +50,14 @@ const String kCtlVideoSubtitleFillPath = '/api/admin/video/subtitle-fill';
 const String kCtlVideoSubtitleFillUndoPath =
     '/api/admin/video/subtitle-fill-undo';
 
+/// `format` 参数：这一次先要哪种格式；不给 = null，按用户固定的选项。
+SubtitleFormatChoice? subtitleFormatParam(CtlCall call) {
+  final String? raw = call.optString('format');
+  if (raw == null) return null;
+  return SubtitleFormatChoice.fromWire(raw) ??
+      (throw const CtlFailure.badRequest('format 取 any | ass | srt'));
+}
+
 /// `bookUids` 参数：字符串数组原样认（bookUid 取自文件名，本身可以带逗号），
 /// 字符串按逗号切（CLI 手输的简写）；空 = 没给。
 List<String>? subtitleFillBookUidsParam(Object? raw) {
@@ -69,7 +79,11 @@ class CtlVideoSubtitleFillHandlers {
   CtlVideoSubtitleFillHandlers({
     required this.controller,
     required this.database,
+    required this.missingChoice,
   });
+
+  /// 用户固定的「找不到现成字幕时怎么办」。
+  final SubtitleMissingChoice? Function() missingChoice;
 
   final LibrarySubtitleFillController Function() controller;
   final FushiDatabase Function() database;
@@ -92,6 +106,10 @@ class CtlVideoSubtitleFillHandlers {
           allowDownload: call.optBool('download') ?? true,
           retimeDiscDownloads: call.optBool('retime') ?? true,
           dryRun: call.optBool('dryRun') ?? false,
+          format: subtitleFormatParam(call),
+          // 找不到的集先停下来，等用户定了再识别。
+          recognizeBlock: (String uid, String wanted) => subtitleSearchLedger
+              .recognizeBlock(uid, wanted, remembered: missingChoice()),
         ),
         bookUids: bookUids,
       );

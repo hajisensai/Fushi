@@ -74,6 +74,8 @@ const String _discoveryTracking =
     '没有操作';
 const String _iptvImportTracking = '频道列表导入（建合集、补台标）在 app 侧，服务端没有实现';
 const String _coverFrameTracking = '取帧封面走 app 的 ffmpeg 与封面落盘，服务端没有实现';
+const String _subtitleChoiceReason = '服务端没有能问用户的窗口，也没有会自行识别字幕的操作要拦';
+const String _subtitleCheckTracking = '比对声音的实现在 app 侧，服务端没有核对操作';
 const String _subtitleTranscriptTracking =
     '服务端只有 `fushi_server subgen` 命令与互联任务会生成字幕稿（同一条引擎管线），'
     '没有读写字幕稿的操作';
@@ -256,6 +258,11 @@ final List<HostSlotEntry> serverOpParity = <HostSlotEntry>[
   // ── 频道列表导入 / 取帧封面 ──
   _notYetWired(VideoIptvOps.importList, _iptvImportTracking),
   _notYetWired(VideoCoverOps.frame, _coverFrameTracking),
+  // ── 配字幕的固定选项与核对 ──
+  _notApplicable(VideoSubtitleChoiceOps.read, _subtitleChoiceReason),
+  _notApplicable(VideoSubtitleChoiceOps.ask, _subtitleChoiceReason),
+  _notApplicable(VideoSubtitleChoiceOps.skipSearch, _subtitleChoiceReason),
+  _notYetWired(VideoSubtitleChoiceOps.check, _subtitleCheckTracking),
   // ── 字幕稿 / 转录稿读写 ──
   _notYetWired(VideoSubtitleTranscriptOps.read, _subtitleTranscriptTracking),
   _notYetWired(VideoSubtitleTranscriptOps.write, _subtitleTranscriptTracking),

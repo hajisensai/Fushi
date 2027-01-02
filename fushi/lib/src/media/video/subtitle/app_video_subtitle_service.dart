@@ -1721,14 +1721,15 @@ class AppVideoSubtitleService {
     AppVideoSubtitleTarget target,
     String mediaPath,
     VideoSubtitleLanguage language,
-  ) => p.join(
+  ) => videoSubtitleOutputPath(
     _sinkOf(target).exportDirFor(mediaPath)?.path ??
         videoSubtitleDefaultExportDir(jobsRoot, mediaPath),
-    '${p.basenameWithoutExtension(mediaPath)}.${language.tag}.srt',
+    mediaPath,
+    language.tag,
   );
 
-  /// 批量目标里已有 [language] 导出字幕、管线会跳过的集（面板显示「跳过 N 集」）。非
-  /// 批量目标返回空集。存在性一律 async 判（字幕可能在网络盘上，BUG-3756）。
+  /// 批量目标里已有 [language] 导出字幕、管线会跳过的集（面板显示「跳过 N 集」，
+  /// 控制通道据此不为它们要求先搜字幕）。非批量目标返回空集。存在性一律 async 判（字幕可能在网络盘上，BUG-3756）。
   Future<Set<String>> existingSubtitleEpisodes(
     AppVideoSubtitleTarget target, {
     VideoSubtitleLanguage language = VideoSubtitleLanguage.japanese,

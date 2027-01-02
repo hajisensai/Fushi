@@ -35,6 +35,7 @@ import 'package:fushi_cli/src/ops/specs/subscription_ops.dart';
 import 'package:fushi_cli/src/ops/specs/tts_studio_ops.dart';
 import 'package:fushi_cli/src/ops/specs/url_import_ops.dart';
 import 'package:fushi_cli/src/ops/specs/video_cover_ops.dart';
+import 'package:fushi_cli/src/ops/specs/video_subtitle_choice_ops.dart';
 import 'package:fushi_cli/src/ops/specs/video_discovery_ops.dart';
 import 'package:fushi_cli/src/ops/specs/video_iptv_ops.dart';
 import 'package:fushi_cli/src/ops/specs/video_subtitle_transcript_ops.dart';
@@ -252,6 +253,10 @@ const Map<String, OpSpec> kDeclaredOpSpecs = <String, OpSpec>{
   'VideoDiscoveryOps.acquire': VideoDiscoveryOps.acquire,
   'VideoIptvOps.importList': VideoIptvOps.importList,
   'VideoCoverOps.frame': VideoCoverOps.frame,
+  'VideoSubtitleChoiceOps.read': VideoSubtitleChoiceOps.read,
+  'VideoSubtitleChoiceOps.ask': VideoSubtitleChoiceOps.ask,
+  'VideoSubtitleChoiceOps.skipSearch': VideoSubtitleChoiceOps.skipSearch,
+  'VideoSubtitleChoiceOps.check': VideoSubtitleChoiceOps.check,
   'VideoSubtitleTranscriptOps.read': VideoSubtitleTranscriptOps.read,
   'VideoSubtitleTranscriptOps.write': VideoSubtitleTranscriptOps.write,
   'WebFeedsOps.status': WebFeedsOps.status,

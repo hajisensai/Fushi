@@ -311,6 +311,14 @@ String videoSubtitleDefaultExportDir(Directory jobsRoot, String mediaPath) =>
   );
 }
 
+/// 给 [mediaPath] 生成的字幕写到哪：`<exportDir>/<媒体名>.<suffix>.srt`。整季模式凭它在不在
+/// 判断这一集要不要跳过，任务之外预先判断时也用它。
+String videoSubtitleOutputPath(
+  String exportDir,
+  String mediaPath,
+  String suffix,
+) => _outputNames(exportDir, mediaPath, suffix).srt;
+
 /// 按默认布局（见 [videoSubtitleDefaultExportDir]）给 [mediaPath] 写的 [suffix] 字幕可以落在
 /// 哪几个路径。
 List<String> videoSubtitleDefaultOutputPaths(
@@ -547,7 +555,11 @@ class VideoSubtitlePipeline {
   ) => _outputNames(_exportDirOf(videoPath), videoPath, subtitleSuffix);
 
   /// 目标字幕路径 `<目录>/<视频名>.<后缀>.srt`（目录见 [exportDirFor] / [exportDir]）。
-  String subtitlePathFor(String videoPath) => _names(videoPath).srt;
+  String subtitlePathFor(String videoPath) => videoSubtitleOutputPath(
+    _exportDirOf(videoPath),
+    videoPath,
+    subtitleSuffix,
+  );
 
   /// 同名字幕已存在时的退路 `<视频名>.<后缀>.asr.srt`。
   String asrSubtitlePathFor(String videoPath) => _names(videoPath).asrSrt;

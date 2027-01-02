@@ -94,6 +94,7 @@ import 'package:fushi_engine/updates/update_feed_kind.dart';
 import 'package:fushi_engine/updates/update_feed_port.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/foundation/host_slot.dart';
+import 'package:fushi_engine/media/video/subtitle/subtitle_user_choices.dart';
 
 part 'video_download_pipeline/stages.part.dart';
 part 'video_download_pipeline/stage_enqueue.part.dart';

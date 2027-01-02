@@ -1,0 +1,202 @@
+# 有声书的说话人、头像和表情
+
+先读[总入口](README.md)的规则。命令里的 `book:KEY` 换成 `library ls` 给出的键。
+
+除了用 API 标说话人，这一页的事 Fushi 都不会请求 AI 提供商，由你读内容、用命令写回。
+
+## 必须遵守
+
+1. **连着前后文读完整章再判断**，不要只看单句或引号。
+2. **拿不准就写 `unknown` 或留给用户，不要猜。** 认不准的脸不设头像。
+3. **写回前先 `--dry-run`。** `line`、`rev` 照读到的原样带上。
+4. **替 Fushi 标注时一定加 `--annotation`**；用户要你改定的句子不加，这样以后自动标注不会再动它们。
+5. **头像和表情图只用这个角色自己的图。** 没有合适的就不加，不要拿别的角色或别的作品顶替。
+
+## 停下来问用户
+
+| 什么时候 | 问什么 | 得到同意后 |
+|---|---|---|
+| 退出码 12 | [用 API 还是自己做](ai-route.md) | 带上 `--ai-route` |
+| 用 API 标注 | 同不同意把正文发给提供商 | `--consent-upload` |
+| 认不准是谁在说话、图上是谁 | 列出句子或图片 | 按用户的回答写 |
+| 想多标几章 | 先标一章看效果，满意吗 | 继续其余章节 |
+
+## 选做法
+
+| 用户想要 | 走哪条 |
+|---|---|
+| 分角色配音，或播放时显示是谁在说 | [标说话人](#标说话人) → [复核说话人](#复核说话人) |
+| 改播放时的表情，或合成的语气 | [情绪](#情绪) |
+| 有的句子没对上正文，没有说话人 | [没对齐的句子](#没对齐的句子) |
+| 给角色加头像和表情图 | [头像和表情图](#头像和表情图) |
+
+## 标说话人
+
+先看角色表：
+
+```bash
+fushi_cli tts-studio cast book:KEY --json
+```
+
+`pendingSections` 是还没标过的章，`characters` 是已知的角色（`fromSeries` 的是同系列别的卷里的人），`narrators` 是各章的第一人称叙述者。
+
+标说话人用下面的命令。它主要靠 AI，第一次会退出码 12：按[用 API 还是自己做](ai-route.md)问用户，带上回答再执行。建议先只标要试做的那一章：
+
+```bash
+fushi_cli tts-studio annotate book:KEY --sections 3 --json
+```
+
+**用户选了外部 AI 自己做**（`--ai-route agent`）时，Fushi 不标，由你一章一章做：
+
+1. 导出整章的句子，按原文顺序排列。`nextOffset` 不是空的就加 `--offset` 接着取：
+
+   ```bash
+   fushi_cli tts-studio cast-lines book:KEY --section 3 --all --limit 500 --json
+   ```
+
+   每句有 `lineId`、`rev`（写回时原样带上）、`text`；`dialogue` 是 `true` 的在引号里，每一句都要给出答案。`[[SETTING_...]]` 是用户遮住的词，照抄，不要改。
+
+2. 连着前后文读完整章，判断每句对白是谁说的。不要只看引号和「某某说」：留意轮流对话、称呼、口癖和上一章的场景。拿不准的写 `unknown`，不要猜；引号里其实没人念的（书名、招牌）写 `narrator`。
+3. 写成 JSON 文件，角色和句子放在一起：
+
+   ```json
+   {
+     "characters": [
+       {"op": "add", "name": "角色名", "aliases": ["别名"], "gender": "female", "age": "teen", "desc": "一句话说明性格和说话方式"},
+       {"op": "update", "name": "主角", "pov": true, "self": ["我"], "section": 3},
+       {"op": "merge", "name": "多出来的名字", "into": "角色名"}
+     ],
+     "lines": [
+       {"line": "3:120", "rev": "读到的 rev", "speaker": "角色名", "kind": "shout", "emotion": "anger", "intensity": 70, "tone": "压低声音", "confidence": 0.9, "evidence": "explicit"}
+     ]
+   }
+   ```
+
+   - `characters` 只写有变化的人。`gender`、`age` 不知道就不写；只补空的，不会盖掉已有内容。「我」「僕」这类自称不是名字：这一章是第一人称时，给叙述者写 `pov`、`self`、`section`。
+   - `lines` 里 `line`、`rev`、`speaker` 必填。`speaker` 用角色表里的名字；旁白 `narrator`，不明 `unknown`。
+   - 其余可以不写：`kind` 是 `spoken`、`shout`、`mutter`、`thought`、`monologue`；`emotion` 见[情绪](#情绪)，`intensity` 是它的强度 0～100；`beat` 是句后多停几毫秒；`tone` 是一句语气说明，用书的语言；`confidence` 是把握 0～1；`evidence` 是依据：`explicit` 写明了是谁，`anaphoric` 用代词或称呼指到，`implicit` 靠推断。
+
+4. 先检查，再写回。整章读完就用 `--finished-sections` 标成已标注，漏标的对白会记成不明，等人复核：
+
+   ```bash
+   fushi_cli tts-studio cast-lines-set book:KEY "D:\cast\ch3.json" --annotation --finished-sections 3 --dry-run --json
+   fushi_cli tts-studio cast-lines-set book:KEY "D:\cast\ch3.json" --annotation --finished-sections 3 --json
+   ```
+
+   - 有一句的行 id、说话人、类型或情绪认不出，整批不写；改对再提交。
+   - `rejected` 是退回的句子，附现在的样子 `current`。`changed_since_read` 要重新看那句再提交，那一章也还没标成已标注；`edited_by_user` 是用户手改过的，保持原样。
+   - `rejectedCharacters` 是没收的角色和原因。
+   - 一定要加 `--annotation`：不加就会当成用户手改，以后不再参与复核和重新标注。
+
+5. 整卷做完后，再查一遍同一个人有没有写成两个名字，以及 `cast` 里的 `review` 还剩多少。
+
+**用户选了 API** 时，还要单独同意发送正文才加 `--consent-upload`。没有指派提供商（`aiAssigned` 是 `false`）时，请用户在「设置 › AI」里给「有声书选角」指派：
+
+```bash
+fushi_cli tts-studio annotate book:KEY --sections 3 --ai-route api --consent-upload
+fushi_cli tts-studio cast book:KEY --json
+```
+
+标注在后台跑，反复查 `cast`，等 `annotate.status` 变成 `completed`。`failed` 时看 `annotate.error`；标完的章会保留，再执行一次 `annotate` 只做剩下的。标注期间不能制作，也不能改声音和说话人；要停下用 `tts-studio annotate-cancel`。
+
+两种做法都会标错，标完要复核。先看拿不准的句子，单句可以直接改；角色表里没有的新角色要加 `--new-character`：
+
+```bash
+fushi_cli tts-studio cast-lines book:KEY --review --json
+fushi_cli tts-studio cast-line book:KEY LINE_ID --speaker "角色名"
+```
+
+## 复核说话人
+
+按卷通读，不要只看单句或「」规则。先列出全书角色、别名、口癖和自称，再逐章核对。重点看：连续对话中途换人、没有提示语的对白、引用别人的话、心里话、多人合声。分给几个 AI 同时做时，角色表给同一份，并附上前一章结尾。拿不准的标出来，不要硬猜。
+
+## 情绪
+
+决定播放时用哪张表情。`cast-lines` 里的 `emotion` 就是它；要改就在 `cast-lines-set` 的文件里给那句加上，`speaker` 照写：
+
+```json
+[{"line": "3:120", "rev": "读到的 rev", "speaker": "角色名", "emotion": "joy"}]
+```
+
+- `joy` 显示微笑（念的就是笑声时显示大笑），`sadness` 难过，`anger` 生气。`neutral`、`surprise`、`fear`、`disgust`、`embarrassment`、`tenderness`、`tension` 没有对应的表情，显示普通头像。没标的句子只有「ありがとう」「あはは」这类固定短句会出表情。
+- **情绪也会改变合成的语气**：下次制作时这句会按它来念。所以按台词真实的情绪标，不要只为了出表情而标；已经做好的音频不变，要重新制作那一章才会听出来。`tone` 是另外的语气说明，只有加 `--annotation` 才能改，和新情绪矛盾时告诉用户。
+- 不写 `emotion` 就不改，写 `none` 清掉。这样写回的句子都算用户改过，以后自动标注不会再动。表情不会每句都出，两次之间至少隔 10 秒。
+
+## 没对齐的句子
+
+先分成三类：报幕（书名、章名、制作人员、出版信息）、正文里有但没匹配上的句子、正文里没有的加词。第二类先用 `audiobook rematch` 重新匹配。剩下的列出来，按前后文判断说话人，报幕归旁白 `narrator`：
+
+```bash
+fushi_cli tts-studio cue-lines book:KEY --limit 500 --json
+fushi_cli tts-studio cue-lines book:KEY --section 3 --all --json
+fushi_cli tts-studio cue-lines-set book:KEY "D:\cast\cues.json" --dry-run --json
+fushi_cli tts-studio cue-lines-set book:KEY "D:\cast\cues.json" --json
+```
+
+```json
+[{"cue": "0:12340:57", "rev": "读到的 rev", "speaker": "narrator"}]
+```
+
+- `--all` 连对上正文的也列（`aligned` 是 `true`），看前后文用；写回时会跳过它们，它们的说话人用 `cast-lines-set` 改。
+- `speaker` 用角色表里的名字；还没有的角色加 `--new-character`；写 `null` 清掉。`emotion` 的写法同上。
+- `rejected` 是退回的：`changed_since_read` 重新读再提交，`aligned` 是重新匹配后已经对上正文了。
+- 只影响播放时显示的名字、气泡和头像，不影响合成。用户换了一份字幕之后，文字或时间不一样的要重新写。
+
+## 头像和表情图
+
+- **头像**：先补台词多、书里有明确形象的角色，从本书插画里框脸。没有形象的配角保留文字图标，不要拿别的角色或别的作品的图顶替。
+- **表情**：微笑、大笑、难过、生气各一张，必须是同一个角色的图。没有合适的图就不加，会一直显示普通头像。
+
+1. 看谁还没有头像。`characters` 里每个角色都有 `lines`（台词数）和 `avatars`（已有的头像，空的就是没有）。按台词数从多到少做：
+
+   ```bash
+   fushi_cli tts-studio cast book:KEY --json
+   ```
+
+2. 列出书内插画，逐张打开 `path` 指的图片看是谁。`volumes` 列出同系列各卷，看别的卷加 `--volume book:另一卷`：
+
+   ```bash
+   fushi_cli tts-studio cast-images book:KEY --json
+   ```
+
+   靠图里的文字、前后正文和角色说明（发色、服装、年龄）确认身份。认不准就不设，记下来问用户。
+
+3. 设头像。`--crop` 是正方形裁剪框 `左,上,边长`，按原图像素（`width`、`height` 是原图尺寸），框住整张脸并留一点边；不给就取正中的方块：
+
+   ```bash
+   fushi_cli tts-studio cast-avatar book:KEY "角色名" --illustration 3 --crop 420,180,360
+   fushi_cli tts-studio cast-avatar book:KEY "角色名" --image "D:\cast\alice.png"
+   ```
+
+   - 设完打开返回的 `path` 看一眼裁得对不对，不对就换个框再设一次，会换掉同一起点的那张。
+   - 书属于某个系列时默认全系列都用；只用在这一本加 `--scope book`。
+   - 插画从它所在的卷和章起用，本机图片从本书开头起用。角色后来换了造型，就再设一张，用 `--start-volume`、`--start-section` 指定从哪里起用。只有一张时，前后都用它。
+
+4. 设表情图。表情是 `smile`（微笑）、`laugh`（大笑）、`sad`（难过）、`angry`（生气），播放时自动换上。取图的参数和头像一样；角色有几张头像时，用 `--avatar` 指明是哪一张（`cast` 里的 `avatar`）：
+
+   ```bash
+   fushi_cli tts-studio cast-mood book:KEY "角色名" smile --illustration 5 --crop 300,90,340
+   ```
+
+   表情图属于那一张头像，换头像后要重新设，所以先把头像定下来。
+
+5. 移除用 `cast-avatar-rm`（连同它的表情图）和 `cast-mood-rm`。经 MCP 或 `op call` 做的这些改动都可以撤销，换下来的图片保留 30 天。
+
+## 验收
+
+- 整卷通读过，同一个人没有写成两个名字，`cast` 里的 `review` 还剩多少告诉用户。
+- 再看一遍 `cast`：`missing` 是 `true` 的头像图片文件丢了，要重新设。
+- 请用户打开书播放一段，确认说话人、头像和表情都对。导出的 `.fushi-audiobook` 会带上头像和表情图。
+- 语音合成的有声书改了情绪或说话人后，要[重新制作](audiobook-tts.md)那一章才会听出来，告诉用户。
+
+## MCP 对照
+
+| 命令 | 操作 id |
+|---|---|
+| `tts-studio cast` / `cast-lines` | `tts.studio.cast` / `tts.studio.cast.lines` |
+| `tts-studio annotate` / `annotate-cancel` | `tts.studio.cast.annotate` / `tts.studio.cast.annotate-cancel` |
+| `tts-studio cast-voice` / `cast-line` / `cast-lines-set` | `tts.studio.cast.voice.set` / `tts.studio.cast.line.set` / `tts.studio.cast.lines.set` |
+| `tts-studio cue-lines` / `cue-lines-set` | `tts.studio.cast.cues` / `tts.studio.cast.cues.set` |
+| `tts-studio cast-images` | `tts.studio.cast.illustrations` |
+| `tts-studio cast-avatar` / `cast-avatar-rm` | `tts.studio.cast.avatar.set` / `tts.studio.cast.avatar.remove` |
+| `tts-studio cast-mood` / `cast-mood-rm` | `tts.studio.cast.avatar.mood.set` / `tts.studio.cast.avatar.mood.remove` |

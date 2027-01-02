@@ -1,8 +1,36 @@
 # 整理媒体库
 
-导入文件、认准作品、补封面和资料、归合集。归合集、认作品、排序、找相关作品都可能用到 AI；命令退出码是 12 时，按[API 还是外部 AI 自己做](README.md#api-还是外部-ai-自己做)问用户，带上回答再执行。
+先读[总入口](README.md)的规则。
 
-## 1. 导入
+## 必须遵守
+
+1. **先预演，再提交。** 有 `--dry-run`、`--plan`、`--estimate` 的都先跑一遍，把结果给用户看。
+2. **用户钉住的成员不移走**，不要想办法绕过。
+3. **不删东西。** `library rm`、`library archive`、`library reset` 会删除记录、视频文件或进度，用户点名才用。
+4. **认作品要核对标题、年份、集数**，三项对得上才指定。
+5. **不要加 `--allow-unverified-torrents`。** 做种中的文件改名会断种。
+
+## 停下来问用户
+
+| 什么时候 | 问什么 | 得到同意后 |
+|---|---|---|
+| 退出码 12 | [用 API 还是自己做](ai-route.md) | 带上 `--ai-route` |
+| 第一次用 API 整理 | 同不同意把标题、作者、年份和视频文件夹名发给提供商 | `--yes` |
+| 提交变更集 | 预演结果对不对 | `library apply-changes` |
+| 改磁盘上的文件名 | `--plan` 的预览对不对 | `video organize` |
+| 认不出是哪部作品 | 列出候选 | `video identify` |
+
+## 选做法
+
+| 用户想要 | 走哪条 |
+|---|---|
+| 把文件或文件夹加进来 | [导入](#导入) |
+| 同一部作品归到一起 | [归合集](#归合集) |
+| 视频认错了作品或季集 | [认准视频作品](#认准视频作品) |
+| 缺封面、作者、简介 | [补封面和资料](#补封面和资料) |
+| 把动画、小说、漫画、游戏连起来 | [找相关作品](#找相关作品) |
+
+## 导入
 
 ```bash
 fushi_cli library import "D:\books" --kind book --json
@@ -13,7 +41,7 @@ fushi_cli library scan
 
 长期存放视频或书的文件夹用 `source-add`，以后新文件能扫描进来。同名条目默认跳过，要留副本才加 `--duplicate suffix`。
 
-## 2. 归合集
+## 归合集
 
 可以让 Fushi 来归，规则判断不了的才用 AI。`library organize` 只归合集；`library curate` 是库管家，还会认作品、找相关作品。两个都会直接改库，可以整趟撤销；`--estimate` 只估算要处理多少条、大约发多少次请求：
 
@@ -71,7 +99,7 @@ fushi_cli collection sort 12 --by title --dry-run
 fushi_cli collection order 12 book:KEY1 book:KEY2
 ```
 
-## 3. 认准视频作品
+## 认准视频作品
 
 ```bash
 fushi_cli video works --json
@@ -106,7 +134,7 @@ fushi_cli video organize collection:12 --plan --json
 fushi_cli video organize collection:12
 ```
 
-## 4. 补封面和资料
+## 补封面和资料
 
 书和漫画（`--source` 换资料源，如 `mangabaka`、`openbd`）：
 
@@ -127,7 +155,7 @@ fushi_cli game scrape-apply GAME_ID vndb:v17
 
 用户自己有图时用 `library cover KEY "D:\covers\a.jpg"`。
 
-## 5. 找相关作品
+## 找相关作品
 
 把同一部作品的动画、小说、漫画、游戏、音乐连起来。规则定不下来的才用 AI；用户选了外部 AI 自己做时，由你判断结果里 `aiPending` 的每一对，再写回：
 
@@ -142,11 +170,10 @@ fushi_cli links reject book:KEY video_collection:ID
 
 另一个条目写成 `种类:键`，从 `links ls` 或 `links find` 取；`find` 的第一个词是种类，小说和漫画都是 `book`。`accept` 接受 Fushi 的建议，`reject` 标成不相关。
 
-## 6. 验收
+## 验收
 
 - 重新读一次地图，确认散落的条目数变少、没有重复的合集。
 - 报告改了多少、跳过多少、哪些拿不准留给用户。
-- `library rm`、`library archive`、`library reset` 会删除记录、视频文件或进度，整理时不要用，除非用户点名。
 
 ## MCP 对照
 

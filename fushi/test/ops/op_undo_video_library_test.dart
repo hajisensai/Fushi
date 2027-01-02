@@ -66,14 +66,18 @@ class _TestDownloadCenter extends DownloadCenterHost {
   String? seriesSubtitleLanguage(String seriesKey) => null;
 }
 
-/// 路由只用 `ref.read(appProvider)` 与刷新书架的 `invalidate`。
+/// 路由只用 `ref.read` 取 [AppModel] 与它的偏好仓库，以及刷新书架的 `invalidate`。
 class _Ref implements WidgetRef {
   _Ref(this.model);
 
   final AppModel model;
 
   @override
-  T read<T>(ProviderListenable<T> provider) => model as T;
+  T read<T>(ProviderListenable<T> provider) =>
+      (identical(provider, preferencesRepositoryProvider)
+              ? model.prefsRepo
+              : model)
+          as T;
 
   @override
   void invalidate(ProviderOrFamily provider) {}

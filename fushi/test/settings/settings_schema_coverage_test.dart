@@ -385,6 +385,12 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
   'video/Resume playback':
       'test/media/video/video_resume_test.dart + '
       'test/media/video/video_lifecycle_static_test.dart（播放页起点认 resolveVideoStart）',
+  // 配字幕的固定选项：生效点是字幕下载的排序与控制通道的识别拦截，harness 里没有。
+  'video/Preferred subtitle format':
+      'packages/fushi_engine/test/media/video/subtitle/subtitle_user_choices_test.dart + '
+      'test/ops/ctl_video_subtitle_choice_routes_test.dart',
+  'video/When AI finds no subtitle':
+      'test/ops/ctl_video_subtitle_choice_routes_test.dart',
   // 视频「下一集顺序」（顺序 / 随机）：生效点是自动连播选下一集，harness 里没有播放页。
   // 选集判据由 video_playlist_order_test 咬住，连播接线由静态守卫咬住。
   'video/Next episode order':

@@ -1241,6 +1241,18 @@
     "scoped": "backend",
     "byId": "backend"
   },
+  "video.subtitle.choice.ask": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "video.subtitle.choice.skip-search": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
   "video.subtitle.download": {
     "empty": "superseded",
     "snapshot": "superseded",

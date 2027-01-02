@@ -10,6 +10,7 @@ import 'package:fushi_cli/src/commands/video_discovery_commands.dart';
 import 'package:fushi_cli/src/commands/video_iptv_commands.dart';
 import 'package:fushi_cli/src/commands/video_organize_commands.dart';
 import 'package:fushi_cli/src/commands/video_player_commands.dart';
+import 'package:fushi_cli/src/commands/video_subtitle_choice_commands.dart';
 import 'package:fushi_cli/src/commands/video_subtitle_commands.dart';
 import 'package:fushi_cli/src/commands/video_subtitle_fetch_commands.dart';
 import 'package:fushi_cli/src/commands/video_subtitle_fill_commands.dart';
@@ -89,6 +90,7 @@ const List<CtlCommandGroup> videoCommandGroups = <CtlCommandGroup>[
       ...videoSubtitleCommands,
       ...videoSubtitleFetchCommands,
       ...videoSubtitleFillCommands,
+      ...videoSubtitleChoiceCommands,
       ...videoSettingsOpsCommands,
     ],
   ),

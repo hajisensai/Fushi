@@ -19,6 +19,7 @@ CtlCall _post(Map<String, Object?> body) =>
 CtlVideoSubtitleFillHandlers _handlers() => CtlVideoSubtitleFillHandlers(
   controller: () => throw StateError('controller must not be reached'),
   database: () => throw StateError('database must not be reached'),
+  missingChoice: () => null,
 );
 
 void main() {

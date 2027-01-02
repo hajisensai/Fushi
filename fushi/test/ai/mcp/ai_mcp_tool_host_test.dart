@@ -433,7 +433,7 @@ void main() {
     test('guide：读得到内置流程，不弹确认、不记账', () async {
       final McpToolResult result = await host.callTool(
         kMcpGuideTool,
-        const <String, Object?>{'topic': 'audiobook'},
+        const <String, Object?>{'topic': 'audiobook-tts'},
         _ctx,
       );
       expect(result.isError, isFalse);

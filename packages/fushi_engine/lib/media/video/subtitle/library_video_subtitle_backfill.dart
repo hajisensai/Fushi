@@ -33,6 +33,7 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart'
 
 import 'package:fushi_engine/media/video/subtitle/scraped_subtitle_targets.dart'
     show identityMediaReference;
+import 'package:fushi_engine/media/video/subtitle/subtitle_user_choices.dart';
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_backfill.dart';
 
 /// 给 [videoId] 补一条字幕。视频不存在返回 null。
@@ -48,15 +49,22 @@ Future<VideoSubtitleBackfillReport?> backfillLibraryVideoSubtitle({
   required String videoId,
   required DownloadConfirmedIdentityResolver confirmedIdentities,
   String? language,
+  SubtitleFormatChoice? format,
   String? Function(String seriesKey)? seriesLanguage,
   bool embeddedSelectionBlocks = true,
 }) async {
   final VideoBookRow? book = await database.getVideoBookByBookUid(videoId);
   if (book == null) return null;
   if (service == null || service.registry.providers.isEmpty) {
-    return const VideoSubtitleBackfillReport(
+    (service?.ledger ?? subtitleSearchLedger).recordSearch(
+      videoId,
+      language,
+      SubtitleSearchFinding.failed,
+    );
+    return VideoSubtitleBackfillReport(
       outcome: 'unavailable',
       detail: 'no online subtitle source is configured on this host',
+      searchLanguage: language,
     );
   }
   final ({SubtitleBackfillTarget? target, String? reason}) built =
@@ -70,12 +78,21 @@ Future<VideoSubtitleBackfillReport?> backfillLibraryVideoSubtitle({
       );
   final SubtitleBackfillTarget? target = built.target;
   if (target == null) {
+    service.ledger.recordSearch(
+      videoId,
+      language,
+      SubtitleSearchFinding.failed,
+    );
     return VideoSubtitleBackfillReport(
       outcome: 'noIdentity',
       detail: built.reason,
+      searchLanguage: language,
     );
   }
-  final SubtitleBackfillResult result = await service.backfill(target);
+  final SubtitleBackfillResult result = await service.backfill(
+    target,
+    format: format,
+  );
   // 原盘成员的字幕落在托管目录，播放页不会按目录发现它：没有字幕选择时登记成
   // 这一集的字幕源（与下载后重试同一条「只补空」规则，不顶掉用户的选择）。
   final String? installedPath = result.installedPath;
@@ -93,6 +110,7 @@ Future<VideoSubtitleBackfillReport?> backfillLibraryVideoSubtitle({
     installedPath: result.installedPath,
     language: result.language,
     detail: result.detail,
+    searchLanguage: service.searchLanguageOf(target),
   );
 }
 

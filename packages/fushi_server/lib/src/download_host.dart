@@ -14,6 +14,7 @@ library;
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fushi_engine/media/video/subtitle/subtitle_user_choices.dart';
 import 'package:fushi_engine/media/video/library/video_download_job_records.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi_core/fushi_core.dart';
@@ -491,6 +492,7 @@ class ServerDownloadHost with PipelineHostDownloadJobs {
     subtitleLanguages: () => VideoDownloadSubtitleLanguages(
       preferred: serverPreferredSubtitleLanguages(_subtitleLanguage()),
       defaultContentLanguage: serverDefaultContentLanguage(prefs),
+      format: SubtitleUserChoices.read(prefs).format,
     ),
     // 按作品的字幕语言：读每系列记忆（app 写、经互联同步过来的同一个偏好键）。
     subtitleLanguageResolver: serverDownloadSubtitleLanguageResolver(prefs),

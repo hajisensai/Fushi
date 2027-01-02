@@ -35,7 +35,15 @@ fushi_cli mcp               # MCP server（stdio）：让外部 AI 客户端调�
 默认关，需在 app 设置里打开并生成配对令牌（环境变量 `FUSHI_MCP_TOKEN`）；消息转给控制
 通道的 `/mcp`，那里只认配对令牌、不认控制通道 token。
 
-AI 代理做有声书、有声漫画、字幕这类多步任务，照 [`docs/ai/`](../../docs/ai/README.md) 的流程走；`fushi_cli guide [主题]` 直接输出同一份内容，不需要 app 在运行。改了 `docs/ai/` 后运行 `dart packages/fushi_cli/tool/gen_ai_guide.dart` 重新生成。
+AI 代理做有声书、有声漫画、字幕这类多步任务，照 [`docs/ai/`](../../docs/ai/README.md) 的流程走；`fushi_cli guide [主题]` 直接输出同一份内容，不需要 app 在运行。
+
+改 `docs/ai/`：
+
+- 流程页固定按「必须遵守 → 停下来问用户 →（选做法）→ 做法 → 验收 → MCP 对照」写；硬规则和必须问用户的情况写进前两节，不要只埋在步骤里。
+- 章节用名字互相引用，不编 A / B / C。标题里不用标点，GitHub 和官网生成的锚点才一致。
+- 新增流程：加一个文件，在 `docs/ai/README.md` 的任务表里登记。
+- 改完运行 `dart packages/fushi_cli/tool/gen_ai_guide.dart` 重新生成内置的那份。命令、结构、链接由 `test/ai_docs_commands_test.dart` 检查，内置的那份由 `test/ai_guide_test.dart` 检查。
+- 官网 `fushi.moe/ai` 的页面由官网仓从这里同步，不在那边手改。
 
 按域的命令（`fushi_cli <域> --help` 看子命令，`fushi_cli <域> <命令> --help` 看选项）：
 
@@ -52,7 +60,7 @@ AI 代理做有声书、有声漫画、字幕这类多步任务，照 [`docs/ai/
 | `task` / `update` | 通用后台任务查询 / 等待 / 取消；检查更新、下载、安装 |
 | `backup` / `sync` / `dl` / `sub` / `mediaserver` / `peer` / `storage` | 备份（含按书 / 视频）与恢复、云同步与差异逐条应用、下载中心（直接入队、目标库、字幕策略、执行设备、优先级、互联 host 上的任务）、视频下载订阅（列表 / 逐集历史 / 立即检查 / 启停 / 编辑规则 / 删除；新建走 `aidl`）、Jellyfin / Emby / Plex（含 Plex PIN 授权）、互联配对链接与吊销、存储占用与数据目录迁移 |
 | `ext` / `source` / `discover` / `play` / `nav` / `aidl` | 扩展启停、源启停 / 置顶 / 偏好 / 筛选浏览、漫画章节与视频剧集下载任务、发现与一键获取、播放遥控、页面跳转、AI 下载会话（消歧 / 确认 / 取消） |
-| `video` | 作品与刮削（含 `video confirm` 回答待确认候选）、播放器音量 / 音轨 / 主副字幕、字幕导入 / OCR / 转录 / 对轴、在线字幕立即补 / 手动搜 / 点名下载（`video sub-fetch` / `sub-search` / `sub-get`）、字幕位置、着色器、制卡与暂存队列、片段导出、长任务、生成日语字幕（`video subtitle-gen` / `video subtitle-glossary`） |
+| `video` | 作品与刮削（含 `video confirm` 回答待确认候选）、播放器音量 / 音轨 / 主副字幕、字幕导入 / OCR / 转录 / 对轴、在线字幕立即补 / 手动搜 / 点名下载（`video sub-fetch` / `sub-search` / `sub-get`）、字幕固定选项与核对（`video sub-choices` / `sub-ask` / `sub-skip-search` / `sub-check`；没搜过现成字幕时拒绝识别）、字幕位置、着色器、制卡与暂存队列、片段导出、长任务、生成日语字幕（`video subtitle-gen` / `video subtitle-glossary`） |
 | `tts` | 漫画有声：演出稿查看与改句 / 改角色、AI 看图标注、单句重生成、按角色批量重生成（`tts regenerate-character <key> <角色> [--kind] [--dry-run]`，排进制作队列）、按句换上本地音频（`tts replace <key> <行 id>=<音频路径>…` 或 `--map <映射 JSON>`，全有或全无，`--dry-run` 只预检；只改本机生成的成品）、整卷生成与取消、导入外部做好的成品清单（`tts import <key> <manifest.json>`，已有成品加 `--yes` 才替换） |
 | `game`（仅 Windows） | 游戏库管理与刮削、启动 / 附着 / 停止、文本线程与当前台词、音轨与补录、分阶段能力状态、制卡、内嵌查词模式与截图校准、Hook Code 配置列出 / 导出 / 导入（`game hook-codes` / `hook-codes-export <路径> [--overwrite]` / `hook-codes-import <路径>`，导入可撤销） |
 | `music` | 音乐库读取、刮削、来源、播放遥控；导入音频文件（`music import <路径>…`）、碟片（`disc-add` / `disc-rm --yes` / `disc-titles` / `disc-chapters --title …`）、歌词 / 元数据插件（`plugins` / `plugin-inspect` / `plugin-install --yes [--digest]` / `plugin-enable` / `plugin-disable` / `plugin-rm --yes`）、歌词导出到音频旁（`lyrics-export <uid> [--format ttml\|lrc] [--overwrite]`）、音频 CD 抓轨导入（`audio-cd [目录]` / `audio-cd-status` / `audio-cd-cancel`） |
