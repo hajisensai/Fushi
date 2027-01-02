@@ -2396,6 +2396,42 @@ class HostStaleTest(FixtureTest):
             reader.join()
         self.assertEqual(answers, [True])
 
+    def test_two_placers_do_not_interleave(self) -> None:
+        # The first one stops between its two renames; the second comes along with another library. Interleaved,
+        # the second's library ended up beside the first's stamp.
+        import threading
+
+        lib = str(self.tmp / "native/x/prebuilt/windows-x64/x.dll")
+        for i, name in enumerate(("a", "b")):
+            (self.tmp / name).write_bytes(name.encode())
+            os.utime(self.tmp / name, ns=(0, (i + 1) * 10**18))
+        between, go_on = threading.Event(), threading.Event()
+        put_stamp = native_crates._put_stamp
+
+        def first_slowly(*args: str) -> None:
+            if not between.is_set():
+                between.set()
+                go_on.wait(30)
+            put_stamp(*args)
+
+        def placer(name: str) -> threading.Thread:
+            return threading.Thread(
+                target=native_crates.place, args=(name, str(self.tmp / name), lib), kwargs={"source_stamped": False}
+            )
+
+        with mock.patch.object(native_crates, "_put_stamp", first_slowly):
+            first, second = placer("a"), placer("b")
+            first.start()
+            self.assertTrue(between.wait(30))
+            second.start()
+            second.join(0.5)
+            self.assertEqual(Path(lib).read_bytes(), b"a")
+            go_on.set()
+            first.join()
+            second.join()
+        self.assertEqual(Path(lib).read_bytes(), b"b")
+        self.assertTrue(native_crates.stamp_holds(lib, "b"))
+
     def test_a_copy_of_something_else_than_the_stamp_names_is_not_placed(self) -> None:
         # The source is replaced after it was copied: its stamp is right again by then, about another library.
         source, lib = self.tmp / "s.dll", self.tmp / "d.dll"
