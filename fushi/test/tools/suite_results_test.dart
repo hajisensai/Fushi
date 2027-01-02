@@ -493,4 +493,80 @@ void main() {
       <String>{for (int i = 0; i < 6; i++) 'k$i.d'},
     );
   });
+
+  test('deleting a file in a declared asset directory with a stale '
+      'AssetManifest.bin on disk never pollutes another worktree\'s green '
+      'cache', () async {
+    const String pubspec = 'name: fushi\nflutter:\n  assets: [assets/]\n';
+    c.write('fushi/pubspec.yaml', pubspec);
+    // Stale manifest written before fushi/assets/two.txt was deleted.
+    c.writeAssetManifest(<String, List<String>>{
+      'assets/one.txt': <String>['assets/one.txt'],
+      'assets/two.txt': <String>['assets/two.txt'],
+    });
+    c.delete('fushi/assets/two.txt');
+
+    final SuiteMemory staleRun = await c.memory(store);
+    staleRun.lookUp(<DistUnit>[suiteUnit(a)]);
+    staleRun.passedIn(
+      batch(<String, String>{a: '+'}),
+      <String>[a],
+      <SuiteReads>[
+        suiteLooks(
+          suite: '/n/fushi/$a',
+          looks: <SuiteLook, List<String>>{
+            SuiteLook.read: <String>[
+              'fushi/build/unit_test_assets/AssetManifest.bin',
+            ],
+          },
+        ),
+      ],
+    );
+    staleRun
+      ..complete = true
+      ..remember();
+    expect(staleRun.sawStaleBundle, isTrue);
+
+    // A second worktree on the exact same tree (without two.txt, clean disk)
+    // must NOT inherit the stale-manifest green.
+    final SuiteCheckout other = SuiteCheckout(
+      Directory('${tmp.path}/other')..createSync(),
+    );
+    other.write('fushi/pubspec.yaml', pubspec);
+    other.delete('fushi/assets/two.txt');
+    expect(
+      (await other.memory(store)).lookUp(<DistUnit>[suiteUnit(a)]),
+      isEmpty,
+    );
+
+    // Once AssetManifest.bin on disk is rebuilt to match the current files,
+    // remembering succeeds and the other worktree reuses the green.
+    c.writeAssetManifest(<String, List<String>>{
+      'assets/one.txt': <String>['assets/one.txt'],
+    });
+    final SuiteMemory freshRun = await c.memory(store);
+    freshRun.lookUp(<DistUnit>[suiteUnit(a)]);
+    freshRun.passedIn(
+      batch(<String, String>{a: '+'}),
+      <String>[a],
+      <SuiteReads>[
+        suiteLooks(
+          suite: '/n/fushi/$a',
+          looks: <SuiteLook, List<String>>{
+            SuiteLook.read: <String>[
+              'fushi/build/unit_test_assets/AssetManifest.bin',
+            ],
+          },
+        ),
+      ],
+    );
+    freshRun
+      ..complete = true
+      ..remember();
+    expect(freshRun.sawStaleBundle, isFalse);
+    expect(
+      (await other.memory(store)).lookUp(<DistUnit>[suiteUnit(a)]).keys,
+      <String>[a],
+    );
+  });
 }

@@ -201,7 +201,10 @@ String heavyResultKey({
     // 3 (2026-11-30): from then on a run here first makes the prebuilt
     // native libraries match the source (host_native_libs.dart); a green of
     // v2 may have come from an older library and is not reused.
-    'v': 3,
+    // 4 (2027-01-02): green test runs are verified against on-disk / captured
+    // build/unit_test_assets manifests; a v3 entry may have come from a stale
+    // AssetManifest.bin left behind after deleting an asset.
+    'v': 4,
     'tree': tree,
     'cwd': cwdInCheckout,
     'argv': argv,

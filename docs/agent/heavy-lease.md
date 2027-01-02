@@ -545,7 +545,7 @@ heavy.dart、dist_test.dart、dist worker（`worker_analyze.sh`）、`pre_push_c
 - **资产包**：`flutter test` 开跑前打的包里有什么、每一项来自哪个文件、清单（`AssetManifest.bin`）怎么写，全部由 `suite_assets.dart` 按 flutter_tools `asset.dart` 的规则从树里算出来：按目录登记的新增、逐个登记的文件旁边的分辨率变体（`3.0x/`）、`packages/<名>/` 都算，「包里没有它」也是一个答案。`suite_bundle_test.dart` 和 `suite_inputs_checkout_test.dart` 真的跑 flutter_tools 的打包类，加文件、删文件两个方向逐一比对；升级 Flutter 后规则变了，这两份会红。
 - **还不记**：红过的（含另一台机器重跑变绿的）、一条都没真跑的、批次没有结论的、作业中途结束的、快照与开跑时的树不同的、带 `--name` / `--tags` / `--coverage` 的、一份要在两种平台上各跑一遍的、`dart test` 分几段跑而记录份数对不上的。运行中树变了，退出码照旧是 73，但输入没变的那几份照记。
 - **存放**：`<状态目录>/suite-results/`，每条一个文件、先写临时名再改名，跨 worktree 共用；上限 256 MB / 4 万条，最久没用的先删，7 天过期（登记在 `disk/products.dart` 的 `kDiskKeptState`）。
-- **看不见的输入**：仓库外的机器状态、系统时钟、时区与语言，靠 7 天过期兜底；被忽略的文件只在目录列表里露过名字的不算；自己发系统调用、不经 libc 的动态链接程序读了什么看不见（静态程序与 Go 程序能从文件认出来、按说不清处理，这一类认不出：手写 `syscall` 汇编的、Rust `rustix` 的 `linux_raw` 后端、Zig 写的工具都可能是），测试要起这种程序去读仓库里的文件，就让测试自己先读一遍那些文件；flutter_tools 在登记目录里只少了文件时不重打包，那一次读到的 `AssetManifest.bin` 是旧的，和直接跑 `flutter test` 一样。整树缓存同样看不见它们。
+- **看不见的输入**：仓库外的机器状态、系统时钟、时区与语言，靠 7 天过期兜底；被忽略的文件只在目录列表里露过名字的不算；自己发系统调用、不经 libc 的动态链接程序读了什么看不见（静态程序与 Go 程序能从文件认出来、按说不清处理，这一类认不出：手写 `syscall` 汇编的、Rust `rustix` 的 `linux_raw` 后端、Zig 写的工具都可能是），测试要起这种程序去读仓库里的文件，就让测试自己先读一遍那些文件。`flutter_tools` 在登记目录或变体里只少了文件时不重打包，记录器与落盘前会核对实际 `AssetManifest.bin` / `FontManifest.json` 与当前树计划的清单，不一致时拒绝写入逐份绿缓存与整树绿缓存，不让旧清单污染别的工作树。
 - **不用它的入口**：`dist_test.dart`、`local_gate.dart` 与 CI 一律真跑。
 - **节点上的记录要等脚本更新**：批次由节点上装好的 `worker_run.sh` 起，它是 `develop` 的那份；老脚本不带记录回来，那几份就只是不记。
 - **别把应用拖进工具测试**：`fushi/test/flutter_test_config.dart` import 了应用本体，它下面每份测试的编译闭包因此都含整个 `fushi/lib`，应用改一行就全部失效。`test/tools/` 有自己的空配置；里面真要用应用的，自己写 `main() => app_defaults.testExecutable(_tests)`（守卫在 `suite_inputs_test.dart`）。
