@@ -54,6 +54,13 @@ const Map<String, String> _windows = <String, String>{
   'packages/fushi_server/lib/src/backup/server_restore_swap.dart':
       '还原时跨盘搬移旧数据，照原样重建用户自己放在里面的链接。同上：符号链接，建不了就'
       '整次还原撤回',
+  'tool/native_crates_test.py':
+      'Python / PowerShell 单元测试夹具：Windows 侧（SEED_RACE_PS1 / ATOMIC_CONTRACT_PS1）'
+      '在临时目录建 junction 验 Test-SameNativePath / Copy-NativeFromSibling 的路径别名'
+      '排除自身，走它的只有本测试进程及其子进程，建完先在本进程列目录确认能穿过（开'
+      'RedirectionGuard 走不通时不穿过、立即删除）并在 finally 清理；POSIX 侧'
+      'test_sibling_copy_skips_self_through_symlink 仅在非 Windows（os.name != "nt"）'
+      '建目录符号链接',
 };
 
 /// 只在 macOS / Linux 上跑的位置：那里没有 RedirectionGuard。

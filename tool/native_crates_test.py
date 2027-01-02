@@ -1319,24 +1319,49 @@ if (Copy-NativeFileIntoPlace -Source (Join-Path $sibling $rels[0]) -Lib $jni -So
     throw 'a copy whose source no longer matches was installed'
 }
 if (Test-Path -LiteralPath $jni) { throw 'destination exists after a rejected copy' }
-# Path alias regression (BUG-6898: 8.3 short paths like RUNNER~1 vs git's runneradmin, or junctions):
+# Path alias regression (BUG-6898: 8.3 short paths like RUNNER~1 vs git's runneradmin, case/dotdot, or junctions):
 # Copy-NativeFromSibling must exclude $self by filesystem identity, never picking itself as a sibling.
+$selfAliases = @((Join-Path $Work 'wt\..\WT'))
 $alias = Join-Path $Work 'wt-junction'
-New-Item -ItemType Junction -Path $alias -Target $self | Out-Null
+$aliasCreated = $false
 try {
+    New-Item -ItemType Junction -Path $alias -Target $self | Out-Null
+    $aliasCreated = $true
+    # Verify this process (and its children) can traverse its own junction; under Windows
+    # RedirectionGuard (errno 448, BUG-5805) delete the junction immediately instead of traversing it.
+    $canFollowAlias = $false
+    try {
+        $null = [IO.Directory]::GetFileSystemEntries($alias)
+        $canFollowAlias = $true
+    }
+    catch {
+        $canFollowAlias = $false
+    }
+    if ($canFollowAlias) {
+        $selfAliases += $alias
+    }
+    else {
+        [IO.Directory]::Delete($alias, $false)
+        $aliasCreated = $false
+    }
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $jni) | Out-Null
     [IO.File]::WriteAllBytes($jni, $bytes)
-    Write-NativeStamp -Lib $jni -Tree 'self-only-tree'
-    if (Copy-NativeFromSibling -RepoRoot $alias -Crate 'x' -RelLib $rels[0] -Lib (Join-Path $alias $rels[0]) -Tree 'self-only-tree') {
-        throw 'Copy-NativeFromSibling copied from itself through a path alias'
-    }
-    $aliasFrom = Copy-NativeFromSibling -RepoRoot $alias -Crate 'x' -RelLib $rels[0] -Lib (Join-Path $alias $rels[0]) -Tree $tree
-    if (-not $aliasFrom -or -not (Test-SameNativePath -PathA $aliasFrom -PathB $sibling)) {
-        throw "Copy-NativeFromSibling via alias returned unexpected source: $aliasFrom"
+    foreach ($selfAlias in $selfAliases) {
+        Write-NativeStamp -Lib $jni -Tree 'self-only-tree'
+        if (-not (Test-NativeStamp -Lib $jni -Tree 'self-only-tree')) {
+            throw 'self stamp fixture did not hold before alias check'
+        }
+        if (Copy-NativeFromSibling -RepoRoot $selfAlias -Crate 'x' -RelLib $rels[0] -Lib (Join-Path $selfAlias $rels[0]) -Tree 'self-only-tree') {
+            throw "Copy-NativeFromSibling copied from itself through a path alias: $selfAlias"
+        }
+        $aliasFrom = Copy-NativeFromSibling -RepoRoot $selfAlias -Crate 'x' -RelLib $rels[0] -Lib (Join-Path $selfAlias $rels[0]) -Tree $tree
+        if (-not $aliasFrom -or -not (Test-SameNativePath -PathA $aliasFrom -PathB $sibling)) {
+            throw "Copy-NativeFromSibling via alias returned unexpected source: $aliasFrom (alias=$selfAlias)"
+        }
     }
 }
 finally {
-    if (Test-Path -LiteralPath $alias) { [IO.Directory]::Delete($alias, $false) }
+    if ($aliasCreated) { try { [IO.Directory]::Delete($alias, $false) } catch { } }
     Remove-NativeFile -Path $jni
     Remove-NativeFile -Path (Get-NativeStampPath -Lib $jni)
 }
@@ -1525,18 +1550,38 @@ finally {
 if ([IO.File]::ReadAllText($t4) -ne 'after-by-id') { throw 'OpenFileById replacement content mismatch' }
 if (Test-Path -LiteralPath ($s4 + '.old.tmp')) { throw '.old.tmp leaked after OpenFileById replacement' }
 
-# 5. Test-SameNativePath matches across a directory junction and rejects distinct dirs.
+# 5. Test-SameNativePath matches across path aliases (case/relative segments and, when this
+#    session may traverse its own junction without RedirectionGuard, a directory junction)
+#    and rejects distinct dirs.
 $d1 = Join-Path $Work 'dir-a'
 $d2 = Join-Path $Work 'dir-b'
+$d1Alias = Join-Path $Work 'dir-a\..\DIR-A'
 $j1 = Join-Path $Work 'dir-a-junction'
 New-Item -ItemType Directory -Force -Path $d1, $d2 | Out-Null
-New-Item -ItemType Junction -Path $j1 -Target $d1 | Out-Null
+if (-not (Test-SameNativePath -PathA $d1 -PathB $d1Alias)) { throw 'Test-SameNativePath failed on case/relative alias' }
+if (Test-SameNativePath -PathA $d1 -PathB $d2) { throw 'Test-SameNativePath matched distinct directories' }
+$j1Created = $false
 try {
-    if (-not (Test-SameNativePath -PathA $d1 -PathB $j1)) { throw 'Test-SameNativePath failed on junction' }
-    if (Test-SameNativePath -PathA $d1 -PathB $d2) { throw 'Test-SameNativePath matched distinct directories' }
+    New-Item -ItemType Junction -Path $j1 -Target $d1 | Out-Null
+    $j1Created = $true
+    $canFollowJ1 = $false
+    try {
+        $null = [IO.Directory]::GetFileSystemEntries($j1)
+        $canFollowJ1 = $true
+    }
+    catch {
+        $canFollowJ1 = $false
+    }
+    if ($canFollowJ1) {
+        if (-not (Test-SameNativePath -PathA $d1 -PathB $j1)) { throw 'Test-SameNativePath failed on junction' }
+    }
+    else {
+        [IO.Directory]::Delete($j1, $false)
+        $j1Created = $false
+    }
 }
 finally {
-    if (Test-Path -LiteralPath $j1) { [IO.Directory]::Delete($j1, $false) }
+    if ($j1Created) { try { [IO.Directory]::Delete($j1, $false) } catch { } }
 }
 
 # 6. Remove-NativeFile unlinks immediately while a FILE_SHARE_DELETE reader holds the file.
@@ -2498,6 +2543,8 @@ test -z "$FUSHI_B_FEATURES" && test -z "$FUSHI_B_ID_AUDIT_VARIANT" || exit 9
     def test_sibling_copy_skips_self_through_symlink(self) -> None:
         # Path alias regression (same class as BUG-6898): copy_from_sibling must exclude $ROOT_DIR
         # even when invoked through a symlink pointing at the same worktree.
+        if os.name == "nt":
+            self.skipTest("tool/native_libs.sh symlink alias test is POSIX-only")
         platform = "macos" if sys.platform == "darwin" else "linux"
         prebuilt = "macos" if platform == "macos" else "linux-x64"
         self.write(
