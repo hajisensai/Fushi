@@ -75,6 +75,9 @@ const Map<String, int> _allowed = <String, int>{
   // heavyWorktreeKey resolves a relative root; the daemon gets absolute ones
   // only (schedWirePath checks before SchedWorktree.of is made).
   'tool/test_flow/heavy_worktree_key.dart': 1,
+  // lockSaying writes who holds the lock, for people to read (the script's
+  // name and the directory it runs in); nothing is looked up by either.
+  'tool/test_flow/said_lock.dart': 2,
   // selfCommand / selfToolDir: a queued client starting itself again
   // (heavy_aside.dart, disk_room.dart). The daemon's closure takes only
   // selfDart from there, which looks nothing up.

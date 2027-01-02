@@ -16,6 +16,7 @@ List<String> checkoutsNow(String cwd, {DateTime? now}) {
       args,
       workingDirectory: cwd,
       stdoutEncoding: utf8,
+      stderrEncoding: utf8,
     );
     return r.exitCode == 0
         ? const LineSplitter().convert('${r.stdout}')

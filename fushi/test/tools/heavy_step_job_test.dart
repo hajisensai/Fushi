@@ -80,18 +80,18 @@ void main() {
     job.close();
   }, skip: jobsOff ? 'no job objects in this environment' : null);
 
-  test('the job says how much CPU time its tree used', () {
+  test('the job says how much CPU time its tree used', () async {
     final HeavyJob? job = joinHeavyJob();
     if (job == null) return; // 32-bit, CI or FUSHI_HEAVY=off
     final Duration? before = job.cpuTime();
     expect(before, isNotNull);
-    int spin = 0;
-    final Stopwatch sw = Stopwatch()..start();
-    while (sw.elapsedMilliseconds < 300) {
-      spin++;
-    }
-    expect(spin, greaterThan(0));
-    expect(job.cpuTime()! - before!, greaterThan(Duration.zero));
+    // Until it says so, not for so long: on a busy machine 300 ms went by
+    // without this process getting one tick of the clock Windows counts by.
+    await untilReal(() {
+      final Stopwatch sw = Stopwatch()..start();
+      while (sw.elapsedMilliseconds < 50) {}
+      return job.cpuTime()! > before!;
+    }, what: 'CPU time of the job to grow');
   });
 
   // BUG-5877: heavy.dart sat in the Job that held its command to the run's

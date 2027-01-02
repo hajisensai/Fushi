@@ -151,7 +151,7 @@ bool setupProcessAlive(int pid) {
   if (pid <= 0) return false;
   final ProcessResult r = Platform.isWindows
       ? Process.runSync('tasklist', <String>['/NH', '/FI', 'PID eq $pid'])
-      : Process.runSync('kill', <String>['-0', '$pid']);
+      : Process.runSync('ps', <String>['-p', '$pid']);
   return Platform.isWindows
       ? RegExp('\\s$pid\\s').hasMatch('${r.stdout}')
       : r.exitCode == 0;

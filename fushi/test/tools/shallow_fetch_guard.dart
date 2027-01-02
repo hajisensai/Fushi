@@ -344,6 +344,14 @@ const String _codesignText =
 /// 「当前仓库里按需浅取」不许进这里，去调 [sharedImplementation]。
 final List<Reviewed> reviewedLines = <Reviewed>[
   ...reviewedIn(
+    'tool/ios_sign_archive.py',
+    ReviewedKind.notGit,
+    _codesign,
+    <String, int>{
+      r'call(["codesign", "--verify", "-¦-deep", "--strict", str(app)])': 1,
+    },
+  ),
+  ...reviewedIn(
     '.github/actions/build-mihon-macos/action.yml',
     ReviewedKind.notGit,
     _codesign,
@@ -740,7 +748,7 @@ final List<Reviewed> reviewedLines = <Reviewed>[
 /// 就减掉。它不是配额，也不拦新增——用处是让登记的每一次增减在 diff 里多出一处
 /// 显眼的数字（登记本身可能埋在几百行的表中间），评审据此看到「这条 PR 新开 /
 /// 收掉了几处例外」。
-const int reviewedTotal = 67;
+const int reviewedTotal = 68;
 
 /// 守卫红了之后作者该做什么。失败输出与文件头只有这一份说法。
 const String howToResolve =

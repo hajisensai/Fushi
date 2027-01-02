@@ -35,6 +35,21 @@ class OpenPaths {
     }
   }
 
+  /// What is in [root]. The listing looks at each entry after reading its name,
+  /// and fails as a whole when that process ended in between: what there is now
+  /// is another listing then.
+  static List<FileSystemEntity> _processes(Directory root) {
+    while (true) {
+      try {
+        return root.listSync(followLinks: false);
+      } on PathNotFoundException catch (e) {
+        if (e.path == null || e.path == root.path || !root.existsSync()) {
+          rethrow;
+        }
+      }
+    }
+  }
+
   static Set<String> _linux(Directory root) {
     final Set<String> open = <String>{};
     void link(String path) {
@@ -46,7 +61,7 @@ class OpenPaths {
       }
     }
 
-    for (final FileSystemEntity p in root.listSync(followLinks: false)) {
+    for (final FileSystemEntity p in _processes(root)) {
       if (int.tryParse(p.path.split('/').last) == null) continue;
       link('${p.path}/cwd');
       link('${p.path}/exe');

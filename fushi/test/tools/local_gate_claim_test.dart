@@ -473,10 +473,11 @@ void main() {
     final Map<int, Completer<void>> tails = <int, Completer<void>>{};
     final List<int> began = <int>[];
     Future<void> claimed(int n) async {
-      final Stopwatch t = Stopwatch()..start();
-      while (began.length < n && t.elapsed < const Duration(seconds: 20)) {
-        await Future<void>.delayed(const Duration(milliseconds: 5));
-      }
+      await untilReal(
+        () => began.length >= n,
+        what: '$n units begun',
+        state: () => 'begun: $began',
+      );
       expect(began, hasLength(n));
     }
 

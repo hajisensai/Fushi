@@ -18,6 +18,7 @@ import '../../tool/sched/sched_model.dart' show kSchedCloudUnfit;
 import '../../tool/test_flow/dist_plan.dart';
 import '../../tool/test_flow/suite_parts.dart';
 import '../../tool/test_flow/suite_timings.dart';
+import '../helpers/ast_receiver.dart';
 
 /// Over [kSuiteSplitMs] with more than one test, and why it stays one file.
 /// Only ever shorter.
@@ -51,7 +52,7 @@ MethodInvocation? _mainCall(String source) {
     if (f.name.lexeme != 'main') continue;
     if (f.functionExpression.body case ExpressionFunctionBody(
       expression: final MethodInvocation call,
-    ) when call.target == null) {
+    ) when isBareCall(call)) {
       return call;
     }
   }

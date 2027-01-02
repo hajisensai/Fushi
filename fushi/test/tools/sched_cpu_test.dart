@@ -21,6 +21,7 @@ import '../../tool/test_flow/heavy_budget.dart';
 import '../../tool/test_flow/heavy_history.dart';
 import '../../tool/test_flow/heavy_replay.dart';
 import '../../tool/test_flow/heavy_workspace_run.dart';
+import '../helpers/real_until.dart';
 
 const int _now = 1000000000;
 
@@ -481,10 +482,7 @@ void main() {
       final SchedLease one = await lease(c, 'one', ask: 16000);
       // All of it booked, and eight cores more that are not ours.
       busy = 24000;
-      final Stopwatch sw = Stopwatch()..start();
-      while (speed() == idle && sw.elapsed.inSeconds < 20) {
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-      }
+      await untilReal(() => speed() != idle, what: 'the load to count');
       expect(speed(), closeTo(idle * 1.5, 0.001));
       await one.release();
     });

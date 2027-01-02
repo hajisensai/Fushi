@@ -110,14 +110,9 @@ List<String> _growth(Object? actual, Object? baseline) {
 Set<String> _quotedIn(String source, Set<String> wanted) {
   final Set<String> found = <String>{};
   for (final String quote in const <String>["'", '"']) {
-    int from = source.indexOf(quote);
-    while (from >= 0) {
-      final int to = source.indexOf(quote, from + 1);
-      if (to < 0) break;
-      final String inside = source.substring(from + 1, to);
-      if (wanted.contains(inside)) found.add(inside);
-      from = to;
-    }
+    // 头尾两段不在一对引号之间。
+    final List<String> parts = source.split(quote);
+    found.addAll(parts.take(parts.length - 1).skip(1).where(wanted.contains));
   }
   return found;
 }
