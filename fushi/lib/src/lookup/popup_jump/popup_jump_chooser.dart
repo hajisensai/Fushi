@@ -830,19 +830,19 @@ class _PanelRow extends StatelessWidget {
         ? ink
         : roles.secondaryLabel;
     final TextStyle small = context.fushiType.bodySmall.copyWith(color: dim);
+    final bool alone = detail.isEmpty && note.isEmpty && trailing.isEmpty;
     final Widget name = Text(
       label,
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
-      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-        color: ink,
-        fontSize: detail.isEmpty && note.isEmpty && trailing.isEmpty
-            ? null
-            : 16,
-        fontWeight: current ? FontWeight.w600 : null,
-      ),
+      style:
+          (alone ? context.fushiType.bodyMedium : context.fushiType.bodyLarge)
+              .copyWith(
+                color: ink,
+                fontWeight: current ? FontWeight.w600 : null,
+              ),
     );
-    if (note.isEmpty && trailing.isEmpty && detail.isEmpty) return name;
+    if (alone) return name;
     return Column(
       mainAxisAlignment: MainAxisAlignment.center,
       crossAxisAlignment: CrossAxisAlignment.start,
