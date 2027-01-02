@@ -55,6 +55,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
+import 'package:fushi/src/utils/misc/language_names.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/media/import/real_path_directory_picker.dart';
@@ -531,7 +532,114 @@ List<RecommendedFont> get recommendedFontsCatalog => [
     license: 'OFL 1.1',
     description: t.font_desc_zen_kaku_gothic_new,
   ),
+  // ── 其它语言（新手引导「按语言下载字体」的来源，见 font_starter_pack.dart） ──
+  RecommendedFont(
+    name: 'LXGW WenKai',
+    nameJa: '霞鹜文楷',
+    urls: gitHubRepoFileUrls(
+      'fonts/TTF/LXGWWenKai-Regular.ttf',
+      repo: 'lxgw/LxgwWenKai',
+      ref: 'v1.530',
+      // 单文件 25 MB，超过 jsDelivr 的 20 MB 上限（实测 403）。
+      viaJsDelivr: false,
+    ),
+    license: 'OFL 1.1',
+    description: t.font_desc_lxgw_wenkai,
+  ),
+  RecommendedFont(
+    name: 'LXGW WenKai TC',
+    nameJa: '霞鶩文楷 TC',
+    urls: _googleFontUrls('ofl/lxgwwenkaitc/LXGWWenKaiTC-Regular.ttf'),
+    license: 'OFL 1.1',
+    description: t.font_desc_lxgw_wenkai,
+  ),
+  RecommendedFont(
+    name: 'Gowun Batang',
+    nameJa: '고운바탕',
+    urls: _googleFontUrls('ofl/gowunbatang/GowunBatang-Regular.ttf'),
+    license: 'OFL 1.1',
+    description: t.font_desc_gowun_batang,
+  ),
+  RecommendedFont(
+    name: 'Noto Sans KR',
+    nameJa: 'Noto Sans 한국어',
+    urls: _googleFontUrls('ofl/notosanskr/NotoSansKR%5Bwght%5D.ttf'),
+    license: 'OFL 1.1',
+    description: _notoDescription('ko', serif: false),
+  ),
+  RecommendedFont(
+    name: 'Noto Serif',
+    nameJa: 'Noto Serif',
+    urls: _googleFontUrls('ofl/notoserif/NotoSerif%5Bwdth,wght%5D.ttf'),
+    license: 'OFL 1.1',
+    description: _notoDescription('en', serif: true),
+  ),
+  RecommendedFont(
+    name: 'Noto Sans',
+    nameJa: 'Noto Sans',
+    urls: _googleFontUrls('ofl/notosans/NotoSans%5Bwdth,wght%5D.ttf'),
+    license: 'OFL 1.1',
+    description: _notoDescription('en', serif: false),
+  ),
+  RecommendedFont(
+    name: 'Noto Naskh Arabic',
+    nameJa: 'Noto Naskh العربية',
+    urls: _googleFontUrls('ofl/notonaskharabic/NotoNaskhArabic%5Bwght%5D.ttf'),
+    license: 'OFL 1.1',
+    description: _notoDescription('ar', serif: true),
+  ),
+  RecommendedFont(
+    name: 'Noto Sans Arabic',
+    nameJa: 'Noto Sans العربية',
+    urls: _googleFontUrls(
+      'ofl/notosansarabic/NotoSansArabic%5Bwdth,wght%5D.ttf',
+    ),
+    license: 'OFL 1.1',
+    description: _notoDescription('ar', serif: false),
+  ),
+  RecommendedFont(
+    name: 'Noto Serif Thai',
+    nameJa: 'Noto Serif ไทย',
+    urls: _googleFontUrls('ofl/notoserifthai/NotoSerifThai%5Bwdth,wght%5D.ttf'),
+    license: 'OFL 1.1',
+    description: _notoDescription('th', serif: true),
+  ),
+  RecommendedFont(
+    name: 'Noto Sans Thai',
+    nameJa: 'Noto Sans ไทย',
+    urls: _googleFontUrls('ofl/notosansthai/NotoSansThai%5Bwdth,wght%5D.ttf'),
+    license: 'OFL 1.1',
+    description: _notoDescription('th', serif: false),
+  ),
+  RecommendedFont(
+    name: 'Noto Serif Devanagari',
+    nameJa: 'Noto Serif देवनागरी',
+    urls: _googleFontUrls(
+      'ofl/notoserifdevanagari/NotoSerifDevanagari%5Bwdth,wght%5D.ttf',
+    ),
+    license: 'OFL 1.1',
+    description: _notoDescription('hi', serif: true),
+  ),
+  RecommendedFont(
+    name: 'Noto Sans Devanagari',
+    nameJa: 'Noto Sans देवनागरी',
+    urls: _googleFontUrls(
+      'ofl/notosansdevanagari/NotoSansDevanagari%5Bwdth,wght%5D.ttf',
+    ),
+    license: 'OFL 1.1',
+    description: _notoDescription('hi', serif: false),
+  ),
 ];
+
+String _notoDescription(String language, {required bool serif}) {
+  final String name = languageDisplayName(
+    language,
+    uiTag: LocaleSettings.currentLocale.languageTag,
+  );
+  return serif
+      ? t.font_desc_noto_serif_language(language: name)
+      : t.font_desc_noto_sans_language(language: name);
+}
 
 // ── 主页面 ────────────────────────────────────────────────────────────────────
 

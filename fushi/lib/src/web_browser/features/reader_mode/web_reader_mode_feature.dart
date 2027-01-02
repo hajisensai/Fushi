@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_web_core/fushi_web_core.dart';
@@ -105,7 +106,7 @@ class WebBrowserReaderModeFeature extends WebBrowserFeature {
       await controller.evaluateJavascript(
         source: webReaderModeInstallScript(
           bodyHtml: buildWebReaderModeBody(article, siteName: url.host),
-          css: buildWebReaderModeCss(theme),
+          css: buildWebReaderModeCss(theme, platform: defaultTargetPlatform),
         ),
       );
       // 换 body 期间用户导航走了：原页已不在，不记状态。

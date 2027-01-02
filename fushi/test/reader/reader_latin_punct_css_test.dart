@@ -54,7 +54,10 @@ void main() {
       final ({String family, String rule}) body = bodyOf(
         await cssFor('en', mode),
       );
-      expect(body.family, '"Times New Roman", serif');
+      expect(
+        body.family,
+        '"Literata", "Noto Serif", "Georgia", "Times New Roman", serif',
+      );
       expect(
         body.rule,
         contains('font-variant-east-asian: proportional-width;'),
@@ -86,7 +89,10 @@ void main() {
     final ({String family, String rule}) body = bodyOf(
       await cssFor('en', ReaderViewMode.paginated),
     );
-    expect(body.family, '"Noto Serif JP", "Times New Roman", serif');
+    expect(
+      body.family,
+      '"Noto Serif JP", "Literata", "Noto Serif", "Georgia", "Times New Roman", serif',
+    );
     expect(body.rule, contains('font-variant-east-asian: proportional-width;'));
   });
 

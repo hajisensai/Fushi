@@ -237,7 +237,7 @@ void main() {
 
     test('印地语（hi）：五平台 :lang(hi)、词典级规则与零正字距（不重复发射 .expression 行高）', () {
       const Map<TargetPlatform, String> expectedHead = <TargetPlatform, String>{
-        TargetPlatform.windows: '"Nirmala UI"',
+        TargetPlatform.windows: '"Noto Sans Devanagari"',
         TargetPlatform.macOS: '"Kohinoor Devanagari"',
         TargetPlatform.iOS: '"Kohinoor Devanagari"',
         TargetPlatform.android: '"Noto Sans Devanagari"',

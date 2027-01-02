@@ -1,5 +1,8 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show TargetPlatform;
+import 'package:fushi/src/models/cjk_font_families.dart';
+import 'package:fushi/src/models/content_font_chain.dart';
 import 'package:fushi_web_core/fushi_web_core.dart';
 
 /// 阅读模式的干净排版：正文来自网页小说同一个 Rust 提取器（[WebArticleExtractor]，
@@ -75,8 +78,37 @@ String buildWebReaderModeBody(WebArticle article, {String? siteName}) {
   return sb.toString();
 }
 
+/// 正文字体按网页自己声明的 `<html lang>` 分流；`:lang(zh)` 也命中 `zh-TW`，所以繁体
+/// 写在简体之后。没声明语言的网页走 [contentFontFamilyCss] 的受控兜底链。
+const List<String> _kReaderModeLanguages = <String>[
+  'en', 'fr', 'de', 'es', 'it', 'pt', 'nl', 'ru', 'tr', 'id', 'vi', //
+  'ja', 'ko', 'zh', 'zh-Hant', 'zh-TW', 'zh-HK', //
+  'hi', 'ar', 'fa', 'ur', 'he', 'th',
+];
+
+String _readerModeFontCss(TargetPlatform platform) {
+  String rule(String selector, String? language) {
+    final String chain = contentFontFamilyCss(
+      languageTag: language,
+      platform: platform,
+      style: CjkFontStyle.serif,
+      fallbackWhenUnknown: language == null,
+    );
+    return '$selector{font-family:$chain!important;}';
+  }
+
+  return <String>[
+    rule('html[data-fushi-reader] body', null),
+    for (final String tag in _kReaderModeLanguages)
+      rule('html[data-fushi-reader]:lang($tag) body', tag),
+  ].join();
+}
+
 /// 阅读模式样式表（挂在 `html[data-fushi-reader]` 下，压过页面残留的内联样式）。
-String buildWebReaderModeCss(WebReaderModeTheme theme) {
+String buildWebReaderModeCss(
+  WebReaderModeTheme theme, {
+  required TargetPlatform platform,
+}) {
   final String bg = theme.background;
   final String fg = theme.text;
   final String muted = theme.muted;
@@ -86,9 +118,9 @@ String buildWebReaderModeCss(WebReaderModeTheme theme) {
       'html[data-fushi-reader] body{margin:0 auto!important;'
       'padding:24px 20px 96px!important;max-width:42em!important;'
       'background:$bg!important;color:$fg!important;'
-      'font-family:"Hiragino Mincho ProN","Yu Mincho","Noto Serif JP",'
-      '"Noto Serif CJK JP",serif!important;font-size:1.1rem;line-height:1.9;'
+      'font-size:1.1rem;line-height:1.9;'
       'overflow-wrap:anywhere;writing-mode:horizontal-tb!important;}'
+      '${_readerModeFontCss(platform)}'
       '.fushi-reader-site{color:$muted;font-size:.85em;margin:0 0 .4em;}'
       '.fushi-reader h1{font-size:1.5em;line-height:1.45;margin:0 0 .4em;}'
       '.fushi-reader-byline{color:$muted;font-size:.9em;margin:0 0 1.6em;}'

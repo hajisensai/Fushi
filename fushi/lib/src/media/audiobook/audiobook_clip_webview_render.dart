@@ -11,7 +11,9 @@ import 'package:flutter_inappwebview_linux/flutter_inappwebview_linux.dart'
 import 'package:fushi/src/media/audiobook/audiobook_clip_export.dart'
     show AudiobookClipEmphasisRange, splitAudiobookClipEmphasis;
 import 'package:fushi/src/media/audiobook/audiobook_clip_layout.dart';
-import 'package:fushi/src/models/content_font_chain.dart' show htmlLanguageTag;
+import 'package:fushi/src/models/cjk_font_families.dart' show CjkFontStyle;
+import 'package:fushi/src/models/content_font_chain.dart'
+    show contentFontFamilyCss, htmlLanguageTag, isKnownNonCjkLanguage;
 import 'package:fushi/src/reader/vertical_glyph_features.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/webview/webview_death_guard.dart';
@@ -54,6 +56,15 @@ String buildAudiobookClipHtml({
 
   return _kClipHtmlHead
       .replaceAll(r'$HTMLLANG', _htmlLangAttr(layout.contentLanguage))
+      .replaceAll(
+        r'$FONTFAMILY',
+        contentFontFamilyCss(
+          languageTag: layout.contentLanguage,
+          platform: defaultTargetPlatform,
+          style: CjkFontStyle.serif,
+          fallbackWhenUnknown: !isKnownNonCjkLanguage(layout.contentLanguage),
+        ),
+      )
       .replaceAll(
         r'$WRITINGMODE',
         layout.vertical ? 'vertical-rl' : 'horizontal-tb',
@@ -134,7 +145,7 @@ String _htmlLangAttr(String? contentLanguage) {
   return tag == null ? '' : ' lang="$tag"';
 }
 
-/// 片段画面 HTML 模板。占位符（$HTMLLANG/$WRITINGMODE/$VERTICALFEATURES/$FURIGANA/$BG/$FG/$HIGHLIGHT/
+/// 片段画面 HTML 模板。占位符（$HTMLLANG/$FONTFAMILY/$WRITINGMODE/$VERTICALFEATURES/$FURIGANA/$BG/$FG/$HIGHLIGHT/
 /// $FONTSIZE/$LINEHEIGHT/$PADDING/$CUES）由 [buildAudiobookClipHtml] 替换。
 const String _kClipHtmlHead = r'''
 <!DOCTYPE html>
@@ -150,7 +161,7 @@ body {
   align-items: center;
   justify-content: center;
   padding: $PADDINGpx;
-  font-family: "Noto Serif JP", "Noto Sans JP", "Hiragino Mincho ProN", serif;
+  font-family: $FONTFAMILY;
 }
 #clip {
   writing-mode: $WRITINGMODE;

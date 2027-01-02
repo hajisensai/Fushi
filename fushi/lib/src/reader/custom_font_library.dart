@@ -25,9 +25,12 @@ typedef CustomFontStatePersister =
 
 /// 字体下载 / 导入失败（网络、压缩包里没有字体…）：不是参数错，也不是状态冲突。
 class CustomFontLibraryException implements Exception {
-  const CustomFontLibraryException(this.message);
+  const CustomFontLibraryException(this.message, {this.unreachable = false});
 
   final String message;
+
+  /// 所有下载源都连不上（[FontDownloadResult.unreachable]）。
+  final bool unreachable;
 
   @override
   String toString() => message;
@@ -171,6 +174,7 @@ class CustomFontLibrary {
   Future<List<CustomFontCatalogRow>> download(
     List<String> urls, {
     required Set<FontTarget> targets,
+    FontLanguageScope languages = FontLanguageScope.all,
     String? overrideName,
     CancelToken? cancelToken,
     void Function(double? progress)? onProgress,
@@ -187,13 +191,50 @@ class CustomFontLibrary {
       throw const CustomFontDownloadCancelled();
     }
     if (result.error != null) {
-      throw CustomFontLibraryException('下载失败：${result.error}');
+      throw CustomFontLibraryException(
+        '下载失败：${result.error}',
+        unreachable: result.unreachable,
+      );
     }
     if (result.files.isEmpty) {
       throw const CustomFontLibraryException('下载的文件里没有字体');
     }
     onCommit?.call();
-    return _append(result.files, targets);
+    return _append(result.files, targets, languages: languages);
+  }
+
+  /// 让推荐字体 [name] 用于 [languages] 的 [targets]：不在库里就下载；已在库里则把用途和
+  /// 语言并进去。用户已经把它用于所有语言时不动——并用途会连带改掉别的语言。
+  Future<void> ensureRecommendedForLanguages(
+    String name, {
+    required Set<FontTarget> targets,
+    required FontLanguageScope languages,
+    CancelToken? cancelToken,
+    void Function(double? progress)? onProgress,
+  }) async {
+    final RecommendedFont? font = findRecommendedFont(name);
+    if (font == null) throw ArgumentError('推荐字体表里没有「$name」');
+    bool present(CustomFontCatalogRow r) => _sameName(r.name, font.name);
+    if (!(await list()).any(present)) {
+      await download(
+        font.urls,
+        targets: targets,
+        languages: languages,
+        overrideName: font.name,
+        cancelToken: cancelToken,
+        onProgress: onProgress,
+      );
+      return;
+    }
+    await _mutate((List<CustomFontCatalogRow> rows) {
+      final CustomFontCatalogRow row = rows.firstWhere(present);
+      final bool used = row.targetEnabled.values.contains(true);
+      if (used && row.languages.isAll) return;
+      row.languages = used ? row.languages.union(languages) : languages;
+      for (final FontTarget target in targets) {
+        row.targetEnabled[target] = true;
+      }
+    });
   }
 
   /// 下载推荐字体表（[recommendedFontsCatalog]）里的一款（参数同 [download]）。
@@ -386,8 +427,9 @@ class CustomFontLibrary {
 
   Future<List<CustomFontCatalogRow>> _append(
     List<ImportedFontFile> files,
-    Set<FontTarget> targets,
-  ) async {
+    Set<FontTarget> targets, {
+    FontLanguageScope languages = FontLanguageScope.all,
+  }) async {
     if (files.isEmpty) {
       throw const CustomFontLibraryException('没有可导入的字体');
     }
@@ -403,6 +445,7 @@ class CustomFontLibrary {
           name: file.name,
           path: file.path,
           targetEnabled: <FontTarget, bool>{},
+          languages: languages,
         );
         // 格式上用不了的用途（WOFF 进 native 浮窗）不挂：与页面禁用对应芯片同一判据。
         final Map<FontTarget, String> unsupported =
