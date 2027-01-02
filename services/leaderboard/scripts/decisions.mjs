@@ -58,6 +58,7 @@ import {
   insertDecisionArgs, normalizeDecision, parseBlocking, parseChoices, parseDecisionFiles, unblockDecisionPlan,
 } from '../src/decisions.js';
 import { parseArgv } from './cli_args.mjs';
+import { enableEnvProxy, envFetch } from './env_proxy.mjs';
 import { BUCKET, inlineSql, r2WhereArgs } from './feedback.mjs';
 import { d1, d1Write, wrangler } from './wrangler.mjs';
 
@@ -423,7 +424,7 @@ export const DEFAULT_DECISIONS_URL = 'https://rank.fushi.moe';
  * 不需要 Cloudflare 凭据；校验与 SQL 在服务端，与 wrangler 模式同一份。
  * @param {{token: string, base?: string, fetchImpl?: typeof fetch}} opts
  */
-export function httpBackend({ token, base = DEFAULT_DECISIONS_URL, fetchImpl = globalThis.fetch }) {
+export function httpBackend({ token, base = DEFAULT_DECISIONS_URL, fetchImpl = envFetch() }) {
   const root = base.replace(/\/+$/, '');
   async function call(method, path, { body, bytes, type } = {}) {
     const headers = { Authorization: `Bearer ${token}`, Accept: 'application/json' };
@@ -522,8 +523,8 @@ export function httpBackend({ token, base = DEFAULT_DECISIONS_URL, fetchImpl = g
  */
 export function pickBackend(flags, env = process.env, wranglerOpts = {}) {
   const token = (env.FUSHI_DECISIONS_TOKEN || '').trim();
-  if (flags.local || flags.wrangler || !token) return wranglerBackend(flags.local ? '--local' : '--remote', wranglerOpts);
-  return httpBackend({ token, base: env.FUSHI_DECISIONS_URL || DEFAULT_DECISIONS_URL });
+  if (flags.local || flags.wrangler || !token) return wranglerBackend(flags.local ? '--local' : '--remote', { env, ...wranglerOpts });
+  return httpBackend({ token, base: env.FUSHI_DECISIONS_URL || DEFAULT_DECISIONS_URL, fetchImpl: envFetch(env) });
 }
 
 const HELP = readFileSync(fileURLToPath(import.meta.url), 'utf8')
@@ -631,7 +632,10 @@ export async function main(argv, out = console.log, deps = {}) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  main(process.argv.slice(2)).catch((e) => {
+  Promise.resolve().then(() => {
+    enableEnvProxy();
+    return main(process.argv.slice(2));
+  }).catch((e) => {
     console.error(`错误：${e.message}`);
     process.exit(1);
   });

@@ -16,6 +16,7 @@
 
 import { readdirSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { enableEnvProxy, envFetch } from './env_proxy.mjs';
 import { DATABASE, parseWranglerJsonValue, wrangler } from './wrangler.mjs';
 
 const CONFIG = fileURLToPath(new URL('../wrangler.toml', import.meta.url));
@@ -63,13 +64,19 @@ export function regressions({ applied, files, message, compareStatus }) {
   return problems;
 }
 
+const ALLOWED_PREFLIGHT_PREFIXES = new Set(['d1 execute', 'deployments status']);
+
 /**
  * 跑本目录锁定的 wrangler，取 stdout 里的 JSON（前面可能有提示行）；非零退出时带上 stdout 与 stderr 原文。
+ * 只允许只读前置检查子命令（`d1 execute` / `deployments status`），参数白名单由 `wrangler.mjs` 统一收口。
  * @param {string[]} args
- * @param {{serviceDir?: string, spawn?: Function}} [opts]
+ * @param {{serviceDir?: string, spawn?: Function, env?: Record<string, string|undefined>}} [opts]
  * @returns {any}
  */
 export function wranglerJson(args, opts = {}) {
+  if (!Array.isArray(args) || !ALLOWED_PREFLIGHT_PREFIXES.has(`${args[0] ?? ''} ${args[1] ?? ''}`)) {
+    throw new Error(`deploy_preflight 不允许的 wrangler 子命令：${Array.isArray(args) ? args.slice(0, 2).join(' ') : String(args)}`);
+  }
   return parseWranglerJsonValue(wrangler(args, opts), args);
 }
 
@@ -81,7 +88,10 @@ export function wranglerJson(args, opts = {}) {
 async function compareCommits(base, head) {
   const { GITHUB_REPOSITORY: repo, GITHUB_TOKEN: token } = process.env;
   if (!repo) throw new Error('缺 GITHUB_REPOSITORY');
-  const res = await fetch(`https://api.github.com/repos/${repo}/compare/${base}...${head}?per_page=1`, {
+  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo) || repo.split('/').some((s) => s === '.' || s === '..')) {
+    throw new Error(`GITHUB_REPOSITORY 格式非法：${repo}`);
+  }
+  const res = await envFetch()(`https://api.github.com/repos/${repo}/compare/${base}...${head}?per_page=1`, {
     headers: { Accept: 'application/vnd.github+json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
   });
   return res.ok ? (await res.json()).status : null;
@@ -116,6 +126,7 @@ async function main(argv) {
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   try {
+    enableEnvProxy();
     process.exitCode = await main(process.argv);
   } catch (e) {
     console.log(`::error::部署前置核对失败：${e instanceof Error ? e.message : String(e)}`);

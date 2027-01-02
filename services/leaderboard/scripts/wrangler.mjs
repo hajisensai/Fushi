@@ -12,6 +12,7 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { wranglerProxyEnv } from './env_proxy.mjs';
 
 export const SERVICE_DIR = fileURLToPath(new URL('..', import.meta.url));
 export const DATABASE = 'fushi-leaderboard';
@@ -73,23 +74,102 @@ export function formatWranglerError(args, res) {
   return parts.join('\n');
 }
 
+const WRANGLER_COMMANDS = Object.freeze({
+  'd1 execute': {
+    positional: [(v) => /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(v)],
+    booleans: new Set(['--remote', '--local', '--json', '--yes']),
+    valued: new Set(['--command', '--file', '--config']),
+  },
+  'r2 object': {
+    positional: [
+      (v) => v === 'get' || v === 'put' || v === 'delete',
+      (v) => v.length > 0 && !v.startsWith('-'),
+    ],
+    booleans: new Set(['--local', '--remote', '--pipe']),
+    valued: new Set(['--file', '--content-type', '--config']),
+  },
+  'deployments status': {
+    positional: [],
+    booleans: new Set(['--json']),
+    valued: new Set(['--config']),
+  },
+});
+
+function checkArgString(value, label) {
+  if (typeof value !== 'string' || value.length === 0 || value.includes('\0')) {
+    throw new Error(`非法的 wrangler 参数（${label}）`);
+  }
+  return value;
+}
+
+/**
+ * 校验传给 wrangler 子进程的参数列表（子命令白名单 + 位置参数与选项白名单），防止参数篡改 / flag 注入。
+ * @param {string[]} args
+ * @returns {string[]}
+ */
+export function validateWranglerArgs(args) {
+  if (!Array.isArray(args) || args.length < 2) {
+    throw new Error('wrangler 参数不能为空且至少包含子命令');
+  }
+  const cmd0 = checkArgString(args[0], '子命令');
+  const cmd1 = checkArgString(args[1], '子命令');
+  const key = `${cmd0} ${cmd1}`;
+  const spec = Object.hasOwn(WRANGLER_COMMANDS, key) ? WRANGLER_COMMANDS[key] : null;
+  if (!spec) {
+    throw new Error(`不允许的 wrangler 子命令：${key}`);
+  }
+
+  /** @type {string[]} */
+  const safe = [cmd0, cmd1];
+  let i = 2;
+  for (let p = 0; p < spec.positional.length; p += 1) {
+    const val = checkArgString(args[i], `${key} 位置参数 #${p + 1}`);
+    if (!spec.positional[p](val)) {
+      throw new Error(`非法的 wrangler 参数（${key} 位置参数 #${p + 1}）：${val}`);
+    }
+    safe.push(val);
+    i += 1;
+  }
+
+  while (i < args.length) {
+    const flag = checkArgString(args[i], '选项');
+    if (spec.booleans.has(flag)) {
+      safe.push(flag);
+      i += 1;
+    } else if (spec.valued.has(flag)) {
+      if (i + 1 >= args.length) throw new Error(`wrangler 选项缺少取值：${flag}`);
+      const val = checkArgString(args[i + 1], flag);
+      safe.push(flag, val);
+      i += 2;
+    } else {
+      throw new Error(`不允许的 wrangler 选项或多余参数：${flag}`);
+    }
+  }
+  return safe;
+}
+
 /**
  * 执行本目录锁定的 wrangler；非零退出时抛出的 Error 同时附带 stdout / stderr 原文。
  * @param {string[]} args
- * @param {{binary?: boolean, serviceDir?: string, spawn?: typeof spawnSync}} [opts]
+ * @param {{binary?: boolean, serviceDir?: string, spawn?: typeof spawnSync, env?: Record<string, string|undefined>}} [opts]
  * @returns {string|Buffer}
  */
-export function wrangler(args, { binary = false, serviceDir = SERVICE_DIR, spawn = spawnSync } = {}) {
+export function wrangler(args, { binary = false, serviceDir = SERVICE_DIR, spawn = spawnSync, env = process.env } = {}) {
+  const rawArgs = Array.isArray(args) && args.includes('--config')
+    ? args
+    : (Array.isArray(args) ? [...args, '--config', join(serviceDir, 'wrangler.toml')] : args);
+  const fullArgs = validateWranglerArgs(rawArgs);
   const bin = wranglerBin(serviceDir);
-  const fullArgs = args.includes('--config') ? args : [...args, '--config', join(serviceDir, 'wrangler.toml')];
   const res = spawn(process.execPath, [bin, ...fullArgs], {
     cwd: serviceDir,
+    env: wranglerProxyEnv(env),
+    shell: false,
     encoding: binary ? 'buffer' : 'utf8',
     maxBuffer: 64 * 1024 * 1024,
   });
   if (res.error) throw res.error;
   if (res.status !== 0) {
-    const err = new Error(formatWranglerError(args, res));
+    const err = new Error(formatWranglerError(fullArgs, res));
     err.stdout = toText(res.stdout);
     err.stderr = toText(res.stderr);
     err.status = res.status;
@@ -470,7 +550,7 @@ export function migrationsForSchemaError(schemaErr, sql, catalog) {
  * @returns {{missing: string[], uninitialized: boolean, appliedKnown: boolean, staticMatches: string[], summary: string}|null}
  */
 export function diagnoseMissingMigrations({
-  sql, where, err, schema, serviceDir = SERVICE_DIR, migrationsDir = MIGRATIONS_DIR, spawn = spawnSync,
+  sql, where, err, schema, serviceDir = SERVICE_DIR, migrationsDir = MIGRATIONS_DIR, spawn = spawnSync, env = process.env,
 }) {
   const schemaErr = parseSchemaError(err.stdout ?? err.message, err.stderr ?? '');
   if (!schemaErr) return null;
@@ -487,7 +567,7 @@ export function diagnoseMissingMigrations({
   try {
     const out = wrangler(
       ['d1', 'execute', DATABASE, where, '--json', '--command', 'SELECT name FROM d1_migrations ORDER BY id'],
-      { serviceDir, spawn },
+      { serviceDir, spawn, env },
     );
     const [rows] = parseWranglerJson(out);
     applied = new Set(rows.map((r) => r.name));

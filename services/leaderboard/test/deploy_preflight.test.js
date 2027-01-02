@@ -1,6 +1,6 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { deployedCommit, missingMigrations, regressions } from '../scripts/deploy_preflight.mjs';
+import { deployedCommit, missingMigrations, regressions, wranglerJson } from '../scripts/deploy_preflight.mjs';
 
 const FILES = readdirSync(new URL('../migrations/', import.meta.url)).filter((n) => n.endsWith('.sql'));
 const WORKFLOW = readFileSync(
@@ -60,5 +60,18 @@ describe('部署前置门（BUG-6430）', () => {
     expect(gate).toBeLessThan(WORKFLOW.indexOf('$WRANGLER d1 migrations apply'));
     // GITHUB_SHA 是触发分支的尖端，不是 inputs.ref 检出的提交。
     expect(WORKFLOW).not.toMatch(/--message "[^"]*GITHUB_SHA/);
+  });
+
+  it('wranglerJson 仅放行前置门只读子命令并拒绝未白名单选项', () => {
+    let spawned = false;
+    const guardSpawn = () => {
+      spawned = true;
+      return { status: 0, stdout: '{}', stderr: '' };
+    };
+    expect(() => wranglerJson(['r2', 'object', 'delete', 'b/k'], { spawn: guardSpawn }))
+      .toThrow(/不允许的 wrangler 子命令/);
+    expect(() => wranglerJson(['deployments', 'status', '--json', '--evil-flag'], { spawn: guardSpawn }))
+      .toThrow(/不允许的 wrangler 选项/);
+    expect(spawned).toBe(false);
   });
 });
