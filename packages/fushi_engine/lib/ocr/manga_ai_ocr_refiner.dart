@@ -34,6 +34,7 @@ import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/ai/ai_reply_json.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/ocr/ocr_line_layout.dart';
+import 'package:fushi_engine/ocr/ocr_text_reanchor.dart';
 import 'package:fushi_engine/ocr/ocr_types.dart';
 import 'package:fushi_engine/text/setting_map.dart';
 import 'package:fushi_engine/utils/misc/atomic_text_file.dart';
@@ -1097,14 +1098,17 @@ String _joinMangaAiOcrSegments(Iterable<String> segments) {
 String normalizeMangaAiOcrLine(String line) =>
     _joinMangaAiOcrSegments(line.trim().split(RegExp(r'\s+')));
 
-/// 把大模型的文字落进块：能按原行几何对上就逐行替换，对不上就按行框重新排版，
-/// 都不行就退成整块单行（覆盖层退回整块均铺）。
+/// 把大模型的文字落进块：新文字逐字对齐原文，没变的字继承原来的行与字格，变了的字只在
+/// 两侧没变的字之间重排（[reanchorOcrText]）。没有任何行几何时退成整块单行（覆盖层退回
+/// 整块均铺）。
 ///
-/// 字符级命中区（Lens 的 `regions`）：模型读出的字与原文一致时原样保留（文字没变，
-/// 偏移量仍然有效）；文字变了偏移量作废，但 Lens 块没有 `linesCoords`——行（竖排是
-/// 列）几何只活在 `regions` 里，所以先按 [_lineBoxesFromRegions] 把它聚回行框再排版。
-/// 直接丢掉会让多列气泡退成「整块单行」，每个字的热区横跨所有列，点第二列查到的是
-/// 第一列的字（在线直读时本地结果先出、几秒后大模型结果覆盖才错位）。
+/// 分行以印在纸上的行为准，不按模型给的分行：模型漏掉一行手写字又多分一行时，行数照样
+/// 相等，逐行硬对会整块串列。唯一例外是已经重读过、又没有逐字热区的块：它的旧分行是
+/// 估出来的，交来的行数与行框一致时以交来的为准。
+///
+/// 行（竖排是列）几何取 `linesCoords`；Lens 块没有它，由逐字 `regions` 聚回
+/// （[_regionLines]）。原块带逐字热区且各行正立时，产出也带逐字热区；斜行的热区由
+/// 覆盖层沿行框切（字格的倾角不落盘）。
 ///
 /// 空白处理见 [normalizeMangaAiOcrLine]：中日文去掉、拉丁 / 韩文保留单个空格；
 /// 多行拼成一行时接缝也按同一规则（英文行尾与下一行行首之间补空格）。
@@ -1115,88 +1119,290 @@ MokuroBlock applyMangaAiOcrText(MokuroBlock block, String text) {
         normalizeMangaAiOcrLine(line),
   ];
   final String joined = _joinMangaAiOcrSegments(modelLines);
-  final List<MangaOcrTextRegion>? regions = block.regions;
-  if (regions != null && regions.isNotEmpty && joined == block.lines.join()) {
-    return MokuroBlock(
-      rectangle: block.rectangle,
-      isVertical: block.isVertical,
-      fontSize: block.fontSize,
-      zIndex: block.zIndex,
-      lines: block.lines,
-      linesCoords: block.linesCoords,
-      regions: regions,
-      confidence: block.confidence,
-      aiRecognized: true,
-    );
-  }
-  final List<List<List<double>>>? coords =
-      block.linesCoords ?? _lineBoxesFromRegions(block);
-  List<String> lines = <String>[joined];
-  List<List<List<double>>>? linesCoords;
-  if (coords != null && coords.isNotEmpty) {
-    if (modelLines.length == coords.length) {
-      lines = modelLines;
-      linesCoords = coords;
-    } else {
-      final OcrLineLayout? layout = layoutOcrTextOnLines(joined, <OcrRect>[
-        for (final List<List<double>> polygon in coords)
-          _polygonBounds(polygon),
-      ], vertical: block.isVertical);
-      if (layout != null) {
-        // 拉丁文按字格切开时，接缝上的空格会落在行首 / 行尾。
-        lines = <String>[for (final String line in layout.lines) line.trim()];
-        // 切分按外接框做，写回时按原四边形的倾角还原（斜行不能退化成轴对齐框，
-        // 否则覆盖层的逐字格又落不到字上）。
-        final double tilt = _mangaLinesTilt(coords);
-        linesCoords = <List<List<double>>>[
-          for (final OcrRect r in layout.boxes) mangaTiltedLineQuad(r, tilt),
-        ];
-      }
-    }
-  }
-  return MokuroBlock(
+  MokuroBlock rebuilt(
+    List<String> lines, {
+    List<List<List<double>>>? linesCoords,
+    List<MangaOcrTextRegion>? regions,
+  }) => MokuroBlock(
     rectangle: block.rectangle,
     isVertical: block.isVertical,
     fontSize: block.fontSize,
     zIndex: block.zIndex,
     lines: lines,
     linesCoords: linesCoords,
+    regions: regions,
     confidence: block.confidence,
     aiRecognized: true,
   );
+
+  final List<MangaOcrTextRegion>? regions = block.regions;
+  final bool hasRegions = regions != null && regions.isNotEmpty;
+  final List<List<List<double>>>? coords = block.linesCoords;
+  if (hasRegions && joined == block.lines.join()) {
+    return rebuilt(block.lines, linesCoords: coords, regions: regions);
+  }
+  if (!hasRegions &&
+      block.aiRecognized &&
+      coords != null &&
+      modelLines.length == coords.length) {
+    return rebuilt(modelLines, linesCoords: coords);
+  }
+  final List<_AnchorRow>? rows = _anchorRows(block);
+  if (rows == null) return rebuilt(<String>[joined]);
+
+  final Set<int> breaks = <int>{};
+  int searched = 0;
+  for (final String line in modelLines) {
+    // 各行按序原样拼进 joined，只在接缝上多一个空格。
+    searched = joined.indexOf(line, searched);
+    breaks.add(searched);
+    searched += line.length;
+  }
+  final List<OcrReanchoredLine>? anchored = reanchorOcrText(
+    joined,
+    <OcrAnchorLine>[for (final _AnchorRow row in rows) row.line],
+    breaks: breaks,
+  );
+  if (anchored == null) return rebuilt(<String>[joined]);
+  final bool exact =
+      hasRegions && rows.every((_AnchorRow row) => row.rect.rotation == 0);
+  final List<MangaOcrTextRegion> cells = <MangaOcrTextRegion>[];
+  int base = 0;
+  for (final OcrReanchoredLine line in anchored) {
+    for (final ({int start, int end, int line, OcrSpan span}) cell
+        in line.cells) {
+      final MokuroRect row = rows[cell.line].rect.unrotated;
+      cells.add(
+        MangaOcrTextRegion(
+          rectangle: block.isVertical
+              ? MokuroRect.fromLTRB(
+                  row.left,
+                  cell.span.start,
+                  row.right,
+                  cell.span.end,
+                )
+              : MokuroRect.fromLTRB(
+                  cell.span.start,
+                  row.top,
+                  cell.span.end,
+                  row.bottom,
+                ),
+          utf16Start: base + cell.start,
+          utf16End: base + cell.end,
+        ),
+      );
+    }
+    base += line.text.length;
+  }
+  return rebuilt(
+    <String>[for (final OcrReanchoredLine line in anchored) line.text],
+    linesCoords: <List<List<double>>>[
+      for (final OcrReanchoredLine line in anchored) rows[line.source].polygon,
+    ],
+    regions:
+        exact && cells.every((MangaOcrTextRegion c) => !c.rectangle.isEmpty)
+        ? cells
+        : null,
+  );
 }
 
-/// 把字符级命中区按阅读序聚成行框（竖排是列框）：相邻两个字主轴（竖排看 y、
+/// 旧版把大模型的文字按容量摊到行框上，丢了逐字热区、还会串列（BUG-7092）。[page] 里
+/// 这样的块若在本地识别原件 [local]（同一页、`manga_ocr_out` 里没被改过的那份）中找得到
+/// 同一个框，就拿原件的几何把现有文字重新锚一遍；文字一个不改。没有要修的返回 null。
+MokuroImage? repairMangaAiOcrGeometry(MokuroImage page, MokuroImage local) {
+  if (page.size != local.size) return null;
+  List<MokuroBlock>? blocks;
+  for (int i = 0; i < page.blocks.length; i++) {
+    final MokuroBlock block = page.blocks[i];
+    if (!mangaAiBlockLostAnchors(block)) continue;
+    final MokuroBlock? source = local.blocks
+        .where(
+          (MokuroBlock b) =>
+              b.rectangle == block.rectangle &&
+              b.isVertical == block.isVertical &&
+              !b.aiRecognized,
+        )
+        .firstOrNull;
+    if (source == null) continue;
+    final MokuroBlock next = applyMangaAiOcrText(
+      source,
+      _joinMangaAiOcrSegments(block.lines),
+    );
+    // 斜行块修好后同样没有热区：行没变就是修过了，不再写盘。
+    if (next.regions == null && _sameLines(next.lines, block.lines)) continue;
+    (blocks ??= List<MokuroBlock>.of(page.blocks))[i] = next;
+  }
+  return blocks == null
+      ? null
+      : MokuroImage(url: page.url, size: page.size, blocks: blocks);
+}
+
+/// 大模型改过字、却没有逐字热区的块（旧版落的，或本来就没有逐字几何的）。
+bool mangaAiBlockLostAnchors(MokuroBlock block) =>
+    block.aiRecognized &&
+    !block.pdfTextLayer &&
+    (block.regions == null || block.regions!.isEmpty);
+
+/// 整卷里有没有可能要修的块（[repairMangaAiOcrGeometry]）；没有就不必读原件。
+bool mangaPayloadLostAiAnchors(MokuroPayload payload) => payload.images.any(
+  (MokuroImage page) => page.blocks.any(mangaAiBlockLostAnchors),
+);
+
+bool _sameLines(List<String> a, List<String> b) {
+  if (a.length != b.length) return false;
+  for (int i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
+}
+
+/// 锚定用的一行：原四边形（写回用）、摆正的框与沿阅读方向的字格。
+class _AnchorRow {
+  const _AnchorRow({
+    required this.polygon,
+    required this.rect,
+    required this.line,
+  });
+
+  final List<List<double>> polygon;
+  final MokuroOrientedRect rect;
+  final OcrAnchorLine line;
+}
+
+/// [block] 印在纸上的各行；没有可用的行几何时为 null。
+List<_AnchorRow>? _anchorRows(MokuroBlock block) {
+  final String text = block.lines.join();
+  final List<MangaOcrTextRegion> regions =
+      <MangaOcrTextRegion>[...?block.regions]..sort(
+        (MangaOcrTextRegion a, MangaOcrTextRegion b) =>
+            a.utf16Start.compareTo(b.utf16Start),
+      );
+  final List<List<List<double>>> polygons;
+  final List<String> texts;
+  final List<List<List<double>>>? coords = block.linesCoords;
+  if (coords != null && coords.isNotEmpty) {
+    polygons = coords;
+    texts = coords.length == block.lines.length
+        ? block.lines
+        : <String>[text, for (int i = 1; i < coords.length; i++) ''];
+  } else {
+    final List<List<MangaOcrTextRegion>> grouped = _regionLines(
+      regions,
+      vertical: block.isVertical,
+    );
+    if (grouped.isEmpty) return null;
+    final List<List<MokuroRect>> rects = <List<MokuroRect>>[
+      for (final List<MangaOcrTextRegion> line in grouped)
+        <MokuroRect>[for (final MangaOcrTextRegion r in line) r.rectangle],
+    ];
+    final double tilt = _regionLinesTilt(rects, vertical: block.isVertical);
+    polygons = <List<List<double>>>[
+      for (final List<MokuroRect> line in rects) _orientedLineQuad(line, tilt),
+    ];
+    // 每行的文字从它第一个字起，到下一行第一个字止。
+    int cut(int i) => i == 0
+        ? 0
+        : i == grouped.length
+        ? text.length
+        : grouped[i].first.utf16Start.clamp(0, text.length);
+    texts = <String>[
+      for (int i = 0; i < grouped.length; i++)
+        text.substring(cut(i), math.max(cut(i), cut(i + 1))),
+    ];
+  }
+  final List<_AnchorRow> rows = <_AnchorRow>[];
+  int base = 0;
+  for (int i = 0; i < polygons.length; i++) {
+    final int start = base;
+    base += texts[i].length;
+    final OcrRect bounds = _polygonBounds(polygons[i]);
+    final MokuroOrientedRect rect =
+        mokuroOrientedRectFromQuad(polygons[i]) ??
+        MokuroOrientedRect(
+          center: MokuroPoint(bounds.centerX, bounds.centerY),
+          width: bounds.width,
+          height: bounds.height,
+        );
+    if (rect.width <= 0 || rect.height <= 0) continue;
+    final MokuroRect upright = rect.unrotated;
+    rows.add(
+      _AnchorRow(
+        polygon: polygons[i],
+        rect: rect,
+        line: OcrAnchorLine(
+          text: texts[i],
+          span: block.isVertical
+              ? (start: upright.top, end: upright.bottom)
+              : (start: upright.left, end: upright.right),
+          thickness: block.isVertical ? rect.width : rect.height,
+          cells: rect.rotation == 0
+              ? _lineCells(regions, texts[i], start, vertical: block.isVertical)
+              : null,
+        ),
+      ),
+    );
+  }
+  return rows.isEmpty ? null : rows;
+}
+
+/// 行文本 [text]（在块文本里从 [base] 起）每个可见字的字格；有一个字没有自己的热区就
+/// 返回 null（整行按权重均分）。
+List<OcrSpan>? _lineCells(
+  List<MangaOcrTextRegion> regions,
+  String text,
+  int base, {
+  required bool vertical,
+}) {
+  final Map<int, MangaOcrTextRegion> byStart = <int, MangaOcrTextRegion>{
+    for (final MangaOcrTextRegion r in regions) r.utf16Start: r,
+  };
+  final List<OcrSpan> cells = <OcrSpan>[];
+  int offset = base;
+  for (final String c in text.characters) {
+    final int end = offset + c.length;
+    if (c.trim().isNotEmpty) {
+      final MangaOcrTextRegion? region = byStart[offset];
+      if (region == null ||
+          region.utf16End != end ||
+          region.rectangle.isEmpty) {
+        return null;
+      }
+      final MokuroRect r = region.rectangle;
+      cells.add(
+        vertical
+            ? (start: r.top, end: r.bottom)
+            : (start: r.left, end: r.right),
+      );
+    }
+    offset = end;
+  }
+  return cells;
+}
+
+/// 把字符级命中区（已按偏移升序）聚成行（竖排是列）：相邻两个字主轴（竖排看 y、
 /// 横排看 x）往回跳半个字以上，或横轴（竖排看 x、横排看 y）上与前一个字的区间
-/// 重叠不到较窄者的一半，就算换行。没有命中区返回 null。
+/// 重叠不到较窄者的一半，就算换行。
 ///
 /// Lens 的字格是轴对齐外接框（协议层把字的旋转丢了），但斜排气泡里同一行的字
-/// 中心仍沿斜线排开：按字数最多那一行的字中心做最小二乘拟合出整块倾角
-/// （[_regionLinesTilt]），每行按这个倾角把字格四角投影到旋转后的轴上取范围，
-/// 产出旋转四边形。这样改字后 [_mangaLinesTilt] 能从行框读回倾角，重排出来的
-/// 逐字格仍沿斜行；倾角可忽略（[mokuroTiltIsNegligible]）时就是原来的轴对齐框。
+/// 中心仍沿斜线排开：倾角由 [_regionLinesTilt] 从字中心拟合，行框由
+/// [_orientedLineQuad] 按它取旋转四边形，改字后的逐字格仍沿斜行。
 ///
 /// 横轴比较的是**前一个字**而不是已聚好的整行：斜行的整行外接框在横轴上会被
 /// 漂移撑宽，拿它比会把相邻一列的首字吞进来。
-List<List<List<double>>>? _lineBoxesFromRegions(MokuroBlock block) {
-  final List<MangaOcrTextRegion>? regions = block.regions;
-  if (regions == null || regions.isEmpty) return null;
-  final List<MangaOcrTextRegion> ordered = List<MangaOcrTextRegion>.of(regions)
-    ..sort(
-      (MangaOcrTextRegion a, MangaOcrTextRegion b) =>
-          a.utf16Start.compareTo(b.utf16Start),
-    );
-  final bool vertical = block.isVertical;
+List<List<MangaOcrTextRegion>> _regionLines(
+  List<MangaOcrTextRegion> ordered, {
+  required bool vertical,
+}) {
   double crossStart(MokuroRect r) => vertical ? r.left : r.top;
   double crossEnd(MokuroRect r) => vertical ? r.right : r.bottom;
   double mainStart(MokuroRect r) => vertical ? r.top : r.left;
   double mainExtent(MokuroRect r) => vertical ? r.height : r.width;
-  final List<List<MokuroRect>> lines = <List<MokuroRect>>[];
+  final List<List<MangaOcrTextRegion>> lines = <List<MangaOcrTextRegion>>[];
   for (final MangaOcrTextRegion region in ordered) {
     final MokuroRect rect = region.rectangle;
     if (rect.isEmpty) continue;
     if (lines.isNotEmpty) {
-      final MokuroRect previous = lines.last.last;
+      final MokuroRect previous = lines.last.last.rectangle;
       final double overlap =
           math.min(crossEnd(previous), crossEnd(rect)) -
           math.max(crossStart(previous), crossStart(rect));
@@ -1209,17 +1415,13 @@ List<List<List<double>>>? _lineBoxesFromRegions(MokuroBlock block) {
           mainStart(previous) -
               math.min(mainExtent(previous), mainExtent(rect)) / 2;
       if (!wrapsBack && overlap >= narrower / 2) {
-        lines.last.add(rect);
+        lines.last.add(region);
         continue;
       }
     }
-    lines.add(<MokuroRect>[rect]);
+    lines.add(<MangaOcrTextRegion>[region]);
   }
-  if (lines.isEmpty) return null;
-  final double tilt = _regionLinesTilt(lines, vertical: vertical);
-  return <List<List<double>>>[
-    for (final List<MokuroRect> line in lines) _orientedLineQuad(line, tilt),
-  ];
+  return lines;
 }
 
 /// 按字数最多那一行的字中心拟合整块倾角（弧度，正值顺时针，与
@@ -1309,28 +1511,6 @@ List<List<double>> _orientedLineQuad(List<MokuroRect> line, double tilt) {
     corner(halfW, halfH),
     corner(-halfW, halfH),
   ];
-}
-
-/// 行四边形的共同倾角（同一块里各行同一个倾角，见 `ppBlockTilt`）：取能拟合成
-/// 旋转矩形的四边形里**沿行方向最长**的那个的角度；都拟合不了视为正立。
-///
-/// 不能取第一个：[mokuroOrientedRectFromQuad] 按该四边形自己的长度判倾斜是否
-/// 可忽略（[mokuroTiltIsNegligible]），整块斜 3° 时 3 个字的短列会被归成 0，
-/// 而同块 20 个字的长列重排后就全退回轴对齐、首尾字点不中。最长的行角度估计
-/// 最稳、可忽略判据也最宽；它都被判可忽略时，块里所有行（更短）同样可忽略。
-double _mangaLinesTilt(List<List<List<double>>> coords) {
-  double tilt = 0;
-  double longest = -1;
-  for (final List<List<double>> polygon in coords) {
-    final MokuroOrientedRect? oriented = mokuroOrientedRectFromQuad(polygon);
-    if (oriented == null) continue;
-    final double length = math.max(oriented.width, oriented.height);
-    if (length > longest) {
-      longest = length;
-      tilt = oriented.rotation;
-    }
-  }
-  return tilt;
 }
 
 OcrRect _polygonBounds(List<List<double>> polygon) {

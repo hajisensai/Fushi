@@ -400,7 +400,7 @@ final RegExp _dotRun = RegExp(r'^[.．・…‥]$');
 final RegExp _markRun = RegExp(r'^[!！?？]$');
 
 /// 每个字素簇占几格（只算可见字；空白为 0）。
-List<double> _cellWeights(List<String> clusters) {
+List<double> ocrCellWeights(List<String> clusters) {
   final List<double> weights = <double>[
     for (final String c in clusters) c.trim().isEmpty ? 0 : 1,
   ];
@@ -432,7 +432,7 @@ List<double> _cellWeights(List<String> clusters) {
 /// 把 [text] 按 [lines]（已是阅读序）的字格容量切开。
 ///
 /// 每列容量 =「长 ÷ 厚」；每个字按它在全文里所占字格的中点，落进按容量比例划分的
-/// 那一列（点号串、`!?` 组按 [_cellWeights] 少占格）。
+/// 那一列（点号串、`!?` 组按 [ocrCellWeights] 少占格）。
 ///
 /// 返回 null 表示没法给出行几何（没有行、没有可见字）——调用方保持单行旧口径。
 /// 分不到字的行连同它的框一起丢掉，所以结果行数可能少于 [lines]。
@@ -447,7 +447,7 @@ OcrLineLayout? layoutOcrTextOnLines(
   ];
   if (usable.isEmpty) return null;
   final List<String> clusters = text.characters.toList();
-  final List<double> weights = _cellWeights(clusters);
+  final List<double> weights = ocrCellWeights(clusters);
   final double totalWeight = weights.fold(0.0, (double a, double b) => a + b);
   if (totalWeight <= 0) return null;
   final List<double> capacities = <double>[

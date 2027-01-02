@@ -55,7 +55,11 @@ import 'package:fushi/src/mining/advanced_mining/advanced_mining_capabilities.da
 import 'package:fushi/src/media/manga/manga_panel_navigation.dart';
 import 'package:fushi/src/media/manga/manga_spread_model.dart';
 import 'package:fushi/src/media/manga/reader/manga_page_provider.dart';
+import 'package:path/path.dart' as p;
 import 'package:fushi/src/media/manga/library/manga_adjacent_chapter.dart';
+import 'package:fushi/src/media/manga/library/manga_ai_geometry_repair.dart';
+import 'package:fushi/src/media/manga/ocr/manga_auto_ocr.dart'
+    show MangaOcrTarget;
 import 'package:fushi/src/media/manga/reader/online_manga_reader_session.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
@@ -691,6 +695,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       registry: ref.read(mangaOcrJobRegistryProvider),
       prefs: prefs,
       ocrService: () => ref.read(mangaOcrServiceProvider),
+      repairAiGeometry: _repairAiGeometry,
     );
     _panels = MangaPanelNavigator(host: this, prefs: prefs);
     _lookup = MangaLookupMiningController(
@@ -1989,6 +1994,22 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   @override
   void ocrVolumeTextSettled(MokuroPayload payload) =>
       _readAloud.volumeSettled(payload);
+
+  /// 修好这一卷里大模型改过字、丢了逐字热区的块（BUG-7092）。
+  Future<void> _repairAiGeometry(EpubBookRow row) async {
+    final String directory = rootRegistry.localPathOrEmpty(row.extractDir);
+    await repairMangaAiVolumeGeometry(
+      db: appModelNoUpdate.database,
+      registry: ref.read(mangaOcrJobRegistryProvider),
+      target: MangaOcrTarget(
+        bookKey: row.bookKey,
+        directory: directory,
+        mangaJsonPath: p.join(directory, row.epubPath),
+        title: row.title,
+      ),
+      local: OnlineMangaLibraryEntry.tryParse(row.sourceMetadata) == null,
+    );
+  }
 
   @override
   void ocrVolumeTextRecovered() => _readAloud.recheckAudioAgainstOcr();

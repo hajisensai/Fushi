@@ -312,7 +312,17 @@ void main() {
     test('Lens 块文字变了：按逐字热区聚回列框排版，不退成横跨两列的单行', () {
       final MokuroBlock out = applyMangaAiOcrText(lensTwoColumns(), '一二三四五');
       expect(out.lines.join(), '一二三四五');
-      expect(out.regions, isNull, reason: '旧偏移量对新文字无效');
+      // 没变的四个字热区一格不动（末字与补出来的「五」同处左列尾，重新均分）。
+      expect(
+        <MokuroRect>[
+          for (final MangaOcrTextRegion r in out.regions!.take(3)) r.rectangle,
+        ],
+        <MokuroRect>[
+          for (final MangaOcrTextRegion r in lensTwoColumns().regions!.take(3))
+            r.rectangle,
+        ],
+      );
+      expect(out.regions, hasLength(5));
       expect(out.linesCoords, isNotNull);
       expect(out.linesCoords, hasLength(2));
       expect(out.lines, hasLength(2));
