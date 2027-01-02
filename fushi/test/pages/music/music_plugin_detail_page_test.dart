@@ -26,6 +26,10 @@ import 'package:fushi/src/models/theme_notifier.dart' show kFushiDefaultSeed;
 import 'package:fushi/src/pages/implementations/music/music_detail_layout.dart';
 import 'package:fushi/src/pages/implementations/music/music_plugin_pages.dart';
 import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
+import 'package:fushi/src/utils/adaptive/shell_style.dart'
+    show ShellContentLayout;
+import 'package:fushi/src/utils/components/fushi_cover_block.dart'
+    show FushiCoverBlock;
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_music/fushi_music.dart';
@@ -33,6 +37,7 @@ import 'package:fushi_music/music_plugin_host.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../helpers/fushi_icon_fonts.dart';
+import '../../helpers/shell_layout.dart';
 import '../../helpers/shortcut_scope.dart';
 import '../../helpers/test_music_host.dart';
 import '../../helpers/test_platform_services.dart';
@@ -493,6 +498,14 @@ ThemeData _theme(
   glassDesign: skin == _Skin.apple,
 );
 
+/// 拼贴布局：曲目在这里才有「色块」画法。
+final ThemeData collage = shellLayoutTheme(
+  ShellContentLayout.collage,
+  base: _theme(_Skin.fushi),
+);
+
+final ThemeData coverGrid = gridShellTheme(base: _theme(_Skin.fushi));
+
 ValueKey<String> _key(String v) => ValueKey<String>(v);
 
 void main() {
@@ -712,9 +725,13 @@ void main() {
 
   testWidgets('歌单：排法切换在「曲目」那一行，不在右上角；切成色块再切回', (WidgetTester tester) async {
     LocaleSettings.setLocale(AppLocale.zhCn);
-    await pump(tester, pages['歌单']!);
     final Finder blocks = find.byKey(_key('music-detail-style-blocks'));
+    // 封面网格布局下曲目只有单列行一种画法：不出按了没反应的切换键。
+    await pump(tester, pages['歌单']!, theme: coverGrid);
+    expect(blocks, findsNothing);
+    await pump(tester, pages['歌单']!, theme: collage);
     expect(blocks, findsOneWidget);
+    expect(find.byType(FushiCoverBlock), findsNothing);
     final double heading = tester
         .getCenter(find.text(t.music_detail_tracks_heading))
         .dy;
@@ -729,7 +746,37 @@ void main() {
       ),
       MusicViewStyle.blocks,
     );
+    expect(find.byType(FushiCoverBlock), findsWidgets);
     expect(tester.takeException(), isNull);
+    await tester.tap(
+      find.byKey(_key('music-detail-style-list')),
+      warnIfMissed: false,
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(FushiCoverBlock), findsNothing);
+    await unmount(tester);
+  });
+
+  testWidgets('专辑：单列 / 双列切换，封面网格布局下也生效', (WidgetTester tester) async {
+    LocaleSettings.setLocale(AppLocale.zhCn);
+    await pump(tester, pages['专辑']!, theme: coverGrid);
+    double top(String id) =>
+        tester.getTopLeft(find.byKey(_key('music-plugin-track-$id'))).dy;
+    expect(top('a1'), greaterThan(top('a0')));
+    await tester.tap(
+      find.byKey(_key('music-detail-style-columns')),
+      warnIfMissed: false,
+    );
+    await tester.pumpAndSettle();
+    expect(top('a1'), top('a0'), reason: '双列：两首同一行');
+    expect(top('a2'), greaterThan(top('a0')));
+    expect(tester.takeException(), isNull);
+    await tester.tap(
+      find.byKey(_key('music-detail-style-list')),
+      warnIfMissed: false,
+    );
+    await tester.pumpAndSettle();
+    expect(top('a1'), greaterThan(top('a0')));
     await unmount(tester);
   });
 

@@ -124,12 +124,14 @@ class FushiExpandableTextState extends State<FushiExpandableText>
     );
     final String expand = widget.expandLabel ?? t.collection_expand;
     final String collapse = widget.collapseLabel ?? t.collection_collapse;
+    final _BodyText bodyText = _BodyText(selectable: widget.selectable);
     final Widget body = widget.selectable
         ? FushiSelectableText(
             widget.text,
             key: widget.textKey,
             style: style,
             textAlign: widget.textAlign,
+            cursorWidth: _BodyText._cursorWidth,
           )
         : Text(
             widget.text,
@@ -140,6 +142,7 @@ class FushiExpandableTextState extends State<FushiExpandableText>
     _Plan? planAt(double maxWidth) => _Plan.of(
       context,
       text: widget.text,
+      bodyText: bodyText,
       style: style,
       labelStyle: labelStyle,
       expand: expand,
@@ -150,13 +153,13 @@ class FushiExpandableTextState extends State<FushiExpandableText>
       maxWidth: maxWidth,
     );
     Size textAt(double maxWidth) {
-      final TextPainter p = _measure(
+      final TextPainter p = bodyText.measure(
         context,
         widget.text,
         style,
         maxWidth: maxWidth,
       );
-      final Size size = p.size;
+      final Size size = Size(p.width + bodyText.inset, p.height);
       p.dispose();
       return size;
     }
@@ -368,6 +371,41 @@ class FushiExpandableTextState extends State<FushiExpandableText>
   }
 }
 
+/// 正文控件自己的排版参数。「展开 / 收起」的位置是按量出来的折行算的，量法必须和画法
+/// 一致：[FushiSelectableText] 底下是可编辑文本，行尾给光标留位（窄 [inset]）、带 strut、
+/// 不取界面语言；按 [Text] 去量，折行会差一两个字，「收起」就压在末行文字上。
+class _BodyText {
+  const _BodyText({required this.selectable});
+
+  static const double _cursorWidth = 2;
+
+  /// `RenderEditable` 在光标宽之外再留的间隙（SDK 私有常量 `_kCaretGap`）。
+  static const double _caretGap = 1;
+
+  final bool selectable;
+
+  double get inset => selectable ? _cursorWidth + _caretGap : 0;
+
+  /// [maxWidth] 是控件的宽，不是折行的宽。
+  TextPainter measure(
+    BuildContext context,
+    String value,
+    TextStyle style, {
+    required double maxWidth,
+    TextAlign align = TextAlign.start,
+  }) => _measure(
+    context,
+    value,
+    style,
+    maxWidth: math.max(0, maxWidth - inset),
+    align: align,
+    strutStyle: selectable
+        ? const StrutStyle().inheritFromTextStyle(style)
+        : null,
+    localized: !selectable,
+  );
+}
+
 TextPainter _measure(
   BuildContext context,
   String value,
@@ -375,13 +413,22 @@ TextPainter _measure(
   required double maxWidth,
   TextAlign align = TextAlign.start,
   int? maxLines,
+  StrutStyle? strutStyle,
+  bool localized = true,
 }) =>
     TextPainter(
-      text: TextSpan(text: value, style: style),
+      text: TextSpan(
+        text: value,
+        // 系统「粗体文字」：[Text] 与可选文字都会加粗，字宽跟着变。
+        style: MediaQuery.boldTextOf(context)
+            ? style.merge(const TextStyle(fontWeight: FontWeight.bold))
+            : style,
+      ),
       textAlign: align,
       textDirection: Directionality.of(context),
       textScaler: MediaQuery.textScalerOf(context),
-      locale: Localizations.maybeLocaleOf(context),
+      locale: localized ? Localizations.maybeLocaleOf(context) : null,
+      strutStyle: strutStyle,
       maxLines: maxLines,
       textHeightBehavior: DefaultTextHeightBehavior.maybeOf(context),
     )..layout(
@@ -489,6 +536,7 @@ class _Plan {
   static _Plan? of(
     BuildContext context, {
     required String text,
+    required _BodyText bodyText,
     required TextStyle style,
     required TextStyle labelStyle,
     required String expand,
@@ -500,27 +548,22 @@ class _Plan {
   }) {
     if (!maxWidth.isFinite || maxWidth <= 0) return null;
     final TextDirection direction = Directionality.of(context);
-    TextPainter measure(
-      String value,
-      TextStyle style, {
-      TextAlign align = TextAlign.start,
-      int? maxLines,
-    }) => _measure(
+    TextPainter measure(String value) =>
+        _measure(context, value, labelStyle, maxLines: 1, maxWidth: maxWidth);
+
+    final TextPainter body = bodyText.measure(
       context,
-      value,
+      text,
       style,
-      align: align,
-      maxLines: maxLines,
+      align: textAlign,
       maxWidth: maxWidth,
     );
-
-    final TextPainter body = measure(text, style, align: textAlign);
     final List<ui.LineMetrics> lines = body.computeLineMetrics();
     final double textHeight = body.height;
     body.dispose();
     if (lines.length < collapsedLines + minHiddenLines) return null;
-    final TextPainter more = measure(expand, labelStyle, maxLines: 1);
-    final TextPainter less = measure(collapse, labelStyle, maxLines: 1);
+    final TextPainter more = measure(expand);
+    final TextPainter less = measure(collapse);
     final double moreBase = more.computeDistanceToActualBaseline(
       TextBaseline.alphabetic,
     );

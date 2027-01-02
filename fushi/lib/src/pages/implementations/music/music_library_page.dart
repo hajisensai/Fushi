@@ -1289,10 +1289,9 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
   void _claimHeaderActions() {
     final bool idle = !_scanning;
     // 当前分区的「色块 / 列表」切换键（推荐 / 作品 / 墨水屏没有）。
-    final (MusicViewKind, MusicViewStyle)? view =
-        !_importOpen && musicViewStyleSwitchable(context)
-        ? _libraryViewKind(_section)
-        : null;
+    final (MusicViewKind, MusicViewStyle)? view = _importOpen
+        ? null
+        : _libraryViewKind(_section);
     _actionsSlot.claim(
       this,
       visible: true,
@@ -1335,9 +1334,11 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
                     _playlistSorting?.select(next),
               ),
           if (view != null)
-            musicViewStyleToggleButton(
+            ?musicViewStyleToggleButton(
+              context,
               view.$1,
               _libraryStyle(context, _section),
+              gridCards: view.$1 == MusicViewKind.albums,
             ),
           // 低频的本地曲库维护（重扫 / 已移除的曲目）收进「⋯」（设计稿 M1：顶栏只
           // 平铺 搜索 · 视图 · 添加；「添加」是工具栏右端的导入钮）。来源与插件不在

@@ -1,3 +1,4 @@
+import 'package:flutter/rendering.dart' show RenderEditable;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -14,6 +15,7 @@ void main() {
     bool selectable = false,
     TextDirection direction = TextDirection.ltr,
     int minHiddenLines = 1,
+    double width = 300,
   }) => TranslationProvider(
     child: MaterialApp(
       home: Directionality(
@@ -21,7 +23,7 @@ void main() {
         child: Scaffold(
           body: SingleChildScrollView(
             child: SizedBox(
-              width: 300,
+              width: width,
               child: FushiExpandableText(
                 text,
                 style: const TextStyle(fontSize: 14, height: 1.5),
@@ -103,6 +105,39 @@ void main() {
     await tester.tap(find.byKey(toggleKey));
     await tester.pumpAndSettle();
     expect(height(tester), greaterThan(folded));
+  });
+
+  // 可选文字按「宽 − 光标位」折行，量位置时也得这么折；差一个字「收起」就压在字上。
+  testWidgets('可选文字：任何宽度下「收起」都不压住末行文字', (WidgetTester tester) async {
+    for (double width = 280; width < 310; width++) {
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpWidget(host(long, selectable: true, width: width));
+      await tester.tap(find.byKey(toggleKey));
+      await tester.pumpAndSettle();
+      final RenderEditable editable = tester
+          .state<EditableTextState>(find.byType(EditableText))
+          .renderEditable;
+      final Rect label = tester.getRect(find.text(t.collection_collapse));
+      for (final TextBox box in editable.getBoxesForSelection(
+        const TextSelection(baseOffset: 0, extentOffset: 1 << 20),
+      )) {
+        final Rect line = box.toRect().shift(
+          editable.localToGlobal(Offset.zero),
+        );
+        final Rect hit = line.intersect(label);
+        expect(
+          // 上下相邻两行的字形框本来就略有重叠，过半才是同一行。
+          hit.width > 0.5 && hit.height > label.height / 2,
+          isFalse,
+          reason: '宽 $width：$label 压住了 $line',
+        );
+      }
+      expect(
+        height(tester),
+        greaterThanOrEqualTo(editable.size.height - 0.5),
+        reason: '宽 $width：末行被裁',
+      );
+    }
   });
 
   testWidgets('键盘可展开收起，焦点留在原处；读屏报展开状态', (WidgetTester tester) async {

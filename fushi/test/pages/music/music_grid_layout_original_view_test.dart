@@ -19,6 +19,8 @@ import 'package:fushi/src/utils/adaptive/shell_style.dart'
     show ShellContentLayout;
 import 'package:fushi/src/utils/components/fushi_cover_block.dart'
     show FushiCoverBlockSize;
+import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart'
+    show FushiToolbarItem;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -133,6 +135,44 @@ void main() {
         isFalse,
       );
     });
+  });
+
+  testWidgets('切换键只在真有两种画法时出现', (WidgetTester tester) async {
+    Future<bool> offered(
+      ShellContentLayout layout, {
+      required bool gridCards,
+    }) async {
+      late FushiToolbarItem? item;
+      await tester.pumpWidget(
+        KeyedSubtree(
+          key: UniqueKey(),
+          child: _app(
+            layout,
+            Builder(
+              builder: (BuildContext context) {
+                item = musicViewStyleToggle(
+                  context,
+                  MusicViewKind.tracks,
+                  MusicViewStyle.list,
+                  gridCards: gridCards,
+                );
+                expect(
+                  musicBlockViewStyles(context, gridCards: gridCards).length,
+                  item == null ? 0 : 2,
+                );
+                return const SizedBox.shrink();
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      return item != null;
+    }
+
+    expect(await offered(ShellContentLayout.grid, gridCards: false), isFalse);
+    expect(await offered(ShellContentLayout.grid, gridCards: true), isTrue);
+    expect(await offered(ShellContentLayout.collage, gridCards: false), isTrue);
   });
 
   group('MusicStyledCollection 共用层', () {
