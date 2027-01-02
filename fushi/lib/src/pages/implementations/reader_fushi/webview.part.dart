@@ -915,6 +915,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
       // 改同一个 JS 全局，无需整章重注入。
       hoverAutoLookup: ReaderFushiSource.instance.hoverAutoLookup,
       hoverKey: ReaderFushiSource.instance.hoverLookupModifier.jsEventFlag,
+      hoverKeyName: ReaderFushiSource.instance.hoverLookupModifier.jsKeyName,
       // BUG-2508：macOS 由宿主腿接管悬停查词，关掉文档内 mousemove 腿（判据见
       // [hostOwnsWebViewHoverLookup]，只有 macOS；其余平台 JS 腿不动）。
       hostHoverLookup: hostOwnsWebViewHoverLookup,
@@ -1394,6 +1395,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
           return;
         }
         await _onChapterLoadComplete(controller);
+        _bodyHover.documentReady();
       },
       onReceivedError: (controller, request, error) async {
         // TODO-904: native WebView2 实例创建失败（Windows 反复开关书后
@@ -1461,7 +1463,8 @@ extension _ReaderWebView on _ReaderFushiPageState {
     //
     // BUG-2508：只在宿主腿平台（[hostOwnsWebViewHoverLookup]，macOS）紧包一层
     // MouseRegion 作宿主侧 Shift-悬停查词的入口（那里 WebView DOM 收不到 mousemove，
-    // 见 [_handleWebViewHostHover]）；其余平台不装，连位置都不记——JS 腿是唯一一条。
+    // 见 [_handleWebViewHostHover]）；其余平台查词仍归 JS 腿，宿主只经
+    // [WebViewHoverPresence] 把「鼠标在不在这块 WebView 上」报进页内。
     // `opaque: false`：只旁听、不改任何命中结果——WebView 本就是 Stack 最底层，弹窗
     // barrier 盖上来时本层自然收到 exit、由 barrier 接力。RenderMouseRegion 与
     // WebView 同尺寸同原点，[_webViewKey] 读到的 RenderBox 几何不变。
@@ -1470,11 +1473,15 @@ extension _ReaderWebView on _ReaderFushiPageState {
       child: hostOwnsWebViewHoverLookup
           ? MouseRegion(
               opaque: false,
+              onEnter: _handleWebViewHostHoverEnter,
               onHover: _handleWebViewHostHover,
               onExit: _handleWebViewHostHoverExit,
               child: PageBodySurface(child: webView),
             )
-          : PageBodySurface(child: webView),
+          : WebViewHoverPresence(
+              tracker: _bodyHover,
+              child: PageBodySurface(child: webView),
+            ),
     );
     // TODO-954：Windows 文字选区右键。`HitTestBehavior.translucent` 让左键框选 / 滚动 /
     // 查词点击照常落进 WebView（与 dictionary_popup_webview 的 BUG-261 范式同），只额外
@@ -1839,6 +1846,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
       // （[ScrollReported]），恢复期/歌词/未就绪/settle 窗一律不采（JS 侧已抑制
       // _reanchorPending 重锚瞬态）。
       case ReaderScrolled():
+        _selection.resetHoverAnchor();
         _handleReaderScroll();
         return null;
 

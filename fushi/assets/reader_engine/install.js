@@ -79,6 +79,7 @@ install: function(C) {
   }
   window.__hoverAutoLookup = C.hoverAutoLookup;
   window.__fushiHoverKey = C.hoverKey || 'shiftKey';
+  window.__fushiHoverKeyName = C.hoverKeyName || 'Shift';
   // BUG-2508：宿主（Flutter）侧接管悬停查词的平台上，本文档的 mousemove 腿整条关掉
   // （一平台一条腿，见 reader_host_hover_lookup.dart）。与 __hoverAutoLookup 同为
   // Dart 单写的只读镜像，live 变更经 _applyHoverAutoLookupLive 改同一全局。

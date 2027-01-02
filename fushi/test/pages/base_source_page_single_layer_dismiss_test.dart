@@ -2,6 +2,8 @@ import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/lookup/hover_lookup_modifier.dart'
+    show HoverLookupModifier;
 import 'package:fushi/src/media/manga/manga_reading_mode.dart';
 import 'package:fushi/src/media/manga/reader/page/manga_reader_input.dart';
 import 'package:fushi/src/media/manga/reader/page/manga_reader_input_controller.dart';
@@ -222,6 +224,13 @@ class _FakeMangaInputHost implements MangaReaderInputHost {
 
   @override
   void inputHostTurn({required bool forward}) => turnCalls++;
+
+  @override
+  HoverLookupModifier get inputHostHoverLookupModifier =>
+      HoverLookupModifier.shift;
+
+  @override
+  void inputHostTriggerHoverLookup() {}
 }
 
 void main() {

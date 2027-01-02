@@ -2959,6 +2959,10 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
     if (selection && typeof selection.clearSelection === 'function') {
       selection.clearSelection();
     }
+    // 换屏后鼠标下面是新的字：复位悬停查词的去重锚，鼠标位置留着。
+    if (typeof window.__fushiResetHoverAnchor === 'function') {
+      window.__fushiResetHoverAnchor();
+    }
     this.clearRevealTimer();
     this.clearRevealRange();
     // 屏盒是同一个滚动容器：换到另一屏要从头看，不能沿用上一屏的滚动量；同屏重排保留。

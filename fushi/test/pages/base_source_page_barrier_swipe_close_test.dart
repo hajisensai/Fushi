@@ -137,11 +137,20 @@ class BarrierSwipeHostPageState
 
   int barrierHoverCalls = 0;
   int barrierPointerSignalCalls = 0;
+  Offset? barrierPointer;
 
   @override
   void onDismissBarrierHover(PointerHoverEvent event) {
     barrierHoverCalls++;
+    barrierPointer = event.position;
   }
+
+  @override
+  void onDismissBarrierEnter(PointerEnterEvent event) =>
+      barrierPointer = event.position;
+
+  @override
+  void onDismissBarrierExit(PointerExitEvent event) => barrierPointer = null;
 
   @override
   void onDismissBarrierPointerSignal(PointerSignalEvent event) {
@@ -455,6 +464,40 @@ void main() {
       reason: 'the drag handlers must not swallow onPointerHover',
     );
     expect(host.debugPopupStack, hasLength(2));
+  });
+
+  // PR #6415 复核：宿主记着「鼠标在正文哪一点」，鼠标穿过遮罩移进弹窗后这份位置必须作废，
+  // 否则在弹窗里按查词键会拿弹窗边缘外的旧点去换正文的词。走真弹窗栈 + 真鼠标命中测试。
+  testWidgets('鼠标从遮罩移进弹窗：宿主收到离开；弹窗开着时移回遮罩收到进入', (WidgetTester tester) async {
+    final appModel = BarrierSwipeAppModel();
+    await ensureMemoryPrefs(appModel, tester: tester);
+    final hostKey = GlobalKey<BarrierSwipeHostPageState>();
+    await tester.pumpWidget(
+      buildBarrierSwipeApp(appModel: appModel, hostKey: hostKey),
+    );
+    await tester.pump();
+    await tester.pump();
+    final host = hostKey.currentState!;
+
+    // 鼠标先停在正文上，弹窗随后打开：不动鼠标也要知道它在哪。
+    final TestGesture mouse = await tester.createGesture(
+      kind: PointerDeviceKind.mouse,
+    );
+    await mouse.addPointer(location: _bareBarrierPoint);
+    addTearDown(mouse.removePointer);
+    await _seedTwoVisibleLayers(tester, host);
+    await tester.pump();
+    expect(host.barrierHoverCalls, 0, reason: '前提：鼠标一直没动');
+    expect(host.barrierPointer, _bareBarrierPoint);
+
+    // 弹窗从 (40,40) / (120,120) 起铺开，这一点在弹窗里（见 [_bareBarrierPoint]）。
+    await mouse.moveTo(const Offset(200, 200));
+    await tester.pump();
+    expect(host.barrierPointer, isNull, reason: '进了弹窗，鼠标已不在正文上');
+
+    await mouse.moveTo(_bareBarrierPoint);
+    await tester.pump();
+    expect(host.barrierPointer, _bareBarrierPoint);
   });
 
   testWidgets('wheel on the bare popup barrier reaches the source hook', (

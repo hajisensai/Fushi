@@ -58,6 +58,8 @@ class LookupDismissBarrier extends StatefulWidget {
     required this.shortcutSurface,
     this.touchSwipeEnabled,
     this.onPointerHover,
+    this.onPointerEnter,
+    this.onPointerExit,
     this.onPointerSignal,
     this.onNonPrimaryButtonDown,
     this.scrollDismissAxis,
@@ -89,6 +91,12 @@ class LookupDismissBarrier extends StatefulWidget {
   /// BUG-861：barrier 盖住正文后，宿主的 hover 入口（阅读器「按住 Shift 连续切换
   /// 查词」、视频字幕盒）只剩这里。
   final void Function(PointerHoverEvent event)? onPointerHover;
+
+  /// 鼠标来到 barrier 上（含 barrier 在静止的鼠标底下出现、弹窗从鼠标底下关掉）/ 离开
+  /// barrier（移进弹窗、移出窗口）。[onPointerHover] 只在移动时派发，宿主要知道「鼠标此刻
+  /// 还在不在正文上方」得靠这一对；barrier 自己卸载时不发离开。
+  final void Function(PointerEnterEvent event)? onPointerEnter;
+  final void Function(PointerExitEvent event)? onPointerExit;
 
   /// 滚轮等指针信号（桌面：滚轮穿透到正文/缩放）。命中查词弹窗动作的滚轮不进这里
   /// （见 [shortcutSurface]）。
@@ -310,12 +318,16 @@ class _LookupDismissBarrierState extends State<LookupDismissBarrier> {
           _updateScrollTracking(event.pointer, event.panDelta),
       onPointerPanZoomEnd: (PointerPanZoomEndEvent event) =>
           _endScrollTracking(event.pointer),
-      child: GestureDetector(
-        behavior: HitTestBehavior.translucent,
-        // onTapUp（带坐标）而非 onTap：宿主要按落点分流（阅读器命中词换查词、
-        // 视频点同句另一字符切换）。tap 识别器超出 slop 会主动 reject，不堵下层。
-        onTapUp: (TapUpDetails d) => widget.onTapDismiss(d.globalPosition),
-        child: const ColoredBox(color: Colors.transparent),
+      child: MouseRegion(
+        onEnter: widget.onPointerEnter,
+        onExit: widget.onPointerExit,
+        child: GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          // onTapUp（带坐标）而非 onTap：宿主要按落点分流（阅读器命中词换查词、
+          // 视频点同句另一字符切换）。tap 识别器超出 slop 会主动 reject，不堵下层。
+          onTapUp: (TapUpDetails d) => widget.onTapDismiss(d.globalPosition),
+          child: const ColoredBox(color: Colors.transparent),
+        ),
       ),
     );
   }

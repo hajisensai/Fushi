@@ -891,7 +891,9 @@ void main() {
         reason: 'Shift 悬停必须复用同一精确字符命中路径',
       );
       expect(
-        doc.contains('if (!e.shiftKey && !false)'),
+        doc.contains("var HOVER_KEY_DEFAULT = 'shiftKey';") &&
+            doc.contains('var HOVER_LOOKUP_ON_HOVER = false;') &&
+            doc.contains('if (!keyHeld && !HOVER_LOOKUP_ON_HOVER)'),
         isTrue,
         reason: '默认仍需 Shift，显式开启 hover 后才省略修饰键',
       );
