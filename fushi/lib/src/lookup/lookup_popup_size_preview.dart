@@ -287,19 +287,19 @@ class _LookupPopupSizePreviewState extends State<LookupPopupSizePreview> {
     final bool gripLeft = popup.right <= selection.left;
     final bool gripTop = popup.bottom <= selection.top;
 
-    final ({PopupJumpPlacement? placement, bool tabs, int parts}) jump =
-        _jumpPreview(
-          look: widget.look,
-          screen: screen,
-          topReserve: topReserve,
-          popup: popup,
-          selection: selection,
-          uiScale: widget.uiScale,
-          touch: switch (Theme.of(context).platform) {
-            TargetPlatform.android || TargetPlatform.iOS => true,
-            _ => false,
-          },
-        );
+    final ({Rect popup, PopupJumpPlacement? placement, bool tabs, int parts})
+    jump = _jumpPreview(
+      look: widget.look,
+      screen: screen,
+      topReserve: topReserve,
+      popup: popup,
+      selection: selection,
+      uiScale: widget.uiScale,
+      touch: switch (Theme.of(context).platform) {
+        TargetPlatform.android || TargetPlatform.iOS => true,
+        _ => false,
+      },
+    );
 
     final _PreviewPalette palette = _PreviewPalette.of(context);
     final FushiRoleColors roles = FushiRoleColors.of(context);
@@ -335,7 +335,7 @@ class _LookupPopupSizePreviewState extends State<LookupPopupSizePreview> {
             r.height * scale,
           );
           final Rect sel = scaled(selection);
-          final Rect pop = scaled(popup);
+          final Rect pop = scaled(jump.popup);
           return Column(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
@@ -571,7 +571,8 @@ class _ImmediatePan extends PanGestureRecognizer {
 
 /// 这份设置下跳转条摆在哪、画几格：与真弹窗同一个 [resolvePopupJumpPlacement]。[placement]
 /// 为 null 而 [parts] > 0 = 四面都没地方，网页在正文上方自己留一行。
-({PopupJumpPlacement? placement, bool tabs, int parts}) _jumpPreview({
+({Rect popup, PopupJumpPlacement? placement, bool tabs, int parts})
+_jumpPreview({
   required LookupPopupPreviewLook look,
   required Size screen,
   required double topReserve,
@@ -593,9 +594,17 @@ class _ImmediatePan extends PanGestureRecognizer {
     PopupJumpState.nominal,
   );
   final bool tabs = look.nav == PopupNavDisplay.tabs;
-  if (segments.isEmpty) return (placement: null, tabs: tabs, parts: 0);
+  if (segments.isEmpty) {
+    return (popup: popup, placement: null, tabs: tabs, parts: 0);
+  }
   final int dictionaries = PopupJumpState.nominal.dictionaries.length;
-  PopupJumpPlacement? place(PopupJumpConfig fitted) {
+  final Rect safe = Rect.fromLTRB(
+    0,
+    math.min(topReserve, screen.height),
+    screen.width,
+    screen.height,
+  );
+  PopupJumpPlacement? place(PopupJumpConfig fitted, Rect card) {
     final PopupJumpMetrics metrics = PopupJumpMetrics.of(fitted);
     PopupJumpExtent extent({required bool vertical}) => metrics.extent(
       display: look.nav,
@@ -604,13 +613,8 @@ class _ImmediatePan extends PanGestureRecognizer {
       vertical: vertical,
     );
     return resolvePopupJumpPlacement(
-      card: popup,
-      safe: Rect.fromLTRB(
-        0,
-        math.min(topReserve, screen.height),
-        screen.width,
-        screen.height,
-      ),
+      card: card,
+      safe: safe,
       selection: selection,
       left: look.navLeft,
       position: look.navPosition,
@@ -619,8 +623,28 @@ class _ImmediatePan extends PanGestureRecognizer {
     );
   }
 
+  // 四面都放不下时弹窗让出一条，与真弹窗同一条规则。
+  final Rect card = yieldPopupJumpCard(
+    card: popup,
+    safe: safe,
+    selection: selection,
+    thickness: PopupJumpMetrics.of(config.withSize(math.min(1, config.size)))
+        .extent(
+          display: look.nav,
+          segments: segments,
+          tabs: dictionaries,
+          vertical: false,
+        )
+        .thickness,
+    fits: (Rect card) =>
+        fitPopupJump(config, (PopupJumpConfig c) => place(c, card)) != null,
+  );
   return (
-    placement: fitPopupJump(config, place)?.placement,
+    popup: card,
+    placement: fitPopupJump(
+      config,
+      (PopupJumpConfig c) => place(c, card),
+    )?.placement,
     tabs: tabs,
     parts: tabs
         ? segments.contains(PopupJumpSegment.dictionaries)
@@ -630,7 +654,7 @@ class _ImmediatePan extends PanGestureRecognizer {
   );
 }
 
-/// 缩小版跳转条：竖条是一枚胶囊，每段上下箭头夹一个读数；书签是一列长短不一的小条。
+/// 缩小版跳转条：竖条每段是一枚胶囊，上下箭头夹一个读数；书签是一列长短不一的小条。
 class _MiniJumpPainter extends CustomPainter {
   const _MiniJumpPainter({
     required this.vertical,

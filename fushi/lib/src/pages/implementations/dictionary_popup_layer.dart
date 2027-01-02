@@ -842,7 +842,8 @@ class _ParkedPopupPositioned extends StatelessWidget {
       visible: visible,
       enabled: jumpBar,
       wrapBar: wrapJumpBar,
-      child: _buildCard(context, pos, avoid),
+      builder: (BuildContext context, Rect card) =>
+          _buildCard(context, card, avoid),
     );
   }
 

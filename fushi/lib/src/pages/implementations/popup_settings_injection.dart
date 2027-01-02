@@ -1457,6 +1457,11 @@ String popupTocI18nJs() {
     'NavDictionaryCount': t.popup_nav_dictionary_count,
     'NavEntryCount': t.popup_nav_entry_count,
     'NavDictionaryFilter': t.popup_nav_dictionary_filter,
+    'NavCaptionDictionary': t.popup_nav_caption_dictionary,
+    'NavCaptionEntry': t.popup_nav_caption_entry,
+    'NavChooseEntry': t.popup_nav_choose_entry,
+    'NavEntryFilter': t.popup_nav_entry_filter,
+    'NavEntryDictionaries': t.popup_nav_entry_dictionaries,
     'NavChooseDictionary': t.popup_nav_choose_dictionary,
     'NavNextDictionaryNamed': t.popup_nav_next_dictionary_named,
     'NavPrevDictionaryNamed': t.popup_nav_prev_dictionary_named,
@@ -1476,6 +1481,7 @@ Map<String, String> popupHeadLabels() {
       ? '\n${t.dictionary_font_size_zoom_hint}'
       : '';
   return <String, String>{
+    'audio': t.popup_header_button_audio,
     PopupHeaderButton.favorite.wire: t.popup_header_button_favorite,
     PopupHeaderButton.srsStatus.wire: t.popup_header_button_srs,
     PopupHeaderButton.openInAnki.wire: t.popup_header_button_open_anki,

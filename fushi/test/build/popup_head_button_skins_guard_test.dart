@@ -64,7 +64,7 @@ void main() {
     expect(
       ruleBody(
         css,
-        'html.fushi-touch .entry-header,\nhtml.fushi-touch .head-overflow',
+        'html.fushi-touch .entry-header,\nhtml.fushi-touch .entry-head-tools,\nhtml.fushi-touch .head-overflow',
       ),
       contains('--fushi-head-cell: 40px'),
     );

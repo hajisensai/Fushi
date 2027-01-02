@@ -1483,6 +1483,8 @@ class DictionaryPopupWebViewState
     runJs: (String source) {
       if (_ready) _controller?.evaluateJavascript(source: source);
     },
+    evalJs: (String source) async =>
+        _ready ? await _controller?.evaluateJavascript(source: source) : null,
     savePosition: (int percent) async {
       if (!mounted) return;
       await ref

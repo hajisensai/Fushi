@@ -682,5 +682,11 @@
   "popup_nav_dictionary_filter": "사전 이름 검색",
   "popup_nav_choose_dictionary": "사전 선택",
   "popup_nav_next_dictionary_named": "다음 사전: {name}",
-  "popup_nav_prev_dictionary_named": "이전 사전: {name}"
+  "popup_nav_prev_dictionary_named": "이전 사전: {name}",
+  "popup_nav_caption_dictionary": "사전",
+  "popup_nav_caption_entry": "표제어",
+  "popup_nav_choose_entry": "Choose entry",
+  "popup_nav_entry_filter": "Search entries",
+  "popup_nav_entry_dictionaries": "{count} dict.",
+  "popup_header_button_audio": "단어 음성"
 }

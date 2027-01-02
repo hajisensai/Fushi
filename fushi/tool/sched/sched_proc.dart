@@ -7,7 +7,6 @@
 // too. Unit-tested (test/tools/sched_worker_config_test.dart).
 
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import '../test_flow/git_bash.dart' show resolveBash;

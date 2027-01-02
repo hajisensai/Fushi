@@ -251,7 +251,7 @@ void main() {
 
     test('音高发音区仍 user-select:none（TODO-1305 不回退）', () {
       // 整个第二行一起声明，音高组在里面。
-      final String body = _ruleBody(css, '.entry-header-meta');
+      final String body = _ruleBody(css, '\n.entry-header-meta');
       expect(body, contains('user-select: none;'));
       expect(body, contains('-webkit-user-select: none;'));
     });

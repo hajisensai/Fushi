@@ -70,7 +70,7 @@ class PopupJumpMetrics {
 
   double _hit(double mouse) => touch ? 48 * touchScale : mouse * scale;
 
-  /// 底板四周的留白。
+  /// 底板沿排列方向两头的留白。
   double get padding => 4 * scale;
 
   // ── 竖条 ──
@@ -78,8 +78,8 @@ class PopupJumpMetrics {
   double get barArrow => _hit(36);
   double get barLabel => _hit(40);
 
-  /// 两段之间：1 线 + 上下各 4。
-  double get barSeparator => 9 * scale;
+  /// 两块胶囊之间的空。
+  double get barSeparator => 8 * scale;
 
   // ── 书签 ──
   double get tabsThickness => 84 * scale;
@@ -117,9 +117,10 @@ class PopupJumpMetrics {
     required bool vertical,
   }) {
     if (display != PopupNavDisplay.tabs) {
-      double length = padding * 2 + barSeparator * (segments.length - 1);
+      // 每段各是一块胶囊，各有自己的留白。
+      double length = barSeparator * (segments.length - 1);
       for (final PopupJumpSegment segment in segments) {
-        length += barSegmentLength(segment);
+        length += padding * 2 + barSegmentLength(segment);
       }
       return PopupJumpExtent(
         thickness: barThickness,
@@ -230,6 +231,44 @@ PopupJumpPlacement? resolvePopupJumpPlacement({
     if (placed != null) return placed;
   }
   return null;
+}
+
+/// 卡片让位后至少还剩这么高；再矮就不让，由网页在正文上方自己留一行。
+const double kPopupJumpMinCardHeight = 160;
+
+/// 四面都放不下跳转条时，卡片在背着 [selection] 的那一头让出一条。返回让位后的卡片；本来就放得下、
+/// 或者让不出来，都原样返回 [card]。
+///
+/// [fits] = 卡片是这个矩形时跳转条有没有地方；[thickness] 是横排时的厚度。只按「可能画多长」判、不看
+/// 网页此刻报没报状态，所以结果回来前后卡片高度不跳。
+Rect yieldPopupJumpCard({
+  required Rect card,
+  required Rect safe,
+  required Rect? selection,
+  required double thickness,
+  required bool Function(Rect card) fits,
+}) {
+  if (fits(card)) return card;
+  final double need = kPopupJumpScreenMargin + thickness + kPopupJumpGap;
+  final Rect below = Rect.fromLTRB(
+    card.left,
+    card.top,
+    card.right,
+    math.min(card.bottom, safe.bottom - need),
+  );
+  final Rect above = Rect.fromLTRB(
+    card.left,
+    math.max(card.top, safe.top + need),
+    card.right,
+    card.bottom,
+  );
+  final bool wordAbove =
+      selection != null && selection.center.dy < card.center.dy;
+  for (final Rect less
+      in wordAbove ? <Rect>[below, above] : <Rect>[above, below]) {
+    if (less.height >= kPopupJumpMinCardHeight && fits(less)) return less;
+  }
+  return card;
 }
 
 PopupJumpPlacement? _placeBeside(

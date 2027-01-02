@@ -1,6 +1,8 @@
 /// 查词卡的外壳：卡片本身加外侧的跳转条。
 library;
 
+import 'dart:math' as math;
+
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:fushi/src/lookup/popup_jump/popup_jump_bar.dart';
@@ -9,7 +11,7 @@ import 'package:fushi/src/lookup/popup_jump/popup_jump_geometry.dart';
 import 'package:fushi/src/lookup/popup_jump/popup_jump_state.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 
-/// 铺满宿主 [Stack] 的一层：[child]（自带 [Positioned] 的卡片）在下，跳转条在上。
+/// 铺满宿主 [Stack] 的一层：[builder] 建的卡片（自带 [Positioned] 的卡片）在下，跳转条在上。
 ///
 /// 结构恒定：卡片永远是里层 Stack 的第一个孩子，跳转条的有无只改第二个，卡片里的平台视图
 /// 不会因此搬家（BUG-135 / 941 / 1692）。本层自己不接指针，卡片和跳转条以外的地方照旧落到
@@ -21,14 +23,14 @@ class PopupJumpFrame extends StatefulWidget {
     required this.card,
     required this.safe,
     required this.visible,
-    required this.child,
+    required this.builder,
     this.enabled = true,
     this.selection,
     this.wrapBar,
     super.key,
   });
 
-  /// 卡片的实际矩形（已让过软键盘）。
+  /// 卡片想占的矩形（已让过软键盘）；四面都放不下跳转条时实际会矮一截。
   final Rect card;
 
   /// 能画的区域（屏幕去掉安全区、宿主预留、软键盘）。
@@ -46,7 +48,8 @@ class PopupJumpFrame extends StatefulWidget {
   /// 与宿主给卡片内容套的是同一个包装（视频页的悬停探针）：指针移到条上不算离开弹窗。
   final Widget Function(Widget child)? wrapBar;
 
-  final Widget child;
+  /// 按实际矩形建卡片；返回的根必须恒为同一种 [Positioned]。
+  final Widget Function(BuildContext context, Rect card) builder;
 
   @override
   State<PopupJumpFrame> createState() => _PopupJumpFrameState();
@@ -88,28 +91,63 @@ class _PopupJumpFrameState extends State<PopupJumpFrame>
     SchedulerBinding.instance.ensureVisualUpdate();
   }
 
-  PopupJumpPlacement? _place(PopupJumpConfig config, PopupJumpState state) {
-    final List<PopupJumpSegment> segments = popupJumpSegments(config, state);
-    if (segments.isEmpty) return null;
-    final PopupJumpMetrics metrics = PopupJumpMetrics.of(config);
-    PopupJumpExtent extent({required bool vertical}) => metrics.extent(
-      display: config.display,
-      segments: segments,
-      tabs: state.dictionaries.length,
-      vertical: vertical,
-    );
-    return resolvePopupJumpPlacement(
+  /// 实际给卡片的矩形。
+  Rect _card() {
+    final PopupJumpConfig? config = _controller.config;
+    if (!widget.enabled ||
+        !widget.visible ||
+        config == null ||
+        popupJumpSegments(config, PopupJumpState.nominal).isEmpty) {
+      return widget.card;
+    }
+    return yieldPopupJumpCard(
       card: widget.card,
+      safe: widget.safe,
+      selection: widget.selection,
+      // 让位按 100% 大小让；调得更大的在这条里缩到放得下。
+      thickness: _extent(
+        config.withSize(math.min(1, config.size)),
+        PopupJumpState.nominal,
+        vertical: false,
+      ).thickness,
+      fits: (Rect card) =>
+          fitPopupJump(
+            config,
+            (PopupJumpConfig c) => _place(c, PopupJumpState.nominal, card),
+          ) !=
+          null,
+    );
+  }
+
+  PopupJumpExtent _extent(
+    PopupJumpConfig config,
+    PopupJumpState state, {
+    required bool vertical,
+  }) => PopupJumpMetrics.of(config).extent(
+    display: config.display,
+    segments: popupJumpSegments(config, state),
+    tabs: state.dictionaries.length,
+    vertical: vertical,
+  );
+
+  PopupJumpPlacement? _place(
+    PopupJumpConfig config,
+    PopupJumpState state,
+    Rect card,
+  ) {
+    if (popupJumpSegments(config, state).isEmpty) return null;
+    return resolvePopupJumpPlacement(
+      card: card,
       safe: widget.safe,
       selection: widget.selection,
       left: config.left,
       position: _dragPosition ?? config.position / 100,
-      vertical: extent(vertical: true),
-      horizontal: extent(vertical: false),
+      vertical: _extent(config, state, vertical: true),
+      horizontal: _extent(config, state, vertical: false),
     );
   }
 
-  Widget? _buildBar() {
+  Widget? _buildBar(Rect card) {
     if (!widget.enabled) return null;
     final PopupJumpConfig? config = _controller.config;
     if (config == null) return null;
@@ -129,7 +167,7 @@ class _PopupJumpFrameState extends State<PopupJumpFrame>
         fitPopupJump(
           config,
           (PopupJumpConfig c) =>
-              _place(c, state.visible ? state : PopupJumpState.nominal),
+              _place(c, state.visible ? state : PopupJumpState.nominal, card),
         );
     final PopupJumpPlacement? placement = fitted?.placement;
     _everPlaced = true;
@@ -142,6 +180,8 @@ class _PopupJumpFrameState extends State<PopupJumpFrame>
       side: placement.side,
       onCommand: source.jump,
       onDictionary: source.jumpToDictionary,
+      onEntry: source.jumpToEntry,
+      loadEntries: source.entries,
       onDragStart: placement.travel > 0
           ? () => setState(() => _dragPosition = config.position / 100)
           : null,
@@ -172,16 +212,20 @@ class _PopupJumpFrameState extends State<PopupJumpFrame>
   bool _everPlaced = false;
 
   @override
-  Widget build(BuildContext context) => Positioned.fill(
-    child: Stack(
-      clipBehavior: Clip.none,
-      children: <Widget>[
-        if (widget.enabled)
-          PopupJumpScope(controller: _controller, child: widget.child)
-        else
-          widget.child,
-        ?_buildBar(),
-      ],
-    ),
-  );
+  Widget build(BuildContext context) {
+    final Rect card = _card();
+    final Widget child = widget.builder(context, card);
+    return Positioned.fill(
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: <Widget>[
+          if (widget.enabled)
+            PopupJumpScope(controller: _controller, child: child)
+          else
+            child,
+          ?_buildBar(card),
+        ],
+      ),
+    );
+  }
 }

@@ -1,6 +1,8 @@
 /// 弹窗跳转条的数据：网页报上来的状态、用户选项、发回网页的命令。纯数据，不碰 widget。
 library;
 
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:fushi/src/lookup/popup_nav_options.dart';
 
@@ -36,6 +38,58 @@ class PopupJumpDictionary {
 
   @override
   int get hashCode => Object.hash(name, onScreen);
+}
+
+/// 一个词条；打开词条列表时才向网页要（`fushiPopupJumpEntries`）。
+@immutable
+class PopupJumpEntry {
+  const PopupJumpEntry({
+    required this.term,
+    this.reading = '',
+    this.dictionaries = 0,
+    this.gloss = '',
+  });
+
+  final String term;
+
+  /// 与 [term] 相同时网页给空串。
+  final String reading;
+
+  /// 收了它的词典数。
+  final int dictionaries;
+
+  /// 第一条释义，已截短。
+  final String gloss;
+
+  /// 容错解析：[raw] 是列表或它的 JSON 文本（各平台的执行结果不一样）。坏项占位保留，下标就是
+  /// 跳转的实参。
+  static List<PopupJumpEntry> parseList(Object? raw) {
+    Object? value = raw;
+    if (value is String) {
+      try {
+        value = jsonDecode(value);
+      } on FormatException {
+        return const <PopupJumpEntry>[];
+      }
+    }
+    if (value is! List) return const <PopupJumpEntry>[];
+    String text(Object? v) => v is String ? v : '';
+    return <PopupJumpEntry>[
+      for (final Object? item in value)
+        if (item is Map)
+          PopupJumpEntry(
+            term: text(item['term']),
+            reading: text(item['reading']),
+            dictionaries: switch (item['dicts']) {
+              final num n when n.isFinite => n.toInt(),
+              _ => 0,
+            },
+            gloss: text(item['gloss']),
+          )
+        else
+          const PopupJumpEntry(term: ''),
+    ];
+  }
 }
 
 /// 网页经 `popupNavState` 报的状态。
@@ -166,7 +220,7 @@ class PopupJumpConfig {
   final int position;
   final Set<PopupNavGroup> groups;
 
-  /// 触屏：命中区放大到 48，列表从底部弹出。
+  /// 触屏：命中区放大到 48。
   final bool touch;
 
   /// 界面大小。

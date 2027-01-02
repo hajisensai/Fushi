@@ -682,5 +682,11 @@
   "popup_nav_dictionary_filter": "البحث في أسماء القواميس",
   "popup_nav_choose_dictionary": "اختيار القاموس",
   "popup_nav_next_dictionary_named": "التالي: {name}",
-  "popup_nav_prev_dictionary_named": "السابق: {name}"
+  "popup_nav_prev_dictionary_named": "السابق: {name}",
+  "popup_nav_caption_dictionary": "قاموس",
+  "popup_nav_caption_entry": "مدخل",
+  "popup_nav_choose_entry": "Choose entry",
+  "popup_nav_entry_filter": "Search entries",
+  "popup_nav_entry_dictionaries": "{count} dict.",
+  "popup_header_button_audio": "صوت الكلمة"
 }

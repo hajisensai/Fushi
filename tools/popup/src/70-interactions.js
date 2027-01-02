@@ -754,7 +754,8 @@ function __fushiPopupClick(e) {
     if (target?.closest('.fushi-source-strip')) return;
     // TODO-1189：词条头那一行的按钮（发音 / 制卡 / 收藏 / ⋯ / 关闭……）绝不落到关窗路径——父卡片上
     // 点它们曾落进下面的 .entry 分支，__hasChildPopup 为真时误关子弹窗。没有词头的那一行同理。
-    if (target?.closest('.entry-header button') || target?.closest('.entry-header.is-bare') ||
+    if (target?.closest('.entry-header button, .entry-head-tools button, .head-overflow button') ||
+        target?.closest('.entry-header.is-bare') ||
         target?.closest('.fushi-audio-menu')) return;
     // BUG-2041：语法说明浮层的钉住态是可交互的（选中复制 / 关闭按钮），且它挂在
     // __fushiOverlayParent() 顶层、**不在 .entry 内**——不豁免就会一路落到本函数末尾

@@ -35,14 +35,16 @@ function classList() {
   };
 }
 
-// root: 'document'（in-app）或 'shadow'（扩展：容器之上是 ShadowRoot，再上是宿主页）。
+// root: 'document'（in-app）或 'shadow'（扩展：容器之上是 ShadowRoot，再上是弹窗宿主——content.js 里
+// position:fixed; overflow-y:auto，弹窗滚的就是它——再往外才是宿主网页）。
 function build(root, n) {
   const calls = [];
   const doc = { nodeType: 9 };
   const scrollingElement = { nodeType: 1, scrollTop: 500 };
   doc.scrollingElement = scrollingElement;
   const hostPage = { nodeType: 1, scrollTop: 900, parentNode: doc }; // 扩展：宿主网页
-  const shadowRoot = { nodeType: 11, host: hostPage, parentNode: null };
+  const popupHost = { nodeType: 1, scrollTop: 700, parentNode: hostPage };
+  const shadowRoot = { nodeType: 11, host: popupHost, parentNode: null };
   const body = { nodeType: 1, scrollTop: 0, parentNode: root === 'shadow' ? shadowRoot : doc };
   const scroller = { nodeType: 1, scrollTop: 300, parentNode: body }; // 内层滚动容器
   const entries = [];
@@ -73,7 +75,7 @@ function build(root, n) {
   ctx.globalThis = ctx;
   vm.createContext(ctx);
   vm.runInContext(sliceEntryNav(), ctx);
-  return { win, calls, scroller, scrollingElement, hostPage, entries };
+  return { win, calls, scroller, scrollingElement, hostPage, popupHost, entries };
 }
 
 test('切到后续词条：词条开头对齐视口顶（block:start），不是 nearest', () => {
@@ -97,11 +99,12 @@ test('in-app：回到第 0 条 → 内层与文档滚动表面全部归零（结
   assert.ok(!calls.some((c) => c.index === 0), '第 0 条不靠 scrollIntoView（它只滚进视口、不回顶）');
 });
 
-test('扩展：回到第 0 条只滚弹窗 shadow 树内的表面，绝不动宿主网页', () => {
-  const { win, scroller, scrollingElement, hostPage } = build('shadow', 2);
+test('扩展：回到第 0 条只滚弹窗自己的表面，绝不动宿主网页', () => {
+  const { win, scroller, scrollingElement, hostPage, popupHost } = build('shadow', 2);
   win.fushiFocusDictionaryEntry(1);
   assert.strictEqual(win.fushiFocusDictionaryEntryMove('prev'), 'moved');
   assert.strictEqual(scroller.scrollTop, 0);
+  assert.strictEqual(popupHost.scrollTop, 0, '弹窗宿主就是扩展里的滚动表面');
   assert.strictEqual(hostPage.scrollTop, 900, '宿主页滚动不得被改');
   assert.strictEqual(scrollingElement.scrollTop, 500, '宿主文档滚动不得被改');
 });

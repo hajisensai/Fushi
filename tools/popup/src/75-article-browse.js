@@ -9,6 +9,7 @@
 
 const __FUSHI_ARTICLE_STYLE = `
 html.fushi-article #entries-container .entry-header,
+html.fushi-article #entries-container .entry-head-tools,
 html.fushi-article #entries-container summary.dict-label { display: none !important; }
 /* 阅读区就是书页，不套查词弹窗的词典卡片。 */
 html.fushi-article #entries-container .glossary-group {
