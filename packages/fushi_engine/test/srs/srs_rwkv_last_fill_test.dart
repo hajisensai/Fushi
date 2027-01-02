@@ -79,19 +79,30 @@ void main() {
 
     // open 还会继续初始化内置实体。若回填先跑完，返回时看不到在途 Future。
     // 用实际的批次边界分开填前、首批提交后、全部完成三个状态。
+    final Completer<void> reachedStart = Completer<void>();
     final Completer<void> start = Completer<void>();
     final Completer<void> firstCommitted = Completer<void>();
     final Completer<void> resume = Completer<void>();
+    addTearDown(() {
+      if (!start.isCompleted) start.complete();
+      if (!resume.isCompleted) resume.complete();
+    });
+    SrsDbStore? opened;
+    final List<bool> barrierHeldExclusive = <bool>[];
     final SrsDbStore reopened = await SrsDbStore.debugWithRwkvFillBarrier((
       int batch,
     ) async {
       if (batch == 0) {
+        reachedStart.complete();
         await start.future;
       } else if (batch == 1) {
         firstCommitted.complete();
         await resume.future;
       }
+      final SrsDbStore? store = opened;
+      if (store != null) barrierHeldExclusive.add(store.holdsExclusive);
     }, () => open(storage));
+    opened = reopened;
     int filled() =>
         reopened.core
                 .debugSelectRaw(
@@ -105,11 +116,14 @@ void main() {
     try {
       expect(cfg(reopened, 'cacheRules'), current, reason: '就地记成当前口径，不整层重建');
       expect(fill, isNotNull, reason: '开库后在后台回填');
+      await Future.any<void>(<Future<void>>[reachedStart.future, fill!]);
+      expect(reachedStart.isCompleted, isTrue, reason: '后台回填已进入首批起跑门控');
+      expect(reopened.debugRwkvLastFill, same(fill));
       expect(cfg(reopened, 'rwkvLastFill'), isEmpty);
       expect(filled(), 0);
       expect(shape(await reopened.rwkvLastRatings(cards)), want);
       start.complete();
-      await Future.any<void>(<Future<void>>[firstCommitted.future, fill!]);
+      await Future.any<void>(<Future<void>>[firstCommitted.future, fill]);
       expect(firstCommitted.isCompleted, isTrue, reason: '样本应跨批，不能一批完成');
       expect(reopened.debugRwkvLastFill, same(fill));
       expect(cfg(reopened, 'rwkvLastFill'), isNotEmpty);
@@ -117,9 +131,13 @@ void main() {
       expect(shape(await reopened.rwkvLastRatings(cards)), want);
     } finally {
       if (!start.isCompleted) start.complete();
-      resume.complete();
+      if (!resume.isCompleted) resume.complete();
       await fill;
     }
+    expect(barrierHeldExclusive, <bool>[
+      false,
+      false,
+    ], reason: '后台回填不在 runExclusive Zone 内运行');
     expect(filled(), rated);
     expect(reopened.debugRwkvLastFill, isNull);
     expect(cfg(reopened, 'rwkvLastFill'), isNull, reason: '填完删游标');
