@@ -66,7 +66,7 @@ void main() {
       );
       // 锚定按钮屏幕坐标（而非视口边缘），保证覆盖窗被裁到卡片 bbox 时也可见。
       expect(
-        body.contains('getBoundingClientRect()'),
+        body.contains('__fushiClientRect(__fushiHeadAnchorOf(button))'),
         isTrue,
         reason: '提示锚定到按钮坐标，两种表面都可见',
       );

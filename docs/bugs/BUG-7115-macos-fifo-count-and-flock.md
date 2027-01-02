@@ -1,0 +1,11 @@
+## BUG-7115 · macOS 上调度器数不出编译令牌，真 cargo 一直等不到线程
+- **报告**：2027-01-02（self-mac 上 `sched_compile_test.dart` / `git_objects_test.dart` 稳定红）
+- **真实性**：✅ 真 bug，四条红三个根因：
+  - 产品：`fushi/tool/sched/sched_jobserver.dart` `_Fifo` 用一个 `O_RDWR` 描述符数令牌。macOS 的 `FIONREAD` 对可读又可写的 FIFO 先答读端再答写端，后者盖掉前者，永远是 0（本机实测：同一管道里 3 个字节，`O_RDWR` 答 0，`O_RDONLY` 答 3；读写本身正常）。于是 `count()` 恒为 0，调度器以为令牌全借出去了，一个也收不回来，第二个编译等不到线程。
+  - 产品：几个调度器同时 `git fetch --filter=blob:none`，每个都往共用基底仓的 `config` 写 promisor，抢 `config.lock`，抢输的退回整份重发（BUG-7016 的用例）。#6407 已改成用 `-c` 传。
+  - 测试：用例脚本调 `flock(1)`，macOS 没有；脚本没查它的退出码，没锁住也照样往下跑，所以同一个库编了两遍（12）、或以 127 退出。
+- **[x] ① 已修复** —
+  - `_Fifo` 读端、写端各开一个描述符，只在读端上数；POSIX 也没有定义 FIFO 的 `O_RDWR`，各平台同一份写法。
+  - 并入 #6407 的 `16d1aa4b46c7`。它的测试按平台二选一取目录名，派发层因此把整份 `git_objects_test.dart` 钉在 Windows，macOS 上的红不再出现而不是修好；改成不分平台的写法。
+  - 用例改用 `perl` 的 `flock(2)`（与 `worker_slot.sh`、`worker_proc.sh` 相同），锁不上就退出。
+- **[x] ② 已加自动化测试** — `fushi/test/tools/sched_compile_test.dart`（真 jobserver、真 cargo、键锁）、`git_objects_test.dart`（BUG-7016）；守卫：`release_workflow_bash_portability_guard_test.dart`（会在 macOS 上跑的脚本不许调 `flock(1)`）、`dist_platform_gate_guard_test.dart`（`git_objects_test.dart` 不许钉在某个平台）。
