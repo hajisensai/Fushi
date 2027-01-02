@@ -286,13 +286,13 @@ class _BookImportDialogState extends State<BookImportDialog>
         (widget.prefs?.audiobookImportReferenceOriginal ?? false);
     _carrierResolver = ImportCarrierResolver(
       isDirectory: (String pth) => Directory(pth).existsSync(),
-      // 开包定性只给异步判据：`.epub` 要整本解析 spine 才分得清纯图 / 有正文，在
-      // UI isolate 上同步跑，选一本几百 MB 的文字 EPUB 界面就停住；探测的解压落点
-      // 也从系统临时目录挪进书库根（崩溃残留归导入残留清扫管）。BUG-4909 遗留。
+      // 开包定性与目录页图扫描都只给异步判据：`.epub` 要整本解析 spine，目录要递归
+      // 枚举页图，都在后台 isolate 完成；探测的解压落点也在书库根下（BUG-4909 /
+      // Issue #6307）。
       probeImageArchive:
           widget.imageArchiveProbe ??
           (String pth) => MangaModule.probeImageArchive(widget.db, pth),
-      directoryHasPageImages: MangaModule.directoryHasPageImages,
+      probeDirectoryHasPageImages: MangaModule.directoryHasPageImages,
       directoryCarrierFileCount: MangaModule.directoryCarrierFileCount,
       directoryMokuroFileCount: MangaModule.directoryMokuroFileCount,
     );

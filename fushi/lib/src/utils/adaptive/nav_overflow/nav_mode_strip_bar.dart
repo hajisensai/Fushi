@@ -569,7 +569,15 @@ class _NavModeStripBarState extends State<NavModeStripBar>
               },
             ),
           },
-          child: FushiFocusTarget(id: focusId, child: content),
+          child: FushiFocusTarget(
+            id: focusId,
+            focusShape: palette.polygons
+                ? MaterialShapeBorder(
+                    shape: navShapeOf(spec.items, spec.indices[position]),
+                  )
+                : const CircleBorder(),
+            child: content,
+          ),
         ),
       );
     }

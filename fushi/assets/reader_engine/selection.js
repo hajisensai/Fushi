@@ -260,6 +260,13 @@ if (!window.__fushiCueRanges) {
         if (!sample || isWebKit()) return false;
         var ua = typeof navigator !== 'undefined' && navigator.userAgent || '';
         if (!/(Chrome|Chromium)\//.test(ua)) return false;
+        // ReaderContentStyles 用 --fushi-sentence-audio-recolor（1 / 0）显式标出是否改字色，
+        // 避免书自带颜色的第一个 <p> 误导 ::highlight 与元素自身色的比对。
+        var flag = document.documentElement
+          ? (getComputedStyle(document.documentElement).getPropertyValue('--fushi-sentence-audio-recolor') || '').trim()
+          : '';
+        if (flag === '1') return true;
+        if (flag === '0') return false;
         var color = getComputedStyle(sample, '::highlight(' + HIGHLIGHT + ')').color;
         return !!color && color !== getComputedStyle(sample).color;
       },
@@ -1441,6 +1448,10 @@ if (typeof window.__fushiLanes !== 'object' || !window.__fushiLanes) {
     var clearColor = function(c) {
       return c === 'transparent' || /^rgba\(.*,\s*0(\.0+)?\)$/.test(c);
     };
+    var audioRecolorFlag = function() {
+      if (!document.documentElement) return '';
+      return (getComputedStyle(document.documentElement).getPropertyValue('--fushi-sentence-audio-recolor') || '').trim();
+    };
     // 这一元素里的字不交给引擎绘制：带着重号（且这层高亮不换字色），或这层高亮对它是空操作。读不到 ::highlight 计算样式的旧内核
     // 返回空串，按「会改」处理（照旧交给引擎）。
     var unpainted = function(el, name, memo) {
@@ -1449,10 +1460,23 @@ if (typeof window.__fushiLanes !== 'object' || !window.__fushiLanes) {
       var cs = getComputedStyle(el);
       var hs = getComputedStyle(el, '::highlight(' + name + ')');
       var emphasis = (cs.textEmphasisStyle || cs.webkitTextEmphasisStyle || 'none') !== 'none';
-      var noop = !!hs.color && hs.color === cs.color && clearColor(hs.backgroundColor) &&
-          hs.textDecorationLine === 'none' && hs.textShadow === 'none' &&
-          !(parseFloat(hs.webkitTextStrokeWidth) > 0);
-      var recolors = !!hs.color && hs.color !== cs.color;
+      var flag = name === 'fushi-sentence-audio' ? audioRecolorFlag() : '';
+      var recolors;
+      var noop;
+      if (flag === '1') {
+        recolors = true;
+        noop = false;
+      } else if (flag === '0') {
+        recolors = false;
+        noop = clearColor(hs.backgroundColor) &&
+            hs.textDecorationLine === 'none' && hs.textShadow === 'none' &&
+            !(parseFloat(hs.webkitTextStrokeWidth) > 0);
+      } else {
+        recolors = !!hs.color && hs.color !== cs.color;
+        noop = !!hs.color && hs.color === cs.color && clearColor(hs.backgroundColor) &&
+            hs.textDecorationLine === 'none' && hs.textShadow === 'none' &&
+            !(parseFloat(hs.webkitTextStrokeWidth) > 0);
+      }
       var hit = noop || (emphasis && !recolors);
       memo.set(el, hit);
       return hit;
@@ -1543,6 +1567,27 @@ if (typeof window.__fushiLanes !== 'object' || !window.__fushiLanes) {
     };
     hookRegistry();
     var repaintAll = function() { schedule(); };
+    // 正文样式表热更新（关掉有声书底色改为换字色、开关查词文字色、换主题）会改变 ::highlight()
+    // 是否属于空操作：必须按新 CSS 重算已登记高亮的 paintable 子集，否则先前因空操作被剔成空集合
+    // 的 Highlight 会一直停在 0 条 range，关底色后当前句毫无标记。
+    var refreshPainted = function() {
+      if (!clipsInk) return;
+      hookRegistry();
+      var reg = registry();
+      if (!reg) return;
+      var entries = [];
+      reg.forEach(function(raw, name) {
+        var entry = painted.get(name);
+        entries.push([name, entry && entry.paint === raw ? entry.value : raw]);
+      });
+      for (var i = 0; i < entries.length; i++) {
+        reg.set(entries[i][0], entries[i][1]);
+      }
+    };
+    var onHeadStylesChanged = function() {
+      refreshPainted();
+      repaintAll();
+    };
     if (typeof window.addEventListener === 'function') window.addEventListener('resize', repaintAll);
     if (typeof document !== 'undefined' && document.fonts && document.fonts.addEventListener) {
       document.fonts.addEventListener('loadingdone', function() { metricCache = {}; repaintAll(); });
@@ -1557,7 +1602,7 @@ if (typeof window.__fushiLanes !== 'object' || !window.__fushiLanes) {
       new MutationObserver(onMutations).observe(document.body, {
         subtree: true, childList: true, attributes: true, attributeFilter: ['class'], attributeOldValue: true
       });
-      if (document.head) new MutationObserver(repaintAll).observe(document.head, { childList: true, characterData: true, subtree: true });
+      if (document.head) new MutationObserver(onHeadStylesChanged).observe(document.head, { childList: true, characterData: true, subtree: true });
       schedule();
     };
     if (typeof document !== 'undefined') {
@@ -3210,6 +3255,9 @@ window.fushiSelection = {
     return ruby;
   },
   selectText: function(x, y, maxLength, fromHover) {
+    if (fromHover && typeof window.__fushiSyncHoverAnchor === 'function') {
+      window.__fushiSyncHoverAnchor(x, y);
+    }
     if (document.elementFromPoint(x, y)?.closest('a')) {
       return null;
     }
@@ -4600,6 +4648,17 @@ window.__fushiInstallHoverLookup = function() {
   if (window.__fushiHoverLookupInstalled) return;
   window.__fushiHoverLookupInstalled = true;
   var _shiftHoverLastX = -1, _shiftHoverLastY = -1;
+  // Issue #6274：持续记住视口内最后的鼠标位置，按下查词修饰键时就地查一次。两份状态分开：
+  //   · 鼠标位置（_hoverPointer*）：鼠标在视口里的哪一点。只有鼠标离开 / 窗口失焦才清；滚动、
+  //     翻页、VN 切屏时鼠标没动（浏览器也不补发 mousemove），视口坐标照样有效。
+  //   · 去重锚（_shiftHoverLast*）：「这一点上的内容已经查过」，8px 内重复按 / 连按不再查。
+  //     鼠标下面的内容换了（滚动 / 翻页 / 切屏）或弹窗关了，就复位。
+  // 键盘光标模式（window.fushiCaret.active）激活时不触发，保证 Shift+方向键扩选不受影响。
+  var _hoverPointerX = -1, _hoverPointerY = -1;
+  // 宿主（Flutter 命中测试）说鼠标已不在本页上：被弹窗遮罩 / 工具栏盖住，或出了窗口。
+  // Windows 的 WebView2 是纹理，DOM 收不到 mouseleave，只有宿主知道；mousemove 又按帧对齐，
+  // 可能晚于这条通知才派发，所以是独立的一位，不能只靠清坐标。
+  var _hoverPointerAway = false;
   // 查词卡顿（P0-2）：悬停查词原先三跳——mousemove → onShiftHover 进 Dart → Dart
   // evaluateJavascript(selectText) 回 JS → 选中后 onTextSelected 再进 Dart。宿主那一跳
   // 没有任何门控（onShiftHover 回调只是原样转发 selectText(x, y, 400, true)），所以与
@@ -4620,6 +4679,35 @@ window.__fushiInstallHoverLookup = function() {
   var _fushiHoverLookupFrame = false;
   // 正在等的 onTextSelected 序号；0 = 没有在飞的悬停查词。
   var _fushiHoverLookupAwaitSeq = 0;
+  function _fushiHoverKeyFlag() {
+    return window.__fushiHoverKey || 'shiftKey';
+  }
+  function _fushiHoverKeyName() {
+    if (window.__fushiHoverKeyName) return window.__fushiHoverKeyName;
+    var flag = _fushiHoverKeyFlag();
+    if (flag === 'ctrlKey') return 'Control';
+    if (flag === 'altKey') return 'Alt';
+    if (flag === 'metaKey') return 'Meta';
+    return 'Shift';
+  }
+  function _fushiIsEditableNode(node) {
+    for (var n = node && node.nodeType === 1 ? node : node && node.parentElement;
+         n && n.nodeType === 1; n = n.parentElement) {
+      var tag = n.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || n.isContentEditable) return true;
+    }
+    return false;
+  }
+  function _fushiIsPureHoverModifierKeydown(e) {
+    if (!e || e.repeat || e.isComposing) return false;
+    var flag = _fushiHoverKeyFlag();
+    if (e.key !== _fushiHoverKeyName()) return false;
+    if (flag !== 'shiftKey' && e.shiftKey) return false;
+    if (flag !== 'ctrlKey' && e.ctrlKey) return false;
+    if (flag !== 'altKey' && e.altKey) return false;
+    if (flag !== 'metaKey' && e.metaKey) return false;
+    return true;
+  }
   function _fushiHoverLookupSchedule() {
     if (_fushiHoverLookupFrame || _fushiHoverLookupAwaitSeq !== 0 || !_fushiHoverLookupPending) return;
     _fushiHoverLookupFrame = true;
@@ -4649,22 +4737,84 @@ window.__fushiInstallHoverLookup = function() {
     var settle = function() { _fushiHoverLookupRelease(fired); };
     ack.then(settle, settle);
   }
-  document.addEventListener('mousemove', function(e) {
-    // BUG-2508：宿主腿活着的平台上本腿让路（macOS 上这里本来也收不到事件）。
-    if (window.__fushiHostHoverLookup) return;
-    // TODO-756b：开了 window.__hoverAutoLookup 则纯悬停即查词（不要求 Shift）；
-    // 否则退回 756a 的 Shift 门控。未触发分支仍复位节流锚，使下次进入即触发。
-    if (!e[window.__fushiHoverKey || 'shiftKey'] && !window.__hoverAutoLookup) { _shiftHoverLastX = -1; _shiftHoverLastY = -1; return; }
-    var dx = e.clientX - _shiftHoverLastX, dy = e.clientY - _shiftHoverLastY;
-    if (dx * dx + dy * dy < 64) return;
-    _shiftHoverLastX = e.clientX; _shiftHoverLastY = e.clientY;
+  function _fushiEnqueueHoverLookup(x, y) {
     if (window.fushiSelection && typeof window.fushiSelection.selectText === 'function') {
-      _fushiHoverLookupX = e.clientX; _fushiHoverLookupY = e.clientY;
+      _fushiHoverLookupX = x; _fushiHoverLookupY = y;
       _fushiHoverLookupPending = true;
       _fushiHoverLookupSchedule();
       return;
     }
     // 选区脚本未就绪：退回宿主转发链，行为与旧实现一致。
-    window.fushiBridge.emit('onShiftHover', e.clientX, e.clientY);
+    window.fushiBridge.emit('onShiftHover', x, y);
+  }
+  // 内容变了只复位去重锚，**不**取消排在下一帧的查词：它记的是视口坐标，鼠标还在那里，
+  // 到时查到的就是新内容。同一帧里 scroll 先于 rAF 派发，在这里取消就等于「只要还在滚，
+  // 按什么都不查」。取消只属于鼠标离开 / 失焦。
+  function _fushiResetHoverAnchor() {
+    _shiftHoverLastX = -1; _shiftHoverLastY = -1;
+  }
+  function _fushiForgetHoverPointer() {
+    _hoverPointerX = -1; _hoverPointerY = -1;
+    _fushiHoverLookupPending = false;
+    _fushiResetHoverAnchor();
+  }
+  function _fushiTriggerHoverLookup() {
+    if (window.__fushiHostHoverLookup || _hoverPointerAway) return false;
+    if (window.fushiCaret && window.fushiCaret.active) return false;
+    if (_hoverPointerX < 0 || _hoverPointerY < 0) return false;
+    var dx = _hoverPointerX - _shiftHoverLastX, dy = _hoverPointerY - _shiftHoverLastY;
+    if (_shiftHoverLastX >= 0 && dx * dx + dy * dy < 64) return false;
+    _shiftHoverLastX = _hoverPointerX; _shiftHoverLastY = _hoverPointerY;
+    _fushiEnqueueHoverLookup(_hoverPointerX, _hoverPointerY);
+    return true;
+  }
+  window.__fushiTriggerHoverLookup = _fushiTriggerHoverLookup;
+  window.__fushiResetHoverAnchor = _fushiResetHoverAnchor;
+  // 宿主的鼠标进出通知（WebViewHoverPresence），漫画与卡面脚本同名同义。
+  window.__fushiHoverPointerEntered = function(x, y) {
+    _hoverPointerAway = false;
+    _hoverPointerX = x; _hoverPointerY = y;
+  };
+  window.__fushiHoverPointerLeft = function() {
+    _hoverPointerAway = true;
+    _fushiForgetHoverPointer();
+  };
+  // 查词落在 (x, y)（含宿主从弹窗遮罩转来的）：只推进去重锚，鼠标位置另有来源。
+  window.__fushiSyncHoverAnchor = function(x, y) {
+    if (window.__fushiHostHoverLookup) return;
+    if (typeof x !== 'number' || typeof y !== 'number' || x < 0 || y < 0) return;
+    _shiftHoverLastX = x; _shiftHoverLastY = y;
+  };
+  document.addEventListener('mousemove', function(e) {
+    // BUG-2508：宿主腿活着的平台上本腿让路（macOS 上这里本来也收不到事件）。
+    if (window.__fushiHostHoverLookup) return;
+    if (e.clientX >= 0 && e.clientY >= 0) {
+      _hoverPointerX = e.clientX;
+      _hoverPointerY = e.clientY;
+    } else {
+      _fushiForgetHoverPointer();
+      return;
+    }
+    // TODO-756b：开了 window.__hoverAutoLookup 则纯悬停即查词（不要求 Shift）；
+    // 否则退回 756a 的 Shift 门控。未触发分支仍复位节流锚，使下次进入即触发。
+    if (!e[window.__fushiHoverKey || 'shiftKey'] && !window.__hoverAutoLookup) { _shiftHoverLastX = -1; _shiftHoverLastY = -1; return; }
+    var dx = e.clientX - _shiftHoverLastX, dy = e.clientY - _shiftHoverLastY;
+    if (_shiftHoverLastX >= 0 && dx * dx + dy * dy < 64) return;
+    _shiftHoverLastX = e.clientX; _shiftHoverLastY = e.clientY;
+    _fushiEnqueueHoverLookup(e.clientX, e.clientY);
   }, {passive: true});
+  document.addEventListener('keydown', function(e) {
+    if (window.__fushiHostHoverLookup) return;
+    if (!_fushiIsPureHoverModifierKeydown(e)) return;
+    if (_fushiIsEditableNode(e.target) || _fushiIsEditableNode(document.activeElement)) return;
+    _fushiTriggerHoverLookup();
+  }, true);
+  document.addEventListener('mouseleave', _fushiForgetHoverPointer);
+  document.addEventListener('mouseout', function(e) {
+    if (!e || (!e.relatedTarget && !e.toElement)) _fushiForgetHoverPointer();
+  });
+  document.addEventListener('scroll', _fushiResetHoverAnchor, {passive: true, capture: true});
+  if (typeof window.addEventListener === 'function') {
+    window.addEventListener('blur', _fushiForgetHoverPointer);
+  }
 };

@@ -270,29 +270,42 @@ class _HomeSrsBody extends StatelessWidget {
       if (!wide || d == null || box.maxHeight < fixed + _kSrsGap * 2 + row) {
         return _compact(context, tall: false);
       }
-      final double stats = HomeWidgetStat.extent * scale;
       final List<SrsDeckSummary> decks = homeSrsDeckRows(
         d.decks,
         defaultDeckId: d.store.defaultDeckId,
       );
-      // 三格大计数不挤掉牌组：至少还放得下两行才画，否则计数并进头部那一行。
-      final bool showStats =
-          box.maxHeight >=
-          fixed + _kSrsGap * 3 + row * math.min(2, decks.length) + stats;
       final ({Color fresh, Color learn, Color review}) colors = srsCountColors(
         context,
       );
       final HomeWidgetStyle style = HomeWidgetStyle.of(context);
       final SrsTodayReviewSummary? s = today;
       final SrsReviewCell review = SrsReviewCell.ofRoots(d.decks);
-      Widget stat(int n, String label, Color color, {String? value}) =>
-          Expanded(
-            child: HomeWidgetStat(
-              value: value ?? '$n',
-              label: label,
-              color: n == 0 ? style.muted : color,
-            ),
+      HomeWidgetStat stat(int n, String label, Color color, {String? value}) =>
+          HomeWidgetStat(
+            value: value ?? '$n',
+            label: label,
+            color: n == 0 ? style.muted : color,
           );
+      final List<HomeWidgetStat> counts = <HomeWidgetStat>[
+        stat(d.todayNew, t.srs_count_new, colors.fresh),
+        stat(d.todayLearn, t.srs_count_learn, colors.learn),
+        if (d.rwkvPending)
+          HomeWidgetStat(value: '…', label: t.srs_count_review)
+        else
+          stat(
+            d.todayReview,
+            t.srs_count_review,
+            colors.review,
+            value: review.mark(d.todayReview),
+          ),
+      ];
+      final double stats = counts
+          .map((HomeWidgetStat cell) => cell.measure(context).height)
+          .reduce(math.max);
+      // 三格大计数不挤掉牌组：至少还放得下两行才画，否则计数并进头部那一行。
+      final bool showStats =
+          box.maxHeight >=
+          fixed + _kSrsGap * 3 + row * math.min(2, decks.length) + stats;
       return Column(
         key: const ValueKey<String>('home-srs-panel-tall'),
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -308,22 +321,8 @@ class _HomeSrsBody extends StatelessWidget {
               child: Row(
                 key: const ValueKey<String>('home-srs-panel-stats'),
                 children: <Widget>[
-                  stat(d.todayNew, t.srs_count_new, colors.fresh),
-                  stat(d.todayLearn, t.srs_count_learn, colors.learn),
-                  if (d.rwkvPending)
-                    Expanded(
-                      child: HomeWidgetStat(
-                        value: '…',
-                        label: t.srs_count_review,
-                      ),
-                    )
-                  else
-                    stat(
-                      d.todayReview,
-                      t.srs_count_review,
-                      colors.review,
-                      value: review.mark(d.todayReview),
-                    ),
+                  for (final HomeWidgetStat cell in counts)
+                    Expanded(child: cell),
                 ],
               ),
             ),

@@ -30,17 +30,15 @@ extension _ReaderCaret on _ReaderFushiPageState {
   Set<ModifierKey> _activeModifiers() => activeModifierKeys();
 
   KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
-    // BUG-2508（对齐视频页 BUG-880）：Shift 按下瞬间在最后指针位置直接查词，根治
-    // 「光标停在词上不动、按 Shift 却不出词」——两条悬停腿都只在指针移动时派发。
-    // 不消费按键：Shift 组合快捷键等行为不变。平台门（只在宿主腿平台）与光标模式门
-    // （Shift+方向是键盘扩选，不能被查词抹掉）都在 [_triggerShiftLookupAtLastPointer]
-    // 里，这里只认「是 Shift 的按下沿」。macOS 上 WKWebView 持有 first responder 时
-    // Flutter 收不到 flagsChanged，下一次鼠标事件由嵌入层同步修饰键、合成同款
-    // KeyDownEvent 送到这里，仍能触发。文本框聚焦时放行
-    // （focusedEditableText != null）：在弹窗搜索框里打大写字母按的 Shift 不是查词。
-    if (event is KeyDownEvent &&
-        (event.logicalKey == LogicalKeyboardKey.shiftLeft ||
-            event.logicalKey == LogicalKeyboardKey.shiftRight) &&
+    // BUG-2508 / Issue #6274（对齐视频页 BUG-880）：按下当前配置的查词修饰键瞬间在
+    // 最后指针位置直接查词，根治「光标停在词上不动、按修饰键却不出词」——悬停只在指针
+    // 移动时派发。不消费按键：组合快捷键等行为不变。光标模式门（Shift+方向是键盘扩选，
+    // 不能被查词抹掉）在 [_triggerShiftLookupAtLastPointer] 里；这里按配置的修饰键
+    // 判纯按下沿（非 repeat、无其它修饰键共按）。文本框聚焦时放行
+    // （focusedEditableText != null）：在弹窗搜索框里打字不是查词。
+    if (ReaderFushiSource.instance.hoverLookupModifier.isPurePressEvent(
+          event,
+        ) &&
         focusedEditableText() == null) {
       _triggerShiftLookupAtLastPointer();
     }

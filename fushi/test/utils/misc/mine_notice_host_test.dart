@@ -8,6 +8,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/fushi_mine_notice_stack.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 
+import '../../helpers/dart_decl_ast.dart';
+
 void main() {
   test('前台宿主接管全局提示；不在前台 / 撤销登记后不接管', () {
     final List<MineNotice> mines = <MineNotice>[];
@@ -100,6 +102,58 @@ void main() {
     expect(MineNoticeHost.foreground, isNull);
   });
 
+  // BUG-7127：视频全屏是压在本页之上的另一条**不透明**路由，OSD 跟着画面搬过去。此时本页
+  // 路由不是栈顶、TickerMode 也关着，提示曾因此掉到屏幕左下角的全局大卡。
+  testWidgets('画面搬到全屏路由时仍接管；全屏上再开对话框才让位', (WidgetTester tester) async {
+    final GlobalKey<NavigatorState> nav = GlobalKey<NavigatorState>();
+    final List<String> hosted = <String>[];
+    await tester.pumpWidget(
+      MaterialApp(navigatorKey: nav, home: _HostPage(hosted)),
+    );
+    final _HostPageState page = tester.state(find.byType(_HostPage));
+    final PageRoute<void> fullscreen = PageRouteBuilder<void>(
+      pageBuilder: (_, _, _) => const SizedBox.expand(),
+    );
+    unawaited(nav.currentState!.push(fullscreen));
+    await tester.pumpAndSettle();
+    // 被不相干的整页盖住：不接管。
+    expect(MineNoticeHost.foreground, isNull);
+
+    page.surfaceRoute = fullscreen;
+    FushiToast.showMine(msg: 'pending', status: MineToastStatus.pending);
+    FushiToast.show(msg: 'plain');
+    expect(hosted, <String>['mine:pending', 'plain']);
+
+    unawaited(
+      nav.currentState!.push(
+        RawDialogRoute<void>(pageBuilder: (_, _, _) => const SizedBox()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(MineNoticeHost.foreground, isNull);
+    // 让位期间收尾：留在页面里的那张「制卡中」也要收掉。
+    FushiToast.dismissPendingMine('雪');
+    expect(hosted.last, 'dismiss:雪');
+
+    nav.currentState!.pop();
+    await tester.pumpAndSettle();
+    expect(MineNoticeHost.foreground, isNotNull);
+
+    page.surfaceRoute = null;
+    nav.currentState!.pop();
+    await tester.pumpAndSettle();
+    expect(MineNoticeHost.foreground, isNotNull);
+  });
+
+  test('视频页把全屏路由报给提示宿主', () {
+    expect(
+      DartSource.file(
+        'lib/src/pages/implementations/video_fushi_page.dart',
+      ).bodyCode('mineNoticeSurfaceRoute'),
+      contains('_videoFullscreenRoute'),
+    );
+  });
+
   test('「制卡提示」开关先于宿主裁决', () {
     final List<MineNotice> mines = <MineNotice>[];
     final MineNoticeHost host = MineNoticeHost.claim(
@@ -150,6 +204,11 @@ class _HostPage extends StatefulWidget {
 
 class _HostPageState extends State<_HostPage>
     with MineNoticeHostState<_HostPage> {
+  ModalRoute<Object?>? surfaceRoute;
+
+  @override
+  ModalRoute<Object?>? get mineNoticeSurfaceRoute => surfaceRoute;
+
   @override
   void showHostedMineNotice(MineNotice notice) =>
       widget.hosted.add('mine:${notice.message}');

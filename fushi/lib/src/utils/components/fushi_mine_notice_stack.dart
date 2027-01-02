@@ -125,6 +125,14 @@ final class MineNoticeHost {
     return null;
   }
 
+  /// 在**所有**宿主里收起 [term] 还挂着的「制卡中」，不只前台那个：说「制卡中」时页面在
+  /// 前台，收尾时可能已被对话框盖住，只找前台宿主就会漏掉它那张。
+  static void dismissPendingEverywhere(String term) {
+    for (final MineNoticeHost host in _hosts.toList()) {
+      host.dismissPending(term);
+    }
+  }
+
   /// 撤销登记（可重复调用）。
   void release() => _hosts.remove(this);
 }
@@ -136,6 +144,10 @@ final class MineNoticeHost {
 /// 弹出对话框 / 底部弹层这类非不透明路由时，页面仍在台上、[TickerMode] 仍开着，但它已不是
 /// 最顶层：提示照常落根 overlay，显示在弹窗之上，而不是画进被遮罩压暗的页面里。页面**自己的**
 /// 嵌套 navigator（如视频页的查词弹窗栈）不影响本页路由，查词 / 制卡时提示仍落本页。
+///
+/// 页面把画面（连同它画提示的那一层）搬到**另一条路由**时（视频全屏），经
+/// [mineNoticeSurfaceRoute] 报出那条路由，前台判据改看它：本页自己的路由此时被不透明的
+/// 全屏路由盖着，既不是栈顶、[TickerMode] 也关着（BUG-7127）。
 mixin MineNoticeHostState<T extends StatefulWidget> on State<T> {
   MineNoticeHost? _mineNoticeHost;
   ModalRoute<Object?>? _mineNoticeRoute;
@@ -143,6 +155,9 @@ mixin MineNoticeHostState<T extends StatefulWidget> on State<T> {
 
   /// 不在树上（[deactivate] 之后，含 [dispose] 拆控制器的那一段）时不接管。
   bool _mineNoticeInTree = true;
+
+  /// 画面此刻搬去的路由；画面就在本页路由里时为 null。
+  ModalRoute<Object?>? get mineNoticeSurfaceRoute => null;
 
   /// 本页显示一条制卡结果（已过「制卡提示」开关）。
   void showHostedMineNotice(MineNotice notice);
@@ -153,11 +168,12 @@ mixin MineNoticeHostState<T extends StatefulWidget> on State<T> {
   /// 本页显示一条普通短提示。
   void showHostedNotice(HostedNotice notice);
 
-  bool _mineNoticeHostOnTop() =>
-      mounted &&
-      _mineNoticeInTree &&
-      _mineNoticeTickerEnabled &&
-      (_mineNoticeRoute?.isCurrent ?? true);
+  bool _mineNoticeHostOnTop() {
+    if (!mounted || !_mineNoticeInTree) return false;
+    final ModalRoute<Object?>? surface = mineNoticeSurfaceRoute;
+    if (surface != null) return surface.isCurrent;
+    return _mineNoticeTickerEnabled && (_mineNoticeRoute?.isCurrent ?? true);
+  }
 
   @override
   void initState() {

@@ -1838,8 +1838,11 @@
   "video_youtube_invalid_subscription": "Inserisci il link di un canale o di una playlist YouTube.",
   "video_youtube_no_updates": "Ancora nessun video in questo feed.",
   "video_youtube_reset": "Cancellare le iscrizioni salvate e i contrassegni dei video visti?",
+  "video_youtube_service_unavailable": "YouTube subscription service is temporarily unavailable (HTTP $code). Try again later.",
   "video_youtube_subscribe": "Aggiungi un'iscrizione YouTube",
   "video_youtube_subscribe_hint": "Incolla il link di un canale o di una playlist YouTube per vederne qui gli ultimi 15 video. Non serve accedere.",
+  "video_youtube_subscription_not_found": "Could not find that YouTube channel or playlist. Check the link and try again.",
   "video_youtube_subscriptions": "Iscrizioni",
+  "video_youtube_timeout": "Timed out connecting to YouTube. Check your connection and try again.",
   "video_youtube_unsubscribe": "Annulla iscrizione"
 }

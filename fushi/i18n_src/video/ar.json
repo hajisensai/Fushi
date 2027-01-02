@@ -1838,8 +1838,11 @@
   "video_youtube_invalid_subscription": "أدخل رابط قناة أو قائمة تشغيل على YouTube.",
   "video_youtube_no_updates": "لا توجد فيديوهات في هذه الخلاصة بعد.",
   "video_youtube_reset": "مسح الاشتراكات المحفوظة وعلامات المشاهدة؟",
+  "video_youtube_service_unavailable": "YouTube subscription service is temporarily unavailable (HTTP $code). Try again later.",
   "video_youtube_subscribe": "إضافة اشتراك YouTube",
   "video_youtube_subscribe_hint": "ألصق رابط قناة أو قائمة تشغيل على YouTube لرؤية أحدث 15 فيديو منها هنا. لا يلزم تسجيل الدخول.",
+  "video_youtube_subscription_not_found": "Could not find that YouTube channel or playlist. Check the link and try again.",
   "video_youtube_subscriptions": "الاشتراكات",
+  "video_youtube_timeout": "Timed out connecting to YouTube. Check your connection and try again.",
   "video_youtube_unsubscribe": "إلغاء الاشتراك"
 }

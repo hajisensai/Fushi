@@ -182,6 +182,70 @@ namespace flutter_inappwebview_plugin
     }
   }
 
+  void WebViewEnvironment::ClearCacheForWebView(
+    const wil::com_ptr<ICoreWebView2>& webView,
+    const bool includeDiskFiles,
+    std::function<void(HRESULT)> completionHandler)
+  {
+    if (!includeDiskFiles) {
+      if (completionHandler) {
+        completionHandler(E_NOTIMPL);
+      }
+      return;
+    }
+    if (!webView) {
+      if (completionHandler) {
+        completionHandler(E_POINTER);
+      }
+      return;
+    }
+
+    wil::com_ptr<ICoreWebView2_13> webView13;
+    HRESULT hr = webView->QueryInterface(IID_PPV_ARGS(&webView13));
+    if (failedAndLog(hr)) {
+      if (completionHandler) {
+        completionHandler(hr);
+      }
+      return;
+    }
+
+    wil::com_ptr<ICoreWebView2Profile> profile;
+    hr = webView13->get_Profile(&profile);
+    if (failedAndLog(hr) || !profile) {
+      if (completionHandler) {
+        completionHandler(FAILED(hr) ? hr : E_FAIL);
+      }
+      return;
+    }
+
+    wil::com_ptr<ICoreWebView2Profile2> profile2;
+    hr = profile->QueryInterface(IID_PPV_ARGS(&profile2));
+    if (failedAndLog(hr)) {
+      if (completionHandler) {
+        completionHandler(hr);
+      }
+      return;
+    }
+
+    const COREWEBVIEW2_BROWSING_DATA_KINDS dataKinds =
+      COREWEBVIEW2_BROWSING_DATA_KINDS_DISK_CACHE |
+      COREWEBVIEW2_BROWSING_DATA_KINDS_CACHE_STORAGE;
+    hr = profile2->ClearBrowsingData(
+      dataKinds,
+      Callback<ICoreWebView2ClearBrowsingDataCompletedHandler>(
+        [completionHandler](HRESULT errorCode) -> HRESULT
+        {
+          failedLog(errorCode);
+          if (completionHandler) {
+            completionHandler(errorCode);
+          }
+          return S_OK;
+        }).Get());
+    if (failedAndLog(hr) && completionHandler) {
+      completionHandler(hr);
+    }
+  }
+
   WebViewEnvironment::~WebViewEnvironment()
   {
     debugLog("dealloc WebViewEnvironment");

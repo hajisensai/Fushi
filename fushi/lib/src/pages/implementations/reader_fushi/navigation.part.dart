@@ -467,6 +467,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     _readLedger.leave();
     // BUG-1231 / TODO-1309：新导航先作废上一代的章内精确定位。
     _preciseLocateQueue.clear();
+    _selection.resetHoverAnchor();
     _viewport.holdRestoredAnchor = false;
     // 代际 +1、换章号与恢复目标、可信位置换成目标、挂遮罩、武装看门狗、换等待句柄
     // 全在位置机一次完成。句尾锚只属于显式带它的这次导航（TODO-1308 问题②），

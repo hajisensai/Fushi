@@ -1065,6 +1065,9 @@ class _AppleMorphDestination extends StatelessWidget {
           child: FushiFocusTarget(
             id: id,
             focusNode: focusNode,
+            focusShape: RoundedSuperellipseBorder(
+              borderRadius: BorderRadius.circular(radius),
+            ),
             child: ExcludeFocus(
               child: FushiPlainButton(
                 onPressed: onSelect,
@@ -1178,7 +1181,12 @@ class _AppleTabCell extends StatelessWidget {
         excludeFromSemantics: true,
         child: MouseRegion(
           cursor: SystemMouseCursors.click,
-          child: FushiFocusTarget(id: id, focusNode: focusNode, child: cell),
+          child: FushiFocusTarget(
+            id: id,
+            focusNode: focusNode,
+            focusShape: const StadiumBorder(),
+            child: cell,
+          ),
         ),
       ),
     );

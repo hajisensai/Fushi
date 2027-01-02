@@ -86,7 +86,7 @@ ImportCarrier _classify(String path) => classifyImportCarrier(
   path,
   isDirectory: (String pth) => Directory(pth).existsSync(),
   isImageArchive: MangaModule.isImageArchive,
-  directoryHasPageImages: MangaModule.directoryHasPageImages,
+  directoryHasPageImages: mangaDirectoryHasPageImagesSync,
   directoryCarrierFileCount: MangaModule.directoryCarrierFileCount,
   directoryMokuroFileCount: MangaModule.directoryMokuroFileCount,
 );

@@ -3826,7 +3826,8 @@ function fushiComputeResizedSize(start, delta, zoom, bounds) {
 const FUSHI_RESIZE_GRIP_SIZE = 18;
 
 // 跳转条画在弹窗外面（popup.js fushiNavOutside 算落点、画）：与把手同一时机跟着弹窗走，挂在同一个
-// 父节点上，不进弹窗的滚动区、不盖正文。四周没地方时 popup.js 自己改画进弹窗里单独一行。
+// 父节点上，不进弹窗的滚动区、不盖正文。四周没地方时弹窗让出一条（fushiNavYield = 让掉的高，视口 px）。
+let fushiNavYield = 0;
 function fushiSyncNavRail() {
   const nav = window.fushiNavOutside;
   if (!fushiHost || !nav) return;
@@ -3838,7 +3839,14 @@ function fushiSyncNavRail() {
     card: { left: r.left, top: r.top, width: r.width, height: r.height },
     area: { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight },
     avoid: word ? { left: word.x, top: word.y, width: word.width || 0, height: word.height || 0 } : null,
-    onChange: fushiSyncNavRail,
+    // 让过位的先按没让位的高度重新落点，再决定还要不要让。
+    onChange: () => { if (fushiNavYield > 0 && !fushiUserResizedPopup) fushiApplyPlacement(); else fushiSyncNavRail(); },
+    onYield: (card) => {
+      const zoom = parseFloat(fushiHost.style.zoom) || 1;
+      fushiNavYield += r.height - card.height;
+      fushiHost.style.maxHeight = (card.height / zoom) + 'px';
+      fushiHost.style.top = (card.top / zoom) + 'px';
+    },
   });
   const rail = fushiNavRailHost();
   if (!rail) return;
@@ -3916,7 +3924,8 @@ function fushiInstallResizeDrag(grip) {
     const z = box.zoom > 0 ? box.zoom : 1;
     const baseW = parseFloat(fushiHost.style.width) || 0;
     // 当前基准高度：host 渲染高÷zoom（style.maxHeight 可能是 min()/px/未设 → 用真实 rect 最稳）。
-    const baseH = fushiHost.getBoundingClientRect().height / z;
+    // 给跳转条让掉的那一截也是用户的尺寸，要算回来。
+    const baseH = (fushiHost.getBoundingClientRect().height + fushiNavYield) / z;
     fushiResizeDrag = {
       startX: x, startY: y, baseW: baseW, baseH: baseH, zoom: z,
       moved: false,
@@ -3943,7 +3952,10 @@ function fushiInstallResizeDrag(grip) {
       { dx: x - d.startX, dy: y - d.startY },
       d.zoom, d.bounds);
     fushiHost.style.width = size.width + 'px';
+    d.height = size.height;
     fushiHost.style.maxHeight = size.height + 'px';
+    fushiHost.style.top = (fushiResizeBox.top / d.zoom) + 'px';
+    fushiNavYield = 0;
     fushiPositionResizeGrip();
     fushiScheduleRelayoutPopupContent();
   };
@@ -3956,7 +3968,7 @@ function fushiInstallResizeDrag(grip) {
     // 松手再铺一次（拖动中按帧合并的那次可能还没跑，最终宽度必须落实）。
     fushiRelayoutPopupContent();
     const w = parseFloat(fushiHost.style.width);
-    const h = parseFloat(fushiHost.style.maxHeight);
+    const h = d.height;
     if (w > 0 && h > 0) fushiSendPopupSize(w, h);
   };
   grip.addEventListener('pointerdown', (e) => {
@@ -4421,6 +4433,7 @@ function fushiApplyPlacement() {
   fushiHost.style.maxHeight = fushiHostBaseMaxHeight
       ? 'min(' + fushiHostBaseMaxHeight + ', ' + (sideMax / zoom) + 'px)'
       : (sideMax / zoom) + 'px';
+  fushiNavYield = 0;
   fushiHost.style.left = (pos.left / zoom) + 'px';
   fushiHost.style.top = (pos.top / zoom) + 'px';
   // Phase D：记录本次落点的视口可用空间夹取上下文（视口坐标；host fixed，pos.* 即视口系），

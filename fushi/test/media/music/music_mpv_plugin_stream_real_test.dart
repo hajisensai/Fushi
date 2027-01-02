@@ -14,6 +14,7 @@ import 'package:fushi_music/fushi_music.dart' show MusicPluginStream;
 import 'package:media_kit/media_kit.dart';
 
 import '../../helpers/bundled_libmpv.dart';
+import '../../helpers/real_until.dart';
 
 /// 在线插件曲目在**真 libmpv** 上的取流边界：取流失败直接抛、连切时晚回来的取流作废、
 /// 取流期间旧曲停掉且不冒充新曲上报位置、流地址 403 原位重取、预排下一首到期前重取。
@@ -53,18 +54,13 @@ class _Recorder {
   final List<MusicBackendEvent> events = <MusicBackendEvent>[];
   late final StreamSubscription<MusicBackendEvent> _sub;
 
-  Future<void> waitFor(
-    bool Function() done, {
-    Duration timeout = const Duration(seconds: 15),
-  }) async {
-    final Stopwatch sw = Stopwatch()..start();
-    while (!done()) {
-      if (sw.elapsed > timeout) {
-        throw TimeoutException('condition not met; events: $events');
-      }
-      await Future<void>.delayed(const Duration(milliseconds: 20));
-    }
-  }
+  Future<void> waitFor(bool Function() done, {Duration? timeout}) => untilReal(
+    done,
+    what: 'mpv 事件条件成立',
+    timeout: timeout,
+    interval: const Duration(milliseconds: 20),
+    state: () => '$events',
+  );
 
   bool positionPast(Duration d) => events.any(
     (MusicBackendEvent e) => e is MusicBackendPosition && e.position > d,

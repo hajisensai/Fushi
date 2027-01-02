@@ -1838,8 +1838,11 @@
   "video_youtube_invalid_subscription": "Nhập liên kết kênh hoặc danh sách phát YouTube.",
   "video_youtube_no_updates": "Nguồn đăng ký này chưa có video.",
   "video_youtube_reset": "Xóa các đăng ký đã lưu và dấu đã xem?",
+  "video_youtube_service_unavailable": "YouTube subscription service is temporarily unavailable (HTTP $code). Try again later.",
   "video_youtube_subscribe": "Thêm đăng ký YouTube",
   "video_youtube_subscribe_hint": "Dán liên kết kênh hoặc danh sách phát YouTube để xem 15 video mới nhất tại đây. Không cần đăng nhập.",
+  "video_youtube_subscription_not_found": "Could not find that YouTube channel or playlist. Check the link and try again.",
   "video_youtube_subscriptions": "Đăng ký",
+  "video_youtube_timeout": "Timed out connecting to YouTube. Check your connection and try again.",
   "video_youtube_unsubscribe": "Hủy đăng ký"
 }

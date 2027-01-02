@@ -157,7 +157,8 @@ cp "$build_dir/src/include/libplacebo/config.h" "$output_dir/include/libplacebo/
 rm -f "$output_dir/include/libplacebo/config.h.in"
 cp "$source_dir/LICENSE" "$output_dir/LICENSE.libplacebo"
 
-mapfile -t bundled_dlls < <(find "$output_dir/bin" -maxdepth 1 -type f -name '*.dll' -printf '%f\n' | sort)
+bundled_dlls=()
+while IFS= read -r line; do bundled_dlls+=("$line"); done < <(find "$output_dir/bin" -maxdepth 1 -type f -name '*.dll' -printf '%f\n' | sort)
 if [[ ${#bundled_dlls[@]} -ne 1 || "${bundled_dlls[0]}" != libplacebo-*.dll ]]; then
   echo "Expected exactly one libplacebo DLL, got: ${bundled_dlls[*]:-(none)}" >&2
   exit 1

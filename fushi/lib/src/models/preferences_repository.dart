@@ -417,6 +417,9 @@ class PreferencesRepository extends ChangeNotifier
 
   final FushiDatabase _db;
 
+  /// 判断本仓库的偏好缓存是否落在 [db] 这条连接上（只供生命周期收尾核对归属）。
+  bool usesDatabase(FushiDatabase db) => identical(_db, db);
+
   /// 只允许从可写的当前配置发起回收；引擎在写锁内另核对所有持久配置。
   Future<void> reclaimAudioCopies({
     required Directory directory,

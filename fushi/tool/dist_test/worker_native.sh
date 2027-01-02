@@ -80,7 +80,7 @@ export FUSHI_HEAVY=off
 pid=
 trap '[ -n "$pid" ] && wp_kill "$pid"; wp_work_end "$state"; wp_exit 143' TERM INT HUP
 wp_work_begin "$state" native
-wp_spawn "${run[@]}" 2>&1 < /dev/null
+wp_spawn --merge-stderr "${run[@]}" < /dev/null
 pid=$wp_child
 wp_holder "$state" native "$pid"
 wp_wait "$pid"

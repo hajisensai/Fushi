@@ -6,6 +6,6 @@
   - `literal_slice_ratchet_guard_test`：`text_split_anchor_remap_test.dart:86`、`book_import_dialog_text_chapter_rule_test.dart:70`、`txt_reimport_position_test.dart:122` 各有 1 处按文本锚切片。
   - `git_entry_env_test`：`fushi/tool/test_flow/heavy_scope_rule.dart:32` 的局部变量叫 `git`，与同文件第 79 行转发 git 参数的函数 `git` 同名，被守卫当成「包装没有被直接调用」。
   - `flutter analyze`：`fushi/tool/test_flow/heavy_scope_rule.dart:59` 直接用 `Isolate.run`；`fushi/test/tools/compile_break_test.dart:38` 不必要的双引号。
-- **[ ] ① 未修复** —
-- **[ ] ② 未加自动化测试** — 现有守卫就是测试，修好即绿。
+- **[x] ① 已修复** — `c26934f8e4f` 在 `ctl_discovery_stream_routes_test.dart` 补了条件撤销测试，验证标为读完或同键换书后保留现有记录。路由两处改读 `discoveryHostProvider`，三个文本定位测试改用标记拆分。`heavy_scope_rule.dart` 的局部路径改名为 `gitDir`，直接等待异步路径查询，移除 `Isolate.run`。`compile_break_test.dart` 改用单引号。
+- **[x] ② 已有自动化检查** — [develop 的 CI 运行 53229350504](https://github.com/hajisensai/Fushi/actions/runs/53229350504)（`33c23fa9f61`）的静态分析和全部测试分片通过。
 - **备注**：#6238 自己带的红（托盘面板直取 `themeNotifier`、多余导入、就绪判断）已在该 PR 内修掉，不在此列。

@@ -157,18 +157,13 @@ class _Recorder {
       <({int at, MusicBackendEvent event})>[];
   late final StreamSubscription<MusicBackendEvent> _sub;
 
-  Future<void> waitFor(
-    bool Function() done, {
-    Duration timeout = const Duration(seconds: 15),
-  }) async {
-    final Stopwatch sw = Stopwatch()..start();
-    while (!done()) {
-      if (sw.elapsed > timeout) {
-        throw TimeoutException('condition not met; events: $events');
-      }
-      await Future<void>.delayed(const Duration(milliseconds: 20));
-    }
-  }
+  Future<void> waitFor(bool Function() done, {Duration? timeout}) => untilReal(
+    done,
+    what: 'mpv 事件条件成立',
+    timeout: timeout,
+    interval: const Duration(milliseconds: 20),
+    state: () => '$events',
+  );
 
   int count<T extends MusicBackendEvent>() =>
       events.where((e) => e.event is T).length;
@@ -1100,14 +1095,13 @@ void main() {
   Future<void> pollUntil(
     Future<bool> Function() ok,
     String what, {
-    Duration timeout = const Duration(seconds: 10),
-  }) async {
-    final Stopwatch sw = Stopwatch()..start();
-    while (!await ok()) {
-      if (sw.elapsed > timeout) fail('timed out: $what');
-      await Future<void>.delayed(const Duration(milliseconds: 20));
-    }
-  }
+    Duration? timeout,
+  }) => untilRealAsync(
+    ok,
+    what: what,
+    timeout: timeout,
+    interval: const Duration(milliseconds: 20),
+  );
 
   test(
     '独占输出：暂停即交还设备（音轨取消选中、AO 关闭、位置不动、不判播完），恢复后原位接着放',

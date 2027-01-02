@@ -271,12 +271,8 @@ void main() {
 
     for (final (String path, String signature) in <(String, String)>[
       (
-        'lib/src/pages/base_source_page.dart',
-        'Widget _buildLoadingPlaceholder(',
-      ),
-      (
-        'lib/src/pages/implementations/dictionary_page_mixin.dart',
-        'Widget buildPopupLoadingPlaceholder(',
+        'lib/src/pages/implementations/dictionary_popup_layer.dart',
+        'Widget buildLookupSearchPlaceholder(',
       ),
       (
         'lib/src/pages/implementations/popup_dictionary_page.dart',
@@ -294,6 +290,27 @@ void main() {
           RegExp(r'(?<![.\w])Positioned(\.fromRect)?\(').hasMatch(body),
           isFalse,
           reason: '查词卡 / 占位卡不得用裸 Positioned 落位，否则键盘弹起时被盖住',
+        );
+      });
+    }
+
+    for (final (String path, String signature) in <(String, String)>[
+      (
+        'lib/src/pages/base_source_page.dart',
+        'Widget _buildLoadingPlaceholder(',
+      ),
+      (
+        'lib/src/pages/implementations/dictionary_page_mixin.dart',
+        'Widget buildPopupLoadingPlaceholder(',
+      ),
+    ]) {
+      test('$signature（$path）委托共享 buildLookupSearchPlaceholder 落位', () {
+        final String body = methodBody(read(path), signature);
+        expect(body, contains('buildLookupSearchPlaceholder('));
+        expect(
+          RegExp(r'(?<![.\w])Positioned(\.fromRect)?\(').hasMatch(body),
+          isFalse,
+          reason: '两车道搜索占位卡必须共用 buildLookupSearchPlaceholder，不得各写裸 Positioned',
         );
       });
     }

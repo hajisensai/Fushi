@@ -27,6 +27,7 @@ import 'package:fushi_engine/srs/srs_mining_target.dart';
 import 'package:fushi_engine/stats/study_goal_language.dart'
     show StudyGoalUnitChoice;
 import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/models/theme_notifier.dart' show buildEinkColorScheme;
 import 'package:fushi/src/leaderboard/leaderboard_service.dart';
 import 'package:fushi/src/pages/implementations/collections_page.dart';
 import 'package:fushi/src/pages/implementations/home_pending_cards_notice.dart';
@@ -95,6 +96,7 @@ import '../helpers/pump_real_until.dart';
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/fushi_icon_fonts.dart';
 import '../helpers/home_widget_gallery.dart';
+import '../helpers/home_widget_stat.dart';
 import '../helpers/test_platform_services.dart';
 
 import '../helpers/video_progress_seed.dart';
@@ -1208,6 +1210,61 @@ void main() {
     );
   });
 
+  testWidgets('墨水屏窄网格默认 2×3：「继续」长标题内层主卡不被裁切且完全落在横滑行上方（#6350）', (
+    WidgetTester tester,
+  ) async {
+    useSize(tester, const Size(390, 844));
+    final ThemeData einkTheme = buildFushiThemeData(
+      scheme: buildEinkColorScheme(Brightness.light),
+      textTheme: Typography.material2021().black,
+      eink: true,
+      shell: const FushiShellTheme(contentLayout: ShellContentLayout.grid),
+    );
+    final Widget app = ProviderScope(
+      overrides: <Override>[
+        platformServicesProvider.overrideWithValue(platformServices),
+        ankiRepositoryProvider.overrideWithValue(ankiRepository),
+        appProvider.overrideWith((ref) => appModel),
+        ...bookStreamOverrides(
+          books: <MediaItem>[
+            readingBook('long-1', '这是一个在手机窄屏上会换行到两行的非常长的书名标题示例', position: 42),
+            readingBook('second', '第二本在读书', position: 20),
+          ],
+          lastReadAt: const <String, int>{'long-1': 2, 'second': 1},
+        ),
+      ],
+      child: TranslationProvider(
+        child: MaterialApp(
+          theme: einkTheme,
+          home: Scaffold(
+            body: HomeDashboardPage(
+              videoRepo: VideoBookRepository(db),
+              serverContinueLoader: () async =>
+                  const <ServerContinueCandidate>[],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpWidget(app);
+    await pumpDashboard(tester);
+
+    expect(tester.takeException(), isNull);
+    expect(gridKind(tester), HomeGridKind.compact);
+    expect(hero(), findsOneWidget);
+    expect(
+      find.ancestor(of: hero(), matching: find.byType(HomeWidgetOverflowClip)),
+      findsNothing,
+    );
+    final Rect cell = tester.getRect(find.byKey(continueCardKey));
+    final Rect heroRect = tester.getRect(heroCard());
+    final Rect rowRect = tester.getRect(
+      find.byKey(const ValueKey<String>('home-continue-row')),
+    );
+    expect(heroRect.bottom, lessThanOrEqualTo(rowRect.top + 0.01));
+    expect(heroRect.bottom, lessThanOrEqualTo(cell.bottom + 0.01));
+  });
+
   testWidgets('「今日」宽格：今日字数大字 + 今日时长', (WidgetTester tester) async {
     useSize(tester, const Size(1280, 900));
     // 今天读 800 字 / 10 分钟（seedSampleData）。
@@ -1289,6 +1346,52 @@ void main() {
       find.descendant(of: details, matching: find.byType(HomeWidgetStat)),
       findsAtLeastNWidgets(5),
     );
+  });
+
+  testWidgets('Week and Today stats keep German durations and nonzero order', (
+    WidgetTester tester,
+  ) async {
+    LocaleSettings.setLocale(AppLocale.de);
+    useSize(tester, const Size(1080, 900));
+    await storeHomeLayout(
+      wide: const <HomeWidgetItem>[
+        HomeWidgetItem(HomeWidgetKind.week, HomeWidgetSize(2, 2)),
+        HomeWidgetItem(HomeWidgetKind.today, HomeWidgetSize(3, 2)),
+      ],
+    );
+    const int time = (12 * 60 + 34) * 60000;
+    await seedLegacyReading(
+      title: 'Buch',
+      dateKey: FushiTimeFormat.dayKey(DateTime.now()),
+      charsRead: 7000,
+      timeMs: time,
+    );
+    await tester.pumpWidget(buildApp());
+    await pumpDashboard(tester);
+    expect(tester.takeException(), isNull);
+
+    final Finder week = find.byKey(const ValueKey<String>('home-week-card'));
+    final Finder total = find.byKey(const ValueKey<String>('home-week-total'));
+    expect(tester.getSize(total).width, greaterThan(0));
+    for (final String key in <String>['home-week-average', 'home-week-time']) {
+      final Finder cell = find.byKey(ValueKey<String>(key));
+      expectWholeStat(tester, cell, week);
+      expect(
+        tester.getRect(cell).left,
+        greaterThanOrEqualTo(tester.getRect(total).right - 0.5),
+      );
+    }
+    final Finder details = find.byKey(
+      const ValueKey<String>('home-today-details'),
+    );
+    final HomeWidgetStatGrid grid = tester.widget<HomeWidgetStatGrid>(details);
+    expect(grid.stats.first.value, formatStatTime(time));
+    expect(grid.stats[1].label, t.stat_streak);
+    final Finder first = find
+        .descendant(of: details, matching: find.byType(HomeWidgetStat))
+        .first;
+    expect(tester.widget<HomeWidgetStat>(first).value, formatStatTime(time));
+    expectWholeStat(tester, first, details);
   });
 
   testWidgets('关掉视频模块后，「今日」明细不再列观看时长', (WidgetTester tester) async {

@@ -38,6 +38,7 @@ import {
 } from 'node:fs';
 import { homedir, hostname } from 'node:os';
 import { basename, dirname, join } from 'node:path';
+import { runCli } from './env_proxy.mjs';
 import { aggregateDetail, loadPriceIndex, resolvePrices } from './agent_usage_detail.mjs';
 
 const DAY_MS = 86400 * 1000;
@@ -390,9 +391,4 @@ async function main() {
   if (args.detail) await uploadDetail(args, cfg);
 }
 
-if (import.meta.url === new URL(process.argv[1], 'file://').href || process.argv[1]?.endsWith('claude_usage_upload.mjs')) {
-  main().catch((e) => {
-    console.error(String(e.message || e));
-    process.exit(1);
-  });
-}
+await runCli(import.meta.url, main);

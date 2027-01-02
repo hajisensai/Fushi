@@ -37,6 +37,14 @@
 #       from 2026-10-25) and 11 kernels (3.4 GB). The most recently used
 #       DIST_FLUTTER_BUILD_KEEP / DIST_TEST_CACHE_KEEP stay; anything removed
 #       is rebuilt by Flutter when needed.
+#   bundles <state>
+#       Has the next `flutter test` of each package make its asset bundle
+#       (build/unit_test_assets) anew when what goes into one may have changed
+#       since the last prepare: the files there are, by name, the pubspecs, or
+#       the locked packages. flutter_tools (commands/test.dart _needsRebuild)
+#       sees an added or a newer file by itself, but neither one that is gone
+#       nor another package version, and a prepare's `git clean` keeps build/:
+#       a suite then passes against the assets of another snapshot.
 #   sweep [<checkout>...]
 #       Removes what nothing used for DIST_CACHE_UNUSED_DAYS (2) days: in
 #       each checkout (default: this account's worker checkouts) the caches
@@ -295,6 +303,10 @@ case "$verb" in
     check_key "$key"
     shift 3
     ;;
+  bundles)
+    [ $# -eq 2 ] || die "usage: bundles <state>"
+    state=$2
+    ;;
   flutter-caches)
     [ $# -eq 2 ] || die "usage: flutter-caches <app dir>"
     app=$2
@@ -303,7 +315,7 @@ case "$verb" in
     shift
     minutes=$(( ${DIST_CACHE_UNUSED_DAYS:-2} * 1440 ))
     ;;
-  *) die "usage: worker_cache.sh native|native-restore|native-store|warm|flutter-caches|sweep ..." ;;
+  *) die "usage: worker_cache.sh native|native-restore|native-store|warm|flutter-caches|bundles|sweep ..." ;;
 esac
 
 case "$verb" in
@@ -353,6 +365,18 @@ case "$verb" in
       "${DIST_FLUTTER_BUILD_KEEP:-$keep_builds}" '^[0-9a-f]{32}$'
     prune_matching "$app/build/test_cache/build" \
       "${DIST_TEST_CACHE_KEEP:-$keep_kernels}" '^[0-9a-f]{32}\.cache\.dill\.track\.dill$'
+    ;;
+  bundles)
+    # No bundle is made of Dart sources, and those come and go all the time.
+    key=$({
+      git ls-files -- . ':(exclude,glob)**/*.dart' ':(exclude,top)docs'
+      git ls-files -s -- ':(glob)**/pubspec.yaml' ':(glob)**/pubspec.lock' ci/patches
+    } | git hash-object --stdin)
+    if [ "$(cat "$state/bundles.key" 2>/dev/null || true)" != "$key" ]; then
+      rm -f fushi/build/unit_test_assets/AssetManifest.bin \
+        packages/*/build/unit_test_assets/AssetManifest.bin
+      echo "$key" > "$state/bundles.key"
+    fi
     ;;
   sweep)
     # One at a time; the lock of one that was killed is taken over.

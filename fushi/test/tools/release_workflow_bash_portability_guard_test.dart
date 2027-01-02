@@ -9,6 +9,12 @@
 // 发布任务会再次崩。
 //
 // 纯 dart:io，不依赖 Flutter 运行时；从 fushi/ 向上找仓库根。
+//
+// flock(1) 那条递归列下面四棵树：
+// tests-for-changes: fushi/test/tools/**
+// tests-for-changes: fushi/tool/dist_test/**
+// tests-for-changes: fushi/tool/sched/**
+// tests-for-changes: fushi/tool/test_flow/**
 
 import 'dart:io';
 
@@ -45,6 +51,17 @@ final RegExp _bashOnlyBuiltinRe = RegExp(r'\b(mapfile|readarray)\b');
 // 不误伤 in_keep 里安全的 `[ "$k" = "$target" ] && return 0`（函数末尾非管道）。
 // 逐行剥掉注释（`#` 后内容）再匹配，避免误伤本注释块里引用的惯用法字面量。
 final RegExp _terminalTestEmitRe = RegExp(r'\]\s*&&\s*(echo|printf)\b');
+
+/// 命令位置上的 flock(1)：行首、引号或 `;` `&` `|` 之后，带参数。perl 的 `flock($f, …)` 不是。
+final RegExp _flockCommandRe = RegExp(
+  r'''(?:^|[;&|({'"`])\s*flock\s+(?:-|\d|["'$])''',
+);
+
+/// 这份测试只在 Linux 上加载。
+final RegExp _linuxOnlyRe = RegExp(
+  r'''^@TestOn\(['"]linux['"]\)''',
+  multiLine: true,
+);
 
 void main() {
   final root = _repoRoot();
@@ -142,6 +159,8 @@ void main() {
       ('release-desktop.yml', 'testflight'),
       ('build-multiplatform.yml', 'macos'),
       ('build-multiplatform.yml', 'ios'),
+      // 「Run package tests」由自己的 Mac 代跑（tool/test_flow/shared_jobs.dart）。
+      ('main.yml', 'package-tests'),
     ];
     final RegExp setU = RegExp(r'^\s*set\s+-[a-zA-Z]*u', multiLine: true);
     final RegExp emptyArrayInit = RegExp(r'\b([A-Za-z_][A-Za-z0-9_]*)=\(\)');
@@ -226,4 +245,49 @@ void main() {
       }
     },
   );
+
+  // BUG-7115：macOS 没有 flock(1)，脚本没查退出码时不锁也照样往下跑。
+  test('调度器 / 派发 / 测试流程和它们的用例不得调用 flock(1)', () {
+    for (final String bad in <String>[
+      r'exec 9>"$0"; flock 9; touch x',
+      r'flock -n "$lock" true',
+    ]) {
+      expect(_flockCommandRe.hasMatch(bad), isTrue, reason: bad);
+    }
+    expect(_flockCommandRe.hasMatch(r'exit(flock($f, LOCK_EX))'), isFalse);
+    final List<String> bad = <String>[];
+    int scanned = 0;
+    for (final String dir in <String>[
+      'tool/sched',
+      'tool/test_flow',
+      'tool/dist_test',
+      'test/tools',
+    ]) {
+      for (final FileSystemEntity e in Directory(
+        '${root.path}/fushi/$dir',
+      ).listSync(recursive: true)) {
+        final String path = e.path.replaceAll(r'\', '/');
+        if (e is! File || !RegExp(r'\.(?:dart|sh)$').hasMatch(path)) continue;
+        // 本文件里的是样例。
+        if (path.endsWith(
+          'release_workflow_bash_portability_guard_test.dart',
+        )) {
+          continue;
+        }
+        final String source = e.readAsStringSync();
+        if (_linuxOnlyRe.hasMatch(source)) continue;
+        scanned++;
+        for (final String line in source.split('\n')) {
+          if (line.trimLeft().startsWith(RegExp('//|#'))) continue;
+          if (_flockCommandRe.hasMatch(line)) bad.add('$path: ${line.trim()}');
+        }
+      }
+    }
+    expect(scanned, greaterThan(100));
+    expect(
+      bad,
+      isEmpty,
+      reason: '用 perl 的 flock(2)，写法见 tool/dist_test/worker_slot.sh 的 take.lock',
+    );
+  });
 }

@@ -64,11 +64,9 @@ import 'package:fushi/src/shortcuts/mouse_binding_dispatch.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/pages/implementations/stat_activity.dart';
-import 'package:fushi/src/utils/components/fushi_deferred_loading.dart';
 import 'package:fushi/src/lookup/lookup_audio_playback.dart';
 import 'package:fushi/src/utils/misc/lookup_auto_read_coordinator.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi_engine/sync/lookup_query.dart';
@@ -76,15 +74,11 @@ import 'package:fushi/src/srs/lookup_event_recorder.dart';
 import 'package:fushi/src/srs/srs_providers.dart'
     show ensureSrsMiningTargetReadable;
 
+export 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart'
+    show kLookupSearchPlaceholderKey;
+
 // 弹窗条目统一为共享的 [DictionaryPopupEntry]（见 dictionary_popup_controller.dart）；
 // 旧的 NestedPopupEntry / _PopupStackItem 两份重复类型已收口为它一个。
-
-/// 搜索期加载占位卡（[DictionaryPageMixin.buildPopupLoadingPlaceholder]）在宿主 Stack
-/// 里的稳定身份 key。与 reader 车道 `base-source-popup-loading-placeholder` 同用途，
-/// 也是 BUG-1364 行为测试定位该层的锚点。
-const ValueKey<String> kLookupSearchPlaceholderKey = ValueKey<String>(
-  'mixin-popup-loading-placeholder',
-);
 
 /// [DictionaryPageMixin.buildNestedPopupLayer] 的「在释义里点词 → 叠一层子查词」入口。
 ///
@@ -1598,6 +1592,7 @@ mixin DictionaryPageMixin {
       key: ObjectKey(entry),
       controller: controller,
       entry: entry,
+      shortcutListenable: mixinAppModel.shortcutRegistry,
       builder: () => _buildNestedPopupLayerFor(
         entry: entry,
         index: index,
@@ -1622,6 +1617,7 @@ mixin DictionaryPageMixin {
     required Widget Function(Widget child)? wrapContent,
   }) {
     // 真实空结果收成「未找到」空态的高度，否则按内容测量（见 layoutAutoFitHeight）。
+    final int builtSession = entry.lookupSession;
     final double emptyHeight =
         kLookupPopupEmptyHeight * mixinAppModel.themeNotifier.appUiScale;
     final double? fitHeight = entry.layoutAutoFitHeight(
@@ -1695,6 +1691,7 @@ mixin DictionaryPageMixin {
         -rootOverlayScreenOrigin(context),
       ),
       wrapJumpBar: wrapContent,
+      shortcutSurface: dictionaryPopupInputSurface,
       child: _wrapPopupContent(
         wrapContent,
         _withPopupSettingsPanel(
@@ -1702,6 +1699,7 @@ mixin DictionaryPageMixin {
           builder: (VoidCallback? openSettings) => DictionaryPopupLayer(
             // 调用方的弹窗栈 controller 登记为弹窗动作的执行体（栈顶可见层）。
             shortcutRouting: DictionaryPopupShortcutRouting.stack,
+            shortcutSurface: dictionaryPopupInputSurface,
             onLookupMined: () {
               final DictionaryPopupLookup lookup = controller.lookupOf(entry);
               return (Map<String, String> fields, MinePopupResult result) {
@@ -1774,7 +1772,7 @@ mixin DictionaryPageMixin {
             // TODO-058：该层 WebView 渲染完成 → 翻可见挂起的冷层（消除白屏一瞬）。
             // 仅当此层处于挂起态（markPendingReveal）才真翻可见并触发重建。
             onRendered: () {
-              if (!mounted) return;
+              if (!mounted || entry.lookupSession != builtSession) return;
               if (controller.revealRendered(entry)) {
                 controller.endSearchUi();
                 setState(() {});
@@ -1787,6 +1785,7 @@ mixin DictionaryPageMixin {
             onContentMetrics: (double contentHeight, double viewportHeight) {
               if (!mounted ||
                   !controller.entries.contains(entry) ||
+                  entry.lookupSession != builtSession ||
                   _popupBottomDocked ||
                   _popupResizePreview != null) {
                 return;
@@ -1985,6 +1984,7 @@ mixin DictionaryPageMixin {
     required Rect rect,
     required Size screen,
     bool verticalWriting = false,
+    DictionaryPopupController? controller,
   }) {
     final Rect pos = _calcMixinPopupPosition(
       rect,
@@ -1994,26 +1994,20 @@ mixin DictionaryPageMixin {
     final ColorScheme cs =
         (mixinAppModel.overrideDictionaryTheme ?? mixinTheme).colorScheme;
     final Color fill = mixinAppModel.overrideDictionaryColor ?? cs.surface;
-    // 与弹窗层同一落位原语：软键盘弹起时占位卡与弹窗卡一起避让（[KeyboardAvoidingPositioned]）。
-    return KeyboardAvoidingPositioned(
+    // 占位卡与 BaseSourcePageState 车道共用 [buildLookupSearchPlaceholder]（单一真相源）：
+    // 统一软键盘避让、对话框让位、入场淡入与实时进度回报（供正式弹窗接续淡入）。
+    return buildLookupSearchPlaceholder(
       // 占位层的稳定 key（与弹窗层的 `ObjectKey(entry)` 配套，对齐 reader 车道的
       // `base-source-popup-loading-placeholder`）：barrier 插拔时 Stack 里的子项按 key
       // 匹配，占位层与弹窗层不会被按位置错配成对方（BUG-941 同族）。
       key: kLookupSearchPlaceholderKey,
       rect: pos,
       screen: screen,
-      child: Visibility(
-        // BUG-1364：与 [parkedPopupLayer] 的 `visible` 同源，纳入同一个嵌套安全计数。
-        visible: !lookupPopupHiddenByDialog,
-        child: popupEntranceFade(
-          // 查询中：卡壳先铺上，加载指示器 150ms 后才露出（快查询不闪转圈）；
-          // 绝不画「未找到」——那只属于查完为空的结果。
-          child: FushiPopupSurface(
-            color: fill,
-            child: FushiDeferredLoading(active: true, color: cs.primary),
-          ),
-        ),
-      ),
+      fillColor: fill,
+      indicatorColor: cs.primary,
+      // BUG-1364：与 [parkedPopupLayer] 的 `visible` 同源，纳入同一个嵌套安全计数。
+      hiddenByDialog: lookupPopupHiddenByDialog,
+      controller: controller,
     );
   }
 
@@ -2125,18 +2119,19 @@ mixin DictionaryPageMixin {
             'truncated=${result.truncated}',
       );
       if (isCurrent()) {
-        // P1-A：不再包宿主 setState。fillResult / markPendingReveal 都 notify，本层
-        // （[DictionaryPopupEntryBinding]）当帧重建、把结果推进 WebView。
-        controller.fillResult(
-          entry,
-          result: result,
-          allLoaded: !result.truncated,
-        );
         // TODO-058 / BUG-480：真实空结果走 Flutter 占位，可立即显示；有词条/汉字卡
         // 的结果必须等当前 WebView render 信号，哪怕复用 warm slot。macOS 隐藏
         // warm slot 可能漏掉当前结果注入，直显会露出空白 WebView 壳。
         final bool needsWebViewRender =
             result.entries.isNotEmpty || result.kanjiResults.isNotEmpty;
+        // P1-A：不再包宿主 setState。fillResult(pendingReveal: needsWebViewRender)
+        // 在同一次通知里完成「填结果 + 挂起等渲染」，不让 isSearchingUi 短暂跌回 false。
+        controller.fillResult(
+          entry,
+          result: result,
+          allLoaded: !result.truncated,
+          pendingReveal: needsWebViewRender,
+        );
         trace?.mark('fill', detail: 'webview-render=$needsWebViewRender');
         if (!needsWebViewRender) {
           // 空结果走 Flutter 占位直显，链路到此结束（不经 WebView，故没有 rendered
@@ -2230,7 +2225,7 @@ mixin DictionaryPageMixin {
     // 续查是同一个查询扩大上限：带着首查那组来源振假名，读音排序才不会在整份替换时丢掉。
     final List<FushiRubySpan> rubySpans = entry.rubySpans;
     final int generation = entry.lookupGeneration;
-    setState(() => entry.isSearching = true);
+    setState(() => controller.setEntrySearching(entry, true));
     try {
       final DictionarySearchResult result = await searchPopupDictionary(
         term: term,
@@ -2252,7 +2247,7 @@ mixin DictionaryPageMixin {
       }
     } finally {
       if (mounted && controller.entries.contains(entry) && entry.isSearching) {
-        setState(() => entry.isSearching = false);
+        setState(() => controller.setEntrySearching(entry, false));
       }
     }
   }
@@ -2299,7 +2294,7 @@ mixin DictionaryPageMixin {
         await entry.webViewKey.webViewState?.currentScrollTop() ?? 0;
     if (!mounted || !controller.entries.contains(entry)) return;
     final String termAtStart = entry.searchTerm;
-    entry.isSearching = true;
+    controller.setEntrySearching(entry, true);
     try {
       final DictionarySearchResult result = await searchPopupDictionary(
         term: trimmed,
@@ -2343,7 +2338,7 @@ mixin DictionaryPageMixin {
     } finally {
       // navigateInPlace 成功路径已清 isSearching；失败 / 提前 return 在此兜底复位。
       if (mounted && controller.entries.contains(entry) && entry.isSearching) {
-        setState(() => entry.isSearching = false);
+        controller.setEntrySearching(entry, false);
       }
     }
   }

@@ -62,9 +62,17 @@ void main() {
 
     test('B. barrier-hover maps global→WebView-local via globalToLocal', () {
       // 取 onDismissBarrierHover 方法体切片做断言。
-      final String body = DartSource.file(
+      // 换算归 _barrierPointInWebView（悬停与进入两个入口共用），连同它一起取。
+      final DartSource page = DartSource.file(
         'lib/src/pages/implementations/reader_fushi_page.dart',
-      ).bodyCode('onDismissBarrierHover');
+      );
+      final String hover = page.bodyCode('onDismissBarrierHover');
+      expect(hover, contains('_barrierPointInWebView(event)'));
+      expect(
+        page.bodyCode('onDismissBarrierEnter'),
+        contains('_barrierPointInWebView(event)'),
+      );
+      final String body = '$hover\n${page.bodyCode('_barrierPointInWebView')}';
 
       // 必须经 WebView 的 RenderBox 把全局指针位置映成局部坐标。
       // 歌词覆盖层在场时可交互文档是歌词 WebView：经 [_surfaceWebViewKey]

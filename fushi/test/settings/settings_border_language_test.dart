@@ -35,7 +35,8 @@ BorderSide _cardSide(WidgetTester tester) {
         )
         .first,
   );
-  final ShapeDecoration decoration = container.decoration! as ShapeDecoration;
+  final ShapeDecoration decoration =
+      container.foregroundDecoration! as ShapeDecoration;
   return (decoration.shape as RoundedRectangleBorder).side;
 }
 

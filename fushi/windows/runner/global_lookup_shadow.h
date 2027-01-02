@@ -58,6 +58,10 @@ class LookupShadowWindow {
   // 录屏里会出现一圈"凭空的影子"泄露卡片轮廓。
   void SetBlockCapture(bool block);
 
+  // 可见且处于置顶带时的投影句柄，供浮窗 / 工具条作 Z 序天花板（#6283）。
+  // 不然浮窗插到锚窗之下时仍会与锚窗正下方的投影每 800ms 互换一次顺序。
+  HWND TopmostHandle() const;
+
  private:
   static LRESULT CALLBACK WndProc(HWND hwnd, UINT message, WPARAM wparam,
                                   LPARAM lparam) noexcept;

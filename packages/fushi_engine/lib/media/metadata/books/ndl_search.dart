@@ -15,6 +15,9 @@ import 'package:xml/xml.dart';
 
 import 'package:fushi_engine/media/metadata/books/book_catalog.dart';
 
+/// 报错里写的源名。
+const String _kSource = 'NDL Search';
+
 /// 缩略图请求必须带的头。
 const Map<String, String> kNdlThumbnailHeaders = <String, String>{
   'Referer': 'https://ndlsearch.ndl.go.jp/',
@@ -63,10 +66,12 @@ class NdlSearchClient {
     final BookCatalogResponse res = await _http.get(
       Uri.https('ndlsearch.ndl.go.jp', '/api/opensearch', params),
       headers: const <String, String>{'Accept': 'application/rss+xml'},
+      source: _kSource,
     );
     if (!res.isOk) {
       throw BookCatalogException(
-        'NDL Search HTTP ${res.statusCode}',
+        'HTTP ${res.statusCode}',
+        source: _kSource,
         statusCode: res.statusCode,
       );
     }
@@ -81,13 +86,14 @@ List<BookCatalogRecord> parseNdlOpenSearchResponse(String body) {
   try {
     doc = XmlDocument.parse(body);
   } on XmlException catch (e) {
-    throw BookCatalogException('NDL Search malformed XML: ${e.message}');
+    throw BookCatalogException('malformed XML: ${e.message}', source: _kSource);
   }
   final XmlElement root = doc.rootElement;
   if (root.name.local == 'error') {
     final String message = root.getElement('message')?.innerText.trim() ?? '';
     throw BookCatalogException(
-      'NDL Search error: $message',
+      'error: $message',
+      source: _kSource,
       statusCode: int.tryParse(root.getElement('code')?.innerText.trim() ?? ''),
     );
   }

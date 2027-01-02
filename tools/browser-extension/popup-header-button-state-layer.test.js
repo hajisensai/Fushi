@@ -50,7 +50,7 @@ for (const state of ['hover', 'focus-visible', 'active']) {
   });
 }
 
-test('只有未制卡有实心底：制过之后退成无底的对勾，其他按钮静息无底', () => {
+test('只有制卡静息有底：未制卡是强调色，制过之后换成浅底对勾；其他按钮静息无底', () => {
   const resting = (selector) => rules().filter((r) => r.selectors.includes(selector)).map((r) => r.body).join(';');
   assert.match(resting(MINE), /--fushi-mine-fill:\s*var\(--fushi-accent\)/);
   assert.match(resting(MINE), /background-color:\s*var\(--fushi-mine-fill\)/);
@@ -61,6 +61,6 @@ test('只有未制卡有实心底：制过之后退成无底的对勾，其他�
   assert.match(resting('.inline-action-button'), /background-color:\s*transparent/);
   assert.match(resting('.mine-button.duplicate'), /color:\s*var\(--fushi-done\)/);
   for (const selector of ['.mine-button.duplicate', '.mine-button.latest', '.mine-scheme-button.duplicate']) {
-    assert.ok(!setsBackground(resting(selector)), selector);
+    assert.doesNotMatch(resting(selector), /background-color:\s*var\(--fushi-accent\)/, selector);
   }
 });

@@ -18,6 +18,8 @@ import 'package:fushi_engine/media/tracking/media_tracking_service.dart'
     show kTrackingSeriesMergeDeclinedPrefSuffix;
 import 'package:fushi_engine/media/video/subtitle/subtitle_user_choices.dart'
     show kSubtitleFormatChoicePref, kSubtitleMissingChoicePref;
+import 'package:fushi_engine/media/video/youtube_metadata_backfill.dart'
+    show kYoutubeMetadataBackfillBackoffPrefKey;
 import 'package:fushi_engine/profile/profile_document.dart'
     show kObsoleteGalgameUpscalingModePrefKey;
 import 'package:fushi_engine/sync/online_library_sync.dart'
@@ -300,6 +302,16 @@ const PrefKey<String> kYoutubeSubscriptionsPref = PrefKey<String>(
   kind: PrefKind.state,
 );
 
+/// YouTube 在线视频元数据补取的失败退避记录（JSON：bookUid → 失败次数 / 下次重试时刻）。
+/// 设备本地的网络 / 下架观察状态，不进入备份、同步或 Profile。
+const PrefKey<String?> kYoutubeMetadataBackfillBackoffPref = PrefKey<String?>(
+  kYoutubeMetadataBackfillBackoffPrefKey,
+  defaultValue: null,
+  policy: PrefPolicy.local,
+  kind: PrefKind.state,
+  codec: PrefRawStringCodec(),
+);
+
 /// 上次打不开的 IPTV 频道（JSON：bookUid → 毫秒时刻）。这台设备 / 这条网络上的观察
 /// 结果，不进入备份、同步或 Profile；读写只经 `IptvUnavailableChannels`。
 const PrefKey<String> kIptvUnavailableChannelsPref = PrefKey<String>(
@@ -406,6 +418,7 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   kLearningAudioDuckOthersPref,
   kSrsRebuildAskedPref,
   kYoutubeSubscriptionsPref,
+  kYoutubeMetadataBackfillBackoffPref,
   kIptvUnavailableChannelsPref,
   kFloatingBallSizePref,
   kFloatingBallIdleOpacityPref,

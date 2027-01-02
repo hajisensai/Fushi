@@ -7,6 +7,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' show AppLifecycleState;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/diagnostics/native_attribution_probe.dart';
 import 'package:fushi/src/diagnostics/previous_exit_log.dart';
 import 'package:fushi/src/feedback/feedback_diagnostics.dart';
 import 'package:fushi/src/startup/headless_launch_gate.dart';
@@ -116,8 +117,8 @@ void main() {
       );
     });
 
-    test('采样文本：时刻、RSS、探针读数与触发原因；探针抛异常记 probe! 不中断', () {
-      final String line = describeMemorySample(
+    test('采样文本：时刻、RSS、探针读数与触发原因；探针抛异常记 probe! 不中断', () async {
+      final String line = await describeMemorySample(
         now: DateTime(2026, 11, 5, 9, 8, 7),
         rssBytes: 1903 << 20,
         maxRssBytes: 2070 << 20,
@@ -125,12 +126,18 @@ void main() {
           () => 'srs=1/2',
           () => null,
           () => throw StateError('boom'),
+          () async => 'vm=[anon 1.0MB/1]',
+          () async => throw StateError('async boom'),
         ],
         trigger: 'pressure',
       );
-      expect(line, '09:08:07 rss=1903MB max=2070MB srs=1/2 probe! (pressure)');
       expect(
-        describeMemorySample(
+        line,
+        '09:08:07 rss=1903MB max=2070MB srs=1/2 probe! vm=[anon 1.0MB/1] '
+        'probe! (pressure)',
+      );
+      expect(
+        await describeMemorySample(
           now: DateTime(2026, 1, 1, 23, 59, 0),
           rssBytes: 0,
           maxRssBytes: 0,
@@ -235,6 +242,66 @@ void main() {
       never.complete();
       await pumpEventQueue();
       expect(probed, 1);
+    });
+
+    test('异步探针（含 nativeMapsProbe）后台完成后落盘；stop 后晚到结果不回写', () async {
+      await PreviousExitLog.collect(
+        diagnosticsDir: tmp,
+        version: 'v',
+        isAndroid: false,
+        isWindows: false,
+        isMacOS: false,
+        isIOS: false,
+      );
+      addTearDown(PreviousExitLog.stopMemorySampling);
+
+      final File mapsFile = File('${tmp.path}/maps')
+        ..writeAsStringSync(
+          '7000000000-7000100000 rw-p 00000000 00:00 0 [anon:dart-oldspace]\n',
+        );
+      addTearDown(resetNativeAttributionProbe);
+      debugDescribeMapsCallsInCurrentIsolate = 0;
+      debugNativeMapsPathOverride = mapsFile.path;
+      // 验证与 app_main.dart 相同的 const <MemoryProbe>[...] tear-off 兼容性。
+      const List<MemoryProbe> constProbes = <MemoryProbe>[
+        threadCpuProbe,
+        nativeMapsProbe,
+      ];
+      expect(constProbes, hasLength(2));
+      PreviousExitLog.startMemorySampling(
+        probes: <MemoryProbe>[() => 'sync=1', nativeMapsProbe],
+      );
+      await PreviousExitLog.sampleMemory(trigger: 'pressure');
+      final PreviousSession? prev = PreviousSession.tryParse(
+        markerFile().readAsStringSync(),
+      );
+      expect(
+        prev!.memorySamples.any(
+          (String s) =>
+              s.contains('sync=1 vm=[dart-oldspace 1.0MB/1] (pressure)'),
+        ),
+        isTrue,
+      );
+      expect(debugDescribeMapsCallsInCurrentIsolate, 0);
+
+      // stopMemorySampling 之后晚到的异步探针不得再写入旧标记。
+      final int countBefore = prev.memorySamples.length;
+      final Completer<String?> lateProbe = Completer<String?>();
+      PreviousExitLog.stopMemorySampling();
+      PreviousExitLog.startMemorySampling(
+        probes: <MemoryProbe>[() => lateProbe.future],
+        firstSampleAfter: Completer<void>().future,
+      );
+      final Future<void> pending = PreviousExitLog.sampleMemory(
+        trigger: 'late',
+      );
+      PreviousExitLog.stopMemorySampling();
+      lateProbe.complete('stale=1');
+      await pending;
+      final PreviousSession? afterStop = PreviousSession.tryParse(
+        markerFile().readAsStringSync(),
+      );
+      expect(afterStop!.memorySamples, hasLength(countBefore));
     });
 
     test('BUG-4953：上次进程之后装了新版本（iOS 更新时被系统结束）按更新处理、不报闪退', () {

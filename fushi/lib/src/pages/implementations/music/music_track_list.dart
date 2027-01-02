@@ -43,6 +43,8 @@ import 'package:fushi/src/pages/implementations/music/music_track_row_surface.da
 import 'package:fushi/src/pages/implementations/music/music_collection_view.dart';
 import 'package:fushi/src/utils/components/fushi_cover_block.dart'
     show FushiCoverBlockSize;
+import 'package:fushi/src/utils/components/section_visibility.dart'
+    show SectionPopScope;
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart'
     show FushiChromeReveal, FushiToolbarItem;
 import 'package:fushi/src/utils/components/fushi_bottom_action_bar.dart';
@@ -611,10 +613,12 @@ class _MusicTrackListState extends ConsumerState<MusicTrackList>
   }
 
   /// 把列表包上多选底栏浮层与「返回键先退出多选」。
-  Widget _withSelection(Widget list) => PopScope(
-    canPop: !_selecting,
-    onPopInvokedWithResult: (bool didPop, Object? _) {
-      if (!didPop && _selecting) _exitSelection();
+  /// 走 [SectionPopScope]：在音乐库保活 tab 藏着时不拦返回，可见多选时自动登记
+  /// 同路由返回拦截与模块根锁定；独立歌单 / 专辑页无外层 scope 时行为不变。
+  Widget _withSelection(Widget list) => SectionPopScope(
+    intercepting: _selecting,
+    onIntercept: () {
+      if (_selecting) _exitSelection();
     },
     child: OverlayPortal(
       controller: _barPortal,

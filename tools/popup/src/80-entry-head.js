@@ -1,9 +1,13 @@
 // ===== 词条头一行 + 「⋯」菜单（查词弹窗重设计第一批，A 排法）=====
-// 弹窗只有一排按钮：词条头第一行 = [后退] 词头 读音 发音 … 常驻按钮 制卡 ⋯ 关闭。它自己就是顶栏，
-// 吸在滚动区顶上（popup.css position:sticky），宿主不再另画一条。
-//   · 每个词条的头都露出自己的整排按钮，按钮留在自己的 .entry 里，作用于哪个词条是结构保证的。
-//     后退 / 关闭管的是整个弹窗，只画在正在看的那个词条（.is-active）上；别的词条不给关闭留空位，
-//     按钮贴着右缘，滚到它时让出一格（.is-taking-over）。放得下什么仍按「有关闭」算，交接不改排布。
+// 第一行 = [后退] 词头 … 制卡 关闭。它自己就是顶栏，吸在滚动区顶上（popup.css position:sticky），宿主不再
+// 另画一条。其余按钮（发音、常驻、⋯）放哪看宽度，只有两种排法：
+//   · 一行（弹窗够宽）：词头原字号、整个第二行和全部按钮都放得下，全在第一行。
+//   · 两行（.is-stacked）：词头独占第一行，发音 + 读音 + 常驻按钮 + ⋯ 组成下面的工具行
+//     （.entry-head-tools），其余第二行内容接在它下面。词头先缩字号，还不够就折成两行，不截断。
+//     工具行随正文滚走，吸住后第一行补一颗 ⋯，滚走的发音 / 收藏从它的菜单里点。
+//   · 每个词条的头都有自己的按钮，留在自己的 .entry 里，作用于哪个词条是结构保证的。后退 / 关闭管的是
+//     整个弹窗，只画在正在看的那个词条（.is-active）上；别的词条不给关闭留空位，按钮贴着右缘，滚到它时
+//     让出一格（.is-taking-over）。放得下什么仍按「有关闭」算，交接不改排布。
 //   · 吸住时挂 .is-stuck：词头变小、读音跟在后面。第一行高度恒定（--fushi-head-height），第二行
 //     （.entry-header-meta）是它下面的普通内容、随正文滚走，所以收缩不改布局高度、不会跳动。
 //   · 按钮三档（常驻 / 更多 / 隐藏）由宿主注入的 window.__fushiHeaderButtons 定；「更多」与放不下的
@@ -20,8 +24,13 @@ const FUSHI_HEAD_FIXED_SLOTS = ['audio', 'mine'];
 const FUSHI_HEADWORD_COMPACT_PX = 20;
 // 吸住后词头旁边至少剩这么宽才露出读音（间距 + 两个 13px 假名）。
 const FUSHI_HEAD_READING_MIN_PX = 34;
+// 第二行并进第一行时离词头的外边距（popup.css .entry-header > .entry-header-meta）。
+const FUSHI_HEAD_META_MARGIN_PX = 8;
+// 这种词头能在任意字之间折行；拉丁词折断了没法读，仍横向滚动。
+const FUSHI_HEADWORD_WRAPPABLE = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]/;
 // 宿主没注入文案时的兜底（浏览器扩展由 i18n.js 装同名表）。
 const FUSHI_HEAD_LABELS = {
+    audio: 'Word audio',
     favorite: 'Favorite', srs: 'Review status', openAnki: 'Open in Anki', copySentence: 'Copy sentence',
     crossAppAudio: 'Adjust audio', sentenceEdit: 'Edit sentence', advanced: 'Advanced', toc: 'Contents',
     find: 'Find', more: 'More', close: 'Close', back: 'Back', forward: 'Forward', settings: 'Popup settings',
@@ -68,7 +77,7 @@ window.fushiSetHostChrome = function (state) {
 
 function __fushiCallHostAction(action, anchor) {
     const rect = anchor && typeof anchor.getBoundingClientRect === 'function'
-        ? anchor.getBoundingClientRect() : { left: 0, top: 0, width: 0, height: 0 };
+        ? __fushiClientRect(anchor) : { left: 0, top: 0, width: 0, height: 0 };
     return __fushiPopupBridge.callHandler('popupHostAction',
         { action, x: rect.left, y: rect.top, width: rect.width, height: rect.height });
 }
@@ -116,20 +125,28 @@ function __fushiHostActionNode(head, action) {
 
 // ---------- 组装 ----------
 function fushiAssembleEntryHead(header, parts) {
-    const group = el('div', { className: 'header-buttons' });
-    const head = {
-        audio: parts.audio || null, slots: parts.slots, group, hostNodes: new Map(), signature: null,
-        back: null, close: null, overflow: null, meta: null, metaInline: false, restWidth: 0, compact: 1,
-        more: __fushiHeadControl('more', 'navMore', () => __fushiToggleMoreMenu(header)),
+    const moreButton = (name) => {
+        const button = __fushiHeadControl(name, 'navMore', () => __fushiToggleMoreMenu(header));
+        if (name !== 'more') setInlineButtonTip(button, __fushiHeadLabel('more'));
+        button.setAttribute('aria-haspopup', 'dialog');
+        button.setAttribute('aria-expanded', 'false');
+        return button;
     };
-    head.more.setAttribute('aria-haspopup', 'dialog');
-    head.more.setAttribute('aria-expanded', 'false');
+    const head = {
+        audio: parts.audio || null, slots: parts.slots, hostNodes: new Map(), signature: null,
+        // tray = 常驻按钮 + ⋯（两行排法时在工具行里）；group = 制卡 + 关闭，始终在第一行。
+        tray: el('div', { className: 'header-buttons head-tray' }), group: el('div', { className: 'header-buttons' }),
+        back: null, close: null, overflow: null, meta: null, sections: [], metaWidth: 0,
+        stacked: null, tools: null, lead: null, leadSlot: null, restWidth: 0, compact: 1,
+        more: moreButton('more'), stuckMore: moreButton('stuck-more'),
+    };
     header.__fushiHead = head;
     if (head.audio) {
+        head.audio.dataset.headSlot = 'audio';
         if (__fushiHeadTierOf('audio') === 'hidden') head.audio.classList.add('fushi-user-hidden');
         header.appendChild(head.audio);
     }
-    header.appendChild(group);
+    header.append(head.tray, head.group);
     __fushiArrangeEntryHead(header);
 }
 
@@ -163,7 +180,7 @@ function __fushiArrangeEntryHead(header) {
     const signature = placed.map((s) => s.slot + ':' + s.tier).join('|') + '#' + !!(chrome && chrome.close);
     if (signature !== head.signature) {
         head.signature = signature;
-        for (const child of Array.from(head.group.children)) head.group.removeChild(child);
+        for (const box of [head.tray, head.group]) for (const child of Array.from(box.children)) box.removeChild(child);
         if (head.overflow) head.overflow.textContent = '';
         if (mine) placed.push({ slot: 'mine', nodes: mine.nodes, tier: __fushiHeadTierOf('mine') });
         for (const s of placed) {
@@ -172,10 +189,11 @@ function __fushiArrangeEntryHead(header) {
                 node.dataset.headSlot = s.slot;
                 node.classList.toggle('fushi-user-hidden', s.tier === 'hidden');
                 node.classList.toggle('is-in-more', s.tier === 'more');
-                head.group.appendChild(node);
+                (s.slot === 'mine' ? head.group : head.tray).appendChild(node);
             }
         }
-        head.group.appendChild(head.more);
+        head.tray.appendChild(head.more);
+        head.group.insertBefore(head.stuckMore, head.group.firstChild);
         if (chrome && chrome.close) {
             head.close = head.close || __fushiHeadControl('close', 'close', (b) => __fushiCallHostAction('close', b));
             head.group.appendChild(head.close);
@@ -234,31 +252,48 @@ function __fushiHeadSlotAvailable(node) {
 function __fushiHeadAnchorOf(button) {
     const header = __fushiHeaderOf(button);
     const head = header && header.__fushiHead;
-    if (!head || !(button.classList.contains('is-parked') || button.classList.contains('is-in-more'))) return button;
-    return head.more;
+    if (!head) return button;
+    const gone = __fushiHeadToolsGone(header) && !header.contains(button);
+    if (!gone && !button.classList.contains('is-parked') && !button.classList.contains('is-in-more')) return button;
+    return __fushiHeadMoreOf(header);
 }
 
-// 节点所在词条的头：换到第二排的按钮、没并进第一行的第二行都不在 .entry-header 里面。
+// 工具行已经随正文滚走：两行排法、吸住了。
+function __fushiHeadToolsGone(header) {
+    return header.__fushiHead.stacked === true && header.classList.contains('is-stuck');
+}
+
+// 此刻露着的那颗「⋯」。
+function __fushiHeadMoreOf(header) {
+    const head = header.__fushiHead;
+    return __fushiHeadToolsGone(header) ? head.stuckMore : head.more;
+}
+
+// 节点所在词条的头：工具行、第二排的按钮、没并进第一行的第二行都不在 .entry-header 里面。
 function __fushiHeaderOf(node) {
     if (!node || typeof node.closest !== 'function') return null;
     const own = node.closest('.entry-header');
     if (own) return own;
-    const row = node.closest('.head-overflow, .entry-header-meta');
+    const row = node.closest('.entry-head-tools, .head-overflow, .entry-header-meta');
     return row ? row.__fushiHeader : null;
 }
 
-// 这一头的全部按钮（第一行里的 + 换到第二排的），按排布顺序。
+// 这一头按用户排布来的全部按钮（不含发音），按排布顺序。
 function __fushiHeadSlotNodes(head) {
-    return Array.from(head.group.children).concat(head.overflow ? Array.from(head.overflow.children) : [])
+    return [head.tray, head.overflow, head.group].flatMap((box) => (box ? Array.from(box.children) : []))
         .filter((n) => n.dataset.headSlot);
 }
 
-function __fushiHeadParkedNodes(head) {
-    return Array.from(head.group.children).filter((n) => n.dataset.headSlot &&
-        (n.classList.contains('is-in-more') || n.classList.contains('is-parked')) && __fushiHeadSlotAvailable(n));
+// 「⋯」的网格里有哪些：更多档、放不下的；工具行滚走之后它上面的按钮也在这里点。
+function __fushiHeadParkedNodes(header) {
+    const head = header.__fushiHead;
+    const gone = __fushiHeadToolsGone(header);
+    const nodes = __fushiHeadSlotNodes(head).filter((n) => n.dataset.headSlot !== 'mine' &&
+        (gone || n.classList.contains('is-in-more') || n.classList.contains('is-parked')));
+    return (gone && head.audio ? [head.audio] : []).concat(nodes).filter(__fushiHeadSlotAvailable);
 }
 
-// ---------- 一行放得下什么（常驻按钮 / 第二行并进第一行）----------
+// ---------- 排一行还是两行、放得下什么 ----------
 // 按「全部控件都露出」算，与此刻是不是 .is-active / .is-stuck 无关：滚动中不会改排布，也就不改高度。
 var __fushiHeadObserver = null;
 var __fushiHeadDirty = new Set();
@@ -276,7 +311,8 @@ function __fushiMeasureEntryHead(header) {
     const row = width - px(cs.paddingLeft) - px(cs.paddingRight);
     const stuck = header.classList.contains('is-stuck');
     const headword = header.querySelector('.expression-scroll');
-    if (headword && (!stuck || !head.restWidth)) {
+    // 折成两行时量不到一行的宽，沿用折行前的。
+    if (headword && !header.classList.contains('is-wrapped') && (!stuck || !head.restWidth)) {
         // 折回没缩过字号时的宽；缩过之后取整有零点几 px 的出入，差得不多就沿用旧值，免得来回重排。
         const rest = headword.scrollWidth / __fushiHeadwordScale(headword);
         if (!head.restWidth || Math.abs(rest - head.restWidth) > head.restWidth * 0.03) head.restWidth = rest;
@@ -285,48 +321,101 @@ function __fushiMeasureEntryHead(header) {
     const natural = headword ? head.restWidth : 0;
     const w = (node, g) => (node && node.parentNode && !node.classList.contains('fushi-user-hidden')
         ? node.offsetWidth + g : 0);
-    const hasExtras = __fushiMoreMenuHasExtras();
     const optional = __fushiHeadSlotNodes(head).filter((n) => n.dataset.headSlot !== 'mine');
     const pinned = optional.filter((n) => !n.classList.contains('is-in-more') && __fushiHeadSlotAvailable(n));
-    let more = hasExtras || optional.some((n) => n.classList.contains('is-in-more') && __fushiHeadSlotAvailable(n));
+    let more = __fushiMoreMenuHasExtras() ||
+        optional.some((n) => n.classList.contains('is-in-more') && __fushiHeadSlotAvailable(n));
     const mine = Array.from(head.group.children).find((n) => n.dataset.headSlot === 'mine');
-    // 按钮组与词头之间还有一道行间距；词头那一块自己的外边距也不归词头用。按钮各带一道组内间距
-    // 来加，n 颗只有 n-1 道，多出的一道减掉。
     const main = header.querySelector('.entry-header-main');
     const mainStyle = main ? getComputedStyle(main) : null;
     const mainMargin = mainStyle ? px(mainStyle.marginLeft) + px(mainStyle.marginRight) : 0;
-    const fixed = gap + mainMargin - groupGap + w(head.back, gap) + w(head.audio, gap) + w(mine, groupGap) + w(head.close, groupGap);
     const moreWidth = w(head.more, groupGap);
-    const reserve = Math.min(natural * head.compact, Math.max(96, row * 0.42));
-    const fits = (budget) => {
-        const parked = [];
-        let left = budget;
-        for (const node of pinned) {
-            const need = node.offsetWidth + groupGap;
-            if (parked.length === 0 && need <= left) left -= need; else parked.push(node);
-        }
-        return { parked, left };
-    };
+    // 两种排法都在第一行的：后退、制卡、关闭。按钮各带一道组内间距来加，n 颗只有 n-1 道，多出的减掉。
+    const room = Math.max(0, row - (gap + mainMargin - groupGap + w(head.back, gap) + w(mine, groupGap) + w(head.close, groupGap)));
+    // 第二行各分区的固有宽，与此刻在哪、折没折行无关。一行排法吸住后它收起、量不到，沿用上一次的。
+    const widths = head.sections.map(metaSectionRowWidth);
+    if (widths.some((v) => v > 0)) {
+        const shown = widths.filter((v) => v > 0);
+        const metaGap = px(getComputedStyle(head.meta).columnGap);
+        head.metaWidth = Math.ceil(shown.reduce((a, b) => a + b, 0) + metaGap * (shown.length - 1));
+        head.leadIndex = widths.findIndex((v) => v > 0);
+        head.leadWidth = widths[head.leadIndex];
+    }
+    const buttons = w(head.audio, gap) + gap + pinned.reduce((sum, n) => sum + n.offsetWidth + groupGap, 0) + (more ? moreWidth : 0);
+    const metaNeed = head.metaWidth ? head.metaWidth + gap + FUSHI_HEAD_META_MARGIN_PX : 0;
+    const stacked = !!headword && natural + buttons + metaNeed > room;
     const wrap = window.popupHeaderOverflowWrap === true;
-    let plan = fits(row - fixed - reserve - (more ? moreWidth : 0));
-    if (!more && !wrap && plan.parked.length) {
-        more = true;
-        plan = fits(row - fixed - reserve - moreWidth);
+    const plan = { header, head, headword, optional, wrap, stacked, parked: new Set(), lead: null,
+        fit: 1, stuckFit: 1, wrapped: false, raw: 1, natural, settled: null, binding: false };
+    let stuckRoom = room - buttons;
+    if (stacked) {
+        // 工具行：读音至少留这么宽（再长就在自己那一格里折行），剩下的给常驻按钮。
+        plan.lead = head.sections[head.leadIndex] || null;
+        const reserve = plan.lead ? Math.min(head.leadWidth, Math.max(96, row * 0.42)) + gap : 0;
+        const fits = (budget) => {
+            const parked = [];
+            let left = budget;
+            for (const node of pinned) {
+                const need = node.offsetWidth + groupGap;
+                if (parked.length === 0 && need <= left) left -= need; else parked.push(node);
+            }
+            return parked;
+        };
+        const budget = row - w(head.audio, gap) - reserve;
+        let parked = fits(budget - (more ? moreWidth : 0));
+        if (!more && !wrap && parked.length) {
+            more = true;
+            parked = fits(budget - moreWidth);
+        }
+        plan.parked = new Set(parked);
+        // 词头放不下先缩到吸住后的字号，还不够就折成两行；每行末尾最多空出不到一个字。
+        const step = (v) => Math.floor(v * 50) / 50;
+        const compact = natural * head.compact;
+        if (compact > room && compact + 2 * FUSHI_HEADWORD_COMPACT_PX <= 2 * room &&
+            FUSHI_HEADWORD_WRAPPABLE.test(headword.textContent)) {
+            plan.wrapped = true;
+            plan.fit = head.compact;
+        } else if (natural > room) {
+            plan.raw = step(room / natural);
+        }
+        if (!plan.wrapped) {
+            // 上次按实际排版收过、算出来的又没变，就沿用收好的，不再试一遍。
+            const last = head.settled;
+            plan.settled = last && last.raw === plan.raw && last.natural === natural ? last : null;
+            plan.fit = plan.settled ? plan.settled.fit : plan.raw;
+            plan.binding = natural * 1.03 > room;
+        }
+        stuckRoom = room - moreWidth;
+        plan.stuckFit = Math.min(1, step(stuckRoom / compact)) * (plan.binding ? plan.fit / plan.raw : 1);
     }
-    let inline = head.metaInline;
-    if (head.meta && !stuck) {
-        const need = __fushiHeadMetaWidth(head.meta);
-        inline = need > 0 && need + gap * 2 <= plan.left + reserve - natural;
+    plan.more = more;
+    plan.tight = stuckRoom - natural * head.compact * plan.stuckFit < FUSHI_HEAD_READING_MIN_PX;
+    return plan;
+}
+
+// 换排法：发音和按钮组整个搬，第二行的首个分区（通常是读音）进 / 出工具行。
+function __fushiPlaceHeadParts(header, head, stacked, lead) {
+    head.stacked = stacked;
+    head.lead = lead;
+    header.classList.toggle('is-stacked', stacked);
+    for (const section of head.sections) if (section !== lead) head.meta.appendChild(section);
+    if (!stacked) {
+        if (head.audio) header.insertBefore(head.audio, head.group);
+        if (head.meta) header.insertBefore(head.meta, head.group);
+        header.insertBefore(head.tray, head.group);
+        if (head.tools) head.tools.remove();
+        return;
     }
-    // 词头放不下就缩字号（下限在 .expression 的样式里），到下限还放不下才横滚。
-    const room = Math.max(0, plan.left + reserve);
-    const raw = natural > room ? Math.floor((room / natural) * 50) / 50 : 1;
-    // 上次按实际排版收过、算出来的又没变，就沿用收好的，不再试一遍。
-    const settled = head.settled && head.settled.raw === raw && head.settled.natural === natural ? head.settled : null;
-    const fit = settled ? settled.fit : raw;
-    return { header, head, headword, parked: new Set(plan.parked), pinned: optional, wrap, more, inline, fit,
-        raw, natural, settled, binding: natural * 1.03 > room, stuckFit: Math.min(1, fit / head.compact),
-        tight: room - natural * Math.min(head.compact, fit) < FUSHI_HEAD_READING_MIN_PX };
+    if (!head.tools) {
+        head.leadSlot = el('div', { className: 'entry-header-meta head-lead' });
+        head.tools = el('div', { className: 'entry-head-tools' });
+        head.tools.__fushiHeader = head.leadSlot.__fushiHeader = header;
+    }
+    if (lead) head.leadSlot.appendChild(lead);
+    if (head.audio) head.tools.appendChild(head.audio);
+    head.tools.append(head.leadSlot, head.tray);
+    header.parentNode.insertBefore(head.tools, header.nextSibling);
+    if (head.meta) header.parentNode.insertBefore(head.meta, head.tools.nextSibling);
 }
 
 // 放不下的常驻按钮挪进第二排 / 挪回第一行；第二排空了就摘掉。只搬位置变了的，焦点不丢。
@@ -337,11 +426,10 @@ function __fushiSyncHeadOverflow(header, head, wrapped) {
     }
     const row = head.overflow;
     if (!row) return;
-    const mine = Array.from(head.group.children).find((n) => n.dataset.headSlot === 'mine') || head.more;
-    for (const node of Array.from(row.children)) if (!wrapped.includes(node)) head.group.insertBefore(node, mine);
+    for (const node of Array.from(row.children)) if (!wrapped.includes(node)) head.tray.insertBefore(node, head.more);
     wrapped.forEach((node, i) => { if (row.children[i] !== node) row.insertBefore(node, row.children[i] || null); });
     if (!wrapped.length) row.remove();
-    else if (header.nextSibling !== row) header.parentNode.insertBefore(row, header.nextSibling);
+    else if (head.tools.nextSibling !== row) head.tools.after(row);
 }
 
 function __fushiHeadwordBaseSize(headword) {
@@ -358,8 +446,8 @@ function __fushiHeadwordScale(headword) {
 }
 
 // 字宽不随字号严格等比（字形微调、取整），按比例算出的字号可能还宽出一两像素：词头占满这一行时按
-// 实际排出来的宽再收，一次一档，直到放得下或到了样式里的字号下限。吸住时字号另有一份，不在这里量。
-function __fushiSettleHeadwordFit({ header, head, headword, fit, raw, natural, settled, binding }) {
+// 实际排出来的宽再收，一次一档，直到放得下或到了样式里的字号下限。吸住时字号另有一份，按同样的比例跟着收。
+function __fushiSettleHeadwordFit({ header, head, headword, fit, raw, natural, settled, binding, stuckFit }) {
     if (!binding || (settled && settled.floor) || header.classList.contains('is-stuck')) return;
     const write = (value) => headword.style.setProperty('--fushi-headword-fit', String(value));
     let now = fit;
@@ -380,7 +468,7 @@ function __fushiSettleHeadwordFit({ header, head, headword, fit, raw, natural, s
     head.settled = { raw, natural, fit: now, floor };
     if (now === fit) return;
     head.fit = now;
-    head.stuckFit = Math.min(1, now / head.compact);
+    head.stuckFit = stuckFit * now / fit;
     headword.style.setProperty('--fushi-headword-stuck-fit', String(head.stuckFit));
 }
 
@@ -390,26 +478,13 @@ function __fushiMarkHeadwordClip(headword) {
         headword.scrollWidth - headword.clientWidth - Math.abs(headword.scrollLeft) > 1);
 }
 
-// 第二行排成一行的固有宽（只读），与它此刻在哪、折没折行无关。
-function __fushiHeadMetaWidth(meta) {
-    const gap = parseFloat(getComputedStyle(meta).columnGap) || 0;
-    let sum = 0;
-    let count = 0;
-    for (const child of Array.from(meta.children || [])) {
-        const w = metaSectionRowWidth(child);
-        if (w <= 0) continue;
-        sum += w;
-        count++;
-    }
-    return count ? Math.ceil(sum + gap * (count - 1)) : 0;
-}
-
 // 先全部量、再统一写（一次回流）。写发生在 ResizeObserver 投递之外（BUG-4106）。
 function __fushiLayoutEntryHeads(headers) {
     const plans = [];
     headers.forEach((header) => { const p = __fushiMeasureEntryHead(header); if (p) plans.push(p); });
-    for (const { header, head, headword, parked, pinned, wrap, more, inline, fit, stuckFit, tight } of plans) {
+    for (const { header, head, headword, parked, optional, wrap, more, stacked, lead, fit, stuckFit, wrapped, tight } of plans) {
         header.classList.toggle('is-tight', tight);
+        header.classList.toggle('is-wrapped', wrapped);
         if (headword && fit !== (head.fit || 1)) {
             head.fit = fit;
             headword.style.setProperty('--fushi-headword-fit', String(fit));
@@ -418,21 +493,21 @@ function __fushiLayoutEntryHeads(headers) {
             head.stuckFit = stuckFit;
             headword.style.setProperty('--fushi-headword-stuck-fit', String(stuckFit));
         }
-        for (const node of pinned) node.classList.toggle('is-parked', !wrap && parked.has(node));
+        for (const node of optional) node.classList.toggle('is-parked', !wrap && parked.has(node));
         head.more.classList.toggle('is-unavailable', !more);
-        if (head.meta && inline !== head.metaInline) {
-            head.metaInline = inline;
-            head.meta.classList.toggle('is-inline', inline);
-            if (inline) header.insertBefore(head.meta, head.group);
-            else header.parentNode.insertBefore(head.meta, header.nextSibling);
-        }
-        __fushiSyncHeadOverflow(header, head, wrap ? pinned.filter((node) => parked.has(node)) : []);
+        if (stacked !== head.stacked || lead !== head.lead) __fushiPlaceHeadParts(header, head, stacked, lead);
+        __fushiSyncHeadOverflow(header, head, wrap ? optional.filter((node) => parked.has(node)) : []);
     }
     for (const plan of plans) {
         if (!plan.headword) continue;
         __fushiSettleHeadwordFit(plan);
         __fushiMarkHeadwordClip(plan.headword);
     }
+}
+
+// 恢复滚动位置之前调：词头的排法决定它上下几行的高，等下一帧才排的话，落好的位置会跟着内容变矮偏掉。
+function __fushiSettleEntryHeads() {
+    __fushiLayoutEntryHeads(__fushiEntryHeads());
 }
 
 function __fushiScheduleHeadLayout(node) {
@@ -463,8 +538,7 @@ function __fushiObserveEntryHead(header) {
     if (expression) __fushiHeadObserver.observe(expression);
     // 第二行的内容会就地变（词频平均值 ⇄ 各本、音调来源名单展开）：要的宽变了就重算它还放不放得进
     // 第一行。量的是各分区而不是整行——整行在第二行时占满宽，内容变窄了它自己的尺寸不变。
-    const meta = header.__fushiHead.meta;
-    if (meta) for (const section of Array.from(meta.children)) __fushiHeadObserver.observe(section);
+    for (const section of header.__fushiHead.sections) __fushiHeadObserver.observe(section);
 }
 
 function __fushiResetEntryHeads() {
@@ -524,6 +598,8 @@ function __fushiUpdateEntryHeads() {
         if (wasStuck !== (stuck[i] === true)) {
             header.classList.toggle('is-stuck', stuck[i] === true);
             if (wasStuck) __fushiScheduleHeadLayout(header);
+            // 工具行滚走 / 回来：菜单里该有哪些按钮跟着变。
+            if (header.__fushiHead.stacked && __fushiMoreMenu && __fushiMoreMenu.header === header) __fushiRenderMoreMenu();
         }
     });
     __fushiFollowMoreMenu();
@@ -689,7 +765,7 @@ function __fushiRenderMoreMenu() {
         if (step) adjust.appendChild(__fushiMoreFontStepper(step));
         menu.appendChild(adjust);
     }
-    const parked = __fushiHeadParkedNodes(header.__fushiHead);
+    const parked = __fushiHeadParkedNodes(header);
     if (parked.length) {
         const grid = el('div', { className: 'fushi-more-grid' });
         for (const node of parked) grid.appendChild(__fushiMoreTile(node));
@@ -702,7 +778,7 @@ function __fushiRenderMoreMenu() {
             className: 'fushi-more-settings', type: 'button',
             onclick: () => {
                 __fushiCloseMoreMenu();
-                const more = header.__fushiHead.more;
+                const more = __fushiHeadMoreOf(header);
                 if (embed) __fushiOpenSettings(more); else __fushiCallHostAction('settings', more);
             },
         });
@@ -716,17 +792,17 @@ function __fushiRenderMoreMenu() {
 }
 
 function __fushiPlaceMoreMenu() {
-    if (__fushiMoreMenu) __fushiTocPositionMenu(__fushiMoreMenu.menu, __fushiMoreMenu.header.__fushiHead.more, 320);
+    if (__fushiMoreMenu) __fushiTocPositionMenu(__fushiMoreMenu.menu, __fushiHeadMoreOf(__fushiMoreMenu.header), 320);
 }
 
 // 没吸顶的词条头会随正文滚动：菜单跟着自己的「⋯」走，「⋯」滚出可见区就收起。
 function __fushiFollowMoreMenu() {
     const state = __fushiMoreMenu;
     if (!state) return;
-    const rect = state.header.__fushiHead.more.getBoundingClientRect();
+    const rect = __fushiClientRect(__fushiHeadMoreOf(state.header));
     if (Math.abs(rect.top - state.anchorTop) < 1) return;
     const scroller = __fushiPopupScroller();
-    const bottom = __fushiIsDocScroller(scroller) ? window.innerHeight : scroller.getBoundingClientRect().bottom;
+    const bottom = __fushiIsDocScroller(scroller) ? window.innerHeight : __fushiClientRect(scroller).bottom;
     if (rect.bottom <= __fushiHeadLine() || rect.top >= bottom) {
         __fushiCloseMoreMenu();
         return;
@@ -753,14 +829,14 @@ function __fushiOpenMoreMenu(header) {
     __fushiAudioMenuMount().appendChild(menu);
     const onDocPointerDown = (e) => {
         const path = typeof e.composedPath === 'function' ? e.composedPath() : [];
-        if (path.includes(menu) || path.includes(head.more)) return;
+        if (path.includes(menu) || path.includes(head.more) || path.includes(head.stuckMore)) return;
         __fushiCloseMoreMenu();
     };
     document.addEventListener('pointerdown', onDocPointerDown, true);
     window.__fushiPopupModalDepth = (window.__fushiPopupModalDepth || 0) + 1;
-    head.more.setAttribute('aria-expanded', 'true');
+    for (const b of [head.more, head.stuckMore]) b.setAttribute('aria-expanded', 'true');
     window.addEventListener('resize', __fushiPlaceMoreMenu);
-    __fushiMoreMenu = { menu, header, onDocPointerDown, anchorTop: head.more.getBoundingClientRect().top };
+    __fushiMoreMenu = { menu, header, onDocPointerDown, anchorTop: __fushiClientRect(__fushiHeadMoreOf(header)).top };
     __fushiRenderMoreMenu();
     if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => menu.classList.add('visible'));
     else menu.classList.add('visible');
@@ -777,8 +853,8 @@ function __fushiCloseMoreMenu(instant) {
     const hadFocus = menu.contains(__fushiActiveElementIn(menu));
     document.removeEventListener('pointerdown', state.onDocPointerDown, true);
     window.__fushiPopupModalDepth = Math.max(0, (window.__fushiPopupModalDepth || 1) - 1);
-    const more = header.__fushiHead.more;
-    more.setAttribute('aria-expanded', 'false');
+    const more = __fushiHeadMoreOf(header);
+    for (const b of [header.__fushiHead.more, header.__fushiHead.stuckMore]) b.setAttribute('aria-expanded', 'false');
     menu.classList.remove('visible');
     const drop = () => { if (menu.parentNode) menu.parentNode.removeChild(menu); };
     if (instant || menu.classList.contains('no-motion')) drop(); else setTimeout(drop, 180);
@@ -801,8 +877,8 @@ function __fushiMoreItems(menu) {
 function __fushiFocusMoreItem(menu, item) {
     if (!item) return;
     try { item.focus({ preventScroll: true }); } catch (_) { /* no-op */ }
-    const box = menu.getBoundingClientRect();
-    const rect = item.getBoundingClientRect();
+    const box = __fushiClientRect(menu);
+    const rect = __fushiClientRect(item);
     const scale = menu.offsetHeight ? box.height / menu.offsetHeight : 1;
     if (rect.top < box.top + 8) menu.scrollTop -= (box.top + 8 - rect.top) / scale;
     else if (rect.bottom > box.bottom - 8) menu.scrollTop += (rect.bottom - box.bottom + 8) / scale;
@@ -813,13 +889,13 @@ function __fushiFocusMoreItem(menu, item) {
 function __fushiMoreNeighbor(menu, from, dir) {
     const items = __fushiMoreItems(menu);
     if (!from || !items.includes(from)) return items[0] || null;
-    const a = from.getBoundingClientRect();
+    const a = __fushiClientRect(from);
     const [ax, ay] = [a.left + a.width / 2, a.top + a.height / 2];
     let best = null;
     let score = Infinity;
     for (const item of items) {
         if (item === from) continue;
-        const r = item.getBoundingClientRect();
+        const r = __fushiClientRect(item);
         const dx = r.left + r.width / 2 - ax;
         const dy = r.top + r.height / 2 - ay;
         const main = { left: -dx, right: dx, up: -dy, down: dy }[dir];
@@ -865,12 +941,14 @@ function __fushiHeadNavItems() {
     const container = __fushiContainer();
     const header = container && container.querySelector('.entry-header.is-active');
     if (!header || !header.__fushiHead) return [];
-    const overflow = header.__fushiHead.overflow;
-    return Array.from(header.querySelectorAll('button')).concat(overflow && overflow.isConnected
-        ? Array.from(overflow.querySelectorAll('button')) : []).filter((b) => !b.disabled &&
-        (b.classList.contains('head-control') || __fushiHeadSlotAvailable(b)) &&
-        !b.classList.contains('is-in-more') && !b.classList.contains('is-parked') &&
-        !b.classList.contains('is-unavailable') && !b.closest('.entry-header-meta'));
+    const head = header.__fushiHead;
+    const gone = __fushiHeadToolsGone(header);
+    return [header, gone ? null : head.tools, gone ? null : head.overflow]
+        .flatMap((box) => (box && box.isConnected ? Array.from(box.querySelectorAll('button')) : []))
+        .filter((b) => !b.disabled && (b !== head.stuckMore || gone) &&
+            (b.classList.contains('head-control') || __fushiHeadSlotAvailable(b)) &&
+            !b.classList.contains('is-in-more') && !b.classList.contains('is-parked') &&
+            !b.classList.contains('is-unavailable') && !b.closest('.entry-header-meta'));
 }
 
 // 返回 'head'（焦点仍在这一行或菜单里）/ 'content'（该回正文）/ 'blocked'（没有可停的按钮）。

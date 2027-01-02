@@ -1838,8 +1838,11 @@
   "video_youtube_invalid_subscription": "请输入 YouTube 频道或播放列表链接。",
   "video_youtube_no_updates": "此订阅暂时没有视频。",
   "video_youtube_reset": "清空本机订阅和已看记录？",
+  "video_youtube_service_unavailable": "YouTube 订阅服务暂不可用（HTTP $code），请稍后重试。",
   "video_youtube_subscribe": "添加 YouTube 订阅",
   "video_youtube_subscribe_hint": "粘贴 YouTube 频道或播放列表链接，即可在这里查看最近 15 条视频，无需登录。",
+  "video_youtube_subscription_not_found": "找不到该 YouTube 频道或播放列表，请检查链接是否正确。",
   "video_youtube_subscriptions": "订阅",
+  "video_youtube_timeout": "连接 YouTube 超时，请检查网络后重试。",
   "video_youtube_unsubscribe": "取消订阅"
 }

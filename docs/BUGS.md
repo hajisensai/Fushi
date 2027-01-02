@@ -46,10 +46,40 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 6063 条。点号进各自文件。
+> 共 6093 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-7133](bugs/BUG-7133-gal-dom-voice-write-index-lag.md) | ✅ | ✅ | TyranoScript DOM 语音写盘后，语音索引要等系统通知才看得到它 |
+| [BUG-7132](bugs/BUG-7132-windows-wheel-starved-during-glide.md) | ✅ | ✅ | Windows 滚轮滑行期间输入被引擎唤醒饿死，拨了没反应、随后猛跳一段 |
+| [BUG-7131](bugs/BUG-7131-sync-exit-warning-inner-pop-scope.md) | ✅ | ✅ | 同步进行中从内层页面返回误弹退出警告 |
+| [BUG-7130](bugs/BUG-7130-popup-stuck-dict-label-not-full-width.md) | ✅ | ✅ | 查词弹窗词典名吸顶后，变色的底没铺满整行 |
+| [BUG-7129](bugs/BUG-7129-today-stat-grid.md) | ✅ | ✅ | 首页「今日」小统计按固定宽度分列，长时长被截断 |
+| [BUG-7128](bugs/BUG-7128-music-swipe-order.md) | ✅ | ✅ | 库页横滑未跟随自定义页签顺序 |
+| [BUG-7119](bugs/BUG-7119-stationary-hover-lookup-pointer-vs-anchor.md) | ✅ | ✅ | 鼠标停在字上再按查词键没有反应；滚动 / 翻页 / 关弹窗后原地再按也没有 |
+| [BUG-7118](bugs/BUG-7118-popup-hover-wheel-shortcut-lost-modifiers.md) | ✅ | ✅ | Windows 网页区滚轮丢修饰键：弹窗内 Alt+滚轮只滚动、WebView 先认领后复习页 Ctrl+滚轮失效 |
+| [BUG-7117](bugs/BUG-7117-cloud-box-concurrent-object-writes.md) | ✅ | ✅ | 同一信箱仓库并发取件在 Windows 上偶发写对象失败 |
+| [BUG-7116](bugs/BUG-7116-youtube-backfill-overlap-cooldown-gate.md) | ✅ | ✅ | 断网加入的 YouTube 视频不补标题和封面；补取重叠、主动刷新被冷却拦住、下载占着封面门 |
+| [BUG-7115](bugs/BUG-7115-macos-fifo-count-and-flock.md) | ✅ | ✅ | macOS 上调度器数不出编译令牌，真 cargo 一直等不到线程 |
+| [BUG-7114](bugs/BUG-7114-same-name-asset-wrong-source.md) | ✅ | ✅ | 同名资产追踪到错误的源文件，应用资产改了仍命中绿结果缓存 |
+| [BUG-7113](bugs/BUG-7113-nested-scheduler-wrapper-stays-local.md) | ✅ | ✅ | 变量里装着 heavy.dart 的测试被套两层，只能留在本机跑 |
+| [BUG-7112](bugs/BUG-7112-stale-asset-bundle-green.md) | ✅ | ✅ | 删了资产后测试仍对着旧资产包跑绿，还记进共用缓存 |
+| [BUG-7111](bugs/BUG-7111-linux-webview-fractional-scroll-rest-blur.md) | ✅ | ✅ | Linux：小说滚动停在某些位置时整页文字发虚 |
+| [BUG-7110](bugs/BUG-7110-sched-relay-stale-job-done.md) | ✅ | ✅ | 转交给共用调度器的作业：事件在中间缓存，作业可能在补跑的批次开跑前就算做完 |
+| [BUG-7109](bugs/BUG-7109-sched-handover-loses-job-state.md) | ✅ | ✅ | 换代移交只交回剩余单元：排队算进运行时限，不能再去的机器丢了，旧客户端会整份重跑 |
+| [BUG-7108](bugs/BUG-7108-bash4-builtins-in-portable-scripts.md) | ✅ | ✅ | 几个工具脚本用了 bash 4 才有的 mapfile，macOS 自带 bash 3.2 上跑不起来 |
+| [BUG-7107](bugs/BUG-7107-ci-queue-cancels-manual-rerun.md) | ✅ | ✅ | 有人手动重跑 develop 旧提交的检查，被队列清理当成「被新提交取代」撤掉 |
+| [BUG-7106](bugs/BUG-7106-native-build-source-moved-poisons-store.md) | ✅ | ✅ | 编原生库期间源码变了，产物仍按旧源码键写戳记并存进整台机器共用的本机仓 |
+| [BUG-7105](bugs/BUG-7105-popup-legacy-webkit-rect-mix.md) | ✅ | ✅ | 弹窗里多处把旧 WebKit 的元素框直接和视口坐标混用；扩展里 MDX 页内跳转滚的是网页 |
+| [BUG-7104](bugs/BUG-7104-popup-sticky-title-hit-offset.md) | ✅ | ✅ | 查词弹窗滚动后词典标题的点击区偏移 |
+| [BUG-7103](bugs/BUG-7103-popup-table-export-css-override.md) | ✅ | ✅ | 词典表格制卡后撑破卡片、表头错位，词典自己的表格样式被默认样式压掉 |
+| [BUG-7102](bugs/BUG-7102-leaderboard-wrangler-error-output.md) | ✅ | ✅ | 部署前置核对的报错：注解只剩一行、会带出账户邮箱，诊断出错时盖掉原错误 |
+| [BUG-7101](bugs/BUG-7101-feedback-sample-file-formats-missing.md) | ✅ | ✅ | 反馈附件收不下能导入的漫画包、词典包和部分音视频格式 |
+| [BUG-7100](bugs/BUG-7100-node-cli-ignores-env-proxy.md) | ✅ | ✅ | 需要代理的环境里，拍板台等命令行脚本不走代理，报 401 |
+| [BUG-7099](bugs/BUG-7099-metadata-error-source-name-repeated.md) | ✅ | ✅ | 资料源报错里源名写两遍（AniList AniList …） |
+| [BUG-7098](bugs/BUG-7098-txt-glued-titles-vs-prose.md) | ✅ | ✅ | TXT 分章：正文句子被当成卷或章，真卷名真章名又会被误丢 |
+| [BUG-7097](bugs/BUG-7097-scan-scope-guard-cross-scope-roots.md) | ✅ | ✅ | 扫描范围守卫跨作用域串根、漏认经实例绕回的递归与模式变量遮蔽 |
+| [BUG-7096](bugs/BUG-7096-real-wait-default-timeout-truncates-test.md) | ✅ | ✅ | 等待 helper 的默认时限盖过普通 test() 自己声明的超时 |
 | [BUG-7095](bugs/BUG-7095-ci-red-watch-wakes-for-develop-red.md) | ✅ | ✅ | develop 自己的红也会叫醒 PR 会话 |
 | [BUG-7094](bugs/BUG-7094-rerun-waits-for-paused-node.md) | ✅ | ✅ | 复验红测试时等一台已暂停的机器，白等 10 分钟 |
 | [BUG-7093](bugs/BUG-7093-sched-generation-collision.md) | ✅ | ✅ | 两条改调度器的 PR 总会取到同一个代数 |
@@ -57,7 +87,7 @@
 | [BUG-7091](bugs/BUG-7091-popup-head-meta-inline-flip.md) | ✅ | ✅ | 查词弹窗在某些宽度下一直抖：词条头第二行在第一行里外来回翻 |
 | [BUG-7090](bugs/BUG-7090-windows-hdr-off-screen-stale.md) | ✅ | ✅ | Windows：关掉 HDR 输出（退出播放页）后画面停住，程序仍在正常运行 |
 | [BUG-7089](bugs/BUG-7089-srs-trash-select-all-dead-button.md) | ✅ | ✅ | 已删除的笔记：点全选后马上点恢复或永久删除没反应 |
-| [BUG-7088](bugs/BUG-7088-develop-guards-red-after-0101-merges.md) | 🚧 | 🚧 | 2027-01-01 合并后 develop 上 4 个守卫和 2 处 analyze 是红的 |
+| [BUG-7088](bugs/BUG-7088-develop-guards-red-after-0101-merges.md) | ✅ | ✅ | 2027-01-01 合并后 develop 上 4 个守卫和 2 处 analyze 是红的 |
 | [BUG-7087](bugs/BUG-7087-update-segment-timeout-drops-progress.md) | ✅ | ✅ | 更新下载中途网络卡一下，进度归零从头重下 |
 | [BUG-7086](bugs/BUG-7086-selected-row-foreground-contrast.md) | ✅ | ✅ | 选中行文字与底色撞色（视频章节、制作台步骤、快捷键侧栏、声音列表） |
 | [BUG-7085](bugs/BUG-7085-music-volume-slider-no-end-inset.md) | ✅ | ✅ | 音乐播放条的音量滑杆顶到弹层右边缘 |
@@ -66,8 +96,8 @@
 | [BUG-7082](bugs/BUG-7082-jellyfin-book-sync-retries-401.md) | ✅ | ✅ | Jellyfin 书类进度同步在登录失效后每 15 分钟一直重试 |
 | [BUG-7081](bugs/BUG-7081-disc-menu-eof-latch-pause-seeks-zero.md) | ✅ | ✅ | 从原盘菜单进正片后，按暂停直接跳回 0:00 |
 | [BUG-7080](bugs/BUG-7080-card-menu-clipped-long-press-lost.md) | ✅ | ✅ | 卡片右键菜单显示不全，长按不再出抽屉 / 面板 |
-| [BUG-7079](bugs/BUG-7079-develop-guards-red-0101.md) | 🚧 | 🚧 | develop 上 11 个守卫套件与 analyze 既有红 |
-| [BUG-7078](bugs/BUG-7078-server-gate-unused-imports.md) | 🚧 | 🚧 | fushi_server gate：三处多余 import 让 server 检查一直红 |
+| [BUG-7079](bugs/BUG-7079-develop-guards-red-0101.md) | ✅ | ✅ | develop 上 11 个守卫套件与 analyze 既有红 |
+| [BUG-7078](bugs/BUG-7078-server-gate-unused-imports.md) | ✅ | ✅ | fushi_server gate：三处多余 import 让 server 检查一直红 |
 | [BUG-7077](bugs/BUG-7077-srs-purge-rebuilds-alias-table-per-note.md) | ✅ | ✅ | srs-purge-rebuilds-alias-table-per-note |
 | [BUG-7076](bugs/BUG-7076-popup-webview-creation-failure.md) | ✅ | ✅ | Windows 上网页视图建不起来时查词一片空白，没有任何提示 |
 | [BUG-7075](bugs/BUG-7075-mihon-sidecar-orphan-after-exit.md) | ✅ | ✅ | macOS / Linux 上 Fushi 退出后，漫画源的 Java 进程还留在后台占满 CPU |
@@ -247,7 +277,7 @@
 | [BUG-6901](bugs/BUG-6901-posix-suites-pinned-to-mac.md) | ✅ | ✅ | 只跳过 Windows 的测试被钉在 Mac 上：Linux 机器闲着不接 |
 | [BUG-6900](bugs/BUG-6900-unit-voided-by-unserved-mac-copy.md) | ✅ | ✅ | 替 GitHub 跑的分片：Mac 没空跑额外一份就整片作废 |
 | [BUG-6899](bugs/BUG-6899-assist-refuses-own-machines.md) | ✅ | ✅ | 排队分片：PR 改了调度器时自己的机器闲着不接 |
-| [BUG-6898](bugs/BUG-6898-native-stamp-rename-sharing-violation.md) | 🚧 | 🚧 | Windows 并发备原生库时戳记改名偶发共享冲突（错误 32） |
+| [BUG-6898](bugs/BUG-6898-native-stamp-rename-sharing-violation.md) | ✅ | ✅ | Windows 并发备原生库时戳记改名偶发共享冲突（错误 32） |
 | [BUG-6897](bugs/BUG-6897-setup-worktree-wrong-checkout.md) | ✅ | ✅ | setup_worktree.ps1 从别的检出启动时初始化错目录还报就绪 |
 | [BUG-6896](bugs/BUG-6896-music-android-fdsan.md) | 🚧 | 🚧 | Android 互联音乐切换整首时出现 fdsan 原生崩溃 |
 | [BUG-6895](bugs/BUG-6895-music-row-pointer-dispose.md) | ✅ | ✅ | 曲目行被移除后抬手触发已销毁状态更新 |

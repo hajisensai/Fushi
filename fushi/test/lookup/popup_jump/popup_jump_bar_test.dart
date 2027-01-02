@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -68,6 +70,18 @@ class _Harness {
 
   late final PopupJumpSource source = PopupJumpSource(
     runJs: js.add,
+    evalJs: (String source) async {
+      js.add(source);
+      return jsonEncode(<Object?>[
+        for (int i = 0; i < this.source.state.entryTotal; i++)
+          <String, Object?>{
+            'term': '語$i',
+            'reading': 'ご$i',
+            'dicts': 3,
+            'gloss': '意味$i',
+          },
+      ]);
+    },
     savePosition: (int value) async => saved.add(value),
   );
 
@@ -98,6 +112,7 @@ class _Harness {
     bool visible = true,
     Rect? selection,
     ThemeData? theme,
+    Size screen = const Size(800, 600),
   }) => MaterialApp(
     theme: theme,
     home: Scaffold(
@@ -112,7 +127,7 @@ class _Harness {
           parkedPopupLayer(
             pos: card,
             visible: visible,
-            screen: const Size(800, 600),
+            screen: screen,
             selectionRect: selection,
             child: _FakePage(source: source, onMount: () => mounts++),
           ),
@@ -146,7 +161,7 @@ void main() {
       await tester.pump();
       expect(h.jumps.single, contains("fushiPopupJump('$wire')"));
     }
-    // 读数下面的分隔线、留白也算条的一部分。
+    // 留白也算条的一部分。
     await tester.tapAt(bar.topCenter + const Offset(0, 1));
     expect(h.barrierTaps, 0);
     // 条上方的透明处仍归关窗遮罩。
@@ -169,10 +184,12 @@ void main() {
     await tester.pumpAndSettle();
     expect(_key('dictionaries'), findsNothing);
     expect(_key('entries'), findsOneWidget);
-    // 到顶 / 到底也关着：读数点了不弹列表。
+    // 到顶 / 到底也关着：词条列表照样能开，只是没有那两颗，也不能切到词典。
     await tester.tap(_key('entries'));
     await tester.pumpAndSettle();
-    expect(_key('panel'), findsNothing);
+    expect(_key('entry-1'), findsOneWidget);
+    expect(_key('panel-top'), findsNothing);
+    expect(_key('list-dictionaries'), findsNothing);
   });
 
   testWidgets('跳转条来去、换侧都不重建弹窗内容', (WidgetTester tester) async {
@@ -227,11 +244,32 @@ void main() {
     expect(h.js.last, contains("'outside'"));
   });
 
-  testWidgets('四面没空间：告诉网页画在正文上方', (WidgetTester tester) async {
+  testWidgets('四面没空间：弹窗让出一条，跳转条仍在外面；矮得让不出才画进正文', (WidgetTester tester) async {
     final _Harness h = _Harness();
     await tester.pumpWidget(h.build());
     await tester.pumpAndSettle();
-    await tester.pumpWidget(h.build(card: const Rect.fromLTWH(4, 4, 792, 592)));
+    const Rect full = Rect.fromLTWH(4, 4, 792, 592);
+    await tester.pumpWidget(h.build(card: full));
+    await tester.pumpAndSettle();
+    final Rect card = tester.getRect(find.byType(_FakePage));
+    final Rect bar = tester.getRect(_key('bar'));
+    expect(bar.overlaps(card), isFalse);
+    expect(card.height, 592 - (bar.height + 8 + 2 - 4));
+    expect(h.js.last, contains("'outside'"));
+    // 结果没报上来时卡片也是这么高：来去都不跳。
+    h.source.update(state: PopupJumpState.hidden);
+    await tester.pumpAndSettle();
+    expect(tester.getRect(find.byType(_FakePage)), card);
+    h.source.update(state: _Harness.states());
+    await tester.pumpAndSettle();
+    expect(h.mounts, 1);
+
+    await tester.pumpWidget(
+      h.build(
+        card: const Rect.fromLTWH(4, 4, 792, 190),
+        screen: const Size(800, 198),
+      ),
+    );
     await tester.pumpAndSettle();
     expect(_key('bar'), findsNothing);
     expect(h.js.last, contains("'inline'"));
@@ -314,13 +352,61 @@ void main() {
     expect(h.barrierTaps, 0);
   });
 
-  testWidgets('触屏：列表从底部出来，行高 48', (WidgetTester tester) async {
+  testWidgets('词条列表：列出每个词条，点了直达；能切到词典', (WidgetTester tester) async {
+    for (final ThemeData theme in <ThemeData>[
+      ThemeData(platform: TargetPlatform.android),
+      ThemeData(platform: TargetPlatform.iOS),
+    ]) {
+      final _Harness h = _Harness();
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpWidget(h.build(theme: theme));
+      await tester.pumpAndSettle();
+      await tester.tap(_key('entries'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      for (int i = 0; i < 5; i++) {
+        expect(_key('entry-$i'), findsOneWidget);
+      }
+      for (final String text in <String>['語3', 'ご3', '意味3']) {
+        expect(find.text(text), findsOneWidget);
+      }
+      expect(find.text('3 dict.'), findsNWidgets(5));
+      expect(find.byType(EditableText), findsNothing, reason: '不多就不用筛');
+      await tester.tap(_key('list-dictionaries'));
+      await tester.pumpAndSettle();
+      expect(_key('dictionary-1'), findsOneWidget);
+      await tester.tap(_key('list-entries'));
+      await tester.pumpAndSettle();
+      await tester.tap(_key('entry-3'));
+      await tester.pumpAndSettle();
+      expect(h.jumps.last, contains('fushiPopupJumpToEntry(3)'));
+      expect(_key('panel'), findsNothing);
+      expect(h.barrierTaps, 0);
+    }
+  });
+
+  testWidgets('词条多了能筛：词、读音、释义都算', (WidgetTester tester) async {
+    final _Harness h = _Harness(state: _Harness.states(entries: 30));
+    await tester.pumpWidget(h.build());
+    await tester.pumpAndSettle();
+    await tester.tap(_key('entries'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(EditableText), '意味17');
+    await tester.pumpAndSettle();
+    expect(_key('entry-17'), findsOneWidget);
+    expect(_key('entry-1'), findsNothing);
+  });
+
+  testWidgets('触屏：列表贴着跳转条开、不挡住它，行高 48', (WidgetTester tester) async {
     final _Harness h = _Harness(touch: true);
     await tester.pumpWidget(h.build());
     await tester.pumpAndSettle();
     await tester.tap(_key('dictionaries'));
     await tester.pumpAndSettle();
-    expect(tester.getRect(_key('panel')).bottom, 592);
+    expect(
+      tester.getRect(_key('panel')).overlaps(tester.getRect(_key('bar'))),
+      isFalse,
+    );
     expect(tester.getSize(_key('dictionary-1')).height, 48);
     // 点外面只关列表。
     await tester.tapAt(const Offset(10, 10));

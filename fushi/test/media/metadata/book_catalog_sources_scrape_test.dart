@@ -207,11 +207,20 @@ void main() {
       await expectLater(
         _search(facade, source: source, query: '薬屋'),
         throwsA(
-          isA<BookScrapeException>().having(
-            (BookScrapeException e) => e.statusCode,
-            'statusCode',
-            503,
-          ),
+          isA<BookScrapeException>()
+              .having(
+                (BookScrapeException e) => e.statusCode,
+                'statusCode',
+                503,
+              )
+              .having(
+                // 源名由客户端异常带着，外面不再拼一遍。
+                (BookScrapeException e) => e.message,
+                'message',
+                source == BookScrapeSource.anilist
+                    ? 'AniList search HTTP 503'
+                    : 'NDL Search HTTP 503',
+              ),
         ),
       );
     }

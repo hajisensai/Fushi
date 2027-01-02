@@ -1838,8 +1838,11 @@
   "video_youtube_invalid_subscription": "YouTube 채널 또는 재생목록 링크를 입력하세요.",
   "video_youtube_no_updates": "이 피드에는 아직 동영상이 없습니다.",
   "video_youtube_reset": "저장된 구독과 시청 표시를 지울까요?",
+  "video_youtube_service_unavailable": "YouTube subscription service is temporarily unavailable (HTTP $code). Try again later.",
   "video_youtube_subscribe": "YouTube 구독 추가",
   "video_youtube_subscribe_hint": "YouTube 채널 또는 재생목록 링크를 붙여넣으면 최신 동영상 15개를 여기에서 볼 수 있습니다. 로그인이 필요 없습니다.",
+  "video_youtube_subscription_not_found": "Could not find that YouTube channel or playlist. Check the link and try again.",
   "video_youtube_subscriptions": "구독",
+  "video_youtube_timeout": "Timed out connecting to YouTube. Check your connection and try again.",
   "video_youtube_unsubscribe": "구독 취소"
 }

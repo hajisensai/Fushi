@@ -32,7 +32,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../test_flow/dist_plan.dart' show distBuildOf;
-import '../test_flow/heavy_job.dart' show heavyStateDir;
+import '../test_flow/heavy_job.dart' show heavyRemainingWait, heavyStateDir;
 import '../test_flow/heavy_offload.dart'
     show DistTestArgs, DistTestArgsParse, parseDistTestArgs;
 import '../test_flow/heavy_urgent.dart' show heavyUrgentReason;
@@ -137,6 +137,7 @@ const Set<String> kSessionOwnerFields = <String>{
   'light',
   'worktreeExclusive',
   'priority',
+  'soFar',
 };
 
 /// The fields of `submit` that an owner of the same [kSessionProtocol] may not
@@ -1166,22 +1167,22 @@ class _SentJob {
   }
 }
 
-_Json? _encode(SchedJobEvent e) => switch (e) {
+_Json? _encode(SchedJobEvent e, {String taskPrefix = ''}) => switch (e) {
   SchedRemoteStarted() => <String, Object?>{
     't': 'start',
-    'task': e.task,
+    'task': '$taskPrefix${e.task}',
     'node': e.node,
     'slot': e.slot,
     'units': e.units,
   },
   SchedRemoteLine() => <String, Object?>{
     't': 'line',
-    'task': e.task,
+    'task': '$taskPrefix${e.task}',
     'line': e.line,
   },
   SchedRemoteDone() => <String, Object?>{
     't': 'done',
-    'task': e.task,
+    'task': '$taskPrefix${e.task}',
     'node': e.node,
     'code': e.exitCode,
     'ms': e.ran.inMilliseconds,
@@ -1189,7 +1190,7 @@ _Json? _encode(SchedJobEvent e) => switch (e) {
   },
   SchedRemoteLost() => <String, Object?>{
     't': 'lost',
-    'task': e.task,
+    'task': '$taskPrefix${e.task}',
     'node': e.node,
     'why': e.why,
   },
@@ -1636,19 +1637,52 @@ class SessionQueue {
           ? _Telling(box, '${taken.prefix}-said', log, tellEvery, _pace)
           : null;
       final DateTime since = DateTime.now();
+      final List<_Json> events = <_Json>[];
+      final Map<int, SchedUnit> units = <int, SchedUnit>{
+        for (final SchedUnit u in job.units) u.id: u,
+      };
+      SchedJobRequest pending = job;
+      int totalSize = 0;
       try {
         SchedClient now = client;
-        while (true) {
+        for (int round = 0; ; round++) {
           now.since = since;
-          final SessionAnswer answer = await _collect(
-            now.submit(job),
+          final Duration elapsed = DateTime.now().difference(since);
+          final Duration timeLeft = kSessionJobMost - elapsed;
+          if (timeLeft <= Duration.zero) {
+            return SessionAnswer(
+              events: events,
+              end: const SchedJobTimedOut(kSessionJobMost),
+            );
+          }
+          final ({SessionAnswer answer, int size}) part = await _collect(
+            now.submit(pending),
             stop,
-            telling,
+            telling: telling,
+            taskPrefix: round == 0 ? '' : 'h$round-',
+            limit: timeLeft,
+            initialSize: totalSize,
+            initialEvents: events.length,
           );
-          if (!now.handedOver) return answer;
-          // Nothing of it has begun: the next scheduler has it, in its place
-          // ([SchedClient.since]).
-          log('shared scheduler ${taken.prefix}: on to the next scheduler');
+          events.addAll(part.answer.events);
+          totalSize = part.size;
+          final Exception? end = part.answer.end;
+          if (end is! SchedFailed || !end.retiring) {
+            return SessionAnswer(events: events, end: end);
+          }
+          pending = schedHandedOn(
+            pending,
+            end,
+            units: units,
+            waitMax: heavyRemainingWait(
+              job.waitMax,
+              DateTime.now().difference(since),
+            ),
+          );
+          log(
+            'shared scheduler ${taken.prefix}: on to the next scheduler '
+            '(${pending.units.length} of ${job.units.length} unit(s) left)',
+          );
           await now.close();
           now = await answered(connecting = connect());
         }
@@ -1798,19 +1832,24 @@ String? _refusal(SchedWork work, List<SchedUnit> units) {
 }
 
 /// The events of [job] until it ends, and what ended it early: also [stop],
-/// the time limit, and what may not happen here.
-Future<SessionAnswer> _collect(
+/// the time limit, and what may not happen here. [initialSize] and
+/// [initialEvents]: what there is of it from the scheduler before.
+Future<({SessionAnswer answer, int size})> _collect(
   SchedJobHandle job,
-  Future<Exception> stop, [
+  Future<Exception> stop, {
   _Telling? telling,
-]) async {
+  String taskPrefix = '',
+  Duration limit = kSessionJobMost,
+  int initialSize = 0,
+  int initialEvents = 0,
+}) async {
   final List<_Json> events = <_Json>[];
   final Completer<Exception?> done = Completer<Exception?>();
   void end(Exception? why) {
     if (!done.isCompleted) done.complete(why);
   }
 
-  int size = 0;
+  int size = initialSize;
   final StreamSubscription<SchedJobEvent> sub = job.events.listen(
     (SchedJobEvent e) {
       if (done.isCompleted) return;
@@ -1834,10 +1873,10 @@ Future<SessionAnswer> _collect(
             SchedUnplaceable():
           break;
       }
-      final _Json said = _encode(e)!;
+      final _Json said = _encode(e, taskPrefix: taskPrefix)!;
       events.add(said);
       telling?.event(said);
-      if (size > 16000000 || events.length > 200000) {
+      if (size > 16000000 || initialEvents + events.length > 200000) {
         end(const SchedFailed('session output limit exceeded'));
       }
     },
@@ -1845,15 +1884,15 @@ Future<SessionAnswer> _collect(
     onDone: () => end(const SchedFailed('scheduler disconnected')),
   );
   unawaited(stop.then(end));
-  final Timer limit = Timer(
-    kSessionJobMost,
+  final Timer timer = Timer(
+    limit,
     () => end(const SchedJobTimedOut(kSessionJobMost)),
   );
   try {
     final Exception? why = await done.future;
-    return SessionAnswer(events: events, end: why);
+    return (answer: SessionAnswer(events: events, end: why), size: size);
   } finally {
-    limit.cancel();
+    timer.cancel();
     job.cancel();
     await sub.cancel();
   }

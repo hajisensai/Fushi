@@ -682,5 +682,11 @@
   "popup_nav_dictionary_filter": "Cari nama kamus",
   "popup_nav_choose_dictionary": "Pilih kamus",
   "popup_nav_next_dictionary_named": "Berikutnya: {name}",
-  "popup_nav_prev_dictionary_named": "Sebelumnya: {name}"
+  "popup_nav_prev_dictionary_named": "Sebelumnya: {name}",
+  "popup_nav_caption_dictionary": "Kamus",
+  "popup_nav_caption_entry": "Entri",
+  "popup_nav_choose_entry": "Choose entry",
+  "popup_nav_entry_filter": "Search entries",
+  "popup_nav_entry_dictionaries": "{count} dict.",
+  "popup_header_button_audio": "Audio kata"
 }

@@ -61,7 +61,8 @@ list_legacy_files() {
   done < <(candidate_files)
 }
 
-mapfile -t FILES < <(list_legacy_files)
+FILES=()
+while IFS= read -r line; do FILES+=("$line"); done < <(list_legacy_files)
 
 if [[ "$MODE" == check ]]; then
   echo "legacy design-widget imports left: ${#FILES[@]} file(s)"
@@ -112,7 +113,8 @@ for pubspec in fushi/pubspec.yaml packages/*/pubspec.yaml third_party/*/pubspec.
   fi
 done
 
-mapfile -t LEFT < <(list_legacy_files)
+LEFT=()
+while IFS= read -r line; do LEFT+=("$line"); done < <(list_legacy_files)
 echo "legacy design-widget imports left: ${#LEFT[@]}"
 
 if [[ $PUB_GET -eq 1 ]]; then

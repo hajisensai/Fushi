@@ -148,15 +148,15 @@ class _MangaImportDialogState extends State<MangaImportDialog>
   /// 的定性要真开包，而同一路径在一次导入里会被问到不止一次——预填 / 拖入循环 /
   /// 收下路径，每问一次就开一次包。
   ///
-  /// 只给异步判据（manga-3）：开包跑在后台 isolate，选中一本几百 MB 的文字 EPUB
-  /// 界面不再停住；resolver 没有同步判据，误调同步 `resolve` 会直接抛错而不是
-  /// 悄悄回到 UI isolate 上开包。
+  /// 只给异步判据（manga-3 / Issue #6307）：开包与目录页图扫描都跑在后台 isolate，
+  /// 选中大 EPUB 或大目录界面不再停住；resolver 没有同步判据，误调同步 `resolve` 会
+  /// 直接抛错而不是悄悄回到 UI isolate 上开包或递归列目录。
   late final ImportCarrierResolver _carrierResolver = ImportCarrierResolver(
     isDirectory: (String pth) => Directory(pth).existsSync(),
     probeImageArchive:
         widget.imageArchiveProbe ??
         (String pth) => MangaModule.probeImageArchive(widget.db, pth),
-    directoryHasPageImages: MangaModule.directoryHasPageImages,
+    probeDirectoryHasPageImages: MangaModule.directoryHasPageImages,
     directoryCarrierFileCount: MangaModule.directoryCarrierFileCount,
     directoryMokuroFileCount: MangaModule.directoryMokuroFileCount,
   );

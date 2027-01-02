@@ -395,12 +395,7 @@ class BookMetadataScraper {
         limit: limit,
       );
     } on DlsiteException catch (e) {
-      throw BookScrapeException(
-        e.message.startsWith('DLsite')
-            ? e.message
-            : 'DLsite search ${e.message}',
-        statusCode: e.statusCode,
-      );
+      throw BookScrapeException(e.message, statusCode: e.statusCode);
     }
     final List<BookScrapeCandidate> out = <BookScrapeCandidate>[];
     for (final DlsiteSearchCandidate c in found) {
@@ -434,10 +429,7 @@ class BookMetadataScraper {
     try {
       work = await _dlsite.fetchWork(id);
     } on DlsiteException catch (e) {
-      throw BookScrapeException(
-        e.message.startsWith('DLsite') ? e.message : 'DLsite work ${e.message}',
-        statusCode: e.statusCode,
-      );
+      throw BookScrapeException(e.message, statusCode: e.statusCode);
     }
     return work == null ? null : mapDlsiteWork(work);
   }
@@ -524,10 +516,7 @@ class BookMetadataScraper {
         ),
       };
     } on BookCatalogException catch (e) {
-      throw BookScrapeException(
-        '${source.label} ${e.message}',
-        statusCode: e.statusCode,
-      );
+      throw BookScrapeException(e.message, statusCode: e.statusCode);
     }
     return record == null
         ? null
@@ -552,10 +541,7 @@ class BookMetadataScraper {
     try {
       records = await run();
     } on BookCatalogException catch (e) {
-      throw BookScrapeException(
-        '${source.label} search ${e.message}',
-        statusCode: e.statusCode,
-      );
+      throw BookScrapeException(e.message, statusCode: e.statusCode);
     }
     return <BookScrapeCandidate>[
       for (final BookCatalogRecord r in records)
@@ -573,12 +559,7 @@ class BookMetadataScraper {
     try {
       found = await _mangaBaka.searchSeries(keyword, limit: limit);
     } on MangaBakaException catch (e) {
-      throw BookScrapeException(
-        e.message.startsWith('MangaBaka')
-            ? e.message
-            : 'MangaBaka search ${e.message}',
-        statusCode: e.statusCode,
-      );
+      throw BookScrapeException(e.message, statusCode: e.statusCode);
     }
     return <BookScrapeCandidate>[
       for (final MangaBakaSeries s in found) ?mapMangaBakaSeries(s),
@@ -596,12 +577,7 @@ class BookMetadataScraper {
       }
       return series == null ? null : mapMangaBakaSeries(series);
     } on MangaBakaException catch (e) {
-      throw BookScrapeException(
-        e.message.startsWith('MangaBaka')
-            ? e.message
-            : 'MangaBaka series ${e.message}',
-        statusCode: e.statusCode,
-      );
+      throw BookScrapeException(e.message, statusCode: e.statusCode);
     }
   }
 
@@ -630,12 +606,7 @@ class BookMetadataScraper {
         language: wanted == 'ja' ? 'ja' : null,
       );
     } on MangaBakaException catch (e) {
-      throw BookScrapeException(
-        e.message.startsWith('MangaBaka')
-            ? e.message
-            : 'MangaBaka images ${e.message}',
-        statusCode: e.statusCode,
-      );
+      throw BookScrapeException(e.message, statusCode: e.statusCode);
     }
     for (final String lang in <String>{wanted, 'ja'}) {
       final List<BookVolumeCover> out = <BookVolumeCover>[
@@ -678,12 +649,7 @@ class BookMetadataScraper {
     try {
       images = await _mangaBaka.fetchSeriesImages(id, type: 'banner');
     } on MangaBakaException catch (e) {
-      throw BookScrapeException(
-        e.message.startsWith('MangaBaka')
-            ? e.message
-            : 'MangaBaka banners ${e.message}',
-        statusCode: e.statusCode,
-      );
+      throw BookScrapeException(e.message, statusCode: e.statusCode);
     }
     return <BookBannerImage>[
       for (final MangaBakaImage image in listMangaBakaBanners(images))

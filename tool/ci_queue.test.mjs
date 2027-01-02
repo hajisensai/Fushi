@@ -86,6 +86,20 @@ test('develop：已有在跑的 run 时，撤掉排在后面的旧 pending、比
   assert.deepEqual(gone([sameA, sameB], []), []);
 });
 
+test('develop：有人重跑的旧提交不算被取代，同时排着的第一次运行照撤', () => {
+  const wf = '.github/workflows/server-gate.yml';
+  const again = (status) => push({ head_sha: 'c1', run_attempt: 2, status, path: wf });
+  const first = (status) => push({ head_sha: 'c2', run_attempt: 1, status, path: wf });
+  const newest = () => push({ head_sha: 'c3', run_attempt: 1, status: 'in_progress', path: wf });
+  for (const status of ['queued', 'pending', 'in_progress']) {
+    const old = first(status);
+    assert.deepEqual(gone([again(status), old, newest()], []), [old.id]);
+  }
+  // 还没有在跑的：夹在中间的重跑也留着。
+  const waiting = [push({ head_sha: 'c0', path: wf }), again('queued'), first('queued'), push({ head_sha: 'c3', path: wf })];
+  assert.deepEqual(gone(waiting, []), [waiting[2].id]);
+});
+
 test('develop：staleRuns 绝不碰发版 workflow（release*.yml）与发布序列', () => {
   const rel = [1, 2, 3].map((i) => push({ path: RELEASE, head_sha: `c${i}` }));
   const desk = [

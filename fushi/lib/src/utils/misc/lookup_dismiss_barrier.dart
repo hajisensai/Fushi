@@ -1,15 +1,11 @@
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'package:fushi/src/shortcuts/context_menu_trigger.dart'
-    show ShortcutBindingScope;
 import 'package:fushi/src/shortcuts/input_binding.dart'
-    show WheelDirection, activeModifierKeys, domMouseButtonFromPointerButtons;
-import 'package:fushi/src/shortcuts/shortcut_action.dart' show ShortcutAction;
-import 'package:fushi/src/shortcuts/shortcut_surface.dart'
-    show ShortcutSurface, WheelShortcutInput;
-import 'package:fushi/src/shortcuts/surface_shortcut_dispatch.dart'
-    show resolveDictionaryPopupWheelAction, runDictionaryPopupShortcut;
+    show domMouseButtonFromPointerButtons;
+import 'package:fushi/src/shortcuts/popup_wheel_dispatch.dart'
+    show tryDispatchDictionaryPopupWheelSignal;
+import 'package:fushi/src/shortcuts/shortcut_surface.dart' show ShortcutSurface;
 import 'package:fushi/src/utils/misc/swipe_dismiss_threshold.dart'
     show isTouchLikePointer, swipeDismissThreshold;
 
@@ -58,6 +54,8 @@ class LookupDismissBarrier extends StatefulWidget {
     required this.shortcutSurface,
     this.touchSwipeEnabled,
     this.onPointerHover,
+    this.onPointerEnter,
+    this.onPointerExit,
     this.onPointerSignal,
     this.onNonPrimaryButtonDown,
     this.scrollDismissAxis,
@@ -89,6 +87,12 @@ class LookupDismissBarrier extends StatefulWidget {
   /// BUG-861：barrier 盖住正文后，宿主的 hover 入口（阅读器「按住 Shift 连续切换
   /// 查词」、视频字幕盒）只剩这里。
   final void Function(PointerHoverEvent event)? onPointerHover;
+
+  /// 鼠标来到 barrier 上（含 barrier 在静止的鼠标底下出现、弹窗从鼠标底下关掉）/ 离开
+  /// barrier（移进弹窗、移出窗口）。[onPointerHover] 只在移动时派发，宿主要知道「鼠标此刻
+  /// 还在不在正文上方」得靠这一对；barrier 自己卸载时不发离开。
+  final void Function(PointerEnterEvent event)? onPointerEnter;
+  final void Function(PointerExitEvent event)? onPointerExit;
 
   /// 滚轮等指针信号（桌面：滚轮穿透到正文/缩放）。命中查词弹窗动作的滚轮不进这里
   /// （见 [shortcutSurface]）。
@@ -264,31 +268,15 @@ class _LookupDismissBarrierState extends State<LookupDismissBarrier> {
   /// 指针在弹窗矩形之外的滚轮：先问查词弹窗动作，没命中才交给宿主（见
   /// [LookupDismissBarrier.shortcutSurface]）。
   void _onPointerSignal(PointerSignalEvent event) {
-    if (event is PointerScrollEvent) {
-      final ShortcutAction? popupAction = _popupWheelAction(event);
-      if (popupAction != null) {
-        // 经 resolver 认领：同一次滚动只执行这一个弹窗动作（一格滚轮 = 一次动作），祖先
-        // 里登记了 resolver 的滚动容器不再滚；宿主的滚轮语义（滚动关窗、关窗翻页）也不跑。
-        GestureBinding.instance.pointerSignalResolver.register(
+    if (event is PointerScrollEvent &&
+        tryDispatchDictionaryPopupWheelSignal(
+          context,
           event,
-          (PointerSignalEvent _) => runDictionaryPopupShortcut(popupAction),
-        );
-        return;
-      }
+          hostSurface: widget.shortcutSurface,
+        )) {
+      return;
     }
     widget.onPointerSignal?.call(event);
-  }
-
-  ShortcutAction? _popupWheelAction(PointerScrollEvent event) {
-    final WheelDirection? direction = WheelDirection.fromScrollDy(
-      event.scrollDelta.dy,
-    );
-    if (direction == null) return null;
-    return resolveDictionaryPopupWheelAction(
-      ShortcutBindingScope.of(context),
-      widget.shortcutSurface,
-      WheelShortcutInput(direction, modifiers: activeModifierKeys()),
-    );
   }
 
   @override
@@ -310,12 +298,16 @@ class _LookupDismissBarrierState extends State<LookupDismissBarrier> {
           _updateScrollTracking(event.pointer, event.panDelta),
       onPointerPanZoomEnd: (PointerPanZoomEndEvent event) =>
           _endScrollTracking(event.pointer),
-      child: GestureDetector(
-        behavior: HitTestBehavior.translucent,
-        // onTapUp（带坐标）而非 onTap：宿主要按落点分流（阅读器命中词换查词、
-        // 视频点同句另一字符切换）。tap 识别器超出 slop 会主动 reject，不堵下层。
-        onTapUp: (TapUpDetails d) => widget.onTapDismiss(d.globalPosition),
-        child: const ColoredBox(color: Colors.transparent),
+      child: MouseRegion(
+        onEnter: widget.onPointerEnter,
+        onExit: widget.onPointerExit,
+        child: GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          // onTapUp（带坐标）而非 onTap：宿主要按落点分流（阅读器命中词换查词、
+          // 视频点同句另一字符切换）。tap 识别器超出 slop 会主动 reject，不堵下层。
+          onTapUp: (TapUpDetails d) => widget.onTapDismiss(d.globalPosition),
+          child: const ColoredBox(color: Colors.transparent),
+        ),
       ),
     );
   }

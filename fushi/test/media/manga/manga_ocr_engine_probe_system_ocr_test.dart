@@ -140,7 +140,7 @@ void main() {
   test('扫描页沿用引擎语言，本机模型不可用时走系统 OCR，不询问或启用远程重读', () async {
     final _FakeSystemOcr system = _FakeSystemOcr();
     final MangaStreamOcrSetup setup = await prepareOfflinePageOcr(
-      imageDirPath: '.',
+      imageDirPath: '/tmp/vol',
       engines: MangaOcrWizardEngines(
         service: _FakeOcrService(modelsReady: false),
         systemOcrRunner: system,
@@ -360,7 +360,7 @@ void main() {
       mode: MangaAiOcrMode.lowConfidence,
     );
     final MangaStreamOcrSetup setup = await prepareMangaStreamOcr(
-      imageDirPath: '.',
+      imageDirPath: '/tmp/vol',
       engines: MangaOcrWizardEngines(
         service: _FakeOcrService(modelsReady: false),
         systemOcrRunner: _FakeSystemOcr(),
@@ -387,7 +387,7 @@ void main() {
           systemOcrRunner: _FakeSystemOcr(),
           aiRefinerFactory: () => volumeRefiner,
         ),
-        imageDirPath: '.',
+        imageDirPath: '/tmp/vol',
         lensLanguage: 'hi',
         volumeTitle: 'Hindi Vol 1',
       ),
@@ -426,7 +426,7 @@ void main() {
       final _FakeSystemOcr systemOcr = _FakeSystemOcr();
       final MangaAiOcrRefiner streamRefiner = newRefiner();
       final MangaStreamOcrSetup setup = await prepareMangaStreamOcr(
-        imageDirPath: '.',
+        imageDirPath: '/tmp/vol',
         engines: MangaOcrWizardEngines(
           service: _FakeOcrService(modelsReady: false),
           systemOcrRunner: systemOcr,
@@ -451,7 +451,7 @@ void main() {
           service: _FakeOcrService(modelsReady: false),
           aiRefinerFactory: () => volumeRefiner,
         ),
-        imageDirPath: '.',
+        imageDirPath: '/tmp/vol',
         lensLanguage: evidence,
         volumeTitle: 'Vol 1',
       );
@@ -472,7 +472,7 @@ void main() {
   test('PDF 离线识别（prepareOfflinePageOcr）透传书语言给系统 OCR 与探测', () async {
     final _FakeSystemOcr systemOcr = _FakeSystemOcr();
     final MangaStreamOcrSetup setup = await prepareOfflinePageOcr(
-      imageDirPath: '.',
+      imageDirPath: '/tmp/vol',
       engines: MangaOcrWizardEngines(
         service: _FakeOcrService(modelsReady: false),
         systemOcrRunner: systemOcr,

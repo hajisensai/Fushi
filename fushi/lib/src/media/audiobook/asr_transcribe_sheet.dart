@@ -9,6 +9,7 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart'
@@ -54,6 +55,7 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/sync/interconnect_job_client.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
+import 'package:fushi/src/utils/components/fushi_horizontal_edge_fade.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/fushi_share.dart';
@@ -179,8 +181,8 @@ Future<String?> showAsrTranscribeSheet({
       barrierDismissible: false,
       builder: (BuildContext ctx) {
         final Widget frame = FushiDialogFrame(
-          maxWidth: 520,
-          maxHeightFactor: 0.8,
+          maxWidth: 560,
+          maxHeightFactor: 0.86,
           scrollable: false,
           child: build(ctx),
         );
@@ -505,6 +507,12 @@ class AsrTranscribeSheet extends StatefulWidget {
 }
 
 class _AsrTranscribeSheetState extends State<AsrTranscribeSheet> {
+  /// 正文可用高度不低于此值时，将状态卡固定在选项滚动区下方与操作按钮区之间；
+  /// 低于此值（如横屏矮窗、超大字号）退回单滚动区，避免上下两个视口都过窄。
+  static const double _kMinPinnedBodyHeight = 240;
+  static const double _kMinOptionsViewportHeight = 100;
+  static const double _kMinStatusViewportHeight = 96;
+
   /// 当前生效的转录服务。选中系统语音时换成另一份实现（见 [_serviceFor]）——
   /// 弹层其余部分只与「一个 AsrTranscriptionService」对话，不知道底下是谁。
   late AsrTranscriptionService _service = widget.service;
@@ -2066,6 +2074,9 @@ class _AsrTranscribeSheetState extends State<AsrTranscribeSheet> {
         AsrPipelineStageRail(
           states: _pipelineStates(),
           foreground: statusForeground,
+          background: statusForeground == null
+              ? roles.groupedSurface
+              : statusColors.container,
         ),
         const SizedBox(height: 12),
         Row(
@@ -2148,51 +2159,120 @@ class _AsrTranscribeSheetState extends State<AsrTranscribeSheet> {
         ),
       ),
     );
-    // 屏幕够高时状态块钉在底栏、不随正文滚动：选项多时正文区要滚，状态块曾被
-    // 滚动区截掉一半、看着像压在按钮下面（10-16）。矮屏（手机横屏、小窗）
-    // 标题 + 底栏会把弹层撑爆，那时仍放回正文末尾随正文滚动。
-    final bool pinStatus = MediaQuery.sizeOf(context).height >= 720;
     final double gap = tokens.spacing.gap;
+    final EdgeInsets horizontalPad = EdgeInsets.symmetric(
+      horizontal: tokens.spacing.card,
+    );
+    final Widget optionsColumn = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        FushiStaggeredEntrance(index: 0, child: modelBlock),
+        SizedBox(height: gap),
+        FushiStaggeredEntrance(index: 1, child: accelBlock),
+      ],
+    );
     // 头部与导入对话框同口径：左对齐标题 + 一行说明，不画居中 hero 图标。
+    // 正文区按实际可用高度（而非全局屏高）决定分区：空间够时选项区独立滚动、
+    // 状态/完成面板固定在其下方且与底部操作区保持明确间距（各自带限高滚动，
+    // 极端长文案/大字号也不溢出、不互盖）；极矮窗才合进同一滚动视口。
     return FushiModalSheetFrame(
       title: t.audiobook_transcribe_title,
       subtitle: t.audiobook_transcribe_intro,
-      scrollable: true,
-      bodyPadding: EdgeInsets.fromLTRB(
-        tokens.spacing.card,
-        0,
+      scrollable: false,
+      bodyPadding: EdgeInsets.zero,
+      footerPadding: EdgeInsets.fromLTRB(
         tokens.spacing.card,
         gap,
+        tokens.spacing.card,
+        tokens.spacing.page,
       ),
       body: FushiEntranceScope(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            FushiStaggeredEntrance(index: 0, child: modelBlock),
-            SizedBox(height: gap),
-            FushiStaggeredEntrance(index: 1, child: accelBlock),
-            if (!pinStatus) ...<Widget>[SizedBox(height: gap), statusCard],
-          ],
+        child: LayoutBuilder(
+          builder: (BuildContext context, BoxConstraints constraints) {
+            if (!constraints.maxHeight.isFinite) {
+              return Padding(
+                padding: horizontalPad,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    optionsColumn,
+                    SizedBox(height: gap),
+                    statusCard,
+                  ],
+                ),
+              );
+            }
+            if (constraints.maxHeight < _kMinPinnedBodyHeight) {
+              return FushiHorizontalEdgeFade(
+                axis: Axis.vertical,
+                extent: 16,
+                child: SingleChildScrollView(
+                  key: const ValueKey<String>('asr-transcribe-body-scroll'),
+                  padding: horizontalPad,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      optionsColumn,
+                      SizedBox(height: gap),
+                      statusCard,
+                    ],
+                  ),
+                ),
+              );
+            }
+            final double maxStatusHeight = math.max(
+              _kMinStatusViewportHeight,
+              constraints.maxHeight - gap - _kMinOptionsViewportHeight,
+            );
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                Flexible(
+                  child: FushiHorizontalEdgeFade(
+                    axis: Axis.vertical,
+                    extent: 16,
+                    child: SingleChildScrollView(
+                      key: const ValueKey<String>(
+                        'asr-transcribe-options-scroll',
+                      ),
+                      padding: horizontalPad,
+                      child: optionsColumn,
+                    ),
+                  ),
+                ),
+                SizedBox(height: gap),
+                Padding(
+                  padding: horizontalPad,
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(maxHeight: maxStatusHeight),
+                    child: FushiHorizontalEdgeFade(
+                      axis: Axis.vertical,
+                      extent: 12,
+                      child: SingleChildScrollView(
+                        key: const ValueKey<String>(
+                          'asr-transcribe-status-scroll',
+                        ),
+                        child: statusCard,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            );
+          },
         ),
       ),
-      footer: SizedBox(
-        width: double.infinity,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            if (pinStatus) ...<Widget>[statusCard, SizedBox(height: gap)],
-            // Wrap 而不是 Row：完成态有三个按钮，窄窗/移动端一行放不下会横向溢出。
-            Wrap(
-              alignment: WrapAlignment.end,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              spacing: gap,
-              runSpacing: gap,
-              children: _footerButtons(context, tokens),
-            ),
-          ],
-        ),
+      // Wrap 而不是 Row：完成态有多个按钮，窄窗/移动端一行放不下会横向溢出。
+      footer: Wrap(
+        alignment: WrapAlignment.end,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: gap,
+        runSpacing: gap,
+        children: _footerButtons(context, tokens),
       ),
     );
   }

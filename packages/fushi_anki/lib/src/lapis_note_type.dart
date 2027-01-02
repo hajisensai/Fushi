@@ -2001,6 +2001,44 @@ html.mobile .sentence, html:not(.mobile) .sentence-alt,
 .Nsfw img:hover {
   filter: blur(30px);
 }
+
+/* Issue #6284：词典表格在 Lapis 卡片（桌面与 AnkiDroid）上的宽度与列对齐护栏。
+   - 表格保持原生 table 布局（绝不设 display:block，否则 thead/tbody 脱离同一列网格导致表头错位）；
+   - 外层滚动容器承担横向滚动，单元格启用 border-box 与 break-word 折行，窄屏长词不撑爆卡片；
+   - 选择器保持低特异性（.definition …），不压过词典作用域 CSS（.yomitan-glossary [data-dictionary="…"] …）
+     与元素内联样式，也不写单元格 display 以免覆盖词典 CSS 的 display:none 隐藏列。 */
+.definition {
+  box-sizing: border-box;
+  overflow-wrap: break-word;
+}
+
+.definition .gloss-sc-table-container {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  box-sizing: border-box;
+}
+
+.definition table {
+  border-collapse: collapse;
+  border-spacing: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.definition thead,
+.definition tfoot,
+.definition th {
+  font-weight: bold;
+}
+
+.definition th,
+.definition td {
+  box-sizing: border-box;
+  vertical-align: top;
+  overflow-wrap: break-word;
+}
 ''';
 
   static final AnkiNoteTypeTemplate template = AnkiNoteTypeTemplate(

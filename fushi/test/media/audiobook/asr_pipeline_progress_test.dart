@@ -1,7 +1,18 @@
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/asr_pipeline_progress.dart';
+import 'package:fushi/src/media/import/import_surface_spec.dart'
+    show ImportTone, importToneColors;
+import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
+    show FushiGlassMaterial, FushiGlassTheme;
+import 'package:fushi/src/utils/components/fushi_cover_block.dart'
+    show FushiCoverBlockColors;
+import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart'
+    show FushiAppleColors;
+import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart'
+    show FushiLinearProgressIndicator;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_audio/fushi_audio_core.dart';
 import 'package:fushi_engine/media/audiobook/audiobook_alignment_service.dart'
@@ -308,5 +319,154 @@ void main() {
       ),
       findsOneWidget,
     );
+  });
+
+  group('阶段轨与进度条对比度 (#6297)', () {
+    double wcagContrast(Color fg, Color bg) {
+      final Color effective = fg.a < 1 ? Color.alphaBlend(fg, bg) : fg;
+      final double l1 = effective.computeLuminance();
+      final double l2 = bg.computeLuminance();
+      return (math.max(l1, l2) + 0.05) / (math.min(l1, l2) + 0.05);
+    }
+
+    void expectAllRailLabelsReadable(
+      WidgetTester tester,
+      Color bg,
+      String reason,
+    ) {
+      final Finder texts = find.descendant(
+        of: find.byKey(const ValueKey<String>('asr-pipeline-rail')),
+        matching: find.byType(Text),
+      );
+      expect(texts, findsNWidgets(5), reason: reason);
+      for (final Element el in texts.evaluate()) {
+        final Text widget = el.widget as Text;
+        final Color fg =
+            widget.style?.color ?? DefaultTextStyle.of(el).style.color!;
+        final double ratio = wcagContrast(fg, bg);
+        expect(
+          ratio,
+          greaterThanOrEqualTo(4.5),
+          reason:
+              '$reason 「${widget.data}」对比度 ${ratio.toStringAsFixed(2)}:1 '
+              '(fg=#${fg.toARGB32().toRadixString(16)}, '
+              'bg=#${bg.toARGB32().toRadixString(16)})',
+        );
+      }
+    }
+
+    for (final Brightness brightness in Brightness.values) {
+      for (final bool apple in <bool>[false, true]) {
+        testWidgets(
+          '默认底色五态文字均达到 WCAG AA (brightness=${brightness.name}, apple=$apple)',
+          (WidgetTester tester) async {
+            final ColorScheme scheme = ColorScheme.fromSeed(
+              seedColor: const Color(0xFF6750A4),
+              brightness: brightness,
+            );
+            final FushiAppleColors appleColors = FushiAppleColors.of(
+              brightness,
+              const Color(0xFF007AFF),
+            );
+            final Color bg = apple
+                ? appleColors.secondaryGroupedBackground
+                : scheme.surfaceContainer;
+            await tester.pumpWidget(
+              TranslationProvider(
+                child: MaterialApp(
+                  theme: ThemeData(
+                    useMaterial3: true,
+                    colorScheme: scheme,
+                    extensions: <ThemeExtension<dynamic>>[
+                      FushiGlassTheme(
+                        FushiGlassMaterial.off,
+                        glassDesign: apple,
+                      ),
+                      if (apple) appleColors,
+                    ],
+                  ),
+                  home: Scaffold(
+                    body: ColoredBox(
+                      color: bg,
+                      child: AsrPipelineStageRail(
+                        states: const <AsrStageState>[_s, _d, _a, _f, _p],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+            await tester.pumpAndSettle();
+            expectAllRailLabelsReadable(
+              tester,
+              bg,
+              'brightness=${brightness.name} apple=$apple',
+            );
+          },
+        );
+      }
+
+      testWidgets('全部 ImportTone 常规与反色容器五态文字均达到 WCAG AA (${brightness.name})', (
+        WidgetTester tester,
+      ) async {
+        final ThemeData theme = ThemeData(
+          useMaterial3: true,
+          colorScheme: ColorScheme.fromSeed(
+            seedColor: const Color(0xFF6750A4),
+            brightness: brightness,
+          ),
+        );
+        for (final ImportTone tone in ImportTone.values) {
+          for (final bool inverse in <bool>[false, true]) {
+            late FushiCoverBlockColors colors;
+            await tester.pumpWidget(
+              TranslationProvider(
+                child: MaterialApp(
+                  theme: theme,
+                  home: Scaffold(
+                    body: Builder(
+                      builder: (BuildContext context) {
+                        colors = importToneColors(
+                          context,
+                          tone,
+                          inverse: inverse,
+                        );
+                        return ColoredBox(
+                          color: colors.container,
+                          child: AsrPipelineStageRail(
+                            states: const <AsrStageState>[_s, _d, _a, _f, _p],
+                            foreground: colors.onContainer,
+                            background: colors.container,
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ),
+              ),
+            );
+            await tester.pumpAndSettle();
+            expectAllRailLabelsReadable(
+              tester,
+              colors.container,
+              '${brightness.name} tone=${tone.name} inverse=$inverse',
+            );
+          }
+        }
+      });
+    }
+
+    testWidgets('进度条在彩色容器中采用配对前景色', (WidgetTester tester) async {
+      const Color fg = Color(0xFFF0DED6);
+      await tester.pumpWidget(
+        host(const AsrSmoothedProgressBar(value: 0.5, foreground: fg)),
+      );
+      await tester.pumpAndSettle();
+      final FushiLinearProgressIndicator bar = tester.widget(
+        find.byType(FushiLinearProgressIndicator),
+      );
+      expect(bar.color, fg);
+      expect(bar.backgroundColor, fg.withValues(alpha: 0.24));
+    });
   });
 }

@@ -87,6 +87,8 @@ void main() {
     Size size = const Size(420, 860),
     AppleSidebarLibraryHost? host,
     List<MediaLibraryViewSpec>? withViews,
+    SectionTabOrderStore? store,
+    List<bool>? overflow,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -95,6 +97,12 @@ void main() {
       focusIdPrefix: 'test-library-view',
       views: withViews ?? views,
     );
+    if (overflow != null) {
+      shell = SectionSwipeOverflowScope(
+        onOverflow: ({required bool forward}) => overflow.add(forward),
+        child: shell,
+      );
+    }
     if (host != null) {
       shell = AppleSidebarLibraryScope(host: host, child: shell);
     }
@@ -110,7 +118,7 @@ void main() {
             ).copyWith(platform: platform),
             home: FushiGlassScope(
               child: SectionTabOrderScope(
-                store: _MemoryStore(<String>[]),
+                store: store ?? _MemoryStore(<String>[]),
                 child: Scaffold(
                   body: FushiShellTitleScope(title: 'Books', child: shell),
                 ),
@@ -121,6 +129,46 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+  }
+
+  for (final bool glass in <bool>[false, true]) {
+    testWidgets('横滑依次遵循两组自定义顺序，跳过失效项和导入页 glass=$glass', (
+      WidgetTester tester,
+    ) async {
+      final List<bool> overflow = <bool>[];
+      await pump(
+        tester,
+        glass: glass,
+        overflow: overflow,
+        store: _MemoryStore(<String>[
+          'MediaLibraryViewKind.extensions',
+          'removed',
+          'MediaLibraryViewKind.mediaServers',
+        ]),
+      );
+      final SectionSwipeNavigator<MediaLibraryViewKind> nav = tester.widget(
+        find.byType(SectionSwipeNavigator<MediaLibraryViewKind>),
+      );
+      expect(nav.sections, <MediaLibraryViewKind>[
+        MediaLibraryViewKind.mediaServers,
+        MediaLibraryViewKind.library,
+        MediaLibraryViewKind.extensions,
+        MediaLibraryViewKind.onlineSources,
+      ]);
+      // 同一页从窄窗切到桌面宽度后，仍从原选中项按自定义序跨组。
+      tester.view.physicalSize = const Size(1280, 800);
+      await tester.pumpAndSettle();
+      for (final String label in <String>['Shelf', 'Extensions', 'Sources']) {
+        await tester.fling(
+          find.text('body-$label'),
+          const Offset(-260, 0),
+          1000,
+        );
+        await tester.pumpAndSettle();
+      }
+      expect(overflow, <bool>[true]);
+      expect(find.text('body-Sources'), findsOneWidget);
+    });
   }
 
   group('LibraryLayout dispatch', () {

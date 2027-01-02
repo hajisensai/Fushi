@@ -13,6 +13,9 @@ import 'package:fushi/src/lookup/popup_jump/popup_jump_state.dart';
 import 'package:fushi/src/lookup/popup_nav_options.dart';
 import 'package:fushi/src/media/video/underlay_composition.dart'
     show UnderlayInputRegion, kUnderlayRegionEdgeInset;
+import 'package:fushi/src/shortcuts/popup_wheel_dispatch.dart'
+    show tryDispatchDictionaryPopupWheelSignal;
+import 'package:fushi/src/shortcuts/shortcut_surface.dart' show ShortcutSurface;
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart'
     show FushiM3eShape;
@@ -66,7 +69,7 @@ class _JumpStyle implements FushiSkinStyle {
       return _JumpStyle(
         surface: eink ? scheme.surface : scheme.surfaceContainerHigh,
         border: eink ? scheme.onSurface : scheme.outlineVariant,
-        radius: 22,
+        radius: 16,
         shadows: eink ? const <BoxShadow>[] : _shadows(context),
       );
     },
@@ -75,7 +78,7 @@ class _JumpStyle implements FushiSkinStyle {
       return _JumpStyle(
         surface: apple.secondaryGroupedBackground,
         border: apple.separator,
-        radius: 14,
+        radius: 22,
         shadows: _shadows(context),
       );
     },
@@ -98,8 +101,8 @@ class _JumpStyle implements FushiSkinStyle {
   ];
 }
 
-/// @design dual —— MD3：surfaceContainerHigh 全圆角胶囊；Apple：系统材质面板圆角 14；墨水屏走
-/// M3E，黑白实线、无阴影、无动画。
+/// @design dual —— MD3：surfaceContainerHigh 圆角 16 的胶囊；Apple：系统材质面板圆角 22；墨水屏走
+/// M3E，黑白实线、无阴影、无动画。竖条里词典、词条各一块。
 ///
 /// 尺寸与各段的排法读同一份 [PopupJumpMetrics]，所以给多大的框就正好铺满。整块不透指针：点它
 /// 不会关掉弹窗。
@@ -110,9 +113,12 @@ class PopupJumpBar extends StatefulWidget {
     required this.side,
     required this.onCommand,
     required this.onDictionary,
+    required this.onEntry,
+    required this.loadEntries,
     this.onDragStart,
     this.onDragUpdate,
     this.onDragEnd,
+    this.shortcutSurface,
     super.key,
   });
 
@@ -124,10 +130,19 @@ class PopupJumpBar extends StatefulWidget {
   /// 跳到当前词条的第几本词典。
   final ValueChanged<int> onDictionary;
 
+  /// 跳到第几个词条。
+  final ValueChanged<int> onEntry;
+
+  /// 词条列表的内容，打开列表时才取。
+  final Future<List<PopupJumpEntry>> Function() loadEntries;
+
   /// 按住上下拖改位置；null = 没有可拖的余地。
   final VoidCallback? onDragStart;
   final ValueChanged<double>? onDragUpdate;
   final VoidCallback? onDragEnd;
+
+  /// 宿主界面的快捷键分派平面，供跳转条响应弹窗滚轮快捷键（如 `Alt+滚轮`）。
+  final ShortcutSurface? shortcutSurface;
 
   @override
   State<PopupJumpBar> createState() => _PopupJumpBarState();
@@ -141,6 +156,9 @@ class _PopupJumpBarState extends State<PopupJumpBar> {
   double _wheel = 0;
   Timer? _settle;
   Timer? _fallback;
+
+  /// 正开着哪张列表：那块读数亮着。
+  PopupJumpList? _open;
 
   /// 正按住箭头连续走：旁边显示走到哪一本。
   bool _holding = false;
@@ -206,37 +224,49 @@ class _PopupJumpBarState extends State<PopupJumpBar> {
     });
   }
 
-  void _openDictionaries(BuildContext anchor) {
-    final PopupJumpState state = widget.state;
-    _chooser.open(
+  void _openList(BuildContext anchor, PopupJumpList list) {
+    final List<PopupJumpSegment> segments = popupJumpSegments(
+      widget.config,
+      widget.state,
+    );
+    final bool opened = _chooser.open(
       anchor: anchor,
-      touch: widget.config.touch,
-      size: PopupJumpDictionaryPanel.sizeFor(
-        count: state.dictionaries.length,
+      side: widget.side,
+      onClosed: () {
+        if (mounted) setState(() => _open = null);
+      },
+      builder: (BuildContext context, VoidCallback close) => PopupJumpListPanel(
+        state: widget.state,
         touch: widget.config.touch,
         ends: widget.config.showsEnds,
+        initial: list,
+        lists: <PopupJumpList>[
+          if (segments.contains(PopupJumpSegment.dictionaries))
+            PopupJumpList.dictionaries,
+          if (segments.contains(PopupJumpSegment.entries))
+            PopupJumpList.entries,
+        ],
+        loadEntries: widget.loadEntries,
+        onDictionary: (int index) {
+          close();
+          widget.onDictionary(index);
+        },
+        onEntry: (int index) {
+          close();
+          widget.onEntry(index);
+        },
+        onCommand: (PopupJumpCommand command) {
+          close();
+          widget.onCommand(command);
+        },
       ),
-      builder: (BuildContext context, VoidCallback close) =>
-          PopupJumpDictionaryPanel(
-            state: state,
-            touch: widget.config.touch,
-            ends: widget.config.showsEnds,
-            onDictionary: (int index) {
-              close();
-              widget.onDictionary(index);
-            },
-            onCommand: (PopupJumpCommand command) {
-              close();
-              widget.onCommand(command);
-            },
-          ),
     );
+    if (opened) setState(() => _open = list);
   }
 
   void _openEnds(BuildContext anchor) => _chooser.open(
     anchor: anchor,
-    touch: widget.config.touch,
-    size: PopupJumpEndsPanel.sizeFor(touch: widget.config.touch),
+    side: widget.side,
     builder: (BuildContext context, VoidCallback close) => PopupJumpEndsPanel(
       state: widget.state,
       touch: widget.config.touch,
@@ -297,9 +327,8 @@ class _PopupJumpBarState extends State<PopupJumpBar> {
         vertical: widget.side.vertical,
         onFire: () => widget.onCommand(command),
         onHolding: entry ? null : _setHolding,
-        child: _JumpGlyph(
-          up: up,
-          stacked: entry,
+        child: Icon(
+          up ? FushiIcons.expandLess : FushiIcons.expandMore,
           size: 20 * PopupJumpMetrics.of(widget.config).scale,
         ),
       ),
@@ -342,14 +371,32 @@ class _PopupJumpBarState extends State<PopupJumpBar> {
     required String caption,
     required int index,
     required int total,
+    required bool open,
     bool highlighted = false,
     bool captionShown = true,
   }) {
     final FushiRoleColors roles = FushiRoleColors.of(context);
     final double scale = PopupJumpMetrics.of(widget.config).scale;
-    final Color ink = highlighted ? roles.accent : roles.label;
-    return Padding(
+    final bool eink = isEinkTheme(context);
+    final Color ink = open
+        ? roles.onAccent
+        : highlighted
+        ? roles.accent
+        : roles.label;
+    // 垫一块浅底，看得出能点；列表开着时亮成强调色。
+    return AnimatedContainer(
+      duration: fushiMotionDuration(context, FushiMotion.micro),
+      width: double.infinity,
+      height: double.infinity,
+      margin: EdgeInsets.symmetric(horizontal: 4 * scale, vertical: 2 * scale),
       padding: EdgeInsets.symmetric(horizontal: 2 * scale),
+      decoration: BoxDecoration(
+        color: open
+            ? roles.accent
+            : roles.label.withValues(alpha: eink ? 0 : 0.07),
+        borderRadius: BorderRadius.all(Radius.circular(12 * scale)),
+        border: eink ? Border.all(color: roles.label) : null,
+      ),
       child: FittedBox(
         fit: BoxFit.scaleDown,
         child: Column(
@@ -361,7 +408,7 @@ class _PopupJumpBarState extends State<PopupJumpBar> {
                 textScaler: TextScaler.linear(scale),
                 style: context.fushiType.labelSmall.copyWith(
                   height: 1.2,
-                  color: roles.secondaryLabel,
+                  color: open ? roles.onAccent : roles.secondaryLabel,
                 ),
               ),
             Text(
@@ -389,6 +436,13 @@ class _PopupJumpBarState extends State<PopupJumpBar> {
       child: Listener(
         onPointerSignal: (PointerSignalEvent event) {
           if (event is! PointerScrollEvent) return;
+          if (tryDispatchDictionaryPopupWheelSignal(
+            context,
+            event,
+            hostSurface: widget.shortcutSurface,
+          )) {
+            return;
+          }
           GestureBinding.instance.pointerSignalResolver.register(
             event,
             (PointerSignalEvent event) =>
@@ -408,8 +462,9 @@ class _PopupJumpBarState extends State<PopupJumpBar> {
             enabled: true,
             vertical: widget.side.vertical,
             repeats: false,
-            onFire: () => _openDictionaries(anchor),
+            onFire: () => _openList(anchor, PopupJumpList.dictionaries),
             child: _count(
+              open: _open == PopupJumpList.dictionaries,
               caption: t.popup_nav_caption_dictionary,
               index: shown,
               total: state.dictTotal,
@@ -425,7 +480,6 @@ class _PopupJumpBarState extends State<PopupJumpBar> {
     required double main,
     required double cross,
     bool captionShown = true,
-    bool opensEnds = true,
   }) {
     final PopupJumpState state = widget.state;
     final Widget count = _count(
@@ -433,6 +487,7 @@ class _PopupJumpBarState extends State<PopupJumpBar> {
       index: state.entryIndex + 1,
       total: state.entryTotal,
       captionShown: captionShown,
+      open: _open == PopupJumpList.entries,
     );
     final String label = popupJumpText(
       t.popup_nav_entry_count,
@@ -452,17 +507,18 @@ class _PopupJumpBarState extends State<PopupJumpBar> {
           dimmed: false,
           vertical: widget.side.vertical,
           repeats: false,
-          // 用户不要到顶 / 到底时它只是个读数。
-          onFire: opensEnds && widget.config.showsEnds
-              ? () => _openEnds(anchor)
-              : null,
-          child: Center(child: count),
+          onFire: () => _openList(anchor, PopupJumpList.entries),
+          child: count,
         ),
       ),
     );
   }
 
-  List<Widget> _barChildren(PopupJumpMetrics m, FushiRoleColors roles) {
+  /// 竖条：每段一块胶囊，块与块之间空着。
+  List<Widget> _barChildren(
+    PopupJumpMetrics m,
+    Widget Function(Widget child) capsule,
+  ) {
     final double cross = m.barThickness;
     final List<Widget> children = <Widget>[];
     for (final PopupJumpSegment segment in popupJumpSegments(
@@ -470,21 +526,9 @@ class _PopupJumpBarState extends State<PopupJumpBar> {
       widget.state,
     )) {
       if (children.isNotEmpty) {
-        children.add(
-          _sized(
-            main: m.barSeparator,
-            cross: cross,
-            child: Center(
-              child: SizedBox(
-                width: widget.side.vertical ? 24 * m.scale : 1,
-                height: widget.side.vertical ? 1 : 24 * m.scale,
-                child: ColoredBox(color: roles.separator),
-              ),
-            ),
-          ),
-        );
+        children.add(SizedBox.square(dimension: m.barSeparator));
       }
-      children.addAll(switch (segment) {
+      final List<Widget> cells = switch (segment) {
         PopupJumpSegment.dictionaries => <Widget>[
           _arrow(
             PopupJumpCommand.prevDictionary,
@@ -507,10 +551,22 @@ class _PopupJumpBarState extends State<PopupJumpBar> {
           _endButton(PopupJumpCommand.top, main: m.barArrow, cross: cross),
           _endButton(PopupJumpCommand.bottom, main: m.barArrow, cross: cross),
         ],
-      });
+      };
+      children.add(capsule(_padded(m, cells)));
     }
     return children;
   }
+
+  Widget _padded(PopupJumpMetrics m, List<Widget> children) => Padding(
+    padding: widget.side.vertical
+        ? EdgeInsets.symmetric(vertical: m.padding)
+        : EdgeInsets.symmetric(horizontal: m.padding),
+    child: Flex(
+      direction: widget.side.vertical ? Axis.vertical : Axis.horizontal,
+      mainAxisSize: MainAxisSize.min,
+      children: children,
+    ),
+  );
 
   List<Widget> _tabChildren(PopupJumpMetrics m) {
     final bool vertical = widget.side.vertical;
@@ -527,7 +583,6 @@ class _PopupJumpBarState extends State<PopupJumpBar> {
               main: vertical ? m.tabsLabelVertical : m.tabsLabel,
               cross: cross,
               captionShown: m.touch || !vertical,
-              opensEnds: false,
             ),
             _arrow(PopupJumpCommand.nextEntry, main: m.tabsArrow, cross: cross),
           ],
@@ -537,6 +592,7 @@ class _PopupJumpBarState extends State<PopupJumpBar> {
                 state: widget.state,
                 metrics: m,
                 side: widget.side,
+                shortcutSurface: widget.shortcutSurface,
                 onDictionary: widget.onDictionary,
               ),
             ),
@@ -633,30 +689,37 @@ class _PopupJumpBarState extends State<PopupJumpBar> {
     final double radius = style.radius * m.scale;
     final BorderRadius corners = BorderRadius.all(Radius.circular(radius));
 
-    final Widget content = Padding(
-      padding: vertical
-          ? EdgeInsets.symmetric(vertical: m.padding)
-          : EdgeInsets.symmetric(horizontal: m.padding),
-      child: Flex(
-        direction: vertical ? Axis.vertical : Axis.horizontal,
-        children: tabs ? _tabChildren(m) : _barChildren(m, roles),
-      ),
-    );
+    Widget capsule(Widget child, {required bool settled}) =>
+        UnderlayInputRegion(
+          radius: radius,
+          inset: kUnderlayRegionEdgeInset,
+          enabled: settled,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: style.surface,
+              borderRadius: corners,
+              boxShadow: style.shadows,
+            ),
+            child: DecoratedBox(
+              position: DecorationPosition.foreground,
+              decoration: BoxDecoration(
+                borderRadius: corners,
+                border: Border.all(color: style.border),
+              ),
+              child: ClipRRect(borderRadius: corners, child: child),
+            ),
+          ),
+        );
 
-    Widget surface({required bool settled}) => UnderlayInputRegion(
-      radius: radius,
-      inset: kUnderlayRegionEdgeInset,
-      enabled: settled,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: style.surface,
-          borderRadius: corners,
-          border: Border.all(color: style.border),
-          boxShadow: style.shadows,
-        ),
-        child: ClipRRect(borderRadius: corners, child: content),
-      ),
-    );
+    Widget surface({required bool settled}) => tabs
+        ? capsule(_padded(m, _tabChildren(m)), settled: settled)
+        : Flex(
+            direction: vertical ? Axis.vertical : Axis.horizontal,
+            children: _barChildren(
+              m,
+              (Widget child) => capsule(child, settled: settled),
+            ),
+          );
 
     // 从卡片那一侧滑出来并淡入。
     final Offset from = switch (widget.side) {
@@ -681,7 +744,7 @@ class _PopupJumpBarState extends State<PopupJumpBar> {
     final bool draggable = vertical && widget.onDragStart != null;
     return IconTheme.merge(
       data: IconThemeData(color: roles.label),
-      // 空 onTap 认领落在留白与分隔线上的点击；竖排时按住上下拖改位置，拖动一成立内层的点按
+      // 空 onTap 认领落在留白与两块之间的点击；竖排时按住上下拖改位置，拖动一成立内层的点按
       // 自动取消，不算点。
       child: GestureDetector(
         key: const ValueKey<String>('popup-jump-bar'),
@@ -699,12 +762,22 @@ class _PopupJumpBarState extends State<PopupJumpBar> {
             ? (DragEndDetails _) => widget.onDragEnd?.call()
             : null,
         onVerticalDragCancel: draggable ? widget.onDragEnd : null,
-        // 滚轮落在条上不往下漏；词典计数和书签列自己的先登记，优先。
+        // 滚轮落在条上不往下漏；命中的弹窗滚轮快捷键优先派发，其余由词典计数和书签列消费。
         child: Listener(
-          onPointerSignal: (PointerSignalEvent event) => GestureBinding
-              .instance
-              .pointerSignalResolver
-              .register(event, (_) {}),
+          onPointerSignal: (PointerSignalEvent event) {
+            if (event is PointerScrollEvent &&
+                tryDispatchDictionaryPopupWheelSignal(
+                  context,
+                  event,
+                  hostSurface: widget.shortcutSurface,
+                )) {
+              return;
+            }
+            GestureBinding.instance.pointerSignalResolver.register(
+              event,
+              (_) {},
+            );
+          },
           child: Stack(
             clipBehavior: Clip.none,
             children: <Widget>[
@@ -725,12 +798,14 @@ class _DictionaryTabs extends StatefulWidget {
     required this.state,
     required this.metrics,
     required this.side,
+    required this.shortcutSurface,
     required this.onDictionary,
   });
 
   final PopupJumpState state;
   final PopupJumpMetrics metrics;
   final PopupJumpSide side;
+  final ShortcutSurface? shortcutSurface;
   final ValueChanged<int> onDictionary;
 
   @override
@@ -856,26 +931,37 @@ class _DictionaryTabsState extends State<_DictionaryTabs>
                 .copyWith(height: 1.2, color: ink),
       ),
     );
-    return _JumpButton(
-      key: ValueKey<String>('popup-jump-tab-$index'),
-      label: dictionary.name,
-      enabled: true,
-      selected: current,
-      vertical: vertical,
-      repeats: false,
-      onFire: () => widget.onDictionary(index),
-      child: Align(
-        // 书签从卡片那一侧伸出来。
-        alignment: switch (widget.side) {
-          PopupJumpSide.right => Alignment.centerLeft,
-          PopupJumpSide.left => Alignment.centerRight,
-          PopupJumpSide.above || PopupJumpSide.below => Alignment.center,
-        },
-        child: Padding(
-          padding: EdgeInsets.symmetric(
-            horizontal: vertical ? 3 * m.scale : 2 * m.scale,
+    return Listener(
+      onPointerSignal: (PointerSignalEvent event) {
+        if (event is PointerScrollEvent) {
+          tryDispatchDictionaryPopupWheelSignal(
+            context,
+            event,
+            hostSurface: widget.shortcutSurface,
+          );
+        }
+      },
+      child: _JumpButton(
+        key: ValueKey<String>('popup-jump-tab-$index'),
+        label: dictionary.name,
+        enabled: true,
+        selected: current,
+        vertical: vertical,
+        repeats: false,
+        onFire: () => widget.onDictionary(index),
+        child: Align(
+          // 书签从卡片那一侧伸出来。
+          alignment: switch (widget.side) {
+            PopupJumpSide.right => Alignment.centerLeft,
+            PopupJumpSide.left => Alignment.centerRight,
+            PopupJumpSide.above || PopupJumpSide.below => Alignment.center,
+          },
+          child: Padding(
+            padding: EdgeInsets.symmetric(
+              horizontal: vertical ? 3 * m.scale : 2 * m.scale,
+            ),
+            child: pill,
           ),
-          child: pill,
         ),
       ),
     );
@@ -1029,39 +1115,6 @@ class _JumpButtonState extends State<_JumpButton>
       onTap: _live ? widget.onFire : null,
       excludeSemantics: true,
       child: button,
-    );
-  }
-}
-
-/// ∧ / ∨；[stacked] 是两层叠起来的词条箭头。
-class _JumpGlyph extends StatelessWidget {
-  const _JumpGlyph({
-    required this.up,
-    required this.stacked,
-    required this.size,
-  });
-
-  final bool up;
-  final bool stacked;
-  final double size;
-
-  @override
-  Widget build(BuildContext context) {
-    final IconData icon = up ? FushiIcons.expandLess : FushiIcons.expandMore;
-    if (!stacked) return Icon(icon, size: size);
-    final double shift = size * 0.16;
-    return Stack(
-      alignment: Alignment.center,
-      children: <Widget>[
-        Transform.translate(
-          offset: Offset(0, -shift),
-          child: Icon(icon, size: size),
-        ),
-        Transform.translate(
-          offset: Offset(0, shift),
-          child: Icon(icon, size: size),
-        ),
-      ],
     );
   }
 }

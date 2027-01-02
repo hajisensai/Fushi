@@ -152,6 +152,8 @@ void main() {
       c.noteHover(const Offset(50, 50));
       expect(c.lastHoverLocal, const Offset(50, 50));
       expect(c.takeShiftLookupPoint(), const Offset(50, 50));
+      // 同一位置重复按 / 连按不再查。
+      expect(c.takeShiftLookupPoint(), isNull);
       // 锚点已推进：同一处（8px 以内）不再查。
       expect(
         c.shouldHostHoverLookup(
@@ -173,6 +175,15 @@ void main() {
         ),
         isTrue,
       );
+    });
+
+    test('滚动 / 翻页 / 关弹窗只复位去重锚：同一点可重查，位置不丢', () {
+      final ReaderSelectionController c = _controller();
+      c.noteHover(const Offset(50, 50));
+      expect(c.takeShiftLookupPoint(), const Offset(50, 50));
+      expect(c.takeShiftLookupPoint(), isNull);
+      c.resetHoverAnchor();
+      expect(c.takeShiftLookupPoint(), const Offset(50, 50));
     });
 
     test('门关时不查', () {

@@ -87,8 +87,11 @@ void _tests() {
       expect(f.existsSync(), isTrue, reason: '浮层文件被移动了，守卫需同步更新');
       final String src = f.readAsStringSync();
 
-      // 定位浮层本体那个 FushiPopupSurface(...) 调用并检查其实参。
-      final int at = src.indexOf('FushiPopupSurface(');
+      // 定位浮层本体（DictionaryPopupLayer）那个 FushiPopupSurface(...) 调用并检查其实参
+      // （同文件前方的 buildLookupSearchPlaceholder 是纯 Flutter 加载占位卡、无平台视图）。
+      final int layerAt = src.indexOf('class DictionaryPopupLayer');
+      expect(layerAt, greaterThan(-1), reason: '浮层组件改名了，守卫需同步更新');
+      final int at = src.indexOf('FushiPopupSurface(', layerAt);
       expect(at, greaterThan(-1), reason: '浮层不再用 FushiPopupSurface，守卫需同步更新');
       final String call = src.substring(at, at + 900);
       expect(

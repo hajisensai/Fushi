@@ -178,6 +178,7 @@ List<RepoPath> gitTrackedFiles(String root) {
     <String>['ls-files', '-z'],
     workingDirectory: root,
     stdoutEncoding: utf8,
+    stderrEncoding: utf8,
   );
   if (listed.exitCode != 0) {
     throw StateError('$root 里 git ls-files 失败：${listed.stderr}');
@@ -736,11 +737,13 @@ Iterable<String> _lines(String input) =>
 /// 这些我根本没碰的树。基准必须是 `git merge-base HEAD <base>`。
 List<RepoPath> _changedFromGit(Directory root, String base) {
   final List<RepoPath> out = <RepoPath>[];
-  final ProcessResult mergeBase = Process.runSync('git', <String>[
-    'merge-base',
-    'HEAD',
-    base,
-  ], workingDirectory: root.path);
+  final ProcessResult mergeBase = Process.runSync(
+    'git',
+    <String>['merge-base', 'HEAD', base],
+    workingDirectory: root.path,
+    stdoutEncoding: utf8,
+    stderrEncoding: utf8,
+  );
   final String diffBase = mergeBase.exitCode == 0
       ? (mergeBase.stdout as String).trim()
       : base;
@@ -749,11 +752,13 @@ List<RepoPath> _changedFromGit(Directory root, String base) {
   } on ProcessException catch (e) {
     throw StateError('git diff $diffBase 失败：${e.message}');
   }
-  final ProcessResult untracked = Process.runSync('git', <String>[
-    'ls-files',
-    '--others',
-    '--exclude-standard',
-  ], workingDirectory: root.path);
+  final ProcessResult untracked = Process.runSync(
+    'git',
+    <String>['ls-files', '--others', '--exclude-standard'],
+    workingDirectory: root.path,
+    stdoutEncoding: utf8,
+    stderrEncoding: utf8,
+  );
   if (untracked.exitCode == 0) {
     out.addAll(_lines(untracked.stdout as String));
   }

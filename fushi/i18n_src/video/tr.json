@@ -1838,8 +1838,11 @@
   "video_youtube_invalid_subscription": "Bir YouTube kanalı veya oynatma listesi bağlantısı girin.",
   "video_youtube_no_updates": "Bu akışta henüz video yok.",
   "video_youtube_reset": "Kayıtlı abonelikler ve izlendi işaretleri temizlensin mi?",
+  "video_youtube_service_unavailable": "YouTube subscription service is temporarily unavailable (HTTP $code). Try again later.",
   "video_youtube_subscribe": "YouTube aboneliği ekle",
   "video_youtube_subscribe_hint": "Son 15 videosunu burada görmek için bir YouTube kanalı veya oynatma listesi bağlantısı yapıştırın. Oturum açmak gerekmez.",
+  "video_youtube_subscription_not_found": "Could not find that YouTube channel or playlist. Check the link and try again.",
   "video_youtube_subscriptions": "Abonelikler",
+  "video_youtube_timeout": "Timed out connecting to YouTube. Check your connection and try again.",
   "video_youtube_unsubscribe": "Abonelikten çık"
 }

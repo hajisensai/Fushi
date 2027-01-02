@@ -14,6 +14,7 @@ import 'package:fushi/src/pages/implementations/home_dictionary_page.dart';
 import 'package:fushi/src/pages/implementations/home_page.dart';
 import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/src/sync/desktop_lookup_service.dart';
+import 'package:fushi/src/sync/sync_task_board.dart' show syncInProgress;
 import 'package:fushi/src/utils/components/nav_rail_brand_button.dart';
 import 'package:fushi/src/utils/misc/update_checker.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -546,6 +547,47 @@ void main() {
       isTrue,
       reason: '藏起的保活查词页不能吃掉用户在别的 tab 上按的返回键（HBK-AUDIT-017）。',
     );
+    await _unmount(tester);
+  });
+
+  testWidgets('#6291：同步进行中在查词 tab 有查询时按返回只清查询不弹告警，清空后再返回才弹告警', (
+    WidgetTester tester,
+  ) async {
+    addTearDown(() => syncInProgress.value = false);
+    await _pumpHome(tester, dictionariesEnabled: true);
+    HomePage.debugSelectTab!(HomeTab.dictionaries);
+    await _settle(tester);
+
+    final Finder field = find.descendant(
+      of: find.byType(HomeDictionaryPage),
+      matching: find.byType(EditableText),
+    );
+    await tester.enterText(field, 'abc');
+    await _settle(tester);
+    expect(tester.widget<EditableText>(field).controller.text, 'abc');
+
+    syncInProgress.value = true;
+    await _settle(tester);
+
+    final Finder warning = find.text(t.sync_exit_warning_title);
+
+    // 第一次返回：查词页清查询，顶层同步守卫不得弹出告警。
+    final bool firstHandled = await tester.binding.handlePopRoute();
+    await _settle(tester);
+    expect(firstHandled, isTrue);
+    expect(
+      tester.widget<EditableText>(field).controller.text,
+      isEmpty,
+      reason: '有查询时按返回应先清空查询',
+    );
+    expect(warning, findsNothing, reason: '查词页已消费本次返回，不得同时弹同步退出告警');
+
+    // 第二次返回：查询已清空（处在查词根层），同步仍在进行中应弹告警。
+    final bool secondHandled = await tester.binding.handlePopRoute();
+    await _settle(tester);
+    expect(secondHandled, isTrue);
+    expect(warning, findsOneWidget, reason: '无内层拦截、在首页根层按返回应弹同步告警');
+
     await _unmount(tester);
   });
 

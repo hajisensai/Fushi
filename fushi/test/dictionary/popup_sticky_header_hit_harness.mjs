@@ -32,6 +32,7 @@ function page({
   nav = false,
   find = false,
   extraCss = '',
+  pageZoom = 1,
 }) {
   const data = Array.from({ length: entries }, (_, i) => ({
     expression: `${word}${i}`,
@@ -54,7 +55,8 @@ function page({
   const css = read(path.join(dir, host === 'doc' ? 'popup.css' : 'content.css'));
   const hostSetup = host === 'doc'
     ? `document.documentElement.style.zoom = '${zoom}';`
-    : `const host = document.getElementById('fushi-popup-host');
+    : `document.documentElement.style.zoom = '${pageZoom}';
+       const host = document.getElementById('fushi-popup-host');
        host.style.cssText = 'position:fixed;left:${20 / zoom}px;top:${30 / zoom}px;width:${width / zoom}px;height:${height / zoom}px;overflow-y:auto;zoom:${zoom};background:#fff';
        const shadow = host.attachShadow({ mode: 'open' });
        const st = document.createElement('style');
@@ -138,7 +140,29 @@ const scanLabelHit = (label, x) => {
 };
 `;
 
-export async function runStickyHeaderHitSuite(driver) {
+// 旧 WebKit（< 26.4，BUG-4753）：getBoundingClientRect 报的是 (client + scroll) / zoom − scroll，
+// zoom 是节点自己的有效 CSS zoom。换上它跑 fn，origRect 仍给真正的客户区框。
+const LEGACY_WEBKIT = `
+const origRect = Element.prototype.getBoundingClientRect;
+const withLegacyRects = async (fn) => {
+  const origRectsZoomed = window.fushiSelection.rectsZoomed;
+  window.fushiSelection.rectsZoomed = false;
+  Element.prototype.getBoundingClientRect = function () {
+    const r = origRect.call(this);
+    const zoom = window.fushiSelection.effectiveZoomOf(this);
+    const toLegacy = (v, s) => (v + s) / zoom - s;
+    const left = toLegacy(r.left, window.scrollX), right = toLegacy(r.right, window.scrollX);
+    const top = toLegacy(r.top, window.scrollY), bottom = toLegacy(r.bottom, window.scrollY);
+    return { left, top, right, bottom, x: left, y: top, width: right - left, height: bottom - top };
+  };
+  try { return await fn(); } finally {
+    Element.prototype.getBoundingClientRect = origRect;
+    window.fushiSelection.rectsZoomed = origRectsZoomed;
+  }
+};
+`;
+
+async function runStickyHeaderHitSuite(driver) {
   let passed = 0;
   let failed = 0;
 
@@ -462,31 +486,15 @@ export async function runStickyHeaderHitSuite(driver) {
     zoom: 1.5,
     cols: 1,
   }, async () => {
-    const res = await driver.evalHere(`(async () => { ${HELPERS}
+    const res = await driver.evalHere(`(async () => { ${HELPERS} ${LEGACY_WEBKIT}
       scroller().scrollTop = 240;
       await frames(6);
-      const zoom = 1.5;
       const eh = root().querySelector('.entry-header.is-active');
       const card = root().querySelector('.glossary-group');
       const lb = card.querySelector('summary.dict-label');
       const realHeadH = eh.getBoundingClientRect().height;
       const realLbTop = lb.getBoundingClientRect().top;
-      // Simulate pre-26.4 WebKit: getBoundingClientRect() returns (client + scroll) / zoom - scroll
-      const origRect = Element.prototype.getBoundingClientRect;
-      const origRectsZoomed = window.fushiSelection.rectsZoomed;
-      window.fushiSelection.rectsZoomed = false;
-      Element.prototype.getBoundingClientRect = function () {
-        const r = origRect.call(this);
-        const sx = window.scrollX || 0;
-        const sy = window.scrollY || 0;
-        const toLegacy = (v, s) => (v + s) / zoom - s;
-        const left = toLegacy(r.left, sx);
-        const top = toLegacy(r.top, sy);
-        const right = toLegacy(r.right, sx);
-        const bottom = toLegacy(r.bottom, sy);
-        return { left, top, right, bottom, x: left, y: top, width: right - left, height: bottom - top };
-      };
-      try {
+      return withLegacyRects(() => {
         const reportedHeadH = __fushiHeadHeight();
         __fushiUpdateStuckHeaders();
         const stuckBefore = lb.classList.contains('fushi-stuck');
@@ -501,10 +509,7 @@ export async function runStickyHeaderHitSuite(driver) {
           realLbTop: +realLbTop.toFixed(2),
           afterTop: +afterTop.toFixed(2),
         };
-      } finally {
-        Element.prototype.getBoundingClientRect = origRect;
-        window.fushiSelection.rectsZoomed = origRectsZoomed;
-      }
+      });
     })()`);
     ok(Math.abs(res.reportedHeadH - res.realHeadH) <= 0.5,
       `legacy WebKit __fushiHeadHeight=${res.reportedHeadH}, want ${res.realHeadH}`);
@@ -514,21 +519,101 @@ export async function runStickyHeaderHitSuite(driver) {
     ok(Math.abs(res.afterTop - res.realLbTop) <= 1.5,
       `legacy WebKit collapse drifted dict-label from ${res.realLbTop} to ${res.afterTop}`);
   });
+
+  // 6. 旧 WebKit：MDX 页内跳转的落点、内容内搜索命中框、交给宿主的嵌套查词锚点都是客户区坐标。
+  for (const [name, opts] of [
+    ['legacy-webkit-jump-doc-z1.5', { host: 'doc', width: 480, height: 520, zoom: 1.5 }],
+    ['legacy-webkit-jump-shadow-z1.5', { host: 'shadow', width: 480, height: 460, zoom: 1.5 }],
+  ]) await runCase(name, opts, async () => {
+    const res = await driver.evalHere(`(async () => { ${HELPERS} ${LEGACY_WEBKIT}
+      const calls = [];
+      const bridge = window.flutter_inappwebview.callHandler;
+      window.flutter_inappwebview.callHandler = (...args) => { calls.push(args); return bridge(...args); };
+      const target = root().querySelectorAll('.glossary-group')[2].querySelector('.glossary-content');
+      const jumped = await withLegacyRects(async () => {
+        scrollPopupToElementOffset(target, 40);
+        await settleScroll();
+        return {
+          line: __fushiStickyLine(),
+          head: origRect.call(root().querySelector('.entry-header.is-active')).bottom,
+          top: origRect.call(target).top + 40 * 1.5,
+        };
+      });
+      const expression = root().querySelector('.entry-header.is-active .expression');
+      const real = origRect.call(expression);
+      const walker = document.createTreeWalker(target, NodeFilter.SHOW_TEXT);
+      const range = document.createRange();
+      range.selectNodeContents(walker.nextNode());
+      const realRange = range.getBoundingClientRect();
+      const rangeRect = Range.prototype.getBoundingClientRect;
+      const anchored = await withLegacyRects(async () => {
+        Range.prototype.getBoundingClientRect = () => {
+          const t = (v, s) => (v + s) / 1.5 - s;
+          const left = t(realRange.left, scrollX), right = t(realRange.right, scrollX);
+          const top = t(realRange.top, scrollY), bottom = t(realRange.bottom, scrollY);
+          return { left, top, right, bottom, x: left, y: top, width: right - left, height: bottom - top };
+        };
+        try {
+          expression.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+          const r = __fushiClientRangeRect(range);
+          return { x: r.left - realRange.left, y: r.top - realRange.top };
+        } finally { Range.prototype.getBoundingClientRect = rangeRect; }
+      });
+      const link = calls.find((c) => c[0] === 'onLinkClick');
+      return { jumped, anchored, link: link && { dx: link[2].x - real.left, dy: link[2].y - real.top } };
+    })()`);
+    ok(Math.abs(res.jumped.line - res.jumped.head) <= 0.6, `sticky line ${JSON.stringify(res.jumped)}`);
+    ok(Math.abs(res.jumped.top - res.jumped.line) <= 1.5,
+      `page jump landed at ${res.jumped.top}, want ${res.jumped.line}`);
+    ok(Math.abs(res.anchored.x) <= 0.5 && Math.abs(res.anchored.y) <= 0.5, `range rect off ${JSON.stringify(res.anchored)}`);
+    ok(res.link && Math.abs(res.link.dx) <= 0.5 && Math.abs(res.link.dy) <= 0.5, `lookup anchor off ${JSON.stringify(res.link)}`);
+  });
+
+  // 7. 扩展弹窗挂在网页 <body> 下：网页自己写了 CSS zoom、或入场动画还在缩放时，条的布局高与
+  //    粘顶线仍按元素实际画出来的比例换算。
+  for (const pageZoom of [1.2, 0.8]) {
+    await runCase(`host-page-zoom-${pageZoom}-find-bar`,
+      { host: 'shadow', width: 480, height: 460, zoom: 1.25, find: true, pageZoom }, async () => {
+      const s = await driver.evalHere(`(async () => { ${HELPERS}
+        window.fushiPopupOpenFind();
+        await frames(4);
+        scroller().scrollTop = 260;
+        await frames(6);
+        const bar = root().querySelector('.fushi-find-bar');
+        const layout = parseFloat(getComputedStyle(bar).height);
+        const r = {
+          layout, measured: __fushiElementLayoutHeight(bar),
+          barBottom: bar.getBoundingClientRect().bottom, line: __fushiHeadLine(),
+          head: root().querySelector('.entry-header.is-active').getBoundingClientRect().top,
+        };
+        const drawn = bar.getBoundingClientRect().height;
+        bar.style.setProperty('animation', 'none', 'important');
+        bar.style.setProperty('transition', 'none', 'important');
+        bar.style.setProperty('transform', 'scale(0.9)', 'important');
+        r.shrunk = bar.getBoundingClientRect().height / drawn;
+        r.scaled = __fushiElementLayoutHeight(bar);
+        return r;
+      })()`);
+      ok(Math.abs(s.measured - s.layout) <= 0.3, `layout height ${s.measured}, want ${s.layout}`);
+      ok(Math.abs(s.shrunk - 0.9) <= 0.02, `bar did not scale: ${s.shrunk}`);
+      ok(Math.abs(s.scaled - s.layout) <= 0.3, `layout height under scale ${s.scaled}, want ${s.layout}`);
+      ok(Math.abs(s.line - s.barBottom) <= 0.8, `head line ${s.line}, want ${s.barBottom}`);
+      ok(Math.abs(s.head - s.barBottom) <= 0.8, `entry header ${s.head}, want ${s.barBottom}`);
+    });
+  }
   return { passed, failed };
 }
 
-if (path.resolve(process.argv[1] || '') === fileURLToPath(import.meta.url)) {
-  if (!resolveChrome()) {
-    console.log('Chrome unavailable');
-    process.exit(77);
-  }
-  const driver = await launchChromeDriver({ budgetMs: 90000 });
-  let result;
-  try {
-    result = await runStickyHeaderHitSuite(driver);
-  } finally {
-    driver.close();
-  }
-  if (result.failed) process.exit(1);
-  console.log(`PASS popup sticky header hit (${result.passed} scenarios)`);
+if (!resolveChrome()) {
+  console.log('Chrome unavailable');
+  process.exit(77);
 }
+const driver = await launchChromeDriver();
+let result;
+try {
+  result = await runStickyHeaderHitSuite(driver);
+} finally {
+  driver.close();
+}
+if (result.failed) process.exit(1);
+console.log(`PASS popup sticky header hit (${result.passed} scenarios)`);

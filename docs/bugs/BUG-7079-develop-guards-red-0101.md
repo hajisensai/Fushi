@@ -13,6 +13,9 @@
   - `sched_daemon_cwd_guard_test`：`tool/test_flow/suite_timings.dart` 新增按脚本路径找文件
   - `fushi_dialog_manual_scroll_guard_test`：`music_adopt_prompt.dart` 手包 SingleChildScrollView
   - analyze：多余 / 未用 import、偏好入口、`Isolate.run` 等 warning，清单见该 run 的 `build (combined) / build`
-- **[ ] ① 未修复** — 各自按守卫提示从根因修。
-- **[ ] ② 未加自动化测试** — 守卫本身就是测试。
+- **[x] ① 已修复** — 按 #5564 复核，以下改动均已进入 develop。
+  - `6b6816dc5d2` 给订阅加上初始化失败时的清理，音乐弹窗移除手包滚动层，删除词典导入的失效豁免，外部 Anki 的两个偏好键改用共享常量并登记，同步设置页条目计数。
+  - 同一提交也补齐守卫登记。音乐的三处比较保留，原因见 `host_identity_guard_test.dart` 的两个文件条目。耗时表的脚本路径读取登记在 `sched_daemon_cwd_guard_test.dart`，并补齐 `c++` 能力与模拟节点清单。
+  - `08b14be699b` 将 SRS 导入的捕获范围收窄到 `Exception`，在 `tool/disk/products.dart` 登记签名临时目录前缀 `signed-shards-`。`e4dd3faca4c` 修正媒体服务器页顶部遮罩，并让节点解析接受含加号的程序名。`f4bca8b92d7` 清理分析告警。
+- **[x] ② 已有自动化检查** — [develop 的 CI 运行 53229350504](https://github.com/hajisensai/Fushi/actions/runs/53229350504)（`33c23fa9f61`）的静态分析和全部测试分片通过。
 - **备注**：只登记，不在 #6210 里修。#6210 自己带进的一条 analyze warning（集成测试多余 import）已在该 PR 修掉。

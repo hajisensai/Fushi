@@ -13,8 +13,10 @@ $dir = Join-Path ([Environment]::GetFolderPath('UserProfile')) '.fushi'
 New-Item -ItemType Directory -Force $dir | Out-Null
 $script = Join-Path $dir 'claude_usage_upload.mjs'
 Copy-Item (Join-Path $PSScriptRoot 'claude_usage_upload.mjs') $script -Force
-# 明细汇总模块（处理台 /dev/usage）与主脚本同目录，一起复制。
-Copy-Item (Join-Path $PSScriptRoot 'agent_usage_detail.mjs') (Join-Path $dir 'agent_usage_detail.mjs') -Force
+# 它 import 的模块与它同目录，一起复制：明细汇总（处理台 /dev/usage）、代理入口。
+foreach ($module in 'agent_usage_detail.mjs', 'env_proxy.mjs') {
+  Copy-Item (Join-Path $PSScriptRoot $module) (Join-Path $dir $module) -Force
+}
 $log = Join-Path $dir 'claude_usage_upload.log'
 $arg = "/c `"`"$node`" `"$script`" --days 3 >> `"$log`" 2>&1`""
 $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Hours 1)

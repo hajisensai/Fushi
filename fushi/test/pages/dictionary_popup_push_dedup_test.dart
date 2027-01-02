@@ -1031,6 +1031,53 @@ void main() {
         // pending timer 失败——测试干净结束本身就是「不等 failsafe」的证据。
       },
     );
+
+    testWidgets('Issue #6275：占位单例的 popupRendered 不得触发 onRendered，真结果渲染完才触发', (
+      WidgetTester tester,
+    ) async {
+      final PushDedupAppModel model = PushDedupAppModel();
+      await ensureMemoryDictionaries(model, tester: tester);
+      wireTempAppDirectory(model);
+
+      int renderedCalls = 0;
+      final AppPopupBridgeHost host = testPopupHost(
+        onRendered: () => renderedCalls++,
+      );
+
+      // 阶段 1：热槽挂载空闲占位单例，JS 回调 popupRendered → 绝不能触发 onRendered。
+      await tester.pumpWidget(
+        wrapPopup(
+          appModel: model,
+          popup: DictionaryPopupWebView(
+            result: kPopupSearchingPlaceholderResult,
+            lookupSession: 1,
+            host: host,
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+
+      await harness.firePopupRendered();
+      expect(renderedCalls, 0, reason: '空闲/搜索占位单例的 popupRendered 不得提前把挂起弹窗翻可见');
+
+      // 阶段 2：推入真实词条结果，popupRendered 回来后才触发 onRendered。
+      await tester.pumpWidget(
+        wrapPopup(
+          appModel: model,
+          popup: DictionaryPopupWebView(
+            result: makeResult('動画'),
+            lookupSession: 2,
+            host: host,
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+
+      await harness.firePopupRendered();
+      expect(renderedCalls, 1, reason: '真结果渲染完成必须正常触发 onRendered');
+    });
   });
 }
 

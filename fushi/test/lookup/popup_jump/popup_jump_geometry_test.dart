@@ -160,6 +160,45 @@ void main() {
     }
   });
 
+  test('四面都放不下：卡片在背着选词的那一头让出一条，跳转条仍在外面；太矮就不让', () {
+    Rect yielded(Rect card, {Rect? selection}) => yieldPopupJumpCard(
+      card: card,
+      safe: phone,
+      selection: selection,
+      thickness: bar.thickness,
+      fits: (Rect c) =>
+          place(card: c, safe: phone, selection: selection) != null,
+    );
+    const Rect roomy = Rect.fromLTWH(8, 300, 384, 300);
+    expect(yielded(roomy), roomy, reason: '放得下就不动');
+    const Rect full = Rect.fromLTWH(4, 40, 392, 756);
+    const Rect word = Rect.fromLTWH(150, 8, 40, 22);
+    final Rect below = yielded(full, selection: word);
+    expect(below.top, full.top);
+    expect(below.bottom, 800 - 2 - 44 - 8);
+    expect(
+      place(card: below, safe: phone, selection: word)!.side,
+      PopupJumpSide.below,
+    );
+    final Rect above = yielded(
+      const Rect.fromLTWH(4, 4, 392, 740),
+      selection: const Rect.fromLTWH(150, 760, 40, 22),
+    );
+    expect(above.top, 2 + 44 + 8);
+    expect(above.bottom, 744);
+    const Rect low = Rect.fromLTWH(4, 2, 392, 190);
+    expect(
+      yieldPopupJumpCard(
+        card: low,
+        safe: const Rect.fromLTWH(0, 0, 400, 196),
+        selection: null,
+        thickness: 44,
+        fits: (Rect c) => c != low,
+      ),
+      low,
+    );
+  });
+
   test('大小：鼠标按比例缩放，触屏调小时点按区仍是 48', () {
     PopupJumpMetrics at(double size, {required bool touch}) =>
         PopupJumpMetrics.of(

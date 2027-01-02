@@ -15,6 +15,7 @@ import 'package:fushi/src/pages/implementations/home_favorites_panel.dart';
 import 'package:fushi/src/pages/implementations/home_panorama_panel.dart';
 import 'package:fushi/src/pages/implementations/home_pending_cards_panel.dart';
 import 'package:fushi/src/pages/implementations/home_srs_panel.dart';
+import 'package:fushi/src/pages/implementations/home_widget_rows.dart';
 import 'package:fushi/src/pages/implementations/home_tracking_feed.dart';
 import 'package:fushi/src/pages/implementations/home_tracking_panel.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
@@ -33,6 +34,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../helpers/fushi_icon_fonts.dart';
 import '../helpers/home_widget_gallery.dart';
+import '../helpers/home_widget_stat.dart';
 
 class _Store extends Fake implements SrsDbStore {
   @override
@@ -382,6 +384,33 @@ void main() {
       });
     }
   }
+
+  testWidgets('SRS stats keep large counts inside their thirds', (
+    WidgetTester tester,
+  ) async {
+    decks = SrsDeckListData(
+      store: _Store(),
+      decks: <SrsDeckSummary>[_deck('A', 1234567, 8)],
+    );
+    await pump(
+      tester,
+      SizedBox(width: 360, height: 410, child: panels['srs']!.$1()),
+      textScale: 1.4,
+    );
+    expect(tester.takeException(), isNull);
+    final Finder row = find.byKey(
+      const ValueKey<String>('home-srs-panel-stats'),
+    );
+    final Finder stats = find.descendant(
+      of: row,
+      matching: find.byType(HomeWidgetStat),
+    );
+    expect(stats, findsNWidgets(3));
+    expect(tester.widget<HomeWidgetStat>(stats.first).value, '1234567');
+    for (int i = 0; i < 3; i++) {
+      expectWholeStat(tester, stats.at(i), row);
+    }
+  });
 
   testWidgets('复习：有卡要做的牌组排前面，点牌组直接复习它，做完的不可点', (WidgetTester tester) async {
     await pump(

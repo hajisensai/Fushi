@@ -18,6 +18,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'disk/file_lock.dart' show fileLockHeld;
 import 'disk/free_space.dart' show sizeText;
 import 'disk/git_leftovers.dart';
 import 'disk/open_paths.dart';
@@ -101,8 +102,12 @@ Future<GitTransfer> runTransfer(
   );
 });
 
-ProcessResult _git(String root, List<String> args) =>
-    Process.runSync('git', <String>['-C', root, ...args]);
+ProcessResult _git(String root, List<String> args) => Process.runSync(
+  'git',
+  <String>['-C', root, ...args],
+  stdoutEncoding: utf8,
+  stderrEncoding: utf8,
+);
 
 String? _gitSaid(String root, List<String> args) {
   final ProcessResult r = _git(root, args);
@@ -161,7 +166,8 @@ Future<String?> updateDeployedCheckout(
       try {
         lock.lockSync(FileLock.exclusive);
         break;
-      } on FileSystemException {
+      } on FileSystemException catch (e) {
+        if (!fileLockHeld(e)) return 'it cannot be locked: $e';
         if (waited.elapsed >= limit) return 'another process is updating it';
         await Future<void>.delayed(const Duration(milliseconds: 200));
       }
@@ -338,9 +344,12 @@ String _halfWay(String from, String to, String why) =>
 
 /// The names a git command says, NUL after each; throws when it fails.
 Set<String> _gitNames(String root, List<String> args) {
-  final ProcessResult r = Process.runSync('git', <String>[
-    '-C', root, ...args, //
-  ], stdoutEncoding: utf8);
+  final ProcessResult r = Process.runSync(
+    'git',
+    <String>['-C', root, ...args],
+    stdoutEncoding: utf8,
+    stderrEncoding: utf8,
+  );
   if (r.exitCode != 0) {
     throw ProcessException(
       'git',
@@ -491,9 +500,12 @@ bool _beginsLike(String root, String name, String commit) {
   if (type != FileSystemEntityType.file && type != FileSystemEntityType.link) {
     return false;
   }
-  final ProcessResult r = Process.runSync('git', <String>[
-    '-C', root, 'cat-file', '--filters', '$commit:$name', //
-  ], stdoutEncoding: null);
+  final ProcessResult r = Process.runSync(
+    'git',
+    <String>['-C', root, 'cat-file', '--filters', '$commit:$name'],
+    stdoutEncoding: null,
+    stderrEncoding: utf8,
+  );
   if (r.exitCode != 0) {
     throw FileSystemException('git cat-file: exit ${r.exitCode}', name);
   }

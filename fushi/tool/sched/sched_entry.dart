@@ -29,7 +29,7 @@ import '../test_flow/step_processes.dart' show stepProcessesUnavailable;
 import 'sched_client.dart';
 import 'sched_dist_job.dart' show kSchedUnavailableExit;
 import 'sched_launch.dart' show SchedScope, schedScope, schedToolDir;
-import 'sched_model.dart' show schedPurpose;
+import 'sched_model.dart' show SchedUnit, schedPurpose;
 import 'sched_session_queue.dart' show endSessionJobs, sessionJobLines;
 import 'sched_remote.dart' show schedNoStepsLine;
 
@@ -97,8 +97,10 @@ class SchedEntry {
     } on Object {
       // Already gone.
     }
-    _client = await _dial(_connect)
-      ..since = _since;
+    final SchedClient next = await _dial(_connect);
+    // Nobody waits for it any more ([close] meanwhile).
+    if (_closed) await next.close();
+    _client = next..since = _since;
   }
 
   /// Runs a job through [body] (runSchedTestJob / runSchedSingleJob). A
@@ -111,7 +113,10 @@ class SchedEntry {
   Future<int> runJob(Future<int> Function(SchedClient client) body) async {
     bool lost = false;
     while (true) {
-      final int code = await body(_client);
+      final SchedClient client = _client.off != null
+          ? _client
+          : _HandoverClient(this);
+      final int code = await body(client);
       if (code != kSchedUnavailableExit) return code;
       final bool given = _client.handedOver;
       if (!given && (lost || !_client.lost)) return code;
@@ -237,7 +242,10 @@ class SchedEntry {
     }
   }
 
+  bool _closed = false;
+
   Future<void> close() async {
+    _closed = true;
     // A job given up early may still be in the mailbox.
     await endSessionJobs();
     await _client.close();
@@ -341,5 +349,223 @@ class SchedHeld {
   Future<void> release({int? exitCode, int? peakMb, Duration? ran}) async {
     _worktree?.release();
     await lease.release(exitCode: exitCode, peakMb: peakMb, ran: ran);
+  }
+}
+
+/// The client that [SchedEntry.runJob] gives a job: that of the scheduler there
+/// is now, and a job that goes on when that one is replaced
+/// ([_HandoverJobHandle]).
+class _HandoverClient implements SchedClient {
+  _HandoverClient(this._entry);
+
+  final SchedEntry _entry;
+
+  @override
+  String? get off => _entry._client.off;
+
+  @override
+  bool get lost => _entry._client.lost;
+
+  @override
+  set since(DateTime? at) => _entry._client.since = at;
+
+  @override
+  bool get handedOver => _entry._client.handedOver;
+
+  @override
+  Future<SchedLease> lease(
+    SchedLeaseRequest request, {
+    void Function(SchedQueued update)? onQueue,
+  }) => _entry._client.lease(request, onQueue: onQueue);
+
+  @override
+  SchedJobHandle submit(SchedJobRequest request) =>
+      _HandoverJobHandle(_entry, request);
+
+  @override
+  Future<SchedStatus> status() => _entry._client.status();
+
+  @override
+  Future<List<Set<String>>> placeable(SchedPlaceableRequest request) =>
+      _entry._client.placeable(request);
+
+  @override
+  Future<void> close() => _entry._client.close();
+}
+
+/// One job for whoever asked, however many schedulers have a part of it: what
+/// one gives back for being replaced ([SchedFailed.retiring]) the next one is
+/// asked for ([schedHandedOn]), and its events follow those of the one before.
+class _HandoverJobHandle implements SchedJobHandle {
+  _HandoverJobHandle(this._entry, this._asked)
+    : _sent = _asked,
+      _units = <int, SchedUnit>{
+        for (final SchedUnit u in _asked.units) u.id: u,
+      } {
+    final SchedJobHandle first = _entry._client.submit(_asked);
+    id = first.id;
+    _attach(first);
+  }
+
+  final SchedEntry _entry;
+  final SchedJobRequest _asked;
+  final Stopwatch _waited = Stopwatch()..start();
+
+  /// What the scheduler that has it now was asked for, and added since.
+  SchedJobRequest _sent;
+  final List<SchedMore> _more = <SchedMore>[];
+
+  /// Every unit that was asked for, by id.
+  final Map<int, SchedUnit> _units;
+
+  @override
+  late final String id;
+
+  late final SchedEventRelay _relay = SchedEventRelay(onCancel: cancel);
+
+  /// Null from one scheduler to the next: nothing of it runs then.
+  SchedJobHandle? _inner;
+
+  /// What tells the tasks of one scheduler from those of another, which count
+  /// from the start as well.
+  String _prefix = '';
+  int _round = 0;
+  bool _cancelled = false;
+
+  @override
+  Stream<SchedJobEvent> get events => _relay.events;
+
+  void _attach(SchedJobHandle handle) {
+    _inner = handle;
+    _more.clear();
+    _relay.attach(handle.events, _onEvent);
+  }
+
+  void _onEvent(SchedJobEvent e) {
+    if (e case SchedJobEnded(
+      reason: final SchedFailed end,
+    ) when end.retiring && !_cancelled) {
+      unawaited(_handOver(end));
+      return;
+    }
+    _relay.add(_named(e));
+  }
+
+  SchedJobEvent _named(SchedJobEvent e) => _round == 0
+      ? e
+      : switch (e) {
+          SchedRunLocal() => SchedRunLocal(
+            task: '$_prefix${e.task}',
+            units: e.units,
+            slot: e.slot,
+            childEnvironment: e.childEnvironment,
+          ),
+          SchedCancelLocal() => SchedCancelLocal('$_prefix${e.task}'),
+          SchedRemoteStarted() => SchedRemoteStarted(
+            task: '$_prefix${e.task}',
+            node: e.node,
+            slot: e.slot,
+            units: e.units,
+          ),
+          SchedRemoteLine() => SchedRemoteLine('$_prefix${e.task}', e.line),
+          SchedRemoteDone() => SchedRemoteDone(
+            task: '$_prefix${e.task}',
+            node: e.node,
+            exitCode: e.exitCode,
+            ran: e.ran,
+            infra: e.infra,
+          ),
+          SchedRemoteLost() => SchedRemoteLost(
+            task: '$_prefix${e.task}',
+            node: e.node,
+            why: e.why,
+          ),
+          SchedQueued() ||
+          SchedNote() ||
+          SchedUnplaceable() ||
+          SchedJobDone() ||
+          SchedJobEnded() => e,
+        };
+
+  /// The name that the scheduler which has the job now knows [task] by; null:
+  /// it is none of its.
+  String? _own(String task) =>
+      task.startsWith(_prefix) ? task.substring(_prefix.length) : null;
+
+  Future<void> _handOver(SchedFailed end) async {
+    _inner = null;
+    unawaited(_relay.detach());
+    _relay.add(
+      const SchedNote(
+        'The scheduler is being replaced; the next one has what is left',
+      ),
+    );
+    try {
+      await _entry.reconnect('the scheduler is handing over');
+    } on SchedUnavailable catch (e) {
+      _relay.add(SchedJobEnded(SchedFailed(e.why)));
+      return;
+    }
+    if (_cancelled) return;
+    _sent = schedHandedOn(
+      _sent,
+      end,
+      units: _units,
+      more: _more,
+      waitMax: heavyRemainingWait(_asked.waitMax, _waited.elapsed),
+    );
+    _prefix = 'h${++_round}-';
+    _attach(_entry._client.submit(_sent));
+  }
+
+  @override
+  bool localBegan(String task) {
+    final String? own = _own(task);
+    return own != null && (_inner?.localBegan(own) ?? false);
+  }
+
+  @override
+  void localDone(
+    String task, {
+    int? exitCode,
+    Duration? ran,
+    int? peakMb,
+    String? infra,
+  }) {
+    final String? own = _own(task);
+    if (own == null) return;
+    _inner?.localDone(
+      own,
+      exitCode: exitCode,
+      ran: ran,
+      peakMb: peakMb,
+      infra: infra,
+    );
+  }
+
+  @override
+  void more(List<SchedUnit> units, {Map<int, String> avoid = const {}}) {
+    if (_relay.over) {
+      throw StateError('job $id is over; more() comes too late');
+    }
+    for (final SchedUnit u in units) {
+      _units[u.id] = u;
+    }
+    // Also on record here: one that is on its way when the scheduler gives the
+    // job back is not in that (SchedFailed.heard).
+    _more.add((units: units, avoid: avoid));
+    _inner?.more(units, avoid: avoid);
+  }
+
+  @override
+  void cancel() {
+    if (_cancelled) return;
+    _cancelled = true;
+    final SchedJobHandle? inner = _inner;
+    if (inner == null) {
+      _relay.add(const SchedJobEnded(SchedJobCancelled()));
+    } else {
+      inner.cancel();
+    }
   }
 }

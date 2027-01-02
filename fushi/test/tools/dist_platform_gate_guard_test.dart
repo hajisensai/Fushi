@@ -326,6 +326,15 @@ void main() {
     expect(bad.toSet().toList(), isEmpty);
   });
 
+  // 2027-01-02：一处「按平台二选一」的目录名就把它钉在 Windows，macOS 上稳定的红
+  // （BUG-7016）没有修好，只是不再出现。
+  test('git_objects_test.dart 哪个平台都能领，macOS 上的红看得见', () {
+    final SuiteRequirement r = scanSuiteRequirement(
+      File('test/tools/git_objects_test.dart').readAsStringSync(),
+    );
+    expect(r.platforms, isEmpty);
+  });
+
   test('按用例限定平台的测试，它能跑的 Windows / macOS 都在文件的排布里', () {
     final List<String> bad = <String>[];
     for (final String path in files) {

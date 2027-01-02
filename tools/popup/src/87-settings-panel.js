@@ -165,6 +165,7 @@ function __fushiCloseSettings() {
     if (container) container.classList.remove('fushi-settings-open');
     window.fushiRelayoutDictionaries();
     __fushiNavUpdate();
+    __fushiSettleEntryHeads();
     __fushiPopupScroller().scrollTop = state.scrollTop;
     // 改完设置的词条还没全画出来，此刻可能不够高：画够了再回到这里。
     if (window._renderInProgress) window.__fushiPendingScrollTop = state.scrollTop;
@@ -511,13 +512,13 @@ function __fushiSettingsDragChip(e, chip, tiers) {
 // 指针落在哪一档、插在哪颗前面。那一档不收这颗（固定显示的按钮等）时没有落点。
 function __fushiSettingsDropTarget(node, chip, tiers, x, y) {
     for (const zone of node.querySelectorAll('.fushi-settings-zone')) {
-        const r = zone.getBoundingClientRect();
+        const r = __fushiClientRect(zone);
         if (y < r.top || y > r.bottom) continue;
         if (!tiers.includes(zone.dataset.tier)) return null;
         const chips = zone.querySelector('.fushi-settings-chips');
         const others = Array.from(chips.querySelectorAll('.fushi-settings-chip')).filter((c) => c !== chip);
         const before = others.find((c) => {
-            const b = c.getBoundingClientRect();
+            const b = __fushiClientRect(c);
             return y < b.bottom && (y < b.top || x < b.left + b.width / 2);
         }) || null;
         return { tier: zone.dataset.tier, chips, before };

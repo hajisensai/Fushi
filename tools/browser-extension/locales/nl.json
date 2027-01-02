@@ -682,5 +682,11 @@
   "popup_nav_dictionary_filter": "Woordenboeknamen zoeken",
   "popup_nav_choose_dictionary": "Woordenboek kiezen",
   "popup_nav_next_dictionary_named": "Volgende: {name}",
-  "popup_nav_prev_dictionary_named": "Vorige: {name}"
+  "popup_nav_prev_dictionary_named": "Vorige: {name}",
+  "popup_nav_caption_dictionary": "Wdb.",
+  "popup_nav_caption_entry": "Lemma",
+  "popup_nav_choose_entry": "Choose entry",
+  "popup_nav_entry_filter": "Search entries",
+  "popup_nav_entry_dictionaries": "{count} dict.",
+  "popup_header_button_audio": "Woordaudio"
 }

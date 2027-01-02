@@ -1838,8 +1838,11 @@
   "video_youtube_invalid_subscription": "Введите ссылку на канал или плейлист YouTube.",
   "video_youtube_no_updates": "В этой ленте пока нет видео.",
   "video_youtube_reset": "Очистить сохранённые подписки и отметки о просмотре?",
+  "video_youtube_service_unavailable": "YouTube subscription service is temporarily unavailable (HTTP $code). Try again later.",
   "video_youtube_subscribe": "Добавить подписку YouTube",
   "video_youtube_subscribe_hint": "Вставьте ссылку на канал или плейлист YouTube, чтобы видеть здесь последние 15 видео. Вход не требуется.",
+  "video_youtube_subscription_not_found": "Could not find that YouTube channel or playlist. Check the link and try again.",
   "video_youtube_subscriptions": "Подписки",
+  "video_youtube_timeout": "Timed out connecting to YouTube. Check your connection and try again.",
   "video_youtube_unsubscribe": "Отписаться"
 }

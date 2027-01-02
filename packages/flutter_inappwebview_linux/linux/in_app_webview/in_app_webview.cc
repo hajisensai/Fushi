@@ -55,6 +55,7 @@
 #include "../plugin_scripts_js/javascript_bridge_js.h"
 #include "../plugin_scripts_js/on_load_resource_js.h"
 #include "../plugin_scripts_js/print_interception_js.h"
+#include "../plugin_scripts_js/scroll_rest_alignment_js.h"
 #include "../plugin_scripts_js/web_message_channel_js.h"
 #include "../plugin_scripts_js/web_message_listener_js.h"
 #include "../types/client_cert_challenge.h"
@@ -1109,6 +1110,12 @@ void InAppWebView::PrepareAndAddUserScripts() {
   if (user_content_controller_ == nullptr) {
     return;
   }
+
+  // Rendering correctness, not part of the bridge: every frame of every page
+  // needs it, whatever the bridge and plugin script settings say.
+  user_content_controller_->addPluginScript(std::make_unique<PluginScript>(
+      "IN_APP_WEBVIEW_SCROLL_REST_ALIGNMENT_JS_PLUGIN_SCRIPT", kScrollRestAlignmentJs,
+      UserScriptInjectionTime::atDocumentStart, /*forMainFrameOnly=*/false));
 
   bool javaScriptBridgeEnabled = java_script_bridge_enabled_;
   if (settings_) {

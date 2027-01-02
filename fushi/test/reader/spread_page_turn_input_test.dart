@@ -190,7 +190,7 @@ void main() {
       void expectRoundTrip({required bool popupVisible}) {
         for (final String token in tokens) {
           if (!popupVisible && !pageTokens.contains(token)) continue;
-          final InputBinding? binding = InputBinding.deserialize(token);
+          final InputBinding? binding = InputBinding.fromBridgeToken(token);
           expect(binding, isNotNull, reason: '$token 不是合法 InputBinding token');
           final ShortcutAction? action = resolveSpreadKeyBridgeAction(
             registry,
@@ -213,7 +213,7 @@ void main() {
 
       // 翻页是本 bug 的主诉，必须真的在表里（默认绑定含方向键）。
       final Set<ShortcutAction> covered = tokens
-          .map(InputBinding.deserialize)
+          .map(InputBinding.fromBridgeToken)
           .whereType<InputBinding>()
           .map((InputBinding b) => resolveSpreadKeyBridgeAction(registry, b))
           .whereType<ShortcutAction>()
@@ -407,7 +407,7 @@ void main() {
 
       expect(
         body,
-        contains('InputBinding.deserialize'),
+        contains('InputBinding.fromBridgeToken'),
         reason: 'token 必须反解析，不能按字面量比键名',
       );
       expect(

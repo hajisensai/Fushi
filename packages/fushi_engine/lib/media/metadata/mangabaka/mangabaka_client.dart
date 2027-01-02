@@ -20,10 +20,14 @@ import 'package:http/http.dart' as http;
 
 /// MangaBaka 请求失败（网络 / 非 2xx / 响应形状不对）。
 class MangaBakaException implements Exception {
-  const MangaBakaException(this.message, {this.statusCode});
+  const MangaBakaException(this.reason, {this.statusCode});
 
-  final String message;
+  /// 失败原因（英文，不带源名）。外面的文案已经写明 MangaBaka 时用它。
+  final String reason;
   final int? statusCode;
+
+  /// 带源名的技术描述。源名在这里统一加，调用方不拼。
+  String get message => 'MangaBaka $reason';
 
   @override
   String toString() => statusCode == null
@@ -33,7 +37,7 @@ class MangaBakaException implements Exception {
 
 /// 被限流且不宜再等：本次运行停用 MangaBaka。
 class MangaBakaRateLimitedException extends MangaBakaException {
-  const MangaBakaRateLimitedException(super.message) : super(statusCode: 429);
+  const MangaBakaRateLimitedException(super.reason) : super(statusCode: 429);
 }
 
 /// 图片列表每页条数上限（源站不带 `limit` 时默认 24）。
@@ -146,10 +150,7 @@ class MangaBakaClient {
     try {
       return body();
     } on MangaBakaFormatException catch (e) {
-      final String msg = e.message;
-      throw MangaBakaException(
-        msg.startsWith('MangaBaka') ? msg : 'MangaBaka: $msg',
-      );
+      throw MangaBakaException(e.message);
     }
   }
 
@@ -159,9 +160,7 @@ class MangaBakaClient {
     bool allowNotFound = false,
   }) async {
     if (_rateLimited) {
-      throw const MangaBakaRateLimitedException(
-        'MangaBaka disabled for this run',
-      );
+      throw const MangaBakaRateLimitedException('disabled for this run');
     }
     for (int attempt = 0; ; attempt++) {
       await (search ? _gates.search : _gates.other).reserve();
@@ -177,9 +176,9 @@ class MangaBakaClient {
             )
             .timeout(timeout);
       } on TimeoutException {
-        throw const MangaBakaException('MangaBaka request timed out');
+        throw const MangaBakaException('request timed out');
       } catch (e) {
-        throw MangaBakaException('MangaBaka request failed: $e');
+        throw MangaBakaException('request failed: $e');
       }
       if (response.statusCode == 429) {
         final Duration? retryAfter = parseRetryAfter(
@@ -190,14 +189,12 @@ class MangaBakaClient {
           continue;
         }
         _rateLimited = true;
-        throw const MangaBakaRateLimitedException(
-          'MangaBaka rate limited (HTTP 429)',
-        );
+        throw const MangaBakaRateLimitedException('rate limited (HTTP 429)');
       }
       if (response.statusCode == 404 && allowNotFound) return null;
       if (response.statusCode < 200 || response.statusCode >= 300) {
         throw MangaBakaException(
-          'MangaBaka HTTP ${response.statusCode} for ${uri.path}',
+          'HTTP ${response.statusCode} for ${uri.path}',
           statusCode: response.statusCode,
         );
       }

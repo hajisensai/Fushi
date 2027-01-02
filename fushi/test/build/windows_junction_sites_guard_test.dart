@@ -54,6 +54,11 @@ const Map<String, String> _windows = <String, String>{
   'packages/fushi_server/lib/src/backup/server_restore_swap.dart':
       '还原时跨盘搬移旧数据，照原样重建用户自己放在里面的链接。同上：符号链接，建不了就'
       '整次还原撤回',
+  'tool/native_crates_test.py':
+      'Python 单元测试夹具：在临时目录用 junction 给工作区造一个路径别名，验备库脚本认得出'
+      '那就是自己；走它的只有用例起的 PowerShell 与它的子进程。跑它的两份 Dart 测试先经 '
+      'helpers/dir_links.dart 在本会话走一遍（也借此声明 dir-links，只派给走得通的节点），走不通当场报缺这项能力。'
+      '另有一处 `os.symlink`（没有建符号链接的权限时那条跳过）',
 };
 
 /// 只在 macOS / Linux 上跑的位置：那里没有 RedirectionGuard。

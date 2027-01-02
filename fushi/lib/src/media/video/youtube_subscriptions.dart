@@ -8,7 +8,11 @@ import 'package:fushi/src/prefs/app_pref_keys.dart';
 import 'package:fushi_engine/media/video/youtube_subscription_feed.dart';
 
 export 'package:fushi_engine/media/video/youtube_subscription_feed.dart'
-    show YoutubeSubscriptionFeed, YoutubeSubscriptionVideo;
+    show
+        YoutubeSubscriptionFeed,
+        YoutubeSubscriptionFeedErrorKind,
+        YoutubeSubscriptionFeedException,
+        YoutubeSubscriptionVideo;
 
 /// 视频库持有一个实例。订阅与最近一次拉取到的条目同键落盘，离线仍可查看。
 /// 刷新只替换发起时仍存在的订阅，不回写旧观看状态或已被用户删除的频道。

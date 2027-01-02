@@ -121,6 +121,8 @@ git gc --auto --quiet || echo "warning: git gc --auto failed (exit $?)" >&2
 # flutter-caches; 2026-12-02 they had grown to 13 GB on one checkout).
 phase "flutter caches" 300 900
 bash "$WD/worker_cache.sh" flutter-caches fushi
+# The asset bundle `flutter test` leaves there is of the snapshot before.
+bash "$WD/worker_cache.sh" bundles "$state"
 
 # Patched pub packages + the Flutter SDK entry, every prepare and before pub
 # get. The root pubspec overrides the patched packages with paths under

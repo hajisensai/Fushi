@@ -3131,8 +3131,9 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
             top: 0,
             right: 0,
             bottom: underBar ? 0 : _bottomBarHeight,
-            // Ctrl / ⌘ + 滚轮落在原生区（WebView 上的由页面脚本截下转来）：缩放卡面，
-            // 并认领这次滚轮，外层不再滚动。
+            // Ctrl / ⌘ + 滚轮落在原生区：缩放卡面，并认领这次滚轮，外层不再滚动。落在
+            // WebView 上的由 WebView 先认领、带着 Ctrl 转给页面，页面脚本截下转来
+            // （[srsCardMetricsScript]），两条路不会同时走。
             child: Listener(
               key: _cardSurfaceKey,
               onPointerSignal: (PointerSignalEvent event) {

@@ -1838,8 +1838,11 @@
   "video_youtube_invalid_subscription": "Masukkan tautan kanal atau playlist YouTube.",
   "video_youtube_no_updates": "Belum ada video di feed ini.",
   "video_youtube_reset": "Hapus langganan tersimpan dan tanda sudah ditonton?",
+  "video_youtube_service_unavailable": "YouTube subscription service is temporarily unavailable (HTTP $code). Try again later.",
   "video_youtube_subscribe": "Tambah langganan YouTube",
   "video_youtube_subscribe_hint": "Tempel tautan kanal atau playlist YouTube untuk melihat 15 video terbarunya di sini. Tidak perlu masuk.",
+  "video_youtube_subscription_not_found": "Could not find that YouTube channel or playlist. Check the link and try again.",
   "video_youtube_subscriptions": "Langganan",
+  "video_youtube_timeout": "Timed out connecting to YouTube. Check your connection and try again.",
   "video_youtube_unsubscribe": "Berhenti langganan"
 }

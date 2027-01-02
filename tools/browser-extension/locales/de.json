@@ -682,5 +682,11 @@
   "popup_nav_dictionary_filter": "Wörterbuchnamen suchen",
   "popup_nav_choose_dictionary": "Wörterbuch wählen",
   "popup_nav_next_dictionary_named": "Nächstes: {name}",
-  "popup_nav_prev_dictionary_named": "Vorheriges: {name}"
+  "popup_nav_prev_dictionary_named": "Vorheriges: {name}",
+  "popup_nav_caption_dictionary": "Wb.",
+  "popup_nav_caption_entry": "Eintrag",
+  "popup_nav_choose_entry": "Choose entry",
+  "popup_nav_entry_filter": "Search entries",
+  "popup_nav_entry_dictionaries": "{count} dict.",
+  "popup_header_button_audio": "Wortaudio"
 }

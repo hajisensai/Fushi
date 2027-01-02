@@ -284,7 +284,7 @@ ${guardedSend("'$handlerName', 'Mouse' + e.button", tail: mouseHoldStart)}
     var t = e.target;
     if (t) {
       var tag = t.tagName ? t.tagName.toUpperCase() : '';
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || t.isContentEditable) return;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || t.isContentEditable) return;
     }$activationGuard
     var _keys = window[$keysVar] || [];
     var _popupKeys = window.$kWebViewDictionaryPopupVisibleFlag === true

@@ -682,5 +682,11 @@
   "popup_nav_dictionary_filter": "Tìm tên từ điển",
   "popup_nav_choose_dictionary": "Chọn từ điển",
   "popup_nav_next_dictionary_named": "Tiếp theo: {name}",
-  "popup_nav_prev_dictionary_named": "Trước: {name}"
+  "popup_nav_prev_dictionary_named": "Trước: {name}",
+  "popup_nav_caption_dictionary": "Từ điển",
+  "popup_nav_caption_entry": "Mục",
+  "popup_nav_choose_entry": "Choose entry",
+  "popup_nav_entry_filter": "Search entries",
+  "popup_nav_entry_dictionaries": "{count} dict.",
+  "popup_header_button_audio": "Âm thanh từ"
 }

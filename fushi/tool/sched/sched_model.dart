@@ -59,6 +59,11 @@ const String kSchedLocalNode = 'local';
 /// that the only maker in the daemon.
 extension type const SchedWorktree._(String key) {
   SchedWorktree.of(String root) : this._(heavyWorktreeKey(root));
+
+  /// One that another scheduler wrote down ([key], in a grant or slot file). As
+  /// it stands: a key is no path (`/d:/a` on Windows), and made one again it
+  /// kept the next scheduler from starting there.
+  const SchedWorktree.fromKey(String key) : this._(key);
 }
 
 /// What a job is. [test] and [itest] split into units that run in batches on
@@ -369,6 +374,7 @@ class SchedNode {
     this.foreignBookedMb = 0,
     this.foreignSlots = 0,
     this.foreignLanes = const <int>{},
+    this.foreignWorktrees = const <SchedWorktree>{},
     this.compileThreads,
     this.compileOthers = 0,
     this.busySlots = const <int>{},
@@ -434,6 +440,7 @@ class SchedNode {
     foreignBookedMb: foreignBookedMb,
     foreignSlots: foreignSlots,
     foreignLanes: foreignLanes,
+    foreignWorktrees: foreignWorktrees,
     busySlots: busySlots,
     measuredMb: measuredMb,
     trialOnly: trialOnly,
@@ -634,6 +641,11 @@ class SchedNode {
   /// Light lanes (kLightSlotBase + i) someone else holds (transition layer):
   /// taken for analyze like [foreignSlots] are for the rest.
   final Set<int> foreignLanes;
+
+  /// Worktrees held exclusively by local tasks of other schedulers (from
+  /// grant / slot records): no worktree-exclusive run on the same checkout
+  /// overlaps across generations.
+  final Set<SchedWorktree> foreignWorktrees;
 
   /// Remote slots that answered busy (someone else's run holds the slot's
   /// lock) and are not asked again yet. Taken, and for a time nobody here

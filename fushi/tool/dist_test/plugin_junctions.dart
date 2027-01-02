@@ -55,12 +55,13 @@ Future<void> main(List<String> args) async {
       exit(1);
     }
     final ProcessResult r = await Process.run('cmd.exe', <String>[
+      '/d',
       '/c',
       'mklink',
       '/J',
       '${links.path}\\$name'.replaceAll('/', '\\'),
       // No trailing separator: quoted for cmd, it would escape the quote.
-      path.replaceAll('/', '\\').replaceFirst(RegExp(r'\\+$'), ''),
+      path.replaceAll('/', '\\').replaceFirst(RegExp(r'(?<!:)\\+$'), ''),
     ]);
     if (r.exitCode != 0) {
       stderr.writeln('error: junction for $name: ${r.stdout}${r.stderr}');
@@ -73,9 +74,10 @@ Future<void> main(List<String> args) async {
 /// real directory that is not empty.
 Future<void> _removeLink(String path) async {
   final ProcessResult r = await Process.run('cmd.exe', <String>[
+    '/d',
     '/c',
     'rmdir',
-    path.replaceAll('/', '\\'),
+    path.replaceAll('/', '\\').replaceFirst(RegExp(r'(?<!:)\\+$'), ''),
   ]);
   if (r.exitCode != 0) {
     stderr.writeln('error: could not remove $path: ${r.stdout}${r.stderr}');

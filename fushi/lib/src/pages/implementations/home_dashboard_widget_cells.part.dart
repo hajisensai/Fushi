@@ -172,30 +172,28 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
           child: LayoutBuilder(
             builder: (BuildContext context, BoxConstraints c) {
               Widget hero(double height) {
-                final double cover = math.max(60, height - gap * 3);
-                return HomeWidgetOverflowClip(
-                  child: FushiContinueOrientedEntry(
-                    entry: _continueMainEntry(tokens, appModel, entries.first),
-                    builder: (FushiContinueEntry main) {
-                      final Widget spotlight = FushiContinueSpotlight(
-                        main: main,
-                        heroCoverHeight: cover,
-                        soloCoverHeight: cover,
-                        // 整块由网格错峰进场。
-                        staggerEntrance: false,
-                      );
-                      if (!main.still) return spotlight;
-                      // 剧照主卡（16:9）按格子高定宽：共享组件按宽定高（窄档封顶
-                      // 300），在定高的格子里会把底部的片名 / 进度叠层裁掉。
-                      return Align(
-                        alignment: AlignmentDirectional.topStart,
-                        child: SizedBox(
-                          width: height * 16 / 9,
-                          child: spotlight,
-                        ),
-                      );
-                    },
-                  ),
+                final double cover = math.max(0, height - gap * 3);
+                // 不包 HomeWidgetOverflowClip：外层裁剪会让 FushiContinueHero 在
+                // 无限高度下排版，窄屏 / 大字号时直接裁掉内层卡片的底边与圆角。
+                // FushiContinueHero 自身按有界高度挑放得下的整行并夹住封面高。
+                return FushiContinueOrientedEntry(
+                  entry: _continueMainEntry(tokens, appModel, entries.first),
+                  builder: (FushiContinueEntry main) {
+                    final Widget spotlight = FushiContinueSpotlight(
+                      main: main,
+                      heroCoverHeight: cover,
+                      soloCoverHeight: cover,
+                      // 整块由网格错峰进场。
+                      staggerEntrance: false,
+                    );
+                    if (!main.still) return spotlight;
+                    // 剧照主卡（16:9）按格子高定宽：共享组件按宽定高（窄档封顶
+                    // 300），在定高的格子里会把底部的片名 / 进度叠层裁掉。
+                    return Align(
+                      alignment: AlignmentDirectional.topStart,
+                      child: SizedBox(width: height * 16 / 9, child: spotlight),
+                    );
+                  },
                 );
               }
 
@@ -1131,6 +1129,7 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
           ];
       return HomeWidgetStatGrid(
         key: const ValueKey<String>('home-today-details'),
+        nonZeroCount: all.where((e) => e.n > 0).length,
         stats: <({String value, String label})>[
           for (final bool some in <bool>[true, false])
             for (final ({int n, String value, String label}) e in all)
@@ -1824,25 +1823,40 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
                 Row(
                   children: <Widget>[
                     Expanded(child: figure),
-                    if (box.maxWidth >= kHomeWidgetWideWidth) ...<Widget>[
-                      // 一周只有几分钟时日均取整是 0，不写。
-                      if (!week.time || total >= 7 * 60000)
-                        HomeWidgetStat(
-                          key: const ValueKey<String>('home-week-average'),
-                          value: week.time
-                              ? formatStatTime((total / 7).round())
-                              : formatStatCharsAxis((total / 7).round()),
-                          label: t.stat_daily_average,
+                    // 日均和总时长按自然宽度排，至少给合计留下一列。
+                    // 一周只有几分钟时日均取整是 0，不写。
+                    if (box.maxWidth >= kHomeWidgetWideWidth &&
+                        (!week.time || total >= 7 * 60000))
+                      ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxWidth: box.maxWidth * (week.time ? 1 / 2 : 2 / 3),
+                          maxHeight: figureHeight,
                         ),
-                      if (!week.time) ...<Widget>[
-                        const SizedBox(width: 20),
-                        HomeWidgetStat(
-                          key: const ValueKey<String>('home-week-time'),
-                          value: formatStatTime(_weekStudyMs()),
-                          label: t.stat_metric_time,
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            spacing: 20,
+                            children: <Widget>[
+                              HomeWidgetStat(
+                                key: const ValueKey<String>(
+                                  'home-week-average',
+                                ),
+                                value: week.time
+                                    ? formatStatTime((total / 7).round())
+                                    : formatStatCharsAxis((total / 7).round()),
+                                label: t.stat_daily_average,
+                              ),
+                              if (!week.time)
+                                HomeWidgetStat(
+                                  key: const ValueKey<String>('home-week-time'),
+                                  value: formatStatTime(_weekStudyMs()),
+                                  label: t.stat_metric_time,
+                                ),
+                            ],
+                          ),
                         ),
-                      ],
-                    ],
+                      ),
                   ],
                 ),
                 const SizedBox(height: 8),

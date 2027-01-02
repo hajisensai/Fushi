@@ -1838,8 +1838,11 @@
   "video_youtube_invalid_subscription": "กรอกลิงก์ช่องหรือเพลย์ลิสต์ YouTube",
   "video_youtube_no_updates": "ยังไม่มีวิดีโอในฟีดนี้",
   "video_youtube_reset": "ล้างการติดตามและเครื่องหมายดูแล้วที่บันทึกไว้ไหม?",
+  "video_youtube_service_unavailable": "YouTube subscription service is temporarily unavailable (HTTP $code). Try again later.",
   "video_youtube_subscribe": "เพิ่มการติดตาม YouTube",
   "video_youtube_subscribe_hint": "วางลิงก์ช่องหรือเพลย์ลิสต์ YouTube เพื่อดูวิดีโอล่าสุด 15 รายการที่นี่ ไม่ต้องลงชื่อเข้าใช้",
+  "video_youtube_subscription_not_found": "Could not find that YouTube channel or playlist. Check the link and try again.",
   "video_youtube_subscriptions": "การติดตาม",
+  "video_youtube_timeout": "Timed out connecting to YouTube. Check your connection and try again.",
   "video_youtube_unsubscribe": "เลิกติดตาม"
 }

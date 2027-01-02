@@ -10,14 +10,18 @@ import 'dart:convert';
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/foundation.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/library/remote_auto_cover.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/media/video/video_library_intake.dart';
 import 'package:fushi_engine/media/video/video_cover_extractor.dart'
-    show downloadVideoCoverToPath, videoCoverFileName;
+    show downloadVideoCoverToPath;
 import 'package:fushi_engine/media/video/youtube_source_resolver.dart'
-    show youtubeThumbnailUrl, youtubeVideoIdOrNull;
+    show
+        isYoutubePlaceholderTitle,
+        isYoutubeUrl,
+        youtubeThumbnailUrl,
+        youtubeVideoIdOrNull;
 import 'package:fushi/src/storage/app_paths.dart' show AppPaths;
-import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/video/url_stream_video.dart';
 import 'package:fushi/src/media/video/web_video_bridge.dart';
@@ -131,8 +135,12 @@ String _webVideoEpisodeId(String episodeUrl) {
       (uri.pathSegments.isEmpty ? '' : uri.pathSegments.last);
 }
 
-/// 书名还是落库时的占位（「站名 · 集 id」/ 光站名）：拿到真名就该换掉。
+/// 书名还是落库时的占位（YouTube 与 [isYoutubePlaceholderTitle] 同口径；其它站点为
+/// 「站名 · 集 id」/ 光站名）：拿到真名就该换掉。
 bool webVideoEpisodeTitleIsPlaceholder(String title, String episodeUrl) {
+  if (isYoutubeUrl(episodeUrl)) {
+    return isYoutubePlaceholderTitle(title, episodeUrl);
+  }
   final String id = _webVideoEpisodeId(episodeUrl);
   if (id.isNotEmpty && title.endsWith(' · $id')) return true;
   final String site = webVideoSiteDefaultTitle(episodeUrl).split('.').first;
@@ -148,42 +156,50 @@ String? webVideoEpisodeCoverUrl(String episodeUrl, {String pageImage = ''}) {
 }
 
 /// 补全这一集的书：占位书名换成站点给的真名、没封面的下一张。返回更新后的行（没变就是原行）。
-/// 尽力而为：下载失败只是继续没封面。
+/// 尽力而为：下载失败只是继续没封面，绝不覆盖用户改过的标题或受保护封面。
 Future<VideoBookRow> refreshWebVideoEpisodeBook(
   VideoBookRepository repo,
   VideoBookRow row, {
   required String videoTitle,
   required String pageImage,
+  VideoCoverDownloader coverDownloader = downloadVideoCoverToPath,
 }) async {
+  final String rowUrl = rootRegistry.localPathOrEmpty(row.videoPath);
+  final String trimmedTitle = videoTitle.trim();
   bool changed = false;
-  if (videoTitle.isNotEmpty &&
-      videoTitle != row.title &&
-      webVideoEpisodeTitleIsPlaceholder(
-        row.title,
-        rootRegistry.localPathOrEmpty(row.videoPath),
-      )) {
-    await repo.updateTitle(row.bookUid, videoTitle);
-    changed = true;
+  if (trimmedTitle.isNotEmpty &&
+      trimmedTitle != row.title &&
+      webVideoEpisodeTitleIsPlaceholder(row.title, rowUrl) &&
+      !webVideoEpisodeTitleIsPlaceholder(trimmedTitle, rowUrl)) {
+    final bool wroteTitle = await repo.database.transaction<bool>(() async {
+      final VideoBookRow? current = await repo.getByBookUid(row.bookUid);
+      if (current == null || current.title != row.title) return false;
+      final String currentUrl = rootRegistry.localPathOrEmpty(
+        current.videoPath,
+      );
+      if (!webVideoEpisodeTitleIsPlaceholder(current.title, currentUrl)) {
+        return false;
+      }
+      await repo.updateTitle(row.bookUid, trimmedTitle);
+      return true;
+    });
+    if (wroteTitle) changed = true;
   }
   final String? coverUrl = webVideoEpisodeCoverUrl(
-    rootRegistry.localPathOrEmpty(row.videoPath),
+    rowUrl,
     pageImage: pageImage,
   );
-  if ((row.coverPath == null ||
-          rootRegistry.localPathOrEmpty(row.coverPath!).isEmpty) &&
-      coverUrl != null) {
-    final String outputPath = p.join(
-      (await AppPaths.videoCoversDirectory()).path,
-      videoCoverFileName(row.bookUid),
+  if (coverUrl != null && !await hasUsableVideoCover(row.coverPath)) {
+    final RemoteAutoCoverResult cover = await downloadAndCommitAutoVideoCover(
+      repo.database,
+      bookUid: row.bookUid,
+      coverUrls: <String>[coverUrl],
+      coversDir: await AppPaths.videoCoversDirectory(),
+      stillWanted: (VideoBookRow current) =>
+          rootRegistry.localPathOrEmpty(current.videoPath) == rowUrl,
+      download: coverDownloader,
     );
-    final String? cover = await downloadVideoCoverToPath(
-      coverUrl: coverUrl,
-      outputPath: outputPath,
-    );
-    if (cover != null) {
-      await repo.updateCover(row.bookUid, rootRegistry.toStored(cover));
-      changed = true;
-    }
+    if (cover == RemoteAutoCoverResult.written) changed = true;
   }
   if (!changed) return row;
   return await repo.getByBookUid(row.bookUid) ?? row;

@@ -1,6 +1,6 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { deployedCommit, missingMigrations, regressions } from '../scripts/deploy_preflight.mjs';
+import { annotation, deployedCommit, missingMigrations, regressions } from '../scripts/deploy_preflight.mjs';
 
 const FILES = readdirSync(new URL('../migrations/', import.meta.url)).filter((n) => n.endsWith('.sql'));
 const WORKFLOW = readFileSync(
@@ -52,6 +52,10 @@ describe('部署前置门（BUG-6430）', () => {
   it('从部署消息取提交', () => {
     expect(deployedCommit(LIVE)).toBe('47adb9deba26');
     expect(deployedCommit('deploy: merge')).toBeNull();
+  });
+
+  it('注解是一行：换行与 % 按 GitHub 的写法转义，多行报错不丢', () => {
+    expect(annotation('error', '失败（1）\r\nstdout:\n100% 坏')).toBe('::error::失败（1）%0D%0Astdout:%0A100%25 坏');
   });
 
   it('workflow 在迁移之前跑前置门，部署消息写实际检出的提交', () => {

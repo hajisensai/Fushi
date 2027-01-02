@@ -309,6 +309,7 @@ class FloatingLyricWindow {
   bool OwnsLiveWindow() const;
   // BUG-2365 —— 显示期间周期性把正文窗重申回置顶带（全屏游戏会把自己抬上来）。
   // 见 .cpp 里 kTopmostGuardTimerId 的注释。
+  HWND ResolveTopmostCeiling() const;
   void ReassertTopmost();
   void StartTopmostGuard();
   void StopTopmostGuard();

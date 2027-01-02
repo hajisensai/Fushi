@@ -11,8 +11,11 @@ import 'package:flutter/gestures.dart'
         PointerPanZoomEndEvent,
         PointerPanZoomStartEvent,
         PointerPanZoomUpdateEvent,
+        PointerScrollEvent,
+        PointerSignalEvent,
         kPrimaryButton;
-import 'package:flutter/services.dart' show KeyDownEvent, KeyEvent;
+import 'package:flutter/services.dart'
+    show KeyDownEvent, KeyEvent, LogicalKeyboardKey;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi/src/dictionary/dictionary_file_health.dart';
 import 'package:fushi/src/lookup/popup_jump/popup_jump_frame.dart';
@@ -44,10 +47,17 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/src/reader/fushi_layout_runtime.dart';
 import 'package:fushi/src/reader/popup_swipe_close_script.dart'
     show PopupSelectionChangedNotification;
+import 'package:fushi/src/shortcuts/gamepad_service.dart'
+    show focusedEditableText;
 import 'package:fushi/src/shortcuts/input_binding.dart';
+import 'package:fushi/src/shortcuts/popup_wheel_dispatch.dart'
+    show tryDispatchDictionaryPopupWheelSignal;
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart' show ShortcutSurface;
 import 'package:fushi/src/shortcuts/mouse_binding_dispatch.dart'
     show dispatchClaimedMouseAction;
+import 'package:fushi/src/webview/webview_pointer_scroll_interceptor.dart'
+    show WebViewPointerScrollInterceptScope;
 import 'package:fushi/src/utils/components/fushi_deferred_loading.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/lookup/lookup_refine.dart';
@@ -67,10 +77,10 @@ import 'package:fushi/src/utils/state_resource_scope.dart';
 export 'package:fushi/src/lookup/lookup_overlay_navigator.dart'
     show LookupOverlayNavigator;
 export 'package:fushi/src/pages/implementations/dictionary_popup_chrome.dart';
-// 占位单例的 canonical 声明已收口到 dictionary_popup_controller.dart（controller
-// 内部 seed/复位也用它，必须同一对象）；此处 re-export 维持既有宿主 import 不变。
+// 占位单例与「真实空结果」唯一判据的 canonical 声明已收口到
+// dictionary_popup_controller.dart；此处 re-export 维持既有宿主 import 不变。
 export 'package:fushi/src/pages/implementations/dictionary_popup_controller.dart'
-    show kPopupSearchingPlaceholderResult;
+    show isPopupRealEmptyResult, kPopupSearchingPlaceholderResult;
 
 Rect calcPopupPosition({
   required Rect selectionRect,
@@ -580,10 +590,15 @@ class DictionaryPopupEntryBinding extends StatefulWidget {
     required this.controller,
     required this.entry,
     required this.builder,
+    this.shortcutListenable,
   });
 
   final DictionaryPopupController controller;
   final DictionaryPopupEntry entry;
+
+  /// 快捷键注册表变更通知：用户在弹窗打开期间改键时，就地重建本层以同步
+  /// `inputSpec` 等派生配置。
+  final Listenable? shortcutListenable;
 
   /// 产出这一层（[Positioned]）的构造器；每次 controller 变化（[entry] 仍在栈内）
   /// 与宿主重建时调用，读的是 controller / entry 的当前状态。
@@ -603,6 +618,7 @@ class _DictionaryPopupEntryBindingState
   void initState() {
     super.initState();
     listenTo(widget.controller, _onControllerChanged, slot: #controller);
+    listenTo(widget.shortcutListenable, _onControllerChanged, slot: #shortcuts);
   }
 
   @override
@@ -610,6 +626,13 @@ class _DictionaryPopupEntryBindingState
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.controller, widget.controller)) {
       listenTo(widget.controller, _onControllerChanged, slot: #controller);
+    }
+    if (!identical(oldWidget.shortcutListenable, widget.shortcutListenable)) {
+      listenTo(
+        widget.shortcutListenable,
+        _onControllerChanged,
+        slot: #shortcuts,
+      );
     }
   }
 
@@ -663,6 +686,7 @@ Widget parkedPopupLayer({
   EdgeInsets reserve = EdgeInsets.zero,
   Widget Function(Widget child)? wrapJumpBar,
   bool jumpBar = true,
+  ShortcutSurface? shortcutSurface,
 }) {
   return _ParkedPopupPositioned(
     key: key,
@@ -676,6 +700,7 @@ Widget parkedPopupLayer({
     reserve: reserve,
     wrapJumpBar: wrapJumpBar,
     jumpBar: jumpBar,
+    shortcutSurface: shortcutSurface,
     child: child,
   );
 }
@@ -810,6 +835,7 @@ class _ParkedPopupPositioned extends StatelessWidget {
     required this.reserve,
     required this.wrapJumpBar,
     required this.jumpBar,
+    required this.shortcutSurface,
     required this.child,
   });
 
@@ -823,6 +849,7 @@ class _ParkedPopupPositioned extends StatelessWidget {
   final EdgeInsets reserve;
   final Widget Function(Widget child)? wrapJumpBar;
   final bool jumpBar;
+  final ShortcutSurface? shortcutSurface;
   final Widget child;
 
   @override
@@ -842,7 +869,9 @@ class _ParkedPopupPositioned extends StatelessWidget {
       visible: visible,
       enabled: jumpBar,
       wrapBar: wrapJumpBar,
-      child: _buildCard(context, pos, avoid),
+      shortcutSurface: shortcutSurface,
+      builder: (BuildContext context, Rect card) =>
+          _buildCard(context, card, avoid),
     );
   }
 
@@ -1095,6 +1124,13 @@ Widget popupWebViewOverflow({
   );
 }
 
+/// 搜索期加载占位卡在宿主 Stack 里的默认稳定身份 key（与弹窗层的 `ObjectKey(entry)`
+/// 配套）：barrier 插拔时 Stack 里的子项按 key 匹配，占位层与弹窗层不会被按位置错配
+/// 成对方（BUG-941 同族），也是 BUG-1364 行为测试定位该层的锚点。
+const ValueKey<String> kLookupSearchPlaceholderKey = ValueKey<String>(
+  'mixin-popup-loading-placeholder',
+);
+
 /// 入场淡入在 [elapsed] 时刻走到的进度（0..1，线性时间轴；透明度 = easeOut(进度)）。
 ///
 /// 真弹窗接替搜索占位卡时从占位卡当前进度接着淡（[DictionaryPopupEntry.searchPlaceholderShownFor]）：
@@ -1110,8 +1146,54 @@ double popupEntranceProgressAfter(Duration? elapsed) {
 /// 搜索期加载占位卡的入场淡入：与 [parkedPopupLayer] 同一个 [_PopupEntranceFade]
 /// （同时长 / 曲线 / 墨水屏归零），占位卡每次插入 Stack 都是新 State，故每次查词淡入
 /// 一次。接替它的真弹窗用 [popupEntranceProgressAfter] 接着这条时间轴淡完。
-Widget popupEntranceFade({required Widget child}) =>
-    _PopupEntranceFade(visible: true, child: child);
+///
+/// [onElapsedChanged]：可选实时进度回调（供 [DictionaryPopupController.noteSearchPlaceholderElapsed]
+/// 记下占位卡当前实际淡入已走时长，避免墙钟与 Ticker 漂移）。
+Widget popupEntranceFade({
+  required Widget child,
+  ValueChanged<Duration>? onElapsedChanged,
+}) => _PopupEntranceFade(
+  visible: true,
+  onElapsedChanged: onElapsedChanged,
+  child: child,
+);
+
+/// 查词「搜索期加载占位卡」的唯一共享实现：
+/// `BaseSourcePageState`（漫画 / PDF / 音乐歌词 / 阅读器右键）与
+/// `DictionaryPageMixin`（视频 / 首页 / texthooker / SRS / 悬浮歌词）两条车道共用。
+///
+/// 统一承接四件事（不再各写一份导致漫画缺淡入、缺对话框让位、或与真弹窗脱节）：
+/// 1. 经 [KeyboardAvoidingPositioned] 避让软键盘；
+/// 2. 对话框期间经 `Visibility(visible: !hiddenByDialog)` 让位（BUG-1364）；
+/// 3. 经 [popupEntranceFade] 与真弹窗共用同一条淡入时间轴，并通过 [controller] 实时
+///    汇报当前已走时长，真弹窗翻可见时经 [parkedPopupLayer] 的 `entranceStartProgress`
+///    从占位卡当前进度接着淡完、绝不闪回 0；
+/// 4. 搜索未完成时只画 [FushiDeferredLoading]，绝不绘制「未找到」。
+Widget buildLookupSearchPlaceholder({
+  Key key = kLookupSearchPlaceholderKey,
+  required Rect rect,
+  required Size screen,
+  required Color fillColor,
+  required Color indicatorColor,
+  required bool hiddenByDialog,
+  DictionaryPopupController? controller,
+}) {
+  return KeyboardAvoidingPositioned(
+    key: key,
+    rect: rect,
+    screen: screen,
+    child: Visibility(
+      visible: !hiddenByDialog,
+      child: popupEntranceFade(
+        onElapsedChanged: controller?.noteSearchPlaceholderElapsed,
+        child: FushiPopupSurface(
+          color: fillColor,
+          child: FushiDeferredLoading(active: true, color: indicatorColor),
+        ),
+      ),
+    ),
+  );
+}
 
 /// TODO-890 姊妹项：查词弹窗**入场淡入**收口。app 外覆盖窗靠注入 CSS
 /// `transition:opacity 200ms ease-out` + 双 gate 翻 `opacity 0→1` 做平滑淡入；app 内
@@ -1130,6 +1212,7 @@ class _PopupEntranceFade extends StatefulWidget {
     required this.child,
     this.startProgress = 0.0,
     this.onSettledChanged,
+    this.onElapsedChanged,
   });
 
   final bool visible;
@@ -1137,6 +1220,9 @@ class _PopupEntranceFade extends StatefulWidget {
 
   /// 「本层满不透明在屏上」翻转时回报（见 [parkedPopupLayer] 的 onEntranceSettled）。
   final ValueChanged<bool>? onSettledChanged;
+
+  /// 占位卡实时淡入已走时长回报（见 [popupEntranceFade]）；普通弹窗层为 null。
+  final ValueChanged<Duration>? onElapsedChanged;
 
   /// 进入可见态时从这个进度（0..1，见 [popupEntranceProgressAfter]）开始淡入。
   final double startProgress;
@@ -1168,12 +1254,29 @@ class _PopupEntranceFadeState extends State<_PopupEntranceFade>
     super.initState();
     _progress = AnimationController(vsync: this, duration: _kSlideDuration)
       ..addStatusListener((AnimationStatus _) => _scheduleSettledReport());
+    if (widget.onElapsedChanged != null) {
+      _progress.addListener(_reportElapsed);
+    }
     _opacity = CurvedAnimation(
       parent: _progress,
       curve: FushiSpringCurve.effects,
     );
     if (widget.visible) _enterVisible();
+    _reportElapsed();
     _scheduleSettledReport();
+  }
+
+  void _reportElapsed() {
+    final ValueChanged<Duration>? cb = widget.onElapsedChanged;
+    if (cb == null || !widget.visible) return;
+    cb(
+      _instant
+          ? _kSlideDuration
+          : Duration(
+              microseconds: (_kSlideDuration.inMicroseconds * _progress.value)
+                  .round(),
+            ),
+    );
   }
 
   /// 本层此刻是否满不透明地画在屏上。
@@ -1197,11 +1300,18 @@ class _PopupEntranceFadeState extends State<_PopupEntranceFade>
   @override
   void didUpdateWidget(_PopupEntranceFade oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.onElapsedChanged == null && widget.onElapsedChanged != null) {
+      _progress.addListener(_reportElapsed);
+    } else if (oldWidget.onElapsedChanged != null &&
+        widget.onElapsedChanged == null) {
+      _progress.removeListener(_reportElapsed);
+    }
     if (widget.visible && !oldWidget.visible) {
       _enterVisible(); // 重新进入可见态：再淡入一次。
     } else if (!widget.visible && oldWidget.visible) {
       _progress.value = 0.0; // 隐藏即复位，避免下次瞬间满不透明。
     }
+    _reportElapsed();
     _scheduleSettledReport();
   }
 
@@ -1224,6 +1334,7 @@ class _PopupEntranceFadeState extends State<_PopupEntranceFade>
     final bool instant = !fushiMotionEnabled(context);
     if (instant != _instant) {
       _instant = instant;
+      _reportElapsed();
       _scheduleSettledReport();
     }
     return FadeTransition(
@@ -1430,6 +1541,7 @@ class DictionaryPopupLayer extends StatelessWidget {
     this.refineSource = '',
     this.refineTokenizer = defaultLookupRefineTokenizer,
     this.shortcutRouting = DictionaryPopupShortcutRouting.webView,
+    this.shortcutSurface,
     super.key,
   });
 
@@ -1438,6 +1550,11 @@ class DictionaryPopupLayer extends StatelessWidget {
   /// 透传给 [DictionaryPopupWebView.shortcutRouting]：谁把这层登记为查词弹窗动作的执行体。
   /// controller 管的层传 [DictionaryPopupShortcutRouting.stack]。
   final DictionaryPopupShortcutRouting shortcutRouting;
+
+  /// 本层所在宿主页面的快捷键界面（如小说 / 漫画 / 视频）。指针停在弹窗内做滚轮
+  /// 快捷键（默认 `Alt+滚轮` = 上 / 下一个词条）时，按与弹窗外 [LookupDismissBarrier]
+  /// 同一张分派计划解析。null = 仅按弹窗自身域解析。
+  final ShortcutSurface? shortcutSurface;
   final bool isSearching;
 
   /// 拍板台 Um72dWD9Cz（方案 B）：「查不到」时的词块 / 修改框换词入口
@@ -1888,8 +2005,42 @@ class DictionaryPopupLayer extends StatelessWidget {
     // 底层合成的网页档（视频站点）里查词框画在 WebView2 子窗口上面：登记成输入区，
     // 否则点击全落进网页（underlay_composition.dart）。
     return UnderlayInputRegion(
-      child: _maybeWrapHostKeyInput(
-        _maybeWrapHostPointerInput(_maybeWrapResizeGrip(shell)),
+      child: _wrapPopupWheelInput(
+        context,
+        _maybeWrapHostKeyInput(
+          _maybeWrapHostPointerInput(_maybeWrapResizeGrip(shell)),
+        ),
+      ),
+    );
+  }
+
+  /// 指针停在弹窗内时的滚轮快捷键拦截（默认 `Alt+滚轮` = 上 / 下一个词条）。
+  ///
+  /// 与弹窗外的 `LookupDismissBarrier` 共用 [tryDispatchDictionaryPopupWheelSignal]：
+  ///   * 通过 [WebViewPointerScrollInterceptScope] 在 Windows WebView2 / Linux WPE
+  ///     转发前就地截断（WebView2 `SendMouseInput` 协议位无 Alt 位，直接转发会丢修饰键；
+  ///     Linux 同步截断防止与 WPE 内层 `popup.js` 双触发，并覆盖沙箱 `<iframe>` 释义）；
+  ///   * 外层 [Listener] 兜住非 WebView 区域（兜底条、边框、空态盖板等）。
+  ///
+  /// 祖先结构恒定（不按条件增删，只在实际回调内按 [shortcutRouting] 门控），避免
+  /// WebView 平台视图搬家（反馈 5hnsRtTrQj）。
+  Widget _wrapPopupWheelInput(BuildContext context, Widget child) {
+    bool handleWheel(PointerScrollEvent event) {
+      if (shortcutRouting == DictionaryPopupShortcutRouting.none) return false;
+      return tryDispatchDictionaryPopupWheelSignal(
+        context,
+        event,
+        hostSurface: shortcutSurface,
+      );
+    }
+
+    return Listener(
+      onPointerSignal: (PointerSignalEvent event) {
+        if (event is PointerScrollEvent) handleWheel(event);
+      },
+      child: WebViewPointerScrollInterceptScope(
+        onPointerScroll: handleWheel,
+        child: child,
       ),
     );
   }
@@ -1920,6 +2071,12 @@ class DictionaryPopupLayer extends StatelessWidget {
         // 只在按下沿触发：关词典是一次性动作，按住不该逐层关掉整条弹窗栈
         // （与 JS 桥的 `forwardRepeats: false` 同语义）。
         if (event is! KeyDownEvent) return KeyEventResult.ignored;
+        // 弹窗子树里的 Flutter 输入框持焦时（如查不到时的「修改」输入框），除 Esc 外的
+        // 按键归输入框自己，不抢走用户输入（与 JS 桥放行 INPUT/TEXTAREA/SELECT 同口径）。
+        if (focusedEditableText() != null &&
+            event.logicalKey != LogicalKeyboardKey.escape) {
+          return KeyEventResult.ignored;
+        }
         // 兜底条的按钮持 Flutter 焦点时，方向键是
         // 按钮间遍历、Enter / 空格是激活——属于控件自己，不截走交给宿主；与 JS 桥
         // 放行输入框 / 键盘聚焦控件同一条原则。
@@ -1929,6 +2086,7 @@ class DictionaryPopupLayer extends StatelessWidget {
         }
         final String? token = dictionaryPopupKeyToken(
           key: event.logicalKey,
+          physicalKey: event.physicalKey,
           modifiers: activeModifierKeys(),
           spec: inputSpec,
         );
@@ -2050,15 +2208,12 @@ class DictionaryPopupLayer extends StatelessWidget {
 
     final bool hasRenderableResults = _hasRenderableResults;
     // 真实空结果（查过了、没词条）：热槽上用不透明「未找到」盖板盖住 WebView，
-    // 非热槽层直接渲染同一占位（无 WebView）。
-    // BUG-2784：「查过了」按**不是空闲占位单例**判定，而不是「查询词非空」。点到
-    // ♡ / ♪ / ～ 这类纯符号时，查词前的清洗把它剥成空串，查询确实跑完了、只是没
-    // 东西可查；旧判据把它当成占位，于是露出一个空 WebView 的白框。
-    final bool isRealEmptyResult =
-        !isSearching &&
-        !hasRenderableResults &&
-        result != null &&
-        !identical(result, kPopupSearchingPlaceholderResult);
+    // 非热槽层直接渲染同一占位（无 WebView）。走单一真相函数
+    // [isPopupRealEmptyResult]：搜索未完成 / null / 占位单例一律为 false。
+    final bool isRealEmptyResult = isPopupRealEmptyResult(
+      isSearching: isSearching,
+      result: result,
+    );
 
     // BUG-080: mount the WebView as soon as the lookup starts (while still
     // searching, before results arrive) so popup.html + JS + CSS cold-load in
@@ -2113,7 +2268,13 @@ class DictionaryPopupLayer extends StatelessWidget {
           visibleViewportHeight: visibleHeight,
           transparentDocumentBackground: transparentDocumentBackground,
           mineShortcutAction: mineShortcutAction,
-          result: result ?? kPopupSearchingPlaceholderResult,
+          // 只有真正有可渲染词条时才把 result 交给 WebView；搜索中（尚无词条）或真实
+          // 空结果（由上方 Flutter 不透明盖板承接，BUG-2588）一律交空闲占位单例：热槽
+          // WebView 的 DOM 绝不写入 `.no-results`（「未找到搜索结果。」），杜绝下次换词
+          // 或渲染竞态时从热槽 DOM 透出假「未找到」。
+          result: hasRenderableResults
+              ? (result ?? kPopupSearchingPlaceholderResult)
+              : kPopupSearchingPlaceholderResult,
           lookupPending: lookupPending,
           restoreScrollTop: restoreScrollTop,
           lookupSession: lookupSession,
@@ -2242,6 +2403,7 @@ class DictionaryPopupLayer extends StatelessWidget {
           child: DictionaryPopupLayoutView(
             result: result!,
             resourceSource: resourceSource,
+            shortcutSurface: shortcutSurface,
             onTextSelected: onTextSelected,
             onLinkClick: onLinkClick,
             onMineEntry: mining == null

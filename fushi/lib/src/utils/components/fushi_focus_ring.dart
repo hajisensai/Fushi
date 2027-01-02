@@ -154,8 +154,9 @@ class _FushiFocusRingState extends State<FushiFocusRing>
         _recomputeScheduled = false;
         return;
       }
+      final _FocusTargetShape? prevShape = _targetShape;
       final Rect? next = _computeFocusRect();
-      if (next != _rect) {
+      if (next != _rect || _targetShape != prevShape) {
         setState(() => _rect = next);
       }
       // Clear at the end so the "scheduled" window spans the whole read, not
@@ -192,8 +193,9 @@ class _FushiFocusRingState extends State<FushiFocusRing>
           _fm.highlightMode != FocusHighlightMode.traditional) {
         return; // 事件路径（_onHighlight / didUpdateWidget）负责后续重新起臂。
       }
+      final _FocusTargetShape? prevShape = _targetShape;
       final Rect? next = _computeFocusRect();
-      if (next != _rect) {
+      if (next != _rect || _targetShape != prevShape) {
         setState(() => _rect = next);
       }
       _armFrameTracker();
@@ -237,15 +239,16 @@ class _FushiFocusRingState extends State<FushiFocusRing>
   /// 就地解析的代价是每次一次哈希查表；两个调用点都在 post-frame，读取合法。
   /// **绝不要改成 `listen: true`**：`_FushiFocusScope` 是 `InheritedNotifier`，
   /// 那会让本层在每次焦点变化时整层重建。
+  FushiFocusController? _focusController() {
+    if (!mounted) return null;
+    return FushiFocusRoot.maybeControllerOf(context, listen: false);
+  }
+
   BuildContext? _focusGeometryContext() {
     if (!mounted) return null;
     final FocusNode? primary = _fm.primaryFocus;
     if (primary == null) return null;
-    final FushiFocusController? controller = FushiFocusRoot.maybeControllerOf(
-      context,
-      listen: false,
-    );
-    return controller?.geometryContextFor(primary) ?? primary.context;
+    return _focusController()?.geometryContextFor(primary) ?? primary.context;
   }
 
   void _ensureVisibleIfHidden() {
@@ -256,21 +259,33 @@ class _FushiFocusRingState extends State<FushiFocusRing>
   }
 
   Rect? _computeFocusRect() {
-    if (_fm.highlightMode != FocusHighlightMode.traditional) return null;
+    if (_fm.highlightMode != FocusHighlightMode.traditional) {
+      _clearTargetShape();
+      return null;
+    }
     // Registered controls expose a render anchor around their whole visual
     // surface. FocusNode.context can instead point at a framework-internal,
     // inset child of composite inputs (SearchBar/TextFormField), which made the
     // global ring frame the wrong rectangle across discovery and settings.
-    final BuildContext? ctx = _focusGeometryContext();
-    if (ctx == null) return null;
+    final FocusNode? primary = _fm.primaryFocus;
+    final FushiFocusController? controller = _focusController();
+    final BuildContext? ctx =
+        controller?.geometryContextFor(primary) ?? primary?.context;
+    if (ctx == null) {
+      _clearTargetShape();
+      return null;
+    }
     // ON-SCREEN (view-coord) rect of the focused control: globalRectOfBox maps
     // both corners through localToGlobal so the rect carries the SCALED size.
     // `topLeft & size` would pair a scaled position with an unscaled size, and
     // build() (which divides by the live scale) would then shrink the ring on
     // zoom-in instead of growing it with the control. See focus_geometry.dart.
     final Rect? rect = globalRectOfContext(ctx);
-    if (rect == null) return null;
-    _updateTargetShape(ctx);
+    if (rect == null) {
+      _clearTargetShape();
+      return null;
+    }
+    _updateTargetShape(ctx, explicitShape: controller?.focusShapeFor(primary));
     // Don't ring a (near) full-screen focusable: the ring would sit at/beyond the
     // window edge — clipped, and occluded by any overlaid chrome (e.g. a reader
     // bottom bar). Such a node draws its own inset focus indicator instead.
@@ -308,8 +323,26 @@ class _FushiFocusRingState extends State<FushiFocusRing>
   _FocusTargetShape? _targetShape;
   RenderObject? _targetShapeOwner;
   Size? _targetShapeSize;
+  OutlinedBorder? _targetExplicitShape;
 
-  void _updateTargetShape(BuildContext ctx) {
+  void _clearTargetShape() {
+    _targetShape = null;
+    _targetShapeOwner = null;
+    _targetShapeSize = null;
+    _targetExplicitShape = null;
+  }
+
+  void _updateTargetShape(BuildContext ctx, {OutlinedBorder? explicitShape}) {
+    if (explicitShape != null) {
+      _targetShapeOwner = null;
+      _targetShapeSize = null;
+      if (explicitShape == _targetExplicitShape) return;
+      _targetExplicitShape = explicitShape;
+      _targetShape =
+          _fromShapeBorder(explicitShape) ?? _BorderShape(explicitShape);
+      return;
+    }
+    _targetExplicitShape = null;
     final RenderObject? ro = ctx.findRenderObject();
     if (ro is! RenderBox || !ro.hasSize) {
       _targetShape = null;
@@ -340,6 +373,8 @@ class _FushiFocusRingState extends State<FushiFocusRing>
     // 环的定位矩形 = 控件外框外扩 2px 间隙；2px 线描在矩形外侧
     // （strokeAlignOutside），于是线与控件轮廓之间恰好空出 2px。
     final Rect? ringRect = localRect?.inflate(gap);
+    final TextDirection textDirection =
+        Directionality.maybeOf(context) ?? TextDirection.ltr;
     return Stack(
       key: _stackKey,
       children: <Widget>[
@@ -352,15 +387,13 @@ class _FushiFocusRingState extends State<FushiFocusRing>
             rect: ringRect,
             child: IgnorePointer(
               child: DecoratedBox(
-                decoration: BoxDecoration(
-                  // 圆角取控件自身外形再加上间隙，与控件轮廓等距（胶囊仍是
-                  // 胶囊、圆钮仍是圆）。
-                  borderRadius: _ringRadius(_targetShape, ringRect.size, gap),
-                  border: Border.all(
-                    color: color,
-                    width: _kRingWidth / scale,
-                    strokeAlign: BorderSide.strokeAlignOutside,
-                  ),
+                decoration: _buildRingDecoration(
+                  targetShape: _targetShape,
+                  ringSize: ringRect.size,
+                  gap: gap,
+                  color: color,
+                  strokeWidth: _kRingWidth / scale,
+                  textDirection: textDirection,
                 ),
               ),
             ),
@@ -376,18 +409,44 @@ const double _kRingWidth = 2;
 /// 探不到控件形状时的通用圆角（控件外沿口径）。
 const double _kFallbackRadius = 8;
 
-/// 焦点控件的外形，统一成两类：圆、四角半径（胶囊 = 足够大的半径）。
+/// 焦点控件的外形：圆、四角半径（胶囊 = 足够大的半径），或保留原轮廓的
+/// [OutlinedBorder]（如 M3E [MaterialShapeBorder]、Apple [RoundedSuperellipseBorder]）。
 sealed class _FocusTargetShape {
   const _FocusTargetShape();
 }
 
 class _CircleShape extends _FocusTargetShape {
   const _CircleShape();
+
+  @override
+  bool operator ==(Object other) => other is _CircleShape;
+
+  @override
+  int get hashCode => runtimeType.hashCode;
 }
 
 class _RadiiShape extends _FocusTargetShape {
   const _RadiiShape(this.radius);
   final BorderRadius radius;
+
+  @override
+  bool operator ==(Object other) =>
+      other is _RadiiShape && other.radius == radius;
+
+  @override
+  int get hashCode => radius.hashCode;
+}
+
+class _BorderShape extends _FocusTargetShape {
+  const _BorderShape(this.border);
+  final OutlinedBorder border;
+
+  @override
+  bool operator ==(Object other) =>
+      other is _BorderShape && other.border == border;
+
+  @override
+  int get hashCode => border.hashCode;
 }
 
 /// 在焦点控件的渲染子树里找「与控件同尺寸」的形状载体：Material 的
@@ -475,13 +534,79 @@ _FocusTargetShape? _fromShapeBorder(ShapeBorder shape) {
     return _RadiiShape(r * 0.5);
   }
   if (shape is RoundedSuperellipseBorder) {
-    return _RadiiShape(shape.borderRadius.resolve(TextDirection.ltr));
+    return _BorderShape(shape);
+  }
+  if (shape is MaterialShapeBorder) {
+    return _BorderShape(shape);
   }
   return null;
 }
 
 /// 「足够大」的圆角：画到任何矩形上都是胶囊（按短边一半截断）。
 const BorderRadius _kStadiumRadius = BorderRadius.all(Radius.circular(9999));
+
+BorderRadius _growBorderRadius(BorderRadius radius, Size ringSize, double gap) {
+  final double cap = ringSize.shortestSide / 2;
+  Radius grow(Radius r) => r.x <= 0 && r.y <= 0
+      ? Radius.zero
+      : Radius.elliptical(
+          (r.x + gap).clamp(0.0, cap),
+          (r.y + gap).clamp(0.0, cap),
+        );
+  return BorderRadius.only(
+    topLeft: grow(radius.topLeft),
+    topRight: grow(radius.topRight),
+    bottomLeft: grow(radius.bottomLeft),
+    bottomRight: grow(radius.bottomRight),
+  );
+}
+
+OutlinedBorder _inflateOutlinedBorder(
+  OutlinedBorder border,
+  Size ringSize,
+  double gap,
+  TextDirection textDirection,
+) {
+  if (border is RoundedSuperellipseBorder) {
+    return border.copyWith(
+      borderRadius: _growBorderRadius(
+        border.borderRadius.resolve(textDirection),
+        ringSize,
+        gap,
+      ),
+    );
+  }
+  return border;
+}
+
+Decoration _buildRingDecoration({
+  required _FocusTargetShape? targetShape,
+  required Size ringSize,
+  required double gap,
+  required Color color,
+  required double strokeWidth,
+  required TextDirection textDirection,
+}) {
+  final BorderSide side = BorderSide(
+    color: color,
+    width: strokeWidth,
+    strokeAlign: BorderSide.strokeAlignOutside,
+  );
+  return switch (targetShape) {
+    _BorderShape(:final OutlinedBorder border) => ShapeDecoration(
+      shape: _inflateOutlinedBorder(
+        border,
+        ringSize,
+        gap,
+        textDirection,
+      ).copyWith(side: side),
+    ),
+    _CircleShape() || _RadiiShape() || null => BoxDecoration(
+      borderRadius: _ringRadius(targetShape, ringSize, gap),
+      border: Border.fromBorderSide(side),
+    ),
+  };
+}
 
 /// 环（定位矩形 = 控件外框外扩 [gap]）的圆角：控件外形的每个角放大 [gap]，
 /// 环与控件轮廓等距；圆形控件取半个短边（正方形即正圆，非正方形退成胶囊）；
@@ -492,18 +617,8 @@ BorderRadius _ringRadius(_FocusTargetShape? target, Size ringSize, double gap) {
     case _CircleShape():
       return BorderRadius.all(Radius.circular(cap));
     case _RadiiShape(:final BorderRadius radius):
-      Radius grow(Radius r) => r.x <= 0 && r.y <= 0
-          ? Radius.zero
-          : Radius.elliptical(
-              (r.x + gap).clamp(0.0, cap),
-              (r.y + gap).clamp(0.0, cap),
-            );
-      return BorderRadius.only(
-        topLeft: grow(radius.topLeft),
-        topRight: grow(radius.topRight),
-        bottomLeft: grow(radius.bottomLeft),
-        bottomRight: grow(radius.bottomRight),
-      );
+      return _growBorderRadius(radius, ringSize, gap);
+    case _BorderShape():
     case null:
       return BorderRadius.all(Radius.circular(_kFallbackRadius + gap));
   }

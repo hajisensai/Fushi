@@ -535,7 +535,7 @@ html {
     padding: 4px;
     border-radius: 12px;
     color: var(--text-color);
-    background: var(--md-surface-container-high, var(--surface-container-high));
+    background: var(--md-sys-color-surface-container-high);
     border: 1px solid var(--md-outline-variant, var(--outline-variant));
     box-shadow: 0 6px 24px rgba(0, 0, 0, 0.22);
     font-size: 13px;
@@ -3267,7 +3267,7 @@ html.fushi-toc-enabled .glossary-group > :not(summary) {
     overflow: hidden;
     border-radius: 16px;
     color: var(--text-color);
-    background: var(--md-surface-container-high, var(--surface-container-high));
+    background: var(--md-sys-color-surface-container-high);
     border: 1px solid var(--md-outline-variant, var(--outline-variant));
     box-shadow: 0 6px 24px rgba(0, 0, 0, 0.24);
     font-size: 13.5px;
@@ -3602,7 +3602,7 @@ html.fushi-m3e .fushi-toc-flash {
     padding: 8px 0;
     border: 0;
     border-radius: var(--md-sys-shape-corner-large, 16px);
-    background: var(--md-surface-container, var(--md-surface-container-high, var(--surface-container-high)));
+    background: var(--md-surface-container, var(--md-sys-color-surface-container-high));
     box-shadow: 0 2px 6px rgba(0, 0, 0, 0.15), 0 10px 28px rgba(0, 0, 0, 0.22);
 }
 
@@ -3927,11 +3927,13 @@ hr {
     border-bottom: 1px solid transparent;
 }
 
-/* 这一行里一颗按钮占多宽（高仍是 --fushi-head-button），制卡那块实心又有多大。 */
+/* 词条头里的按钮：一颗占多宽（高是 --fushi-head-button），看得见的底有多大、圆角多少。 */
 .entry-header,
+.entry-head-tools,
 .head-overflow {
     --fushi-head-cell: 36px;
-    --fushi-mine-disc: 28px;
+    --fushi-tile: 32px;
+    --fushi-tile-radius: 11px;
 }
 
 .entry-header.is-stuck {
@@ -3976,7 +3978,7 @@ html.global-lookup .entry-header {
     margin-right: 2px;
 }
 
-/* 长词头不折行，自己横向滚动。 */
+/* 缩字号、折行都还放不下的词头自己横向滚动。 */
 .expression-scroll {
     flex: 0 1 auto;
     min-width: 0;
@@ -4009,6 +4011,15 @@ html:not(.eink) .expression-scroll.is-clipped {
     line-height: 1.35;
     font-weight: 700;
     cursor: pointer;
+}
+
+/* 缩到吸住后的字号仍放不下：折成两行塞进同样的行高，吸住后仍是一行。 */
+.entry-header.is-wrapped:not(.is-stuck) .expression {
+    display: block;
+    white-space: normal;
+    line-break: anywhere;
+    word-break: break-all;
+    line-height: 1.15;
 }
 
 .entry ~ .entry .entry-header {
@@ -4057,6 +4068,48 @@ html:not(.eink) .expression-scroll.is-clipped {
     margin-left: auto;
 }
 
+/* 常驻按钮那一组已经靠右，制卡和关闭紧跟着它。 */
+.head-tray + .header-buttons {
+    margin-left: 0;
+}
+
+/* ── 工具行（两行排法）：发音 | 读音 | 常驻按钮 ⋯。普通内容，随正文滚走 ── */
+.entry-head-tools {
+    display: flex;
+    align-items: center;
+    column-gap: 4px;
+    /* 按钮的图标在格子里居中，往外让一点才和词头对齐。 */
+    padding: 0 8px 0 calc(var(--fushi-inset) - 8px);
+}
+
+.entry-head-tools > .entry-header-meta {
+    flex: 1 1 0;
+    min-width: 0;
+    padding: 0;
+}
+
+.entry-head-tools > .entry-header-meta:first-child {
+    padding-left: 8px;
+}
+
+.entry-header-meta:empty:not(.head-lead) {
+    display: none;
+}
+
+/* 工具行滚走之后才需要的「⋯」。 */
+.header-buttons > .head-stuck-more {
+    display: none;
+}
+
+.entry-header.is-stacked.is-stuck > .header-buttons > .head-stuck-more {
+    display: inline-flex;
+}
+
+html.fushi-touch .entry-head-tools {
+    column-gap: 0;
+    padding-right: 4px;
+}
+
 /* 触屏的点按区本身就有 44，按钮之间不再另留空，窄弹窗把宽度让给词头。 */
 html.fushi-touch .entry-header {
     column-gap: 0;
@@ -4068,9 +4121,9 @@ html.fushi-touch .header-buttons {
 }
 
 html.fushi-touch .entry-header,
+html.fushi-touch .entry-head-tools,
 html.fushi-touch .head-overflow {
     --fushi-head-cell: 40px;
-    --fushi-mine-disc: 32px;
 }
 
 /* 「放不下时换第二排」：词条头下面的一排，普通内容，随正文滚走。 */
@@ -4111,6 +4164,16 @@ html.fushi-touch .head-overflow {
     height: 1em;
     fill: currentColor;
     pointer-events: none;
+}
+
+/* 词条头里：点按区是整格，底只画在中间 --fushi-tile 见方的一块上，悬停 / 按下 / 制卡同一个形状。圆角按
+   轴补上内边距，裁到内容盒之后正好是 --fushi-tile-radius。 */
+:where(.entry-header, .entry-head-tools, .head-overflow) .inline-action-button:where(:not(.mine-scheme-button)) {
+    --fushi-tile-x: calc((var(--fushi-head-cell) - var(--fushi-tile)) / 2);
+    --fushi-tile-y: calc((var(--fushi-head-button) - var(--fushi-tile)) / 2);
+    padding: var(--fushi-tile-y) var(--fushi-tile-x);
+    background-clip: content-box;
+    border-radius: calc(var(--fushi-tile-radius) + var(--fushi-tile-x)) / calc(var(--fushi-tile-radius) + var(--fushi-tile-y));
 }
 
 .inline-action-button:where(:not(:disabled)):hover {
@@ -4209,6 +4272,7 @@ html.eink .entry-header.is-taking-over .head-close {
 
 .header-buttons > .fushi-user-hidden,
 .entry-header > .fushi-user-hidden,
+.entry-head-tools > .fushi-user-hidden,
 .open-anki-button.open-anki-hidden,
 .srs-status-badge.srs-status-hidden {
     display: none !important;
@@ -4219,18 +4283,15 @@ html.eink .entry-header.is-taking-over .head-close {
     display: none;
 }
 
-/* ── 制卡：唯一有底的按钮；制过之后退成无底的对勾 ──
-   底只画在内容盒里（--fushi-mine-disc），点按区仍是整格。正在看的词条是实心，别的词条是浅色调，
-   一屏只有一颗主按钮。
+/* ── 制卡：唯一常驻有底的按钮 ──
+   正在看的词条是实心，别的词条是浅色调，一屏只有一颗主按钮；制过之后形状不变，换成浅绿底对勾。
    '+' 用两条矩形画十字：各平台字体里 '+' 的字面位置不同，几何图形才永远居中（BUG-1923）。 */
 .mine-button:not(.duplicate) {
     --fushi-mine-fill: var(--fushi-accent);
     --fushi-mine-ink: var(--fushi-on-accent);
     position: relative;
-    padding: calc((var(--fushi-head-button) - var(--fushi-mine-disc)) / 2) calc((var(--fushi-head-cell) - var(--fushi-mine-disc)) / 2);
     -webkit-text-fill-color: transparent;
     background-color: var(--fushi-mine-fill);
-    background-clip: content-box;
     color: var(--fushi-mine-ink);
 }
 
@@ -4272,6 +4333,16 @@ html:not(.eink) .entry-header:not(.is-active) .mine-button:not(.duplicate) {
 .mine-button.duplicate,
 .mine-scheme-button.duplicate {
     color: var(--fushi-done);
+}
+
+.mine-button.duplicate {
+    background-color: color-mix(in srgb, var(--fushi-done) 16%, var(--background-color));
+}
+
+.mine-button.duplicate:where(:not(:disabled)):hover,
+.mine-button.duplicate:focus-visible,
+.mine-button.duplicate.is-nav-focus {
+    background-color: color-mix(in srgb, var(--fushi-done) 26%, var(--background-color));
 }
 
 .mine-button.latest {
@@ -4316,7 +4387,7 @@ html:not(.eink) .entry-header:not(.is-active) .mine-button:not(.duplicate) {
     user-select: none;
 }
 
-/* 弹窗够宽：整行并进第一行；吸住之后收起。这里不许改字号、字距、内边距这类影响内容宽的属性：
+/* 弹窗够宽：整行并进第一行；吸住之后收起。这里和工具行里都不许改字号、字距这类影响内容宽的属性：
    放不放得进第一行是按内容宽判的，里外宽度不同就会在临界宽度上来回翻（BUG-7091）。 */
 .entry-header > .entry-header-meta {
     flex: 0 0 auto;
@@ -4333,7 +4404,7 @@ html:not(.eink) .entry-header:not(.is-active) .mine-button:not(.duplicate) {
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;
-    gap: 2px 12px;
+    gap: 4px 8px;
 }
 
 .entry-header > .entry-header-meta .tag-row,
@@ -4346,14 +4417,31 @@ html:not(.eink) .entry-header:not(.is-active) .mine-button:not(.duplicate) {
     color: var(--text-color);
 }
 
+/* 词频是一枚色块，颜色取主题的第三色（莫奈取色），与旁边的读音、音调分得开。 */
 .frequency-group {
     display: inline-flex;
     flex-wrap: wrap;
     align-items: baseline;
-    column-gap: 4px;
+    column-gap: 5px;
     min-width: 0;
     max-width: 100%;
+    padding: 1px 8px;
+    border-radius: 8px;
+    background-color: var(--md-sys-color-tertiary-container);
+    color: var(--md-sys-color-on-tertiary-container);
     overflow-wrap: anywhere;
+}
+
+html.fushi-apple:not(.eink) .frequency-group {
+    background-color: color-mix(in srgb, var(--fushi-accent) 14%, transparent);
+    color: var(--text-color);
+}
+
+html.eink .frequency-group {
+    padding: 0 7px;
+    border: 1px solid var(--text-color);
+    background-color: transparent;
+    color: var(--text-color);
 }
 
 .frequency-section .tag-row {
@@ -4372,7 +4460,12 @@ html:not(.eink) .entry-header:not(.is-active) .mine-button:not(.duplicate) {
     color: var(--fushi-faint);
 }
 
+.frequency-dict-label {
+    color: inherit;
+}
+
 .frequency-values {
+    font-weight: 600;
     font-variant-numeric: tabular-nums;
 }
 
@@ -4512,6 +4605,10 @@ html.fushi-touch .dict-label {
     position: sticky;
     top: calc(var(--fushi-nav-row, 0px) + var(--fushi-sticky-top, 0px) + var(--fushi-head-height));
     z-index: 3;
+    /* 吸住后的底色要和上面的词条头一样宽：盒子伸到弹窗边，文字位置不变。分栏时伸进栏间空白
+       （24px），够不到邻栏的字。 */
+    margin-inline: calc(-1 * var(--fushi-inset));
+    padding-inline: var(--fushi-inset);
 }
 
 .glossary-section > .category-body > .glossary-group > .dict-label.fushi-stuck {
@@ -4566,7 +4663,7 @@ html.fushi-touch .dict-label {
     border: 1px solid var(--fushi-hair);
     border-radius: 18px;
     color: var(--text-color);
-    background: var(--md-surface-container-high, var(--surface-container-high));
+    background: var(--md-sys-color-surface-container-high);
     box-shadow: 0 6px 24px rgba(0, 0, 0, 0.24);
     font-size: 13px;
     line-height: 1.4;
@@ -4774,6 +4871,12 @@ html.fushi-m3e .inline-action-button:where(:not(:disabled)):active {
     border-radius: var(--md-sys-shape-corner-medium);
 }
 
+/* 词条头里静息就是圆角方，按下往圆变。 */
+html.fushi-m3e :is(.entry-header, .entry-head-tools, .head-overflow) .inline-action-button:where(:not(:disabled, .mine-scheme-button)):active {
+    --fushi-tile-radius: 16px;
+    border-radius: calc(var(--fushi-tile-radius) + var(--fushi-tile-x)) / calc(var(--fushi-tile-radius) + var(--fushi-tile-y));
+}
+
 html.fushi-m3e .expression {
     font-weight: var(--md-sys-typescale-weight-emphasized);
 }
@@ -4781,7 +4884,7 @@ html.fushi-m3e .expression {
 .fushi-more-menu.is-m3e {
     border: 0;
     border-radius: 20px;
-    background: var(--md-surface-container, var(--md-surface-container-high, var(--surface-container-high)));
+    background: var(--md-surface-container, var(--md-sys-color-surface-container-high));
     box-shadow: 0 2px 6px rgba(0, 0, 0, 0.15), 0 10px 28px rgba(0, 0, 0, 0.22);
     transition: opacity 150ms ease, transform 350ms cubic-bezier(0.42, 1.67, 0.21, 0.90);
 }
@@ -4821,6 +4924,10 @@ html.fushi-apple:not(.eink).fushi-solid-backdrop .glossary-section > .category-b
     background-color: var(--background-color);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
+}
+
+html.fushi-apple:not(.eink) :is(.entry-header, .entry-head-tools, .head-overflow) {
+    --fushi-tile-radius: 16px;
 }
 
 /* 系统按钮按下只变浓，不缩放。 */
@@ -4883,9 +4990,24 @@ html.eink,
     --fushi-star: var(--text-color);
 }
 
+html.eink :is(.entry-header, .entry-head-tools, .head-overflow) {
+    --fushi-tile-radius: 8px;
+}
+
 html.eink .inline-action-button:where(:not(:disabled)):hover {
     outline: 1px solid var(--text-color);
     outline-offset: -1px;
+}
+
+/* 制过的是同一块方，只剩描边：两层底，外层黑、内层缩进 1px 填白。 */
+html.eink .mine-button.duplicate:where(:not(:active)) {
+    background-color: transparent;
+    background-image: linear-gradient(var(--background-color), var(--background-color)), linear-gradient(var(--text-color), var(--text-color));
+    background-clip: content-box;
+    background-origin: content-box;
+    background-size: calc(100% - 2px) calc(100% - 2px), 100% 100%;
+    background-position: center;
+    background-repeat: no-repeat;
 }
 
 html.eink .inline-action-button:where(:not(:disabled)):active,
@@ -4975,6 +5097,132 @@ html.fushi-reduced-motion .inline-action-button:active,
 
 .fushi-nav-tip.on {
     opacity: 1;
+}
+
+/* 跳转条的列表：顶上换「词典 / 词条」，右边到顶 / 到底。 */
+.fushi-toc-menu.is-nav-list {
+    width: min(340px, calc(100vw - 16px));
+}
+
+.fushi-nav-bar {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px 8px 6px;
+}
+
+.fushi-nav-tabs {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    margin-right: 4px;
+    padding: 3px;
+    border-radius: 11px;
+    background-color: color-mix(in srgb, var(--text-color) 8%, transparent);
+}
+
+.fushi-nav-tab {
+    flex: 1 1 0;
+    min-width: 0;
+    height: 30px;
+    padding: 0 6px;
+    border: 0;
+    border-radius: 9px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color 0.15s ease;
+}
+
+.fushi-toc-menu.is-touch .fushi-nav-tab {
+    height: 42px;
+}
+
+.fushi-nav-tab[aria-selected="true"] {
+    background-color: var(--background-color);
+    font-weight: 600;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16);
+}
+
+.fushi-nav-tab:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: -2px;
+}
+
+.fushi-toc-menu .fushi-nav-end {
+    width: 34px;
+    height: 36px;
+    border-radius: 11px;
+    color: inherit;
+}
+
+.fushi-toc-menu.is-touch .fushi-nav-end {
+    width: 44px;
+    height: 48px;
+}
+
+.fushi-toc-menu.is-eink .fushi-nav-tabs {
+    background: transparent;
+    box-shadow: inset 0 0 0 1px var(--text-color);
+}
+
+.fushi-toc-menu.is-eink .fushi-nav-tab[aria-selected="true"] {
+    background-color: var(--text-color);
+    color: var(--background-color);
+    box-shadow: none;
+}
+
+.fushi-toc-menu.no-motion .fushi-nav-tab {
+    transition: none;
+}
+
+/* 词条行：词 + 读音 + 几本，下一行是第一条释义。 */
+.fushi-toc-row.has-detail {
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 8px;
+    padding-block: 6px;
+}
+
+.fushi-toc-menu.is-nav-list .fushi-toc-note {
+    flex: 1 1 0;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12.5px;
+    font-weight: 400;
+    opacity: 0.72;
+}
+
+.fushi-toc-menu.is-nav-list .fushi-toc-label:has(+ .fushi-toc-note) {
+    flex: 0 1 auto;
+    max-width: 65%;
+}
+
+.fushi-toc-row.has-detail > .fushi-toc-label {
+    font-size: 16px;
+}
+
+.fushi-toc-row.has-detail > .fushi-toc-meta {
+    font-weight: 400;
+}
+
+.fushi-toc-detail {
+    flex: 0 0 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12.5px;
+    font-weight: 400;
+    opacity: 0.72;
 }
 
 .fushi-toc-menu.is-nav-dicts {
@@ -5458,7 +5706,7 @@ html.fushi-reduced-motion .inline-action-button:active,
 /* Fushi（M3 Expressive）：选中的一段收圆成胶囊，按下变形，弹簧动效。 */
 .fushi-settings.is-m3e {
     --fushi-set-radius: 18px;
-    --fushi-well: var(--md-surface-container-high, var(--surface-container-high));
+    --fushi-well: var(--md-sys-color-surface-container-high);
     --fushi-head-motion: 350ms cubic-bezier(0.42, 1.67, 0.21, 0.90);
 }
 

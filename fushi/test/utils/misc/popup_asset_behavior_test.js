@@ -6347,9 +6347,10 @@ testCrossAppAudioPanelGeometryAndProbe()
 // ── 拍板台 b1JDe8McbS：词条头按钮按用户排布 + 额外制卡按钮（制卡方案） ──────────────
 
 function headerButtonsOf(header) {
-  const container = findByClassDeep(header, 'header-buttons');
-  assert.ok(container, 'header-buttons container exists');
-  return container.children;
+  // 常驻按钮一组、制卡与关闭一组，按画出来的顺序接起来。
+  const groups = Array.from(header.children).filter((n) => n.classList && n.classList.contains('header-buttons'));
+  assert.strictEqual(groups.length, 2, 'tray and mine/close groups exist');
+  return groups.flatMap((g) => Array.from(g.children)).filter((n) => !n.classList.contains('head-stuck-more'));
 }
 
 function slotClassesOf(header) {

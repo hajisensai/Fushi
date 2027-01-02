@@ -1303,8 +1303,7 @@ abstract class _InterconnectSession extends SyncRemote
   }
 
   /// BUG-1550：是否至少有一个已启用候选拿得出凭据（行内凭据）。
-  bool get _hasAnyCredential =>
-      _candidates.any((FushiClientUrl u) => interconnectTokenFor(u) != null);
+  bool get _hasAnyCredential => hasPairedInterconnectHost(_candidates);
 
   @override
   Future<void> authenticate({required SyncRepository repo}) async {

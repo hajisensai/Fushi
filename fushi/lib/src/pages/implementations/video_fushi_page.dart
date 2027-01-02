@@ -3144,7 +3144,11 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
 
   /// 全局发出的提示（制卡链的自动重排失败、后台制卡结果……，它们不知道视频页在前台）由本页
   /// 接管、落左上角 OSD（BUG-931）。前台判据（本页是当前最顶层路由；查词弹窗在本页自己的
-  /// 嵌套 navigator 里，不算盖住）在 [MineNoticeHostState] 里。
+  /// 嵌套 navigator 里，不算盖住）在 [MineNoticeHostState] 里；全屏期间 OSD 画在全屏路由里，
+  /// 前台与否看那条路由。
+  @override
+  ModalRoute<Object?>? get mineNoticeSurfaceRoute => _videoFullscreenRoute;
+
   @override
   void showHostedMineNotice(MineNotice notice) => _showMineOsd(
     notice.message,
@@ -10165,6 +10169,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   void _handlePointerLeftLookupSurface() {
     _pointerOverLookupPopup = false;
     _hoverLeaveLastPos = Offset.zero;
+    // 鼠标已不在画面上（进了浮层 / 出了窗口）：忘掉位置，否则在浮层里按 Shift 会拿浮层边缘外
+    // 的旧点去换字幕的词；鼠标回到遮罩 / 画面上一动就重新记下。
+    _lastGlobalPointerPos = Offset.zero;
     _armHoverLeaveResume();
   }
 
@@ -10183,8 +10190,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       // 到期这一刻按最后已知指针位置复核：起表后指针可能已挪回字幕上，而中途的
       // hover 事件若都落在节流阈值内不会撤表。
       overSubtitle:
-          _pictureSubtitleHitAt(_lastGlobalPointerPos) != null ||
-          _sideListHitAt(_lastGlobalPointerPos) != null,
+          _lastGlobalPointerPos != Offset.zero &&
+          (_pictureSubtitleHitAt(_lastGlobalPointerPos) != null ||
+              _sideListHitAt(_lastGlobalPointerPos) != null),
       caretHoldsPause: _videoCaretActive,
       hiddenByDialog: lookupPopupHiddenByDialog,
       pointerOverFloatingBall: appFloatingBallPointerInside.value,
@@ -10835,6 +10843,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
                     buildPopupLoadingPlaceholder(
                       rect: _popup.pendingRect!,
                       screen: screen,
+                      controller: _popup,
                     ),
                   for (int i = 0; i < _popup.entries.length; i++)
                     _buildNestedPopupLayer(i, screen),

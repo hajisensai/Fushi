@@ -1,11 +1,14 @@
 import 'dart:async';
 
-import 'package:flutter/gestures.dart' show PointerHoverEvent;
+import 'package:flutter/gestures.dart'
+    show PointerEnterEvent, PointerEvent, PointerHoverEvent;
 
 import 'package:flutter_inappwebview/flutter_inappwebview.dart'
     show InAppWebViewController;
 import 'package:fushi/src/media/manga/reader/page/manga_reader_input.dart'
     show mangaBarrierTapClosesPopup;
+import 'package:fushi/src/reader/reader_host_hover_lookup.dart'
+    show readerHostHoverPointInside;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -44,8 +47,16 @@ class MangaBarrierForwarder {
   /// 挂在 WebView 宿主子树上的 key（页面 build 用它包 WebView）。
   final GlobalKey hostKey = GlobalKey(debugLabel: 'manga_webview_host');
 
+  static const double _kHoverThresholdSq = 16;
+
   double _hoverLastDx = -1;
   double _hoverLastDy = -1;
+  Offset? _lastHoverLocal;
+
+  /// 最后一次落在正文 WebView 盒内的局部（CSS）坐标；由弹窗 barrier 与 macOS
+  /// 正文 [MouseRegion] 共同维护，移出（含移进弹窗）/ 非 macOS 关弹窗时 [clearHover]；翻页 /
+  /// macOS 关弹窗时鼠标没动，只 [resetHoverAnchor]。
+  Offset? get lastHoverLocal => _lastHoverLocal;
 
   /// barrier 全局坐标 → WebView 局部（CSS）坐标；WebView 不在树上 / 未布局时返回
   /// null（调用方退回默认「点空白关栈」）。逻辑像素与 CSS 像素同尺度，不乘 DPR，
@@ -93,24 +104,21 @@ class MangaBarrierForwarder {
     if (mangaBarrierTapClosesPopup(raw)) _host.barrierHostClearPopups();
   }
 
-  /// 桌面 Shift 悬停连查：弹窗一开 barrier 就挡住了 WebView DOM 自己的 mousemove
-  /// 监听，这里是唯一还能接 hover 的入口。8px 平方阈值与阅读器一致，避免每像素抖动
-  /// 都 eval 一次。悬停路径命中同一个字由 JS 短路（不重复 fire）。
-  void hover(PointerHoverEvent event) {
-    if (!_host.barrierHostLookupOnHover &&
-        !_host.barrierHostHoverModifierPressed) {
-      _hoverLastDx = -1;
-      _hoverLastDy = -1;
-      return;
-    }
-    final double dx = event.position.dx - _hoverLastDx;
-    final double dy = event.position.dy - _hoverLastDy;
-    if (_hoverLastDx >= 0 && dx * dx + dy * dy < 16) return;
-    _hoverLastDx = event.position.dx;
-    _hoverLastDy = event.position.dy;
-    final Offset? local = _webViewLocalFromGlobal(event.position);
+  /// 鼠标没动、下面换了页，或弹窗关了：只复位去重锚，同一点上再按查词键会重查。
+  void resetHoverAnchor() {
+    _hoverLastDx = -1;
+    _hoverLastDy = -1;
+  }
+
+  /// 鼠标离开正文（移进弹窗 / 移出窗口）/ 非宿主悬停平台关弹窗：清最后位置并复位去重锚。
+  void clearHover() {
+    _lastHoverLocal = null;
+    resetHoverAnchor();
+  }
+
+  void _dispatchHoverAt(Offset local) {
     final InAppWebViewController? controller = _host.barrierHostWebView;
-    if (local == null || controller == null) return;
+    if (controller == null) return;
     unawaited(
       controller
           .evaluateJavascript(
@@ -127,5 +135,76 @@ class MangaBarrierForwarder {
             return null;
           }),
     );
+  }
+
+  void _hoverLocal(Offset local) {
+    _lastHoverLocal = local;
+    if (!_host.barrierHostLookupOnHover &&
+        !_host.barrierHostHoverModifierPressed) {
+      resetHoverAnchor();
+      return;
+    }
+    final double dx = local.dx - _hoverLastDx;
+    final double dy = local.dy - _hoverLastDy;
+    if (_hoverLastDx >= 0 && dx * dx + dy * dy < _kHoverThresholdSq) return;
+    _hoverLastDx = local.dx;
+    _hoverLastDy = local.dy;
+    _dispatchHoverAt(local);
+  }
+
+  /// macOS 宿主侧正文悬停入口（[MouseRegion.onHover]）：[local] 已是 WebView 局部
+  /// CSS 坐标，与 barrier 入口共用最后位置和 4px 节流锚。
+  void noteHostHover(Offset local) => _hoverLocal(local);
+
+  /// 桌面 Shift 悬停连查：弹窗一开 barrier 就挡住了 WebView DOM 自己的 mousemove
+  /// 监听，这里是唯一还能接 hover 的入口。4px 平方阈值与漫画 JS 腿一致，避免每像素抖动
+  /// 都 eval 一次；未按修饰键时仍记住最后坐标，供静止光标按修饰键就地查词（Issue #6274）。
+  void hover(PointerHoverEvent event) {
+    final Offset? local = _pageLocal(event);
+    if (local == null) {
+      clearHover();
+      return;
+    }
+    _hoverLocal(local);
+  }
+
+  /// barrier 在静止的鼠标底下出现、或弹窗从鼠标底下关掉：记下位置，不查词。
+  void enter(PointerEnterEvent event) {
+    final Offset? local = _pageLocal(event);
+    if (local != null) _lastHoverLocal = local;
+  }
+
+  /// macOS 正文 [MouseRegion.onEnter]：记下位置，不查词。
+  void noteHostEnter(Offset local) => _lastHoverLocal = local;
+
+  /// barrier 落点换成 WebView 局部坐标；WebView 不在 / 落在盒外返回 null。
+  Offset? _pageLocal(PointerEvent event) {
+    final RenderBox? box = viewport;
+    if (box == null) return null;
+    final Offset local = box.globalToLocal(event.position);
+    return readerHostHoverPointInside(local, box.size) ? local : null;
+  }
+
+  /// 查词修饰键按下瞬间取宿主记住的最后指针位置并推进节流锚；无记录或同一位置（4px 内）
+  /// 已查过返回 null，保证重复按 / 连按不重复查。
+  Offset? takeShiftLookupPoint() {
+    final Offset? local = _lastHoverLocal;
+    if (local == null) return null;
+    final double dx = local.dx - _hoverLastDx;
+    final double dy = local.dy - _hoverLastDy;
+    if (_hoverLastDx >= 0 && dx * dx + dy * dy < _kHoverThresholdSq) {
+      return null;
+    }
+    _hoverLastDx = local.dx;
+    _hoverLastDy = local.dy;
+    return local;
+  }
+
+  /// 在宿主记住的最后位置就地查一次；若发起查词返回 true，未发起返回 false。
+  bool triggerHostHoverLookup() {
+    final Offset? local = takeShiftLookupPoint();
+    if (local == null) return false;
+    _dispatchHoverAt(local);
+    return true;
   }
 }

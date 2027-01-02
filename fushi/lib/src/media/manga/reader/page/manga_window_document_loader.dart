@@ -18,7 +18,10 @@ import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/focus/webview_key_bridge.dart'
-    show DictionaryPopupKeyBridgeSync, hostOwnsWebViewPointerInput;
+    show
+        DictionaryPopupKeyBridgeSync,
+        hostOwnsWebViewHoverLookup,
+        hostOwnsWebViewPointerInput;
 import 'package:fushi/src/media/manga/manga_overlay_html.dart';
 import 'package:fushi/src/media/manga/manga_reading_mode.dart';
 import 'package:fushi/src/media/manga/manga_spread_model.dart'
@@ -204,6 +207,8 @@ class MangaWindowDocumentLoader {
       mode: mode,
       readerPreferences: _settings.preferences,
       hoverKey: _host.navHostHoverLookupKeyFlag,
+      hoverKeyName: _host.navHostHoverLookupKeyName,
+      hostHoverLookup: hostOwnsWebViewHoverLookup,
       readingModeLabel: switch (mode) {
         MangaReadingMode.spread => t.manga_reading_mode_spread,
         MangaReadingMode.pagedVertical => t.manga_reading_mode_vertical,

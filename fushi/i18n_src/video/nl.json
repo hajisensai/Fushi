@@ -1838,8 +1838,11 @@
   "video_youtube_invalid_subscription": "Voer een link naar een YouTube-kanaal of -afspeellijst in.",
   "video_youtube_no_updates": "Nog geen video's in deze feed.",
   "video_youtube_reset": "Opgeslagen abonnementen en bekeken-markeringen wissen?",
+  "video_youtube_service_unavailable": "YouTube subscription service is temporarily unavailable (HTTP $code). Try again later.",
   "video_youtube_subscribe": "YouTube-abonnement toevoegen",
   "video_youtube_subscribe_hint": "Plak een link naar een YouTube-kanaal of -afspeellijst om hier de nieuwste 15 video's te zien. Aanmelden is niet nodig.",
+  "video_youtube_subscription_not_found": "Could not find that YouTube channel or playlist. Check the link and try again.",
   "video_youtube_subscriptions": "Abonnementen",
+  "video_youtube_timeout": "Timed out connecting to YouTube. Check your connection and try again.",
   "video_youtube_unsubscribe": "Abonnement opzeggen"
 }

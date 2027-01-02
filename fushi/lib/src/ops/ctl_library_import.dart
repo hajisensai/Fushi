@@ -271,15 +271,24 @@ class LibraryCtlImporter {
 
   /// 载体身份。[imageArchive] 是调用方已经问过的开包结论（同一路径不开两次包）。
   Future<ImportCarrier> _carrierOf(String path, {bool? imageArchive}) async {
-    final bool image = imageArchive ?? await _probeImageArchive(path);
+    final bool isDirectory = Directory(path).existsSync();
+    final bool image =
+        imageArchive ?? (isDirectory ? false : await _probeImageArchive(path));
+    final int mokuroCount = isDirectory
+        ? MangaModule.directoryMokuroFileCount(path)
+        : 0;
+    final bool hasPageImages =
+        isDirectory &&
+        mokuroCount == 0 &&
+        await MangaModule.directoryHasPageImages(path);
     return classifyImportCarrier(
       path,
-      isDirectory: (String candidate) => Directory(candidate).existsSync(),
+      isDirectory: (String _) => isDirectory,
       // 判据只对二义扩展名（.zip / .epub）问，答案已在后台算好。
       isImageArchive: (String _) => image,
-      directoryHasPageImages: MangaModule.directoryHasPageImages,
+      directoryHasPageImages: (String _) => hasPageImages,
       directoryCarrierFileCount: MangaModule.directoryCarrierFileCount,
-      directoryMokuroFileCount: MangaModule.directoryMokuroFileCount,
+      directoryMokuroFileCount: (String _) => mokuroCount,
     );
   }
 

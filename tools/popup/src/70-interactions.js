@@ -613,14 +613,15 @@ if (typeof document !== 'undefined' && typeof document.addEventListener === 'fun
 }
 
 // 把 element 内纵坐标 offsetY 处滚到它所在滚动容器的可视区顶端。弹窗的滚动容器因宿主而异
-// （app 内是文档本身，扩展里是 shadow root 下的内层容器），所以沿祖先找第一个真能滚的。
+// （app 内是文档本身，扩展里是 shadow 宿主元素自己），所以沿祖先（跨过 shadow 边界）找第一个真能滚的。
 function scrollPopupToElementOffset(element, offsetY) {
-    let container = element.parentElement;
+    const parentOf = (node) => node.parentElement || (node.parentNode && node.parentNode.host) || null;
+    let container = parentOf(element);
     while (container && container !== document.body && container !== document.documentElement) {
         const overflowY = getComputedStyle(container).overflowY;
         if ((overflowY === 'auto' || overflowY === 'scroll') &&
             container.scrollHeight > container.clientHeight) break;
-        container = container.parentElement;
+        container = parentOf(container);
     }
     const scroller = container && container !== document.body && container !== document.documentElement
         ? container : (document.scrollingElement || document.documentElement);
@@ -628,11 +629,11 @@ function scrollPopupToElementOffset(element, offsetY) {
     const viewportTop = scroller === __fushiPopupScroller()
         ? __fushiStickyLine()
         : (scroller === (document.scrollingElement || document.documentElement)
-            ? 0 : scroller.getBoundingClientRect().top);
+            ? 0 : __fushiClientRect(scroller).top);
     __fushiBeginReadingJump();
     // offsetY 是 element 自己的 px，滚动量是滚动容器自己的 px；两边都可能带缩放。
     const onDocument = scroller === (document.scrollingElement || document.documentElement);
-    const delta = element.getBoundingClientRect().top + offsetY * __fushiElementScale(element) - viewportTop;
+    const delta = __fushiClientRect(element).top + offsetY * __fushiElementScale(element) - viewportTop;
     scroller.scrollTop += onDocument ? delta : delta / __fushiElementScale(scroller);
     __fushiAnchorJumpTarget(element);
 }
@@ -753,7 +754,8 @@ function __fushiPopupClick(e) {
     if (target?.closest('.fushi-source-strip')) return;
     // TODO-1189：词条头那一行的按钮（发音 / 制卡 / 收藏 / ⋯ / 关闭……）绝不落到关窗路径——父卡片上
     // 点它们曾落进下面的 .entry 分支，__hasChildPopup 为真时误关子弹窗。没有词头的那一行同理。
-    if (target?.closest('.entry-header button') || target?.closest('.entry-header.is-bare') ||
+    if (target?.closest('.entry-header button, .entry-head-tools button, .head-overflow button') ||
+        target?.closest('.entry-header.is-bare') ||
         target?.closest('.fushi-audio-menu')) return;
     // BUG-2041：语法说明浮层的钉住态是可交互的（选中复制 / 关闭按钮），且它挂在
     // __fushiOverlayParent() 顶层、**不在 .entry 内**——不豁免就会一路落到本函数末尾

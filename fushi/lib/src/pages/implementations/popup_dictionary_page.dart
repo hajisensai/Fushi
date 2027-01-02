@@ -243,9 +243,18 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
       appModel.prefsRepo.dictionaryFontSize /
       appModel.prefsRepo.defaultDictionaryFontSize;
 
+  void _onShortcutRegistryChanged() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void initState() {
     super.initState();
+    listenTo(
+      appModel.shortcutRegistry,
+      _onShortcutRegistryChanged,
+      slot: #shortcuts,
+    );
     _preloadCardImage();
     _sourceTextCollapsed = widget.sourceTextCollapsed;
     _searchController = TextEditingController(text: widget.searchTerm);
@@ -955,11 +964,10 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
     safe: popupJumpSafeArea(context, screen),
     selection: selection,
     visible: !lookupPopupHiddenByDialog,
-    child: KeyboardAvoidingPositioned(
-      rect: rect,
-      screen: screen,
-      child: content,
-    ),
+    shortcutSurface: dictionaryPopupInputSurface,
+    // [card] 已让过键盘，再让一次不变。
+    builder: (BuildContext context, Rect card) =>
+        KeyboardAvoidingPositioned(rect: card, screen: screen, child: content),
   );
 
   /// 整张查词卡的不透明底色：外层卡片与基础层盖板（[DictionaryPopupLayer.coverFillColor]）
@@ -1289,6 +1297,7 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
   }) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final DictionaryPopupEntry entry = _popup.entries[index];
+    final int builtSession = entry.lookupSession;
     final bool isBase = index == 0;
     final bool isDark =
         (appModel.overrideDictionaryTheme ?? Theme.of(context)).brightness ==
@@ -1296,6 +1305,7 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
     final Widget layer = DictionaryPopupLayer(
       // 本页的弹窗栈由 [_popup] 登记为弹窗动作的执行体（栈顶可见层）。
       shortcutRouting: DictionaryPopupShortcutRouting.stack,
+      shortcutSurface: dictionaryPopupInputSurface,
       onLookupMined: () {
         final DictionaryPopupLookup lookup = _popup.lookupOf(entry);
         return (Map<String, String> fields, MinePopupResult result) {
@@ -1351,6 +1361,7 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
             )
           : null,
       onRendered: () {
+        if (entry.lookupSession != builtSession) return;
         if (_popup.revealRendered(entry) && mounted) setState(() {});
       },
       // 外壳按内容收缩只收裁剪框：WebView 仍按上界高度布局（见 [_buildPositionedCard]）。
@@ -1359,7 +1370,11 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
       // 按它布局），差值增减即「源文本条 + 内容」的总高，不必在 Dart 猜各条的高度。
       // 上限 = 上界（设置值并以可用空间封顶）。与 app 内弹窗同一 [resolveAutoFitPopupHeight]。
       onContentMetrics: (double contentHeight, double viewportHeight) {
-        if (!mounted || !_popup.entries.contains(entry)) return;
+        if (!mounted ||
+            !_popup.entries.contains(entry) ||
+            entry.lookupSession != builtSession) {
+          return;
+        }
         final double minHeight = kLookupPopupMinHeight * _popupBoxScale;
         final double nextHeight = resolveAutoFitPopupHeight(
           currentPopupHeight: fullCardHeight,
@@ -1487,6 +1502,9 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
       // 盖住它（BUG-797 的原始症状，且这窗就是安卓专用）。故在此显式接线，让不变量由
       // 本层自己持有（守卫 test/pages/lookup_overlay_dialog_gate_guard_test.dart）。
       visible: entry.visible && !lookupPopupHiddenByDialog,
+      entranceStartProgress: popupEntranceProgressAfter(
+        entry.searchPlaceholderShownFor,
+      ),
       screen: MediaQuery.sizeOf(context),
       // 跳转条画在整张卡外侧，归卡片那一层（[_framedCard]）。
       jumpBar: false,

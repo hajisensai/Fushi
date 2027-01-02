@@ -19,6 +19,7 @@ import 'package:fushi/src/webview/webview_escape_policy.dart';
 import 'package:fushi/src/webview/webview_new_window.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/floating_ball/screen_ocr_picker.dart';
+import 'package:fushi/src/focus/webview_hover_presence.dart';
 import 'package:fushi/src/focus/webview_key_bridge.dart'
     show hostOwnsWebViewHoverLookup;
 import 'package:fushi/src/media/manga/cookie/manga_web_view_environment.dart';
@@ -119,6 +120,9 @@ class WebBrowserTabViewState extends ConsumerState<WebBrowserTabView>
   );
   final GlobalKey _webViewKey = GlobalKey(debugLabel: 'web-browser-tab');
   final ReaderHostHoverLookupGate _hostHover = ReaderHostHoverLookupGate();
+
+  /// 本 WebView 上的鼠标在场记录（页内悬停取词用，见 [WebViewHoverTracker]）。
+  late final WebViewHoverTracker _hover = WebViewHoverTracker(_evaluateQuiet);
   static final String _lookupInstallScript = srsCardLookupInstallScript(
     ReaderSelectionScripts.source(),
   );
@@ -1228,6 +1232,7 @@ class WebBrowserTabViewState extends ConsumerState<WebBrowserTabView>
     try {
       await controller.evaluateJavascript(source: _lookupInstallScript);
       await controller.evaluateJavascript(source: _lookupGateScript());
+      _hover.documentReady();
     } on Object catch (error, stack) {
       ErrorLogService.instance.log(
         'WebBrowserTabView.installLookup',
@@ -1542,7 +1547,13 @@ class WebBrowserTabViewState extends ConsumerState<WebBrowserTabView>
   @override
   Widget build(BuildContext context) {
     _syncActive();
-    Widget view = KeyedSubtree(key: _webViewKey, child: _buildWebView(context));
+    final Widget webView = _buildWebView(context);
+    Widget view = KeyedSubtree(
+      key: _webViewKey,
+      child: hostOwnsWebViewHoverLookup
+          ? webView
+          : WebViewHoverPresence(tracker: _hover, child: webView),
+    );
     view = Listener(
       onPointerDown: (PointerDownEvent event) {
         _lastPointerDown = event.position;

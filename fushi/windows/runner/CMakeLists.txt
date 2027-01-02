@@ -236,6 +236,21 @@ add_custom_target(fushi_windows_startup_reveal_policy_gate
 )
 add_dependencies(${BINARY_NAME} fushi_windows_startup_reveal_policy_gate)
 
+# Main message loop (input_first_message_pump.h): hardware input alternates with
+# engine wake-ups instead of starving behind them while frames are produced.
+add_executable(fushi_windows_input_first_message_pump_test
+  "tests/input_first_message_pump_test.cpp"
+)
+apply_standard_settings(fushi_windows_input_first_message_pump_test)
+target_compile_definitions(fushi_windows_input_first_message_pump_test PRIVATE
+  "NOMINMAX")
+add_custom_target(fushi_windows_input_first_message_pump_gate
+  COMMAND "$<TARGET_FILE:fushi_windows_input_first_message_pump_test>"
+  DEPENDS fushi_windows_input_first_message_pump_test
+  VERBATIM
+)
+add_dependencies(${BINARY_NAME} fushi_windows_input_first_message_pump_gate)
+
 # BUG-5484: Smart App Control / WDAC block evidence (code_integrity_report.h) —
 # event XML parsing, the "is this a Fushi file" match, user-profile redaction and
 # the report-once record cursor stay executable on every Windows runner build.
@@ -403,6 +418,22 @@ add_custom_target(fushi_windows_caption_idle_reveal_gate
   VERBATIM
 )
 add_dependencies(${BINARY_NAME} fushi_windows_caption_idle_reveal_gate)
+
+# #6283: floating overlay Z-order contract (lookup card > shadow > toolbar >
+# body > game). Keeps toolbar and body yielding to a live ceiling without
+# trading HWND_TOPMOST every guard tick, and skips redundant reorders.
+add_executable(fushi_windows_overlay_z_order_policy_test
+  "tests/overlay_z_order_policy_test.cpp"
+)
+apply_standard_settings(fushi_windows_overlay_z_order_policy_test)
+target_compile_definitions(fushi_windows_overlay_z_order_policy_test PRIVATE
+  "NOMINMAX")
+add_custom_target(fushi_windows_overlay_z_order_policy_gate
+  COMMAND "$<TARGET_FILE:fushi_windows_overlay_z_order_policy_test>"
+  DEPENDS fushi_windows_overlay_z_order_policy_test
+  VERBATIM
+)
+add_dependencies(${BINARY_NAME} fushi_windows_overlay_z_order_policy_gate)
 
 # 反馈 4c0IeCpSjb — 游戏内查词卡在屏时 WH_KEYBOARD_LL 吞键盘的判据：只吞新按下、
 # down/up 成对、系统修饰键放行、Ctrl+C 由宿主复制。卡键（游戏只见 down 不见 up）

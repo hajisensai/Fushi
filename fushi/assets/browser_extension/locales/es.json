@@ -682,5 +682,11 @@
   "popup_nav_dictionary_filter": "Buscar nombres de diccionarios",
   "popup_nav_choose_dictionary": "Elegir diccionario",
   "popup_nav_next_dictionary_named": "Siguiente: {name}",
-  "popup_nav_prev_dictionary_named": "Anterior: {name}"
+  "popup_nav_prev_dictionary_named": "Anterior: {name}",
+  "popup_nav_caption_dictionary": "Dicc.",
+  "popup_nav_caption_entry": "Entrada",
+  "popup_nav_choose_entry": "Choose entry",
+  "popup_nav_entry_filter": "Search entries",
+  "popup_nav_entry_dictionaries": "{count} dict.",
+  "popup_header_button_audio": "Audio de la palabra"
 }

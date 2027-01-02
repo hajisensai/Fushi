@@ -31,6 +31,7 @@ import 'package:fushi/src/webview/webview_new_window.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_media_actions.dart';
 import 'package:fushi/src/shortcuts/context_menu_trigger.dart';
 import 'package:fushi/src/shortcuts/shortcut_surface.dart';
+import 'package:fushi/src/focus/webview_hover_presence.dart';
 import 'package:fushi/src/focus/webview_key_bridge.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi_page.dart'
     show kReaderWebViewCreationFailedSentinel;
@@ -2563,6 +2564,9 @@ class _SrsWebCardFaceState extends ConsumerState<SrsWebCardFace>
   /// macOS 宿主侧悬停腿（页面收不到 mousemove，BUG-2508）。
   final ReaderHostHoverLookupGate _hostHover = ReaderHostHoverLookupGate();
 
+  /// 本 WebView 上的鼠标在场记录（页内悬停取词用，见 [WebViewHoverTracker]）。
+  late final WebViewHoverTracker _hover = WebViewHoverTracker(_evaluateQuiet);
+
   /// 卡面滑动的几何量在宿主侧按全局坐标量（页内坐标随卡面跟手平移而偏，见
   /// [SrsHostPointerTrack]）。
   final SrsHostPointerTrack _pointerTrack = SrsHostPointerTrack();
@@ -2927,6 +2931,7 @@ class _SrsWebCardFaceState extends ConsumerState<SrsWebCardFace>
         source: _lookupGateScript() + gestureGate,
       );
       _pushedGestureGate = gestureGate;
+      _hover.documentReady();
     } catch (e, stack) {
       ErrorLogService.instance.log('SrsWebCardFace.installLookup', e, stack);
     }
@@ -3706,7 +3711,9 @@ class _SrsWebCardFaceState extends ConsumerState<SrsWebCardFace>
         onInvoke: isDesktopPlatform && widget.face.onImageMenu != null
             ? _webMenu
             : null,
-        child: webView,
+        child: hostOwnsWebViewHoverLookup
+            ? webView
+            : WebViewHoverPresence(tracker: _hover, child: webView),
       ),
     );
   }

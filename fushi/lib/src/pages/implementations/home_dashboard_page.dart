@@ -45,6 +45,8 @@ import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
 import 'package:fushi/src/utils/components/fushi_neutral_decor.dart';
+import 'package:fushi/src/utils/components/section_visibility.dart'
+    show SectionPopScope;
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
@@ -2276,10 +2278,11 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
           );
         }
         // 编辑态：系统返回 = 完成（保存）；底部浮动编辑工具栏（添加 / 撤销 / 恢复默认 / 完成）。
-        return PopScope(
-          canPop: !_editingWidgets,
-          onPopInvokedWithResult: (bool didPop, Object? _) {
-            if (!didPop && _editingWidgets) unawaited(_finishWidgetEdit());
+        // 走 [SectionPopScope]：保活 tab 藏着时不拦返回，编辑态自动登记同路由返回拦截。
+        return SectionPopScope(
+          intercepting: _editingWidgets,
+          onIntercept: () {
+            if (_editingWidgets) unawaited(_finishWidgetEdit());
           },
           child: Stack(
             children: <Widget>[
