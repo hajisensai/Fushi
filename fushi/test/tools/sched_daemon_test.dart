@@ -504,6 +504,24 @@ void main() {
         const <SchedUnit>[],
         avoid: <int, String>{for (int i = 0; i < 4; i++) i: 'mac'},
       );
+      // Nor does one say so that another scheduler had before: there it was.
+      final SchedJobHandle rest = c.submit(
+        schedRequestWith(jobReq(4, remote: false), <String, Object?>{
+          'soFar': const SchedSoFar().toJson(),
+        }),
+      );
+      collect(rest);
+      rest.more(
+        const <SchedUnit>[],
+        avoid: <int, String>{for (int i = 0; i < 4; i++) i: 'mini'},
+      );
+      await _until(
+        () => d.debugWorld().jobs.any(
+          (SchedJob j) => j.avoid.containsKey('mini'),
+        ),
+      );
+      rest.cancel();
+      await _until(() => d.debugWorld().jobs.length == 1);
       h.more(const <SchedUnit>[], avoid: <int, String>{mine: 'local'});
       await _until(() => open().length == 2);
       expect(open(), <String>['push-stuck cloud', 'phantom-failure mac']);
@@ -8502,13 +8520,129 @@ void main() {
       }
       expect(await job.timeout(const Duration(seconds: 20)), 0);
       final SchedLease got = await lease.timeout(const Duration(seconds: 20));
-      expect((bodies, dials), (3, 6));
+      // The job's goes on in the one that asked; nobody starts over.
+      expect((bodies, dials), (1, 6));
       await got.release();
       // The older client's is run by the scheduler it asked.
       expect(d1.debugWorld().jobs, hasLength(2));
       await la.release();
       expect(await old.timeout(const Duration(seconds: 20)), 0);
       await d1.done.timeout(const Duration(seconds: 10));
+    });
+
+    test('a batch elsewhere ends under a scheduler that is being replaced: the '
+        'rest of its job is given back with the machines it failed on, and '
+        'the next one keeps it off them', () async {
+      final _FakeRemote r1 = _FakeRemote('r1')..memTotalMb = 16384;
+      final SchedDaemon d1 = await startDaemon(remotes: <SchedRemote>[r1]);
+      Future<(SchedWire, StreamIterator<Map<String, Object?>>)>
+      session() async {
+        final SchedEndpoint ep = SchedEndpoint.read(
+          Directory('${tmp.path}/sched'),
+        )!;
+        final SchedWire w = SchedWire(
+          await Socket.connect(InternetAddress.loopbackIPv4, ep.port),
+        );
+        addTearDown(w.close);
+        final StreamIterator<Map<String, Object?>> in_ =
+            StreamIterator<Map<String, Object?>>(w.messages);
+        // A delegate may be of any generation, also one without its number yet.
+        w.send(
+          schedMessage('hello', <String, Object?>{
+            'proto': kSchedProtocol,
+            'generation': kSchedPartialHandOver,
+            'token': ep.token,
+            'pid': pid,
+            'purpose': kSchedDelegatePurpose,
+            'delegate': kSchedDelegateProtocol,
+          }),
+        );
+        expect(await in_.moveNext(), isTrue);
+        expect(in_.current['t'], 'welcome');
+        return (w, in_);
+      }
+
+      final (SchedWire w, StreamIterator<Map<String, Object?>> said) =
+          await session();
+      final SchedJobRequest asked = jobReq(
+        2,
+        localAllowed: false,
+        maxRun: const Duration(minutes: 30),
+      );
+      w.send(schedSubmitOf('j1', asked, since: DateTime.now()).toJson());
+      await _until(() => r1.running.isNotEmpty, what: 'the batch on r1');
+      w.send(
+        schedMessage('more', <String, Object?>{
+          'id': 'j1',
+          'seq': 1,
+          'units': const <Object?>[],
+          'avoid': <String, String>{'1': 'r2'},
+        }),
+      );
+      await _until(
+        () => d1.debugWorld().jobs.single.avoid.containsKey('r2'),
+        what: 'r2 avoided',
+      );
+      await replace(d1);
+      final _FakeRemote now1 = _FakeRemote('r1')..memTotalMb = 16384;
+      final _FakeRemote now2 = _FakeRemote('r2')..memTotalMb = 16384;
+      final SchedDaemon d2 = await startDaemon(
+        remotes: <SchedRemote>[now1, now2],
+      );
+      r1.running
+          .remove(0)!
+          .complete(
+            const SchedRemoteResult(
+              exitCode: -1,
+              ran: Duration.zero,
+              infra: 'the session ended',
+              infraKind: SchedRemoteFailureKind.other,
+            ),
+          );
+      Map<String, Object?> end;
+      do {
+        expect(await said.moveNext(), isTrue);
+        end = said.current;
+      } while (end['t'] != 'failed');
+      expect(r1.runCount, 1, reason: 'nothing more starts there');
+      expect((end['retiring'], end['seq']), (true, 1));
+      expect(end['left'], unorderedEquals(<int>[0, 1]));
+      final SchedSoFar soFar = SchedSoFar.of(end['soFar'])!;
+      expect(soFar.begun, isNotNull);
+      expect(soFar.avoid[1]!.keys, contains('r2'));
+      expect(
+        soFar.avoid.values.expand((Map<String, String> on) => on.keys),
+        contains('r1'),
+      );
+      // The next scheduler has it from there.
+      final (SchedWire w2, _) = await session();
+      w2.send(
+        schedSubmitOf(
+          'j1',
+          schedHandedOn(
+            asked,
+            SchedFailed(
+              '${end['why']}',
+              retiring: true,
+              left: schedIntList(end['left']),
+              heard: 1,
+              soFar: soFar,
+            ),
+            units: <int, SchedUnit>{
+              for (final SchedUnit u in asked.units) u.id: u,
+            },
+            waitMax: null,
+          ),
+          since: DateTime.now(),
+        ).toJson(),
+      );
+      await _until(() => d2.debugWorld().jobs.isNotEmpty, what: 'the rest');
+      final Map<String, Set<int>> avoid = d2.debugWorld().jobs.single.avoid;
+      for (final MapEntry<int, Map<String, String>> e in soFar.avoid.entries) {
+        for (final String node in e.value.keys) {
+          expect(avoid[node], contains(e.key));
+        }
+      }
     });
 
     test('a scheduler of before that: it takes what says since when it is '

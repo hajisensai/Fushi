@@ -182,6 +182,7 @@ class SchedJobRequest {
     this.maxRun,
     this.priority = SchedPriority.normal,
     this.urgent,
+    this.soFar,
   });
 
   final SchedJobKind kind;
@@ -228,6 +229,9 @@ class SchedJobRequest {
 
   /// As [SchedLeaseRequest.urgent].
   final String? urgent;
+
+  /// As [SchedSubmitWire.soFar] ([schedHandedOn]).
+  final SchedSoFar? soFar;
 }
 
 /// Events of one job, in order.
@@ -400,11 +404,29 @@ class SchedJobCancelled implements Exception {
 /// The daemon could not take or finish the request (its error, a retiring
 /// daemon, the connection to it lost); [why] says which.
 class SchedFailed implements Exception {
-  const SchedFailed(this.why, {this.retiring = false});
+  const SchedFailed(
+    this.why, {
+    this.retiring = false,
+    this.left,
+    this.heard = 0,
+    this.soFar,
+  });
   final String why;
 
   /// The daemon is handing over to a newer one: connect again and resubmit.
   final bool retiring;
+
+  /// With [retiring], of a job: the units it gives back, none of which has a
+  /// result. Null: it took nothing of the request on.
+  final List<int>? left;
+
+  /// How many [SchedJobHandle.more] are in [left] and [soFar]: a later one
+  /// did not get there any more.
+  final int heard;
+
+  /// For the next scheduler ([schedHandedOn]).
+  final SchedSoFar? soFar;
+
   @override
   String toString() => 'scheduler: $why';
 }
@@ -893,6 +915,7 @@ SchedJobRequest schedJobHereOnly(SchedJobRequest r) => SchedJobRequest(
   maxRun: r.maxRun,
   priority: r.priority,
   urgent: r.urgent,
+  soFar: r.soFar,
 );
 
 /// [r] as the message `submit`: with [schedRequestOf] the one place that names
@@ -935,6 +958,7 @@ SchedSubmitWire schedSubmitOf(
   priority: r.priority,
   urgent: r.urgent,
   since: since,
+  soFar: r.soFar,
 );
 
 /// The request [w] is; the inverse of [schedSubmitOf]. [localCopies] is not on
@@ -963,6 +987,7 @@ SchedJobRequest schedRequestOf(SchedSubmitWire w, {bool localCopies = false}) =>
       maxRun: w.maxRun,
       priority: w.priority,
       urgent: w.urgent,
+      soFar: w.soFar,
     );
 
 /// [r] with the `submit` fields of [changes] instead of its own (null: without
@@ -977,6 +1002,123 @@ SchedJobRequest schedRequestWith(
   }),
   localCopies: r.localCopies,
 );
+
+/// One [SchedJobHandle.more].
+typedef SchedMore = ({List<SchedUnit> units, Map<int, String> avoid});
+
+/// What the next scheduler is asked for when the one that had [sent] is being
+/// replaced and gave it back with [end]: what is left of it, and what was asked
+/// for since. [units]: every unit that was ever asked for, by id; [more]: what
+/// was added to [sent], in order; [waitMax]: what is left of the wait, for a
+/// job that nothing of has begun.
+///
+/// The one place that says so, for a job of this machine (sched_entry.dart) and
+/// one of a session (sched_session_queue.dart).
+SchedJobRequest schedHandedOn(
+  SchedJobRequest sent,
+  SchedFailed end, {
+  required Map<int, SchedUnit> units,
+  required Duration? waitMax,
+  List<SchedMore> more = const <SchedMore>[],
+}) {
+  final List<int>? left = end.left;
+  final SchedSoFar? had = left == null ? sent.soFar : end.soFar;
+  final Set<int> ids = <int>{...left ?? sent.units.map((SchedUnit u) => u.id)};
+  final Map<int, Map<String, String>> avoid = <int, Map<String, String>>{
+    for (final MapEntry<int, Map<String, String>> e
+        in (had?.avoid ?? const <int, Map<String, String>>{}).entries)
+      e.key: <String, String>{...e.value},
+  };
+  for (final SchedMore m in more.skip(left == null ? 0 : end.heard)) {
+    ids.addAll(m.units.map((SchedUnit u) => u.id));
+    m.avoid.forEach(
+      (int id, String node) => (avoid[id] ??= <String, String>{}).putIfAbsent(
+        node,
+        () => kSchedAvoidAsked,
+      ),
+    );
+  }
+  return schedRequestWith(sent, <String, Object?>{
+    'units': <Object?>[for (final int id in ids) schedUnitToJson(units[id]!)],
+    'waitMaxMs': waitMax?.inMilliseconds,
+    'soFar': SchedSoFar(begun: had?.begun, avoid: avoid).toJson(),
+  });
+}
+
+/// Passes the events of one job after the other on as those of one, each at the
+/// moment its listener takes it: a job's own stream leaves out what is no
+/// longer so by then (_DaemonJob: a `jobDone` from before a later
+/// [SchedJobHandle.more]), and events that lay here in between would bring it
+/// back.
+class SchedEventRelay {
+  /// [onCancel]: nobody listens any more.
+  SchedEventRelay({required void Function() onCancel}) : _onCancel = onCancel;
+
+  final void Function() _onCancel;
+
+  late final StreamController<SchedJobEvent> _ctl =
+      StreamController<SchedJobEvent>(
+        sync: true,
+        onListen: _flow,
+        onResume: _flow,
+        onPause: () {
+          _held = true;
+          _from?.pause();
+        },
+        onCancel: () {
+          _onCancel();
+          return detach();
+        },
+      );
+  StreamSubscription<SchedJobEvent>? _from;
+  bool _held = true;
+
+  /// Its listener has the end ([SchedJobEnded]).
+  bool get over => _over;
+  bool _over = false;
+
+  late final Stream<SchedJobEvent> events = _ctl.stream.map((SchedJobEvent e) {
+    if (e is SchedJobEnded) _over = true;
+    return e;
+  });
+
+  void _flow() {
+    _held = false;
+    _from?.resume();
+  }
+
+  /// From now on [from]'s events go to [onEvent], which [add]s what it passes
+  /// on.
+  void attach(
+    Stream<SchedJobEvent> from,
+    void Function(SchedJobEvent e) onEvent,
+  ) {
+    _from = from.listen(
+      onEvent,
+      onError: (Object e, StackTrace st) {
+        if (!_ctl.isClosed) _ctl.addError(e, st);
+      },
+      onDone: () => unawaited(_close()),
+    );
+    if (_held) _from?.pause();
+  }
+
+  Future<void> detach() async {
+    final StreamSubscription<SchedJobEvent>? sub = _from;
+    _from = null;
+    await sub?.cancel();
+  }
+
+  void add(SchedJobEvent e) {
+    if (_ctl.isClosed) return;
+    _ctl.add(e);
+    if (e is SchedJobEnded) unawaited(_close());
+  }
+
+  Future<void> _close() async {
+    if (!_ctl.isClosed) await _ctl.close();
+  }
+}
 
 /// Why a job ended, from the fields of `jobEnded`.
 Exception schedEndOf(Map<String, Object?> m) => switch (m['reason']) {
@@ -1880,7 +2022,13 @@ class _DaemonJob implements SchedJobHandle {
         if (m['retiring'] == true) _client.handedOver = true;
         _event(
           SchedJobEnded(
-            SchedFailed('${m['why']}', retiring: m['retiring'] == true),
+            SchedFailed(
+              '${m['why']}',
+              retiring: m['retiring'] == true,
+              left: m['left'] == null ? null : schedIntList(m['left']),
+              heard: m['seq'] as int? ?? 0,
+              soFar: SchedSoFar.of(m['soFar']),
+            ),
           ),
         );
     }
@@ -2075,17 +2223,12 @@ class _DeferredJob implements SchedJobHandle {
     _inner = inner.then(
       (({SchedJobHandle handle, String? note}) x) {
         final String? note = x.note;
-        if (note != null) _ctl.add(SchedNote(note));
-        x.handle.events.listen((SchedJobEvent e) {
-          if (e is SchedJobEnded) _finished = true;
-          _ctl.add(e);
-        }, onDone: () => unawaited(_ctl.close()));
+        if (note != null) _relay.add(SchedNote(note));
+        _relay.attach(x.handle.events, _relay.add);
         return _handle = x.handle;
       },
       onError: (Object e, StackTrace st) {
-        _finished = true;
-        _ctl.add(SchedJobEnded(SchedFailed('$e')));
-        unawaited(_ctl.close());
+        _relay.add(SchedJobEnded(SchedFailed('$e')));
         return Future<SchedJobHandle>.error(e, st);
       },
     );
@@ -2095,14 +2238,12 @@ class _DeferredJob implements SchedJobHandle {
 
   @override
   final String id;
-  final StreamController<SchedJobEvent> _ctl =
-      StreamController<SchedJobEvent>();
+  late final SchedEventRelay _relay = SchedEventRelay(onCancel: cancel);
   late final Future<SchedJobHandle> _inner;
   SchedJobHandle? _handle;
-  bool _finished = false;
 
   @override
-  Stream<SchedJobEvent> get events => _ctl.stream;
+  Stream<SchedJobEvent> get events => _relay.events;
 
   void _then(void Function(SchedJobHandle h) call) => unawaited(
     _inner.then((SchedJobHandle h) {
@@ -2138,13 +2279,13 @@ class _DeferredJob implements SchedJobHandle {
 
   @override
   void more(List<SchedUnit> units, {Map<int, String> avoid = const {}}) {
-    if (_finished) throw StateError('job $id is over; more() comes too late');
+    if (_relay.over) throw StateError('job $id is over; more() comes too late');
     _then((SchedJobHandle h) => h.more(units, avoid: avoid));
   }
 
   @override
   void cancel() {
-    if (_finished) return;
+    if (_relay.over) return;
     _then((SchedJobHandle h) => h.cancel());
   }
 }

@@ -85,9 +85,9 @@ abstract interface class SchedWakeable {
   /// its stead.
   Duration? get arriving;
 
-  /// How long until an ask that has not been answered yet is given up on as
-  /// late; null when none is on its way or a machine is already up ([there]).
-  /// Used when [arriving] has reached zero while the machine is still booting,
+  /// How much longer one takes that is on its way past the usual time
+  /// ([SchedCloudArrivals.leftAfter]), at most until it is given up on as late;
+  /// null when none is on its way or a machine is already up ([there]). Used when [arriving] has reached zero while the machine is still booting,
   /// so ETA and scale-up do not treat it as immediately usable.
   Duration? get lateIn;
 
@@ -834,6 +834,26 @@ class SchedCloudArrivals {
     return all.isEmpty
         ? kSchedCloudStart
         : Duration(milliseconds: all[all.length ~/ 2]);
+  }
+
+  /// How much longer one takes that was asked for [waited] ago and is not there,
+  /// past the [usual] time: the median of those that took longer than that;
+  /// until it is [late] where none did.
+  Duration leftAfter(Duration waited) {
+    final List<int> longer = <int>[
+      for (final int ms in _read())
+        if (ms > waited.inMilliseconds) ms,
+    ]..sort();
+    final Duration most = late;
+    final Duration at = longer.isEmpty
+        ? most
+        : Duration(
+            milliseconds: math.min(
+              longer[longer.length ~/ 2],
+              most.inMilliseconds,
+            ),
+          );
+    return at - waited;
   }
 
   /// Half as long again as the slowest, and no more than twice the usual: one
@@ -2076,18 +2096,18 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable, SchedPushes {
   @override
   Duration? get lateIn {
     if (_closing != null || link.up != null) return null;
-    final int now = _clock().millisecondsSinceEpoch;
-    final int lateMs = arrivals.late.inMilliseconds;
-    if (_waking) {
-      if (_wantedMs case final int wantedMs) {
-        final int left = lateMs - math.max(0, now - wantedMs);
-        return left > 0 ? Duration(milliseconds: left) : null;
-      }
+    final int? sinceMs;
+    if (_waking && _wantedMs != null) {
+      sinceMs = _wantedMs;
+    } else {
+      final _Asked last = _read();
+      sinceMs = last.tries == 0 || last.why != null ? null : last.askedMs;
     }
-    final _Asked last = _read();
-    if (last.tries == 0 || last.why != null) return null;
-    final int left = lateMs - math.max(0, now - last.askedMs);
-    return left > 0 ? Duration(milliseconds: left) : null;
+    if (sinceMs == null) return null;
+    final Duration waited = Duration(
+      milliseconds: math.max(0, _clock().millisecondsSinceEpoch - sinceMs),
+    );
+    return waited < arrivals.late ? arrivals.leftAfter(waited) : null;
   }
 
   @override
