@@ -127,7 +127,7 @@ void main() {
     test('main.cpp 在消息循环前启动、循环后停止看门狗', () {
       final String src = main.readAsStringSync();
       final int start = src.indexOf('::fushi::StartHangWatchdog(');
-      final int loop = src.indexOf('while (::GetMessage(&msg');
+      final int loop = src.indexOf('RunInputFirstMessageLoop(');
       final int stop = src.indexOf('::fushi::StopHangWatchdog();');
       expect(start, greaterThan(0), reason: '看门狗必须在 main.cpp 启动');
       expect(loop, greaterThan(start), reason: '启动要在消息循环之前');
