@@ -965,11 +965,6 @@ SchedJobRequest schedJobHereOnly(SchedJobRequest r) => SchedJobRequest(
   soFar: r.soFar,
 );
 
-/// [r] as the message `submit`: with [schedRequestOf] the one place that names
-/// every field, for the daemon's connection and the session mailbox
-/// (sched_session_queue.dart) alike. A field that is missing in either is
-/// caught by sched_session_queue_test.dart. [generation]: of the daemon it goes
-/// to, which gets only what it knows; null: everything.
 /// What a request with [asked] as its locksWorktree says of itself.
 bool _locksWorktree(bool? asked, bool writes, String? root) =>
     asked ??
@@ -977,6 +972,11 @@ bool _locksWorktree(bool? asked, bool writes, String? root) =>
         root != null &&
         heavyWorktreeLockSkipReason(Platform.environment, root) == null);
 
+/// [r] as the message `submit`: with [schedRequestOf] the one place that names
+/// every field, for the daemon's connection and the session mailbox
+/// (sched_session_queue.dart) alike. A field that is missing in either is
+/// caught by sched_session_queue_test.dart. [generation]: of the daemon it goes
+/// to, which gets only what it knows; null: everything.
 SchedSubmitWire schedSubmitOf(
   String id,
   SchedJobRequest r, {

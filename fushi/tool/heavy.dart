@@ -699,10 +699,11 @@ class _Heavy {
   /// heavyAnalyzeScope); null: the kind as a whole.
   final String? memScope;
 
-  /// [HeavyHistoryEntry.run].
   /// SchedLeaseRequest.cpuKey and .cpuMilli.
   final String cpuKey;
   final int? cpuMilli;
+
+  /// [HeavyHistoryEntry.run].
   final String? localRun;
 
   /// A test's memory class on another node (heavy_budget.dart testMemScope
@@ -1982,6 +1983,9 @@ class _LocalRun {
         environment.containsKey(kSchedCompileThreadsEnv)
         ? schedHandOnJobserver(environment)
         : environment;
+    // What this process had run before, a build of the native libraries or a
+    // look at git, is none of the command's.
+    final Duration? cpuBefore = endedChildrenCpuTime();
     final Stopwatch ranSw = Stopwatch()..start();
     // A cacheable run whose output goes to a pipe (an agent's tool call) is
     // teed, so a later cache hit can repeat its last lines (test count,
@@ -2159,7 +2163,12 @@ class _LocalRun {
         ? kHeavyIdleExit
         : exited;
     final int? peak = peakMb = _steps.peakMb();
-    cpu = Platform.isWindows ? _steps.cpuTime?.call() : endedChildrenCpuTime();
+    cpu = cpuBefore == null
+        ? _steps.cpuTime?.call()
+        : switch (endedChildrenCpuTime()) {
+            final Duration now => now - cpuBefore,
+            null => null,
+          };
     final int? cap = h.commandCapMb;
     h._record(
       HeavyRanWhere.here,

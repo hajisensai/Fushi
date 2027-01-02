@@ -107,8 +107,16 @@ class SchedCpuBook {
 /// Processor time of the whole machine since it started, in any one unit.
 typedef SchedCpuTimes = ({int busy, int all});
 
+/// What one look says, in thousandths of a core: how much is [busy], and how
+/// much of that what runs here has not booked ([others]).
+typedef SchedCpuLook = ({int busy, int others});
+
 /// How many cores of this machine are busy, over the last [window] or so: one
 /// look falls between two processes of a run as often as not.
+///
+/// What is booked is taken off each stretch between two looks, not off their
+/// average: a run of eight cores that just ended is in that for a while yet,
+/// and was taken for eight of somebody else's that kept the next one waiting.
 class SchedCpuMeter {
   SchedCpuMeter(
     this.cores, {
@@ -125,10 +133,15 @@ class SchedCpuMeter {
   SchedCpuTimes? _last;
   DateTime? _at;
   double? _busy;
+  double _beyond = 0;
+  int _booked = 0;
 
-  /// In thousandths of a core; null before the second look, or where the
-  /// system does not say.
-  int? read() {
+  /// With [booked] of them booked now; null before the second look, or where
+  /// the system does not say.
+  SchedCpuLook? look(int booked) {
+    // What began or ended since the last look ran for some of it.
+    final int had = math.max(booked, _booked);
+    _booked = booked;
     final SchedCpuTimes? now = _times();
     final SchedCpuTimes? last = _last;
     final DateTime at = _clock();
@@ -142,10 +155,18 @@ class SchedCpuMeter {
       );
       final double? before = _busy;
       _busy = before == null ? milli : before + (milli - before) * weight;
+      final double beyond = milli - had;
+      _beyond = before == null ? beyond : _beyond + (beyond - _beyond) * weight;
     }
     _last = now;
     _at = at;
-    return _busy?.round();
+    return switch (_busy) {
+      final double busy => (
+        busy: busy.round(),
+        others: math.max(0, _beyond.round()),
+      ),
+      null => null,
+    };
   }
 
   static SchedCpuTimes? _readTimes() {

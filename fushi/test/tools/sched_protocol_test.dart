@@ -141,6 +141,7 @@ void main() {
       'kSchedLocalCopiesGeneration': kSchedLocalCopiesGeneration,
       'kSchedTimedOutDone': kSchedTimedOutDone,
       'kSchedPartialHandOver': kSchedPartialHandOver,
+      'kSchedGiveBackGeneration': kSchedGiveBackGeneration,
     };
     final Map<String, int> ahead = <String, int>{
       for (final MapEntry<String, int> e in since.entries)
@@ -173,6 +174,8 @@ void main() {
     for (final String t in kSchedDelegateMessages) {
       expect(kSchedMessageFields, contains(t));
     }
+    // Each is only said to a daemon whose generation knows it.
+    expect(kSchedDelegateLater, <String>{'giveBack'});
     // What a daemon of the same number may not know. Each is one more thing
     // that has to be right when it is dropped (the test below).
     expect(kSchedDelegateOptional, <String, Set<String>>{

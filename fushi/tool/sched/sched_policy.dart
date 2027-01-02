@@ -3051,7 +3051,7 @@ class _Round {
       }) {
         s.holds.addAll(<String>[
           for (final SchedNode n in world.nodes)
-            if (n.local) n.name,
+            if (n.local && !_lockedOut(s.job, n)) n.name,
         ]);
       }
     }
@@ -3392,12 +3392,22 @@ class _Round {
   /// Whether memory that [o] waits for on [node] is kept free for it
   /// ([_reserve]).
   bool _mayClaim(_JobState o, SchedNode node) =>
-      o.job.quick ||
-      o.job.priority == SchedPriority.gate ||
-      world.nowUs -
-              ((node.local ? o.job.blockedSinceUs : o.job.submittedUs) ??
-                  world.nowUs) >
-          kSchedReserveAfter.inMicroseconds;
+      !_lockedOut(o.job, node) &&
+      (o.job.quick ||
+          o.job.priority == SchedPriority.gate ||
+          world.nowUs -
+                  ((node.local ? o.job.blockedSinceUs : o.job.submittedUs) ??
+                      world.nowUs) >
+              kSchedReserveAfter.inMicroseconds);
+
+  /// Whether somebody who is none of this scheduler's has the worktree [job]
+  /// needs on [node]: nobody knows for how long, and nothing that ends here
+  /// lets it in. Room kept free for it meanwhile would be as good as the slot
+  /// it no longer waits in (BUG-7129).
+  static bool _lockedOut(SchedJob job, SchedNode node) {
+    final SchedWorktree? w = job.worktreeExclusive;
+    return node.local && w != null && node.worktreesTakenFor(job).contains(w);
+  }
 
   SchedTake _nativeTakeOn(SchedNode node) => runs
       .where((_Run r) => r.node == node.name && r.atOnce)
@@ -3557,9 +3567,9 @@ class _Round {
 
   final List<_JobState> states;
 
-  /// What [s] must leave free on [node], memory and processors: what the reserving jobs that hold
-  /// against it ([holdsAgainst]) hold. A job past the node's limit holds
-  /// nothing: it can never run there. What an urgent job leaves the others
+  /// What [s] must leave free on [node], memory and processors: what the
+  /// reserving jobs that hold against it ([holdsAgainst]) hold. A job past the
+  /// node's limit holds nothing: it can never run there. What an urgent job leaves the others
   /// while it is their turn is [leavesRoom]'s to say, who knows which of them
   /// comes next: an ordinary job's claim, which the merge gate passes over
   /// again and again, would keep that memory idle for nobody.

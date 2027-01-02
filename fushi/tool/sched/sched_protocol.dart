@@ -904,6 +904,11 @@ const Set<String> kSchedDelegateMessages = <String>{
   'retiring',
 };
 
+/// Messages of the delegate wire that came later: a client says them only to a
+/// daemon whose generation knows them ([kSchedGiveBackGeneration]), so they
+/// need no new [kSchedDelegateProtocol].
+const Set<String> kSchedDelegateLater = <String>{'giveBack'};
+
 /// Fields of the delegate wire that a daemon of the same
 /// [kSchedDelegateProtocol] may not know: it drops them, and the job is right
 /// without. A request that says why it is urgent is an ordinary one there,

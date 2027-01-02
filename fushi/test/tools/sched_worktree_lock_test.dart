@@ -18,8 +18,10 @@ import 'package:test/test.dart';
 import '../../tool/sched/sched_client.dart';
 import '../../tool/sched/sched_daemon.dart';
 import '../../tool/sched/sched_entry.dart';
+import '../../tool/sched/sched_launch.dart';
 import '../../tool/sched/sched_model.dart';
 import '../../tool/sched/sched_policy.dart';
+import '../../tool/sched/sched_protocol.dart';
 import '../../tool/sched/sched_remote.dart';
 import '../../tool/sched/sched_work.dart';
 import '../../tool/test_flow/heavy_budget.dart';
@@ -70,7 +72,7 @@ void main() {
     }
   });
 
-  Future<SchedDaemon> startDaemon() async {
+  Future<SchedDaemon> startDaemon({bool shared = false}) async {
     final SchedDaemon d = SchedDaemon(
       stateDir: Directory('${tmp.path}/sched'),
       heavyDir: tmp,
@@ -85,7 +87,7 @@ void main() {
       localExecutables: () async => const <String>{},
       scanEvery: const Duration(milliseconds: 50),
       // A checkout's own: its clients are of this very code.
-      drivesRemotes: false,
+      drivesRemotes: shared,
     );
     await d.start();
     daemons.add(d);
@@ -246,6 +248,51 @@ void main(List<String> a) async {
     await got.release();
     await entry.close();
   }, skip: Platform.environment['CI'] == 'true' ? 'no worktree lock' : false);
+
+  test('the shared scheduler takes a slot back from another checkout\'s '
+      'client too', () async {
+    await startDaemon(shared: true);
+    final SchedEndpoint ep = SchedEndpoint.read(
+      Directory('${tmp.path}/sched'),
+    )!;
+    final SchedWire w = SchedWire(
+      await Socket.connect(InternetAddress.loopbackIPv4, ep.port),
+    );
+    addTearDown(w.close);
+    final StreamIterator<Map<String, Object?>> it =
+        StreamIterator<Map<String, Object?>>(w.messages);
+    Future<Map<String, Object?>> next(String type) async {
+      while (await it.moveNext()) {
+        final Map<String, Object?> m = it.current;
+        if (m['t'] == type) return m;
+        if (m['t'] == 'failed' || m['t'] == 'jobEnded') fail('$m');
+      }
+      fail('closed before $type');
+    }
+
+    w.send(
+      schedMessage('hello', <String, Object?>{
+        'proto': kSchedProtocol,
+        'token': ep.token,
+        'pid': pid,
+        'purpose': kSchedDelegatePurpose,
+        'generation': kSchedGeneration,
+        'delegate': kSchedDelegateProtocol,
+      }),
+    );
+    await next('welcome');
+    w.send(schedSubmitOf('j', job()).toJson());
+    final Map<String, Object?> first = await next('runLocal');
+    w.send(
+      schedMessage('giveBack', <String, Object?>{
+        'id': 'j',
+        'task': first['task'],
+      }),
+    );
+    final Map<String, Object?> again = await next('runLocal');
+    expect(again['task'], isNot(first['task']));
+    expect(again['units'], first['units']);
+  });
 
   for (final bool none in <bool>[false, true]) {
     test(

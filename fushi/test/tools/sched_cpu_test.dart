@@ -141,6 +141,50 @@ void main() {
       );
     });
 
+    test('one whose worktree somebody else has locked keeps no cores free, '
+        'however long it waits', () {
+      const SchedWorktree wt = SchedWorktree.fromKey('/wt');
+      List<String> placed({required bool locked}) => _placed(
+        <SchedNode>[
+          SchedNode(
+            name: kSchedLocalNode,
+            platform: DistPlatform.windows,
+            capabilities: const <String>{},
+            slots: 4,
+            lightSlots: 2,
+            memBudgetMb: 60000,
+            cpuMilli: 16000,
+            lockedWorktrees: <SchedWorktree>{if (locked) wt},
+          ),
+        ],
+        <SchedJob>[
+          SchedJob(
+            id: 'big',
+            session: 'big',
+            kind: SchedJobKind.other,
+            submittedUs: 1,
+            blockedSinceUs: 1,
+            pending: const <SchedUnit>[
+              SchedUnit(id: 1, path: 'x', weightMs: 60000),
+            ],
+            running: 0,
+            runningSpeculative: 0,
+            localAllowed: true,
+            remoteAllowed: false,
+            memMb: 1000,
+            capMb: 4000,
+            cpuMilli: 15000,
+            worktreeExclusive: wt,
+            locksWorktree: true,
+          ),
+          _job('small', 4),
+        ],
+        <SchedRunning>[_run('X', 0, 4)],
+      );
+      expect(placed(locked: false), isEmpty, reason: 'it is kept free');
+      expect(placed(locked: true), <String>['small@$kSchedLocalNode']);
+    });
+
     test('two that ask for all of it do not start together', () {
       expect(
         _placed(
@@ -236,13 +280,40 @@ void main() {
         window: const Duration(seconds: 2),
         clock: () => now,
       );
-      expect(m.read(), isNull);
+      expect(m.look(0), isNull);
       now = now.add(const Duration(seconds: 2));
       times = (busy: 50, all: 100);
-      expect(m.read(), 4000);
+      expect(m.look(0)?.busy, 4000);
       now = now.add(const Duration(seconds: 1));
       times = (busy: 150, all: 200);
-      expect(m.read(), 6000, reason: 'half a window counts half');
+      expect(m.look(0)?.busy, 6000, reason: 'half a window counts half');
+    });
+
+    test('a run that just ended is not taken for somebody else\'s, who is '
+        'there is', () {
+      DateTime now = DateTime(2027);
+      SchedCpuTimes times = (busy: 0, all: 0);
+      final SchedCpuMeter m = SchedCpuMeter(
+        16,
+        times: () => times,
+        clock: () => now,
+      );
+      SchedCpuLook? after2s(int cores, int booked) {
+        now = now.add(const Duration(seconds: 2));
+        times = (busy: times.busy + cores, all: times.all + 16);
+        return m.look(booked * 1000);
+      }
+
+      m.look(12000);
+      for (int i = 0; i < 20; i++) {
+        after2s(12, 12);
+      }
+      expect(after2s(10, 4)?.others, 0, reason: 'it ended in between');
+      expect(after2s(4, 4)?.others, 0);
+      for (int i = 0; i < 20; i++) {
+        after2s(9, 4);
+      }
+      expect(after2s(9, 4)?.others, closeTo(5000, 100));
     });
 
     test('reads /proc/stat, waiting for a disk is idle', () {
@@ -254,14 +325,17 @@ void main() {
 
     test('this very machine says it', () async {
       final SchedCpuMeter m = SchedCpuMeter(Platform.numberOfProcessors);
-      m.read();
+      m.look(0);
       final Stopwatch sw = Stopwatch()..start();
       int n = 0;
       while (sw.elapsedMilliseconds < 400) {
         n++;
       }
       expect(n, isPositive);
-      expect(m.read(), inInclusiveRange(1, Platform.numberOfProcessors * 1000));
+      expect(
+        m.look(0)?.busy,
+        inInclusiveRange(1, Platform.numberOfProcessors * 1000),
+      );
     });
 
     test('books what nine of ten of the last runs kept busy', () {

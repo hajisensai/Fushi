@@ -1247,11 +1247,14 @@ class SchedDaemon {
         (budgetUnlimited || localBudgetMb != null
             ? null
             : Platform.numberOfProcessors);
-    _cpuBusy =
-        cpuBusy ??
-        (cores != null || cpuCores == null
-            ? null
-            : SchedCpuMeter(cpuCores!).read);
+    _cpuLook = cpuBusy != null
+        ? ((int booked) => switch (cpuBusy()) {
+            final int busy => (busy: busy, others: math.max(0, busy - booked)),
+            null => null,
+          })
+        : cores != null || cpuCores == null
+        ? null
+        : SchedCpuMeter(cpuCores!).look;
     _compile = SchedCompilePool(
       threads: compileThreads ?? Platform.numberOfProcessors,
       heavyDir: this.heavyDir,
@@ -2448,7 +2451,9 @@ class SchedDaemon {
   }
 
   void _handle(_Session s, Map<String, Object?> m) {
-    if (s.delegated && !kSchedDelegateMessages.contains(m['t'])) {
+    if (s.delegated &&
+        !kSchedDelegateMessages.contains(m['t']) &&
+        !kSchedDelegateLater.contains(m['t'])) {
       throw FormatException(
         'message ${m['t']} is not part of the delegate protocol',
       );
@@ -4752,7 +4757,7 @@ class SchedDaemon {
   /// This machine's cores, when work is booked against them.
   late final int? cpuCores;
   late final SchedCpuBook _cpuBook = SchedCpuBook(heavyDir);
-  late final int? Function()? _cpuBusy;
+  late final SchedCpuLook? Function(int booked)? _cpuLook;
 
   /// SchedNode.cpuOthersMilli, in whole cores: less is no news.
   int _cpuOthers = 0;
@@ -4785,7 +4790,6 @@ class SchedDaemon {
   }
 
   void _lookAtCpu({bool kick = true}) {
-    final int? busy = _cpuBusy?.call();
     if (cpuCores == null) return;
     _cpuBook.refresh();
     _keepBooked();
@@ -4794,13 +4798,14 @@ class SchedDaemon {
       if (!t.local) continue;
       booked += math.max(t.cpuMilli, _compile.givenTo(t.id) * 1000);
     }
-    if (busy == null) return;
-    if (busy >= cpuCores! * 950) {
+    final SchedCpuLook? look = _cpuLook?.call(booked);
+    if (look == null) return;
+    if (look.busy >= cpuCores! * 950) {
       for (final _Task t in _tasks.values) {
         if (t.local) t.crowded = true;
       }
     }
-    final int others = math.max(0, busy - booked) ~/ 1000 * 1000;
+    final int others = look.others ~/ 1000 * 1000;
     _cpuSlowed = math.max(1, (booked + others) / (cpuCores! * 1000));
     if (others == _cpuOthers) return;
     final bool more = others < _cpuOthers;
