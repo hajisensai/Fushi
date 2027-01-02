@@ -1,5 +1,4 @@
-#!/usr/bin/env node
-// Claude Code PreToolUse hook (Bash / PowerShell): inside a subagent, cap a
+// A step of command_hook.mjs (Bash / PowerShell): inside a subagent, cap a
 // foreground command's `timeout` below the 5-minute prompt-cache TTL.
 //
 // Subagent requests are cached for 5 minutes (the main conversation gets one
@@ -17,49 +16,14 @@
 // until / while / for loop, or a long `sleep`; foreground_wait.mjs) is
 // refused: the subagent ends its turn instead, and subagent_hold_stop.mjs
 // (SubagentStop) waits for its background commands at no token cost and hands
-// it the result. --install sets both up, so one never comes without the other.
+// it the result. install_heavy_hooks.mjs --install sets both up, so one never
+// comes without the other.
 //
 // A run in the scheduler's queue is never given up: the subagent waits at no
 // token cost, and a job that leaves the queue takes its demand with it, so no
 // cloud machine is asked for (BUG-6994).
-//
-// These files use Node built-ins only; this one installs itself and the files
-// it needs (INSTALLED_FILES) for the current user, on any machine and for
-// every project:
-//
-//   node subagent_wait_slice.mjs --install
-//
-// which copies them to ~/.claude/hooks/ and adds a `Bash|PowerShell` PreToolUse
-// and a SubagentStop entry to ~/.claude/settings.json (idempotent, old file kept as a backup).
-
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 import { foregroundWait } from './foreground_wait.mjs';
-import { FULL_HOLD_FLAG, HOLD_MS, STALL_ENV } from './subagent_hold_stop.mjs';
-
-const HOOK_FILE = 'subagent_wait_slice.mjs';
-
-const HOLD_FILE = 'subagent_hold_stop.mjs';
-
-/** What --install copies: this hook, the modules it imports and the hook that does the waiting. */
-export const INSTALLED_FILES = [
-  HOOK_FILE, 'foreground_wait.mjs', 'shell_inner.mjs', 'shell_segments.mjs', 'heavy_commands.json', HOLD_FILE,
-];
-
-/** What --install registers. The hold's timeout (s) is above its longest wait. */
-const REGISTERED = [
-  { event: 'PreToolUse', file: HOOK_FILE, matcher: 'Bash|PowerShell', timeout: 10 },
-  { event: 'SubagentStop', file: HOLD_FILE, args: ` ${FULL_HOLD_FLAG}`, timeout: HOLD_MS / 1000 + 60 },
-];
-
-/**
- * The least each limit of Claude Code has to be: how often in a row a stop hook may answer "keep going" (default 8), and
- * how long a subagent may show no progress (default 600 s), which has to outlast the hold and its hook timeout.
- */
-const LIMITS = { CLAUDE_CODE_STOP_HOOK_BLOCK_CAP: 1000, [STALL_ENV]: HOLD_MS + 5 * 60 * 1000 };
 
 /** Why a waiting call is refused, and what to do instead. */
 export const WAIT_REFUSED =
@@ -109,92 +73,8 @@ export function refusesWait(payload) {
   return foregroundWait(payload.tool_name, payload.tool_input ?? {}) !== null;
 }
 
-async function main() {
-  let raw = '';
-  for await (const chunk of process.stdin) raw += chunk;
-  let payload;
-  try {
-    payload = JSON.parse(raw);
-  } catch {
-    return; // Not ours to judge.
-  }
-  /** @type {Record<string, unknown>} */
-  const answer = {};
-  if (refusesWait(payload)) {
-    answer.permissionDecision = 'deny';
-    answer.permissionDecisionReason = WAIT_REFUSED;
-  } else {
-    const updatedInput = slicedToolInput(payload);
-    if (updatedInput !== null) answer.updatedInput = updatedInput;
-  }
-  if (Object.keys(answer).length === 0) return;
-  process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', ...answer } }));
-}
-
-/**
- * Copy [INSTALLED_FILES] to `<home>/.claude/hooks/` and register the hooks ([REGISTERED]) for the user
- * in `<home>/.claude/settings.json`, bringing older entries up to date. Idempotent; the previous
- * settings file is kept as a `.bak-subagent-wait-slice` copy.
- * @param {string} homeDir The user's home directory.
- * @returns {string[]} What was done, one line each.
- */
-export function install(homeDir) {
-  const self = fileURLToPath(import.meta.url);
-  const claudeDir = path.join(homeDir, '.claude');
-  const target = path.join(claudeDir, 'hooks', HOOK_FILE);
-  const settingsPath = path.join(claudeDir, 'settings.json');
-  const done = [];
-
-  mkdirSync(path.dirname(target), { recursive: true });
-  if (path.resolve(self) !== path.resolve(target)) {
-    for (const name of INSTALLED_FILES) {
-      const to = path.join(path.dirname(target), name);
-      copyFileSync(path.join(path.dirname(self), name), to);
-      done.push(`copied ${name} -> ${to}`);
-    }
-  }
-
-  const raw = existsSync(settingsPath) ? readFileSync(settingsPath, 'utf8') : '{}';
-  const settings = JSON.parse(raw.replace(/^﻿/, ''));
-  settings.hooks ??= {};
-  const added = [];
-  for (const { event, file, matcher, args = '', timeout } of REGISTERED) {
-    const entries = (settings.hooks[event] ??= []);
-    const command = `node "${path.join(path.dirname(target), file).replace(/\\/g, '/')}"${args}`;
-    const old = entries.flatMap((entry) => entry?.hooks ?? []).find((hook) => String(hook?.command ?? '').includes(file));
-    if (old) {
-      if (old.command === command && old.timeout === timeout) continue;
-      Object.assign(old, { command, timeout });
-      added.push(`updated: ${command}`);
-      continue;
-    }
-    entries.push({ ...(matcher ? { matcher } : {}), hooks: [{ type: 'command', command, timeout }] });
-    added.push(`registered: ${command}`);
-  }
-  for (const [name, least] of Object.entries(LIMITS)) {
-    if (Number(settings.env?.[name]) >= least) continue;
-    settings.env = { ...settings.env, [name]: String(least) };
-    added.push(`env: ${name}=${least}`);
-  }
-  if (added.length === 0) {
-    done.push('already registered in settings.json');
-    return done;
-  }
-  if (existsSync(settingsPath)) {
-    const backup = `${settingsPath}.bak-subagent-wait-slice`;
-    writeFileSync(backup, raw);
-    done.push(`backup: ${backup}`);
-  }
-  writeFileSync(settingsPath, `${JSON.stringify(settings, null, 2)}\n`);
-  done.push(...added);
-  done.push('new sessions pick it up; running sessions keep their old hook list');
-  return done;
-}
-
-if (process.argv[1]?.endsWith(HOOK_FILE)) {
-  if (process.argv.includes('--install')) {
-    console.log(install(os.homedir()).join('\n'));
-  } else {
-    await main();
-  }
+// It used to install itself. Silence would look like success.
+if (process.argv[1]?.endsWith('subagent_wait_slice.mjs') && process.argv.includes('--install')) {
+  console.error('moved: node tool/claude_hooks/install_heavy_hooks.mjs --install');
+  process.exitCode = 64;
 }

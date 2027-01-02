@@ -1,8 +1,9 @@
 #!/usr/bin/env node
-// PreToolUse for Claude Code (Bash / PowerShell) and Codex (--codex).
+// Sends heavy work to the scheduler: the last step of command_hook.mjs for
+// Claude Code (Bash / PowerShell), and the PreToolUse hook of Codex (--codex).
 // Both inspect the same command registry and use the same runner. Codex
 // rewrites only a single, literal shell invocation. Compound commands go
-// back to the agent, as do Claude commands changed by another hook.
+// back to the agent.
 // See docs/agent/heavy-lease.md for installation and scope.
 
 import { existsSync, readFileSync, statSync } from 'node:fs';
@@ -16,6 +17,7 @@ import {
   commandsIn, expandCommandWords, isHeavyClientInvocation, isHeavyExecInvocation, programWords,
 } from './shell_inner.mjs';
 import { commandWords, exeName, segmentSpans, splitSegments } from './shell_segments.mjs';
+import { staticPathToolInput } from './static_path.mjs';
 import { SUBAGENT_FOREGROUND_TIMEOUT_MS, slicedToolInput } from './subagent_wait_slice.mjs';
 
 export { splitSegments };
@@ -443,19 +445,6 @@ function wrapRuns(command, runs, runner, local) {
   return out;
 }
 
-/** bash_static_path_rewriter.py may change it: a leading `cd` to where the session is, a leading assignment. */
-function anotherHookMayRewrite(payload) {
-  if (slicedToolInput(payload) !== null) return true;
-  if (payload.tool_name !== 'Bash') return false;
-  const command = payload.tool_input.command;
-  if (/^\s*[A-Za-z_]\w*=(?:"[^"$`\\]*"|'[^']*'|[^\s;&|"'$`\\]+)\s*(?:&&|;)/.test(command)) return true;
-  const cd = /^\s*cd\s+(?:"([^"]+)"|'([^']+)'|([^\s;&|"']+))\s*(?:&&|;)/.exec(command);
-  if (cd === null || typeof payload.cwd !== 'string') return false;
-  const norm = (p) =>
-    p.trim().replace(/\\/g, '/').replace(/^\/([a-zA-Z])(?=\/|$)/, '$1:').replace(/\/+$/, '').toLowerCase();
-  return norm(cd[1] ?? cd[2] ?? cd[3]) === norm(payload.cwd);
-}
-
 /** Only a direct, literal invocation is eligible for a Codex rewrite.
  * A shell prefix, expansion, operator, second command or redirection must
  * go back through a fresh tool call. A match inside quotes is not proof. */
@@ -495,7 +484,7 @@ export function answer(payload, { codex = false, env = {}, inspect } = {}) {
   if (!runs.length) return null;
   const review = inspect?.(runs, effective);
   const command = wrapRuns(input.command, runs, RUNNER, review?.local);
-  return withProjectNotices(rewrite(payload, codex, subagent, command), review?.notices, RUNNER, subagent);
+  return withProjectNotices(rewrite(payload, codex, command), review?.notices, RUNNER, subagent);
 }
 
 const refuse = (why) => ({
@@ -531,7 +520,7 @@ function scriptIn(command, cwd = process.cwd(), powershell = false) {
   return null;
 }
 
-function rewrite(payload, codex, subagent, command) {
+function rewrite(payload, codex, command) {
   const input = payload.tool_input;
   // This is exclusively a PreToolUse input rewrite. Codex requires
   // the decision with updatedInput. Never answer PermissionRequest.
@@ -547,20 +536,29 @@ function rewrite(payload, codex, subagent, command) {
       permissionDecisionReason: '重活需经调度器。请保留工作目录和原权限，重新提交下列命令：\n' + command,
     } };
   }
-  if (!anotherHookMayRewrite(payload)) {
-    return { hookSpecificOutput: { hookEventName: 'PreToolUse', updatedInput: { ...input, command } } };
-  }
-  const cap = subagent && input.timeout > SUBAGENT_FOREGROUND_TIMEOUT_MS
-    ? `，timeout 不超过 ${SUBAGENT_FOREGROUND_TIMEOUT_MS}` : '';
-  return {
-    hookSpecificOutput: {
-      hookEventName: 'PreToolUse',
-      permissionDecision: 'deny',
-      permissionDecisionReason:
-        '本机重活要进调度器（docs/agent/heavy-lease.md）。这条命令另一个 hook 也会改写，两份改写只有一份生效，' +
-        `所以没有替你改。原样发这一条即可${cap}：\n${command}`,
-    },
-  };
+  return { hookSpecificOutput: { hookEventName: 'PreToolUse', updatedInput: { ...input, command } } };
+}
+
+/**
+ * [answer] for Claude Code settings from before command_hook.mjs, which start this file as a hook next to the user's
+ * copies of the other steps: a rewrite of theirs would race with this one, and heavy work could slip past the scheduler.
+ * Such a call is refused with the finished command. Only settings that install_heavy_hooks.mjs --install has not been
+ * over come here. Remove it, and the call without --codex, when no machine has them any more.
+ */
+export function answerBesideOldHooks(payload, options = {}) {
+  const spelled = staticPathToolInput(payload, options.env);
+  const sliced = slicedToolInput(payload);
+  const out = answer(spelled === null ? payload : { ...payload, tool_input: spelled }, options);
+  const command = out?.hookSpecificOutput.updatedInput?.command;
+  // The rewriter of before also took assignments that static_path.mjs leaves alone (`PATH=/x; ...`).
+  const assigns = payload?.tool_name === 'Bash' && /^\s*(?:cd\s[^;&|]*(?:&&|;)\s*)?[A-Za-z_]\w*=[^;&|]*(?:&&|;)/.test(payload.tool_input?.command);
+  if (command === undefined || (spelled === null && sliced === null && !assigns)) return out;
+  const refusal = refuse('本机重活要进调度器（docs/agent/heavy-lease.md）。这台机器还是旧的钩子设置，几份改写会互相覆盖，所以没有替你改。' +
+    `原样发这一条即可${sliced === null ? '' : `，timeout 不超过 ${SUBAGENT_FOREGROUND_TIMEOUT_MS}`}：\n${command}\n` +
+    '要根治请告诉用户在长期保留的 Fushi 检出里跑一次：node tool/claude_hooks/install_heavy_hooks.mjs --install');
+  // A project's question is asked once: it comes along.
+  const { updatedInput, ...asked } = out.hookSpecificOutput;
+  return { ...out, hookSpecificOutput: { ...asked, ...refusal.hookSpecificOutput } };
 }
 
 async function main() {
@@ -572,7 +570,9 @@ async function main() {
   } catch {
     return; // Not ours to judge.
   }
-  const out = answer(payload, { codex: process.argv.includes('--codex'), env: process.env, inspect: reviewProjects });
+  const options = { env: process.env, inspect: reviewProjects };
+  const out = process.argv.includes('--codex')
+    ? answer(payload, { ...options, codex: true }) : answerBesideOldHooks(payload, options);
   if (out !== null) process.stdout.write(JSON.stringify(out));
 }
 

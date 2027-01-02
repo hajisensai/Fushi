@@ -8,7 +8,7 @@ import { test } from 'node:test';
 
 import { checkoutOf, dartOf, directReason, routeFor, schedulerOf } from './heavy_exec.mjs';
 import { LIST } from './heavy_guest.mjs';
-import { answer, bareHeavyRuns, findBareHeavyCommand, rerouted, splitSegments } from './require_heavy_lease.mjs';
+import { answer, answerBesideOldHooks, bareHeavyRuns, findBareHeavyCommand, rerouted, splitSegments } from './require_heavy_lease.mjs';
 import { slicedToolInput } from './subagent_wait_slice.mjs';
 
 // Model a fresh agent command, not a subprocess of this test's lease or CI.
@@ -129,7 +129,7 @@ test('a bare run is rerouted in place; the rest of the line stays as typed', () 
   }
 });
 
-test('the answer replaces only the command; a clash with another rewriting hook is refused with the command', () => {
+test('the answer replaces only the command', () => {
   const input = { command: 'flutter test a_test.dart', timeout: 1000, description: 'd' };
   const main = answer({ tool_name: 'Bash', cwd: 'D:/x', tool_input: input }).hookSpecificOutput;
   assert.equal(main.permissionDecision, undefined);
@@ -139,20 +139,33 @@ test('the answer replaces only the command; a clash with another rewriting hook 
   const agent = { tool_name: 'Bash', cwd: 'D:/x', agent_id: 'a1', tool_input: input };
   assert.match(answer(agent).hookSpecificOutput.updatedInput.command, /heavy_exec\.mjs" flutter/, 'a subagent queues like anyone else (BUG-6994)');
   assert.match(answer({ ...agent, tool_input: { command: 'dart tool/heavy.dart -- true; flutter test a_test.dart' } })
-    .hookSpecificOutput.updatedInput.command, /^dart tool\/heavy\.dart -- true; node ".*\/heavy_exec\.mjs" flutter test a_test\.dart$/,
-  'no other hook rewrites a heavy.dart run any more, so there is no clash');
-  for (const clash of [
-    { ...agent, tool_input: { ...input, timeout: 600000 } },
-    { tool_name: 'Bash', cwd: 'D:\\x', tool_input: { command: 'cd /d/x && flutter test a_test.dart' } },
-    { tool_name: 'Bash', cwd: 'D:/x', tool_input: { command: 'S=/tmp/a; flutter test a_test.dart > $S/log' } },
-  ]) {
-    const out = answer(clash).hookSpecificOutput;
-    assert.equal(out.permissionDecision, 'deny');
-    assert.match(out.permissionDecisionReason, /heavy_exec\.mjs".* flutter test a_test\.dart/);
-  }
-  assert.notEqual(answer({ tool_name: 'Bash', cwd: 'D:/x', tool_input: { command: 'cd fushi && flutter test' } })
-    .hookSpecificOutput.updatedInput, undefined);
+    .hookSpecificOutput.updatedInput.command, /^dart tool\/heavy\.dart -- true; node ".*\/heavy_exec\.mjs" flutter test a_test\.dart$/);
   assert.equal(answer({ tool_name: 'Read', tool_input: { command: 'flutter test' } }), null);
+});
+
+test('next to the hooks of old settings, which would race with it, only what they leave alone is rewritten', () => {
+  const at = { tool_name: 'Bash', cwd: 'D:/x', agent_id: 'a1' };
+  const says = (tool_input) => answerBesideOldHooks({ ...at, tool_input })?.hookSpecificOutput;
+  for (const [tool_input, sent] of [
+    [{ command: 'flutter test a_test.dart', timeout: 600000 }, 'flutter test a_test\\.dart'],
+    [{ command: 'cd /d/x && flutter test a_test.dart' }, 'flutter test a_test\\.dart'],
+    [{ command: 'S=/t/a; flutter test a_test.dart > $S/log' }, 'flutter test a_test\\.dart > /t/a/log'],
+  ]) {
+    const out = says(tool_input);
+    assert.equal(out.permissionDecision, 'deny', tool_input.command);
+    // The command as all steps leave it: sent again, none of them touches it.
+    assert.match(out.permissionDecisionReason, new RegExp(`：\\nnode ".*/heavy_exec\\.mjs" ${sent}\\n.*install_heavy_hooks\\.mjs --install$`));
+  }
+  const asked = answerBesideOldHooks({ ...at, tool_input: { command: 'cd /d/x && flutter test' } },
+    { inspect: () => ({ notices: [{ question: 'Q?' }] }) });
+  assert.equal(asked.systemMessage, 'Q?');
+  assert.match(asked.hookSpecificOutput.additionalContext, /Q\?/);
+  assert.equal(asked.hookSpecificOutput.permissionDecision, 'deny');
+  assert.equal('updatedInput' in asked.hookSpecificOutput, false);
+  assert.equal(says({ command: 'PATH=/x; flutter test' }).permissionDecision, 'deny', 'the rewriter of before took the assignment out');
+  assert.notEqual(says({ command: 'cd fushi && flutter test' }).updatedInput, undefined);
+  assert.equal(says({ command: 'cd /d/x && git status', timeout: 600000 }), undefined, 'theirs alone');
+  assert.equal(says({ command: 'cd /d/x && FUSHI_HEAVY=off dart test' }).permissionDecision, 'deny');
 });
 
 test("a subagent's heavy.dart run is left as it is: no wait limit (BUG-6994)", () => {

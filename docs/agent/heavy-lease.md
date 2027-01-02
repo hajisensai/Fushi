@@ -8,12 +8,12 @@
 
 ### 本机接入 Codex 和 Claude
 
-在准备好依赖、会长期保留的 Fushi 检出根目录运行 `node tool/claude_hooks/install_heavy_hooks.mjs --install`，再用 `--check` 读回。它只维护两端用户配置中本调度器的 `PreToolUse` 条目，保留其他钩子、权限和信任状态。迁移检出时，在移除旧目录之前用新路径再安装。重开会话，在 Codex 的 `/hooks` 查看并信任新增的钩子。安装器不会替你授信。[Codex 钩子说明](https://developers.openai.com/codex/hooks/)
+在准备好依赖、会长期保留的 Fushi 检出根目录运行 `node tool/claude_hooks/install_heavy_hooks.mjs --install`，再用 `--check` 读回。它只维护两端用户配置里自家的条目，保留其他钩子、权限和信任状态，改前留一份 `<设置文件>.bak-heavy-hooks`。登记的命令**直接指向主检出里的文件**，不再往 `~/.claude/hooks/` 拷副本；从链接 worktree 里运行也会指到它的主检出。被收编的旧条目（`bash_static_path_rewriter.py`、`subagent_wait_slice.mjs`、不带 `--codex` 的 `require_heavy_lease.mjs`、指向副本的 `subagent_hold_stop.mjs` / `ci_red_watch.mjs`）在同一次写入里换掉；`--check` 逐条列出还差什么并退 1。用户自己的钩子引用的 `shell_segments.mjs` 副本按内容比对，落后就报，`--install` 时更新。迁移检出时，在移除旧目录之前用新路径再安装。重开会话，在 Codex 的 `/hooks` 查看并信任新增的钩子。安装器不会替你授信。[Codex 钩子说明](https://developers.openai.com/codex/hooks/)
 
-两端共享 `tool/claude_hooks/require_heavy_lease.mjs` 和 `heavy_exec.mjs`。运行原命令即可。子代理与主会话一样排队，不带等待上限。CI、会话环境里的 `FUSHI_HEAVY=off`、已有租约和 dist worker 不重复调度；在命令里手敲这些变量会被拒（见「不许手敲绕过」）。没有配置好 SDK 的检出会提示并直接执行。
+两端共享 `tool/claude_hooks/require_heavy_lease.mjs` 的判定和 `heavy_exec.mjs`。Codex 登记 `require_heavy_lease.mjs --codex`，Claude Code 登记 `command_hook.mjs`。运行原命令即可。子代理与主会话一样排队，不带等待上限。CI、会话环境里的 `FUSHI_HEAVY=off`、已有租约和 dist worker 不重复调度；在命令里手敲这些变量会被拒（见「不许手敲绕过」）。没有配置好 SDK 的检出会提示并直接执行。
 
 - **Codex** 只对确认是单条、字面量形式的重活返回带 `updatedInput` 的改写。管道、重定向、变量展开、串联等复杂命令由钩子拒绝，代理按提示在原目录、原权限下重新提交完整命令。钩子不处理 `PermissionRequest`。
-- **Claude Code** 处理 Bash 和 PowerShell，保留命令周围的环境赋值、管道和其他步骤。如果用户级路径改写或子代理超时钩子也要改写同一条命令，返回完整命令给代理重新提交。
+- **Claude Code** 处理 Bash 和 PowerShell，保留命令周围的环境赋值、管道和其他步骤。会改写命令的步骤全在 `command_hook.mjs` 一个进程里依次跑：等价路径写法（`static_path.mjs`）→ 子代理等待与超时（`subagent_wait_slice.mjs`）→ 重活进调度器，后一步接着前一步的结果，只给出一份改写，任何一步拒绝就拒绝。并行的几个钩子各给一份改写时只有一份生效（BUG-7121），所以新的命令改写只能加成这里的一步，不另起钩子；只拒绝不改写的钩子可以单独放。还没重装的旧设置会撞上的命令仍被拒一次，提示里有安装命令。
 - **没有钩子时** 在任意项目中用 `node <Fushi 检出>/tool/claude_hooks/heavy_exec.mjs <原命令>`。实际执行时再次核对工作目录、脚本和 `--manifest-path`，保留原命令的环境、输入输出和退出码。
 
 ### 新项目在对话里选择一次
@@ -285,7 +285,7 @@ node tool/claude_hooks/heavy_exec.mjs --projects reset <编号>
   - **只想知道 Windows / macOS / iOS / 服务端编不编得过，别在本机编**：提交并推送分支后 `gh workflow run build-multiplatform.yml --repo hajisensai/Fushi --ref <分支> -f platform=windows`（`macos` / `ios` / `server` 同理），在 GitHub 的机器上编 Debug 版，不出安装包、不发布。要能装的包，用 `release-desktop.yml`（Android 用 `release.yml`）加 `-f channel=debug -f build_only=true`，同样不发布。Android 编译 PR 的 main.yml 本来就编。要在本机运行、调试的那次仍在本机编。
   - `--urgent="<理由>"`（`dist_test.dart` 同名；整段 shell 都算用环境变量 `FUSHI_SCHED_URGENT="<理由>"`，`pre_push_check` / `flutter_test_failures` 与 hook 改写的原命令也认）：加急，只给能让大家变快或解除阻塞的修复和性能优化，规则见 §4「加急」。没有理由（空、`1`、`yes`）退 64。
   - `--no-cache`：跳过绿结果缓存。
-- **子代理**：和主会话一样一直排到放行，不自动加等待上限（BUG-6994，用户 2026-12-31）。2026-11-22 起曾由 hook 自动补 `--wait-max-min=10`；12-25 改成停轮钩子安静等到命令结束后它已没有用处，只剩害处：作业满 10 分钟就带着自己的积压离队再重排，叫云机的估算看不到真实积压。改 hook 后每台机器重跑一次 `node tool/claude_hooks/subagent_wait_slice.mjs --install`。
+- **子代理**：和主会话一样一直排到放行，不自动加等待上限（BUG-6994，用户 2026-12-31）。2026-11-22 起曾由 hook 自动补 `--wait-max-min=10`；12-25 改成停轮钩子安静等到命令结束后它已没有用处，只剩害处：作业满 10 分钟就带着自己的积压离队再重排，叫云机的估算看不到真实积压。钩子直接跑主检出里的文件，改了 hook 只要更新主检出。
 - **全量 / 成片目录走 `dart tool/dist_test.dart`**（用户 2026-10-27 拍板），定向少量文件走 `heavy.dart`；两者提交的是同一种调度器作业。节点来自 `FUSHI_DIST_CONFIG`（主力机设成 `D:/fushi-dist/workers.local.json`），否则 `fushi/tool/dist_test/workers.local.json`；**`--config=` 已删除**，与 `--offload` / `--offload-claim` / `--busy-retries` 一样写了退 64 并说明由什么取代。其余参数只有每批的 `flutter test` / `dart test` 都认的才透传（名字 / tag / timeout 过滤、`-j N`、`--experimental-faster-testing` 等少数开关；`--analyze` 时只有 `kDistAnalyzeOptions`，另认 `--analyzer=dart` 与 `--package=packages/<名>`，路径按该目录写、可 `../` 进别的包，判定在 `parseDistAnalyze`），不认识的退 64——判定只在 `heavy_offload.dart` 的 `parseDistTestArgs` 一处，heavy 的可外包判定用同一个（不认识的参数就不外包、在本机由 flutter 自己报错）。常用：`--workers=a,b`（`local` = 本机）、`--no-local`、`--package=packages/<名>`、`--analyze`、`--build -- <构建命令>`、`--itest`、`--coverage [--coverage-out=]`、`--dry-run`、`--max-minutes=N`、`--concurrency=N`、`--output-dir=DIR`。末行 `DIST TEST VERDICT: PASSED|FAILED|NOT RUN - ...`（`DIST ANALYZE: ...` / `DIST BUILD: ...`），退出码 0 才是绿。
 - **观察命令**（都不启动调度器，CI / `FUSHI_HEAVY=off` 下什么都不连）：
   - `dart tool/heavy.dart --status`（= `dist_test.dart --status` = `dart tool/sched.dart status`）：调度器实时视图——各节点健康 / 槽 / 记账、在跑的任务、队列、本机是否在 Job 里、是否在退休。先列本仓各检出正在跑的初始化和本机合并门：当前在哪一步、已经多久、在等哪把锁（`test_flow/checkouts_now.dart`，BUG-7125）；它们有好几分钟不在调度器的队列里。
