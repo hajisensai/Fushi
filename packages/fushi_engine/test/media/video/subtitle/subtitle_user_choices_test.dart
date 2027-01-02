@@ -77,6 +77,19 @@ void main() {
       ledger.recordSearch('v', 'zh', SubtitleSearchFinding.none);
       expect(block(), SubtitleRecognizeBlock.notSearched);
       expect(block(language: null), SubtitleRecognizeBlock.needsAnswer);
+      expect(
+        block(remembered: SubtitleMissingChoice.recognize),
+        SubtitleRecognizeBlock.notSearched,
+      );
+    });
+
+    test('搜的是别的语言：看过结果当面选了识别就放行，选先空着不放行', () {
+      ledger
+        ..recordSearch('v', 'zh', SubtitleSearchFinding.none)
+        ..recordAnswer(<String>['v'], SubtitleMissingChoice.recognize);
+      expect(block(), isNull);
+      ledger.recordAnswer(<String>['v'], SubtitleMissingChoice.leave);
+      expect(block(), SubtitleRecognizeBlock.notSearched);
     });
 
     test('搜过没有：固定选了识别就放行，没固定要问', () {

@@ -186,23 +186,21 @@ void main() {
     return (summary! as Map<String, Object?>, ops);
   }
 
-  test('字幕语言设成中文：按中文搜、按中文识别，不会被当成没搜过', () async {
-    final (Map<String, Object?> summary, _RealOps ops) = await fill('zh');
-    expect(summary['noSubtitle'], isEmpty, reason: '$summary');
-    expect(summary['generatingWithAsr'], <String>[uid]);
-    expect(ops.argsOf('video.subtitle.generate')!['language'], 'zh');
-    await env.until(() => recognized.isNotEmpty, what: '开始识别');
-    expect(recognized, <VideoSubtitleLanguage>[VideoSubtitleLanguage.mandarin]);
-  });
-
-  test('识别不了的语言：不问用户、不生成，如实说明', () async {
-    final (Map<String, Object?> summary, _RealOps ops) = await fill('en');
-    expect(summary['noSubtitle'], <String>[uid]);
-    expect(
-      (summary['reasons']! as Map<String, Object?>)[uid],
-      contains('cannot make en subtitles'),
-    );
-    expect(ops.argsOf('video.subtitle.choice.ask'), isNull);
-    expect(ops.argsOf('video.subtitle.generate'), isNull);
-  });
+  for (final String preferred in <String>['zh', 'en']) {
+    test('字幕语言设成 $preferred：按它搜，识别仍用音频的语言，不会被当成没搜过', () async {
+      final (Map<String, Object?> summary, _RealOps ops) = await fill(
+        preferred,
+      );
+      expect(summary['noSubtitle'], isEmpty, reason: '$summary');
+      expect(summary['generatingWithAsr'], <String>[uid]);
+      expect(
+        ops.argsOf('video.subtitle.generate'),
+        isNot(contains('language')),
+      );
+      await env.until(() => recognized.isNotEmpty, what: '开始识别');
+      expect(recognized, <VideoSubtitleLanguage>[
+        VideoSubtitleLanguage.japanese,
+      ]);
+    });
+  }
 }

@@ -67,7 +67,7 @@ void requireSubtitleRecognizeAllowed(
       kSubtitleSearchRequiredCode,
       '还没搜过现成的${language == null ? '' : ' $language '}字幕，不能直接识别：'
       '先 video sub-fill 或 video sub-search，都没有合适的再识别'
-      '${others.isEmpty ? '' : '（搜过的是 ${others.join('、')}：识别的语言要和搜索的一样）'}',
+      '${others.isEmpty ? '' : '（搜过的是 ${others.join('、')}：改搜这种语言，或先 video sub-ask missing 问用户）'}',
       <String, Object?>{
         'bookUids': unsearched,
         'language': ?language,
@@ -152,6 +152,14 @@ List<FushiOp> buildVideoSubtitleChoiceOpsFor({
         final SubtitleChoiceQuestion question = await questionOf(args);
         final String? fixed = question.fixedAnswer(choices());
         if (fixed != null) {
+          // 固定选的「识别」和当面答的一样，是看过这几集的搜索结果之后给的。
+          if (question is SubtitleMissingQuestion &&
+              fixed == SubtitleMissingChoice.recognize.name) {
+            searches.recordAnswer(
+              question.items.map((SubtitleMissingItem i) => i.bookUid),
+              SubtitleMissingChoice.recognize,
+            );
+          }
           return <String, Object?>{'choice': fixed, 'permanent': true};
         }
         final SubtitleChoiceAnswer answer = await confirm(

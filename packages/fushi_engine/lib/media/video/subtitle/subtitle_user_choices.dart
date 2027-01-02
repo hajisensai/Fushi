@@ -269,9 +269,22 @@ class SubtitleSearchLedger {
       bookUid,
       language,
     );
-    if (search == null) return SubtitleRecognizeBlock.notSearched;
     final ({SubtitleMissingChoice choice, int order})? answered =
         _answers[bookUid];
+    if (search == null) {
+      // 识别只出得来音频本身的语言，和搜的那种可以不同（想要中文、听的是日语）。用户看过
+      // 那次搜索的结果还选了识别，就是答应了这一集。
+      final ({SubtitleSearchFinding finding, int order})? other = _search(
+        bookUid,
+        null,
+      );
+      return other != null &&
+              answered != null &&
+              answered.order > other.order &&
+              answered.choice == SubtitleMissingChoice.recognize
+          ? null
+          : SubtitleRecognizeBlock.notSearched;
+    }
     if (answered != null && answered.order > search.order) {
       return answered.choice == SubtitleMissingChoice.recognize
           ? null
