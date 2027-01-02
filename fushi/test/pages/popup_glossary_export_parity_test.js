@@ -275,6 +275,11 @@ function containerOf(node) {
       container.style.cssText);
     assert.ok(/max-width:100%/.test(container.style.cssText),
       'exported table container must be capped at the card width; got ' + container.style.cssText);
+    assert.ok(/-webkit-overflow-scrolling:touch/.test(container.style.cssText),
+      'exported table container must enable touch horizontal scroll (Issue #6284); got ' +
+      container.style.cssText);
+    assert.ok(/box-sizing:border-box/.test(container.style.cssText),
+      'exported table container must use border-box (Issue #6284); got ' + container.style.cssText);
 
     const popupParent = sb.document.createElement('div');
     sb.window.__test.structured(popupParent, { tag: 'table', content: 'x' }, false);
