@@ -1,13 +1,14 @@
+import 'package:analyzer/dart/ast/ast.dart'
+    show FunctionDeclaration, MethodInvocation;
 import 'package:flutter_test/flutter_test.dart';
 
-import '../helpers/dart_decl_ast.dart' show DartSource, DeclKind;
+import '../helpers/dart_decl_ast.dart' show DartSource, DeclKind, nodesOf;
 import '../helpers/source_guard.dart';
 
 void main() {
   final DartSource backup = DartSource.file(
     'lib/src/sync/sync_settings_schema/backup.part.dart',
   );
-  final String src = maskCommentsAndStrings(backup.code(backup.unit));
   final String flowBody = maskCommentsAndStrings(
     backup.bodyCode('runBackupExportFlow'),
   );
@@ -34,14 +35,17 @@ void main() {
     //
     // 结构上根治：流程搬到**库级函数**。顶层函数根本看不到 State 的 mounted，
     // 这类丢结果的写法于是无从产生。下面钉的就是这个结构。
-    expect(
-      backup.declarationsNamed('runBackupExportFlow', kind: DeclKind.function),
-      hasLength(1),
-    );
+    final FunctionDeclaration exportFlow =
+        backup.declaration('runBackupExportFlow', kind: DeclKind.function)
+            as FunctionDeclaration;
+    expect(exportFlow.returnType?.toSource(), 'Future<void>');
+    expect(exportFlow.functionExpression.body.isAsynchronous, isTrue);
 
     expect(
-      'service.createBackup('.allMatches(src).length,
-      1,
+      nodesOf<MethodInvocation>(backup.unit).where(
+        (MethodInvocation call) => call.methodName.name == 'createBackup',
+      ),
+      hasLength(1),
       reason: '打包入口只应有一处。',
     );
     expect(
