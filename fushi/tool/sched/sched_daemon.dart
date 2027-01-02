@@ -118,7 +118,8 @@ import 'sched_remote_cloud.dart'
         schedCloudConfigPath,
         schedCloudCounts,
         schedCloudReadyNodeNames,
-        schedCodexConfigPath;
+        schedCodexConfigPath,
+        schedWakeableArrivingMs;
 import 'sched_remote_ssh.dart' show createSchedRemotes;
 import 'sched_worker_config.dart' show DistMemShort;
 import 'sched_stats.dart'
@@ -4047,7 +4048,7 @@ class SchedDaemon {
                 when !n.healthy &&
                     n.leaving == null &&
                     !_clouds.out.contains(SchedCloudProvider.ofNode(n.name)) =>
-              w.arriving?.inMilliseconds,
+              schedWakeableArrivingMs(w),
             _ => null,
           },
           coming: switch (n.remote) {
@@ -5410,7 +5411,11 @@ class SchedDaemon {
           cannot.add('${n.name}: ${w.why}');
         case SchedWaitKind.unavailable:
           if (n.arrivingMs case final int ms when !n.healthy) {
-            coming.add('${n.name} (about ${(ms / 60000).ceil()} min)');
+            coming.add(
+              ms <= 0
+                  ? '${n.name} (arriving now)'
+                  : '${n.name} (about ${(ms / 60000).ceil()} min)',
+            );
           } else if (n.cloud) {
             unasked++;
           } else if (!n.local) {

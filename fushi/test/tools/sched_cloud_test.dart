@@ -1700,11 +1700,70 @@ void main() {
       );
       now = now.add(kSchedCloudStart);
       expect(node(9).arriving, Duration.zero);
+      expect(
+        node(9).lateIn,
+        kSchedCloudArrival - const Duration(minutes: 1) - kSchedCloudStart,
+      );
+      expect(
+        schedWakeableArrivingMs(node(9)),
+        (kSchedCloudArrival - const Duration(minutes: 1) - kSchedCloudStart)
+            .inMilliseconds,
+        reason: '过平时时间但未到位时，估算计入距迟到上限的剩余时间而非 0',
+      );
       now = now.add(kSchedCloudArrival);
       expect(node(9).arriving, isNull);
+      expect(node(9).lateIn, isNull);
+      expect(schedWakeableArrivingMs(node(9)), isNull);
       answer = (why: 'the trigger answered 401', again: false);
       await want(node(3), const Duration(minutes: 1));
       expect(node(3).arriving, isNull);
+      expect(node(3).lateIn, isNull);
+    });
+
+    test('云机掉线或换新开机后不沿用上一台已退出机器的 warmCommit', () async {
+      final CloudBox box = end('pc-11');
+      final CloudBox cloud = end('cloud-11');
+      final CloudLink link = CloudLink(machine: 11, box: box, clock: () => now);
+      final CloudSchedRemote n = CloudSchedRemote(
+        link: link,
+        make: (DistWorkerConfig _) => _Machine()..warm = 'old-commit',
+        forget: (DistWorkerConfig _) {},
+        wake: () async => null,
+        record: File('${tmp.path}/asked-11.json'),
+        arrivals: arrivals(SchedCloudProvider.claude),
+        changed: () => changed,
+        clock: () => now,
+      );
+      addTearDown(n.close);
+      Future<void> heartbeat(
+        String boot, {
+        required int beat,
+        bool closed = false,
+      }) async {
+        await cloud.publish(cloudBranch(11, CloudLeg.outbox), <String, String>{
+          kCloudStateFile: await cloud.store(
+            CloudOut(
+              boot: boot,
+              beat: beat,
+              hello: _hello,
+              atMs: now.millisecondsSinceEpoch,
+              closed: closed,
+            ).encode(),
+          ),
+        });
+      }
+
+      await heartbeat('0000000000000001', beat: 1);
+      await n.probe();
+      expect(n.there, isTrue);
+      expect(n.warmCommit(0), 'old-commit');
+      expect(schedWakeableArrivingMs(n), 0, reason: '已到位等待首探时剩余到位时间为 0');
+
+      // 机器退出下线后，旧机器的 warmCommit 立即失效，不能漏到下一次启动的 ETA。
+      await heartbeat('0000000000000001', beat: 2, closed: true);
+      await n.probe();
+      expect(n.there, isFalse);
+      expect(n.warmCommit(0), isNull);
     });
   });
 
@@ -2674,8 +2733,15 @@ const Map<String, String> _hello = <String, String>{'exes': 'node,python'};
 
 class _Machine implements SchedRemote {
   int prefetched = 0;
+  String? warm;
   @override
   Set<int> heldSlots = <int>{};
+
+  @override
+  String? warmCommit(int slot) => warm;
+
+  @override
+  Future<void> close() async {}
 
   @override
   Future<void> prefetch(

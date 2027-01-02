@@ -85,6 +85,12 @@ abstract interface class SchedWakeable {
   /// its stead.
   Duration? get arriving;
 
+  /// How long until an ask that has not been answered yet is given up on as
+  /// late; null when none is on its way or a machine is already up ([there]).
+  /// Used when [arriving] has reached zero while the machine is still booting,
+  /// so ETA and scale-up do not treat it as immediately usable.
+  Duration? get lateIn;
+
   /// How long one asked for now should take until it is there, as measured
   /// lately.
   Duration get start;
@@ -106,6 +112,17 @@ abstract interface class SchedWakeable {
   /// provider stands (sched_cloud_standing.dart).
   SchedCloudMissed? get missed;
 }
+
+/// Remaining milliseconds until [w] is expected to be up for ETA and scale-up:
+/// [SchedWakeable.arriving] while within the usual boot time,
+/// [SchedWakeable.lateIn] once past the usual time and still not up
+/// (![SchedWakeable.there]), and 0 once [SchedWakeable.there] (one probe away
+/// from healthy). Null when not arriving.
+int? schedWakeableArrivingMs(SchedWakeable w) => switch (w.arriving) {
+  null => null,
+  Duration.zero when !w.there => (w.lateIn ?? Duration.zero).inMilliseconds,
+  final Duration d => d.inMilliseconds,
+};
 
 abstract interface class CloudPool {
   SchedCloudProvider get provider;
@@ -1761,7 +1778,9 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable, SchedPushes {
   bool get runsItests => false;
 
   @override
-  String? warmCommit(int slot) => _node?.warmCommit(slot);
+  String? warmCommit(int slot) => link.up != null && link.up!.boot == _boot
+      ? _node?.warmCommit(slot)
+      : null;
 
   @override
   Set<int> get heldSlots => _node?.heldSlots ?? const <int>{};
@@ -2052,6 +2071,23 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable, SchedPushes {
     }
     final int left = start.inMilliseconds - since;
     return Duration(milliseconds: left < 0 ? 0 : left);
+  }
+
+  @override
+  Duration? get lateIn {
+    if (_closing != null || link.up != null) return null;
+    final int now = _clock().millisecondsSinceEpoch;
+    final int lateMs = arrivals.late.inMilliseconds;
+    if (_waking) {
+      if (_wantedMs case final int wantedMs) {
+        final int left = lateMs - math.max(0, now - wantedMs);
+        return left > 0 ? Duration(milliseconds: left) : null;
+      }
+    }
+    final _Asked last = _read();
+    if (last.tries == 0 || last.why != null) return null;
+    final int left = lateMs - math.max(0, now - last.askedMs);
+    return left > 0 ? Duration(milliseconds: left) : null;
   }
 
   @override

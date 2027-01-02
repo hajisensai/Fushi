@@ -8941,6 +8941,15 @@ class _FakeCloud extends _FakeRemote implements SchedWakeable {
   }
 
   @override
+  Duration? get lateIn {
+    if (!away || _missed != null || _lastAsk == null) return null;
+    final int left =
+        kSchedCloudArrival.inMilliseconds -
+        clock().difference(_lastAsk!).inMilliseconds;
+    return left > 0 ? Duration(milliseconds: left) : null;
+  }
+
+  @override
   void wanted(Duration waiting, {required void Function(String line) log}) {
     asked++;
     asks.add(clock());
