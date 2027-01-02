@@ -39,6 +39,8 @@ import 'package:fushi/src/pages/implementations/media_library_shell.dart'
     show LibrarySectionGroup;
 import 'package:fushi/src/pages/implementations/texthooker_page.dart';
 import 'package:fushi/src/utils/components/fushi_floating_chrome.dart';
+import 'package:fushi/src/utils/components/section_visibility.dart'
+    show SectionVisibilityScope;
 import 'package:fushi/src/pages/shared/fushi_header_search_keys.dart';
 import 'package:fushi/src/utils/components/fushi_header_search.dart'
     show fushiVisibleHeaderSearch;
@@ -373,12 +375,15 @@ class _HomeGamePageState extends State<HomeGamePage>
             // `_section`，且写成回调、在 drop 落地那一刻求值。
             // 每个子区自己的主滚动控制器：六个子区同时挂在 IndexedStack 里，
             // 共用 tab 外壳那一个会让多个主滚动视图附着同一控制器、Scrollbar 断言。
-            DropSurfaceScope(
-              isActive: () => _section == section,
-              // 子区让出浮动工具栏的高度（工具栏叠在内容上，见下方
-              // [FushiFloatingChromeOverlay]），见 [_chromeInsetFor]。
-              child: SectionPrimaryScrollScope(
-                child: _chromeInsetFor(section, child: sections[section]!),
+            SectionVisibilityScope(
+              visible: _section == section,
+              child: DropSurfaceScope(
+                isActive: () => _section == section,
+                // 子区让出浮动工具栏的高度（工具栏叠在内容上，见下方
+                // [FushiFloatingChromeOverlay]），见 [_chromeInsetFor]。
+                child: SectionPrimaryScrollScope(
+                  child: _chromeInsetFor(section, child: sections[section]!),
+                ),
               ),
             ),
         ],

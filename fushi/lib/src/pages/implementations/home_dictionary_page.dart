@@ -1227,22 +1227,20 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
   }
 
   Widget _buildPageFor(BuildContext context, {required bool wide}) {
-    // 所在保活 tab 藏着时不参与系统返回：看不见的页面不能吃掉用户的返回键，也
-    // 不能在背后清自己的查询（HBK-AUDIT-017，与 [SectionPopScope] 同一判据）。
-    final bool sectionVisible = SectionVisibility.of(context);
     // 窄屏翻阅流的推入层；宽屏恒为 none（宽屏没有推入层）。
     final DictBrowseCompactDepth compactDepth = wide
         ? DictBrowseCompactDepth.none
         : (_browseSessionOrNull?.compactDepth ?? DictBrowseCompactDepth.none);
-    return PopScope(
-      // TODO-931：常驻热槽永远占着 entries[0]，返回判据改用 hasVisiblePopup（隐藏热槽不拦返回）。
-      canPop:
-          !sectionVisible ||
-          (!_hasActiveQuery &&
-              !_hasVisiblePopup &&
-              compactDepth == DictBrowseCompactDepth.none),
-      onPopInvokedWithResult: (didPop, _) {
-        if (didPop || !sectionVisible) return;
+    // TODO-931：常驻热槽永远占着 entries[0]，返回判据改用 hasVisiblePopup（隐藏热槽不拦返回）。
+    // 走 [SectionPopScope]：藏着的保活 tab 不参与系统返回（HBK-AUDIT-017），活跃时自动向
+    // 同路由 [RouteBackInterceptScope] 登记，避免同步进行中在查词页按返回误弹退出告警。
+    final bool intercepting =
+        _hasActiveQuery ||
+        _hasVisiblePopup ||
+        compactDepth != DictBrowseCompactDepth.none;
+    return SectionPopScope(
+      intercepting: intercepting,
+      onIntercept: () {
         // 窄屏翻阅流：弹窗之外，返回先退一层推入页（词条 → 候选 → 查词）。宽屏没有推入
         // 层（转宽屏时已清零，见 [DictBrowseSession.adoptWideLayout]）。
         if (!_hasVisiblePopup &&

@@ -14,7 +14,11 @@ import 'package:fushi/src/shortcuts/input_binding.dart'
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/utils/components/section_visibility.dart'
-    show ModuleRootAwayReporter;
+    show
+        ModuleRootAwayReporter,
+        RouteBackInterceptReporter,
+        RouteBackInterceptScope,
+        SectionVisibility;
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 
@@ -219,6 +223,9 @@ class _MediaServerBrowsePageState extends State<MediaServerBrowsePage> {
 
   @override
   Widget build(BuildContext context) {
+    final bool backActive =
+        widget.systemBackActive && SectionVisibility.of(context);
+    final bool intercepting = backActive && _nestedCanPop;
     return Actions(
       actions: <Type, Action<Intent>>{
         // 只认「返回」；其余按钮显式转发给祖先——裸 CallbackAction 会让上溯停在
@@ -241,29 +248,35 @@ class _MediaServerBrowsePageState extends State<MediaServerBrowsePage> {
             FushiPageHeader.customTitle(title: widget.navigation),
             Expanded(
               child: ModuleRootAwayReporter(
-                away: widget.systemBackActive && _nestedCanPop,
-                child: NotificationListener<NavigationNotification>(
-                  onNotification: _onNavigationNotification,
-                  child: NavigatorPopHandler(
-                    enabled: widget.systemBackActive,
-                    onPopWithResult: (void _) => _popNested(),
-                    // 根 MaterialApp 的 HeroController 不能同时挂两个 Navigator；分区内
-                    // 不做 Hero 动画，显式断开。
-                    child: HeroControllerScope.none(
-                      child: Navigator(
-                        key: _navigatorKey,
-                        // 根页（服务器列表）是分区本身的内容，不是推进来的一页：
-                        // 透明、无进场过渡（[mediaServerNestedRootRoute]）。二级页面
-                        // 都 push 到根 Navigator，照旧用自适应路由。
-                        onGenerateRoute: (RouteSettings settings) =>
-                            mediaServerNestedRootRoute(
-                              settings: settings,
-                              builder: (_) => MediaServerListView(
-                                loadServers: widget.loadServers,
-                                play: _play,
-                                onOpenSettings: _openSettings,
+                away: intercepting,
+                child: RouteBackInterceptReporter(
+                  intercepting: intercepting,
+                  child: NotificationListener<NavigationNotification>(
+                    onNotification: _onNavigationNotification,
+                    child: NavigatorPopHandler(
+                      enabled: backActive,
+                      onPopWithResult: (void _) {
+                        RouteBackInterceptScope.maybeOf(context)?.markHandled();
+                        _popNested();
+                      },
+                      // 根 MaterialApp 的 HeroController 不能同时挂两个 Navigator；分区内
+                      // 不做 Hero 动画，显式断开。
+                      child: HeroControllerScope.none(
+                        child: Navigator(
+                          key: _navigatorKey,
+                          // 根页（服务器列表）是分区本身的内容，不是推进来的一页：
+                          // 透明、无进场过渡（[mediaServerNestedRootRoute]）。二级页面
+                          // 都 push 到根 Navigator，照旧用自适应路由。
+                          onGenerateRoute: (RouteSettings settings) =>
+                              mediaServerNestedRootRoute(
+                                settings: settings,
+                                builder: (_) => MediaServerListView(
+                                  loadServers: widget.loadServers,
+                                  play: _play,
+                                  onOpenSettings: _openSettings,
+                                ),
                               ),
-                            ),
+                        ),
                       ),
                     ),
                   ),

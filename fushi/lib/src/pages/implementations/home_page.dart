@@ -407,12 +407,12 @@ AdaptiveNavItem _homeNavItemBase(HomeTab tab) {
 
 /// 纯函数：顶层同步态 [PopScope] 在收到系统返回时是否应弹「同步进行中」告警。
 ///
-/// 仅当**正在同步**且**当前不在设置 tab**时才告警。设置 tab 的返回由它自己的内层
-/// [PopScope]（[HomeSettingsTabContent]）拦截切回来源 tab；但同 route 多 PopScope 的
-/// 回调会被**全部遍历**，故顶层必须按当前 tab 自我收窄，否则设置 tab + 同步同时进行
-/// 时按返回会误弹告警（即使返回已被内层消费、route 未真正 pop）。
-bool shouldWarnOnExit({required bool syncing, required bool isSettingsTab}) =>
-    syncing && !isSettingsTab;
+/// 仅当**正在同步**且**没有内层返回拦截者消费本次返回**时才告警。同 route 多
+/// PopScope 的回调会被**全部遍历**（didPop=false），内层经
+/// [RouteBackInterceptScope] 统一登记（[SectionPopScope] 与嵌套 Navigator 宿主
+/// 自动接入），顶层不再按页面逐个加例外。
+bool shouldWarnOnExit({required bool syncing, required bool innerHandled}) =>
+    syncing && !innerHandled;
 
 /// Keeps the UI contract out of the provider layer. The production service can
 /// therefore stay usable by tests and background code without importing pages.
@@ -1678,7 +1678,6 @@ class _HomePageState extends BasePageState<HomePage>
     _queuedMines = queuedMineCountOf(ref, appModel.database);
 
     final Widget home = HomeSyncExitScope(
-      isSettingsTab: () => _visibleTab == HomeTab.settings,
       child: Actions(
         // Desktop gamepad path: the GamepadService dispatches
         // GamepadButtonIntent here (no gameButton* key events on desktop).
@@ -3911,16 +3910,6 @@ class _HomePageState extends BasePageState<HomePage>
   }
 }
 
-/// 设置 tab 的内容外壳：用 [PopScope] 拦截系统返回键（Android 硬件返回 / 手势返回），
-/// 消费后切回来源 tab（[onReturnToPreviousTab]）而不是让事件冒泡到 home 顶层
-/// [PopScope] 退出 app（BUG-236）。注意：同 route 多个 PopScope 的回调会被**全部
-/// 遍历**、popDisposition 按 OR 聚合（任一 canPop:false 即不真正 pop），没有「内层先收
-/// 到」的顺序保证；故顶层同步 PopScope 在设置 tab 上也会触发，需按当前 tab 自我收窄
-/// （见 [shouldWarnOnExit]，TODO-698）。非设置 tab 不构造此 widget，仍走顶层 PopScope
-/// 的正常退出/同步告警逻辑。
-///
-/// 设置内容默认是 [FushiSettingsContent]；[child] 仅供 widget 测试注入轻量占位以独立
-/// 验证 PopScope 拦截行为（生产路径始终用默认值）。
 /// 玻璃设计系统下首页内容区的实色底。系统窗口材质（Windows 11 Mica / macOS
 /// vibrancy）生效时外壳 scaffold 是半透明的（见 [_HomePageState.build] 的
 /// Theme 包装）——Apple 26 只让导航层（侧栏 / 标签栏）透出背后，内容层永远
@@ -4030,6 +4019,14 @@ class _RenderBottomInsetWhenVisible extends RenderShiftedBox {
   }
 }
 
+/// 设置 tab 的内容外壳：用 [SectionPopScope] 拦截系统返回键（Android 硬件返回 / 手势返回），
+/// 消费后切回来源 tab（[onReturnToPreviousTab]）而不是让事件冒泡到 home 顶层
+/// [PopScope] 退出 app（BUG-236），并经 [RouteBackInterceptScope] 通知顶层同步告警
+/// 退让（不再在顶层按 tab 特判）；`locksModuleRoot: false` 保留设置 tab 横滑切出
+/// 模块的能力（BUG-3351）。
+///
+/// 设置内容默认是 [FushiSettingsContent]；[child] 仅供 widget 测试注入轻量占位以独立
+/// 验证返回拦截行为（生产路径始终用默认值）。
 class HomeSettingsTabContent extends StatelessWidget {
   const HomeSettingsTabContent({
     super.key,
@@ -4045,12 +4042,10 @@ class HomeSettingsTabContent extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return PopScope(
-      canPop: false,
-      onPopInvokedWithResult: (bool didPop, Object? result) {
-        if (didPop) return;
-        onReturnToPreviousTab();
-      },
+    return SectionPopScope(
+      intercepting: true,
+      locksModuleRoot: false,
+      onIntercept: onReturnToPreviousTab,
       child: child ?? const FushiSettingsContent(),
     );
   }
@@ -4060,54 +4055,58 @@ class HomeSettingsTabContent extends StatelessWidget {
 /// 丢下同步退出。
 ///
 /// 同 route 上**所有** [PopScope] 的回调都会被遍历（didPop=false）——只要任何一个
-/// 内层 PopScope 拦了返回（设置 tab 切回来源 tab、查词页有查询时清查询、弹窗栈
-/// 逐层关），这里的回调也会被调用，与同步是否在跑**无关**。所以回调里必须再判一次
-/// [syncing] 的**当前值**（BUG-3305）：原实现只按设置 tab 收窄、没判 syncing，查词页
-/// 有查询时侧滑返回 → 查词页 PopScope 拦下清查询 → 这里照样弹「同步进行中」，
-/// 哪怕同步全关。判据收口在纯函数 [shouldWarnOnExit]。
-class HomeSyncExitScope extends StatelessWidget {
-  const HomeSyncExitScope({
-    required this.isSettingsTab,
-    required this.child,
-    this.syncing,
-    super.key,
-  });
+/// 内层拦截了返回（设置 tab 切回来源 tab、牌组详情回牌组列表、查词页清查询 / 关弹窗、
+/// 多选 / 编辑态退出、媒体服务器嵌套栈退一层等），这里的回调也会被调用。本组件向
+/// 子树提供 [RouteBackInterceptScope] 统一登记所有内层返回拦截者；回调里同时判
+/// [syncing] 当前值（BUG-3305）与是否存在活跃 / 已消费的内层拦截者，判据收口在
+/// 纯函数 [shouldWarnOnExit]。
+class HomeSyncExitScope extends StatefulWidget {
+  const HomeSyncExitScope({required this.child, this.syncing, super.key});
 
-  /// 回调触发那一刻是否在设置 tab（读实时值，不是 build 时的快照）。
-  final bool Function() isSettingsTab;
   final Widget child;
 
   /// 在飞同步标志；生产恒为全局 [syncInProgress]，测试注入自己的 notifier。
   final ValueListenable<bool>? syncing;
 
   @override
+  State<HomeSyncExitScope> createState() => _HomeSyncExitScopeState();
+}
+
+class _HomeSyncExitScopeState extends State<HomeSyncExitScope> {
+  final RouteBackInterceptRegistry _backIntercepts =
+      RouteBackInterceptRegistry();
+
+  @override
   Widget build(BuildContext context) {
-    final ValueListenable<bool> source = syncing ?? syncInProgress;
-    return ValueListenableBuilder<bool>(
-      valueListenable: source,
-      child: child,
-      builder: (BuildContext context, bool active, Widget? child) => PopScope(
-        canPop: !active,
-        onPopInvokedWithResult: (bool didPop, Object? _) async {
-          if (didPop) return;
-          if (!shouldWarnOnExit(
-            syncing: source.value,
-            isSettingsTab: isSettingsTab(),
-          )) {
-            return;
-          }
-          final bool? confirmed = await showAppDialog<bool>(
-            context: context,
-            builder: (BuildContext ctx) => _SyncExitWarningDialog(
-              onCancel: () => Navigator.pop(ctx, false),
-              onExit: () => Navigator.pop(ctx, true),
-            ),
-          );
-          if (confirmed == true && await UserExitGate.confirmExit()) {
-            SystemNavigator.pop();
-          }
-        },
-        child: child!,
+    final ValueListenable<bool> source = widget.syncing ?? syncInProgress;
+    return RouteBackInterceptScope(
+      registry: _backIntercepts,
+      child: ValueListenableBuilder<bool>(
+        valueListenable: source,
+        child: widget.child,
+        builder: (BuildContext context, bool active, Widget? child) => PopScope(
+          canPop: !active,
+          onPopInvokedWithResult: (bool didPop, Object? _) async {
+            if (didPop) return;
+            if (!shouldWarnOnExit(
+              syncing: source.value,
+              innerHandled: _backIntercepts.hasActiveInterceptor,
+            )) {
+              return;
+            }
+            final bool? confirmed = await showAppDialog<bool>(
+              context: context,
+              builder: (BuildContext ctx) => _SyncExitWarningDialog(
+                onCancel: () => Navigator.pop(ctx, false),
+                onExit: () => Navigator.pop(ctx, true),
+              ),
+            );
+            if (confirmed == true && await UserExitGate.confirmExit()) {
+              SystemNavigator.pop();
+            }
+          },
+          child: child!,
+        ),
       ),
     );
   }
