@@ -188,9 +188,9 @@ void main() {
   });
 
   group('BUG-1305 layer3 the copy itself must not contradict behaviour', () {
-    test('collection confirm body is domain-neutral in all 17 locales', () {
+    test('collection confirm body is domain-neutral in all 18 locales', () {
       final List<String> locales = appI18nLocales();
-      expect(locales.length, 17, reason: 'Slang requires all 17 locales');
+      expect(locales.length, 18, reason: 'Slang requires all 18 locales');
 
       for (final String locale in locales) {
         final String? message = appI18nTable(

@@ -33,6 +33,7 @@ void main() {
     'deneysel', // tr
     'thử nghiệm', // vi
     'تجريب', // ar
+    'प्रयोगात्मक', // hi
   ];
 
   // 发布通道名称白名单。
@@ -47,10 +48,10 @@ void main() {
     'update_channel_beta',
   };
 
-  test('17 个语言的 i18n 值里不得出现「实验性」标注', () {
+  test('18 个语言的 i18n 值里不得出现「实验性」标注', () {
     final List<String> locales = appI18nLocales();
-    // 反空转：Slang 要求 17 种语言齐全，扫描面必须真的是这 17 种。
-    expect(locales.length, 17, reason: '应扫到 17 种语言，实际 ${locales.length} 种');
+    // 反空转：Slang 要求 18 种语言齐全，扫描面必须真的是这 18 种。
+    expect(locales.length, 18, reason: '应扫到 18 种语言，实际 ${locales.length} 种');
 
     final List<String> offenders = <String>[];
     for (final String locale in locales) {

@@ -66,7 +66,7 @@ void main() {
 
   test('i18n 源文件无任何跨字幕录制 key', () {
     final List<String> locales = appI18nLocales();
-    expect(locales.length, 17);
+    expect(locales.length, 18);
     for (final String locale in locales) {
       final String content = appI18nText(locale);
       for (final String key in bannedI18nKeys) {

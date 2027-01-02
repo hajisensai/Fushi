@@ -1,7 +1,7 @@
 ; fushi/windows/installer/messages.iss —— 安装器的多语言文案（被 fushi.iss #include）。
 ;
 ; issue #2716：安装器原先只列了 chinesesimplified 一个语言，非中文系统的用户看到的是整屏中文。
-; 现在 [Languages] 覆盖 app 的全部 17 种界面语言，Inno 按系统 UI 语言自动选（fushi.iss 的
+; 现在 [Languages] 覆盖 app 的全部 18 种界面语言，Inno 按系统 UI 语言自动选（fushi.iss 的
 ; LanguageDetectionMethod / ShowLanguageDialog / UsePreviousLanguage 三条），选不中就用列表
 ; 第一项 english。向导自身的文字来自各语言的 .isl；本文件只放**我们自己写的**文字：
 ;   - [Messages]：MD3 页面上改写过的标题 / 说明 / 按钮。每条都带语言前缀——不带前缀的
@@ -40,6 +40,8 @@ dutch.WizardSelectDir=Fushi installeren
 french.WizardSelectDir=Installer Fushi
 
 german.WizardSelectDir=Fushi installieren
+
+hindi.WizardSelectDir=Fushi इंस्टॉल करें
 
 indonesian.WizardSelectDir=Instal Fushi
 
@@ -447,6 +449,55 @@ german.FushiUninstalledKept=Ihre Daten sind noch da. Nach einer Neuinstallation 
 german.FushiUninstalledDeleted=Programm und Daten wurden gelöscht.
 german.FushiUninstalledLeft=Einige Dateien konnten nicht gelöscht werden. Sie können sie hier selbst löschen:
 german.FushiOpenFolder=Ordner öffnen
+
+; ── हिन्दी ────────────────────────────────────────────────────────────
+hindi.FushiUiFont=Nirmala UI
+hindi.FushiStepInstalling=इंस्टॉल हो रहा है
+hindi.FushiInstallLocationLabel=इंस्टॉल स्थान
+hindi.FushiProgIdVideo=Fushi वीडियो
+hindi.FushiProgIdBook=Fushi पुस्तक
+hindi.FushiDataRootLabel=डेटा संग्रहण स्थान
+hindi.FushiLockedHead=Fushi का एक कैप्चर घटक किसी अन्य प्रोग्राम द्वारा उपयोग किया जा रहा है, इसलिए इसे अपडेट नहीं किया जा सकता:
+hindi.FushiLockedBody=Fushi का वॉइस कैप्चर घटक आपके द्वारा चुने गए प्रोग्रामों (गेम या कोई भी विंडो जिससे आपने जोड़ा है) में लोड होता है और उस प्रोग्राम के बंद होने तक लोड रहता है। जिस प्रोग्राम को आपने सबसे हाल में जोड़ा था उसे बंद करें (पहले अपना गेम सहेज लें), फिर यह इंस्टॉलर फिर से चलाएं।
+hindi.FushiLockedNoChange=(कोई फ़ाइल बदली नहीं गई; आपका वर्तमान संस्करण अभी भी काम कर रहा है।)
+hindi.FushiUpdateTitle=Fushi अपडेट करें
+hindi.FushiVersionLine=संस्करण %1
+hindi.FushiUpdateLine=%1 से %2 में अपडेट किया जा रहा है। आपकी लाइब्रेरी और सेटिंग्स वैसी ही रहेंगी।
+hindi.FushiUpdateButton=अपडेट करें
+hindi.FushiFreeSpace=%1 GB खाली
+hindi.FushiMoreOptions=अधिक विकल्प
+hindi.FushiTaskVideo=वीडियो Fushi के साथ खोलें
+hindi.FushiTaskVideoDetail="Open with" में Fushi को जोड़ता है। आपका डिफ़ॉल्ट प्लेयर वही रहेगा।
+hindi.FushiTaskBook=पुस्तकें और कॉमिक्स Fushi के साथ खोलें
+hindi.FushiTaskBookDetail="Open with" में Fushi को जोड़ता है और फ़ोल्डर में कवर दिखाता है।
+hindi.FushiDoneTitle=Fushi इंस्टॉल हो गया है
+hindi.FushiDoneDetail=पहली बार खोलने पर, Fushi शब्दकोश और पुस्तकें आयात करने में आपकी मदद करता है।
+hindi.FushiOpenApp=Fushi खोलें
+hindi.FushiCloseButton=बंद करें
+hindi.FushiLockedTitle=कोई अन्य प्रोग्राम अभी भी Fushi का उपयोग कर रहा है
+hindi.FushiLockedHint=जिन गेम या ऐप्स से आपने हाल ही में टेक्स्ट या आवाज़ कैप्चर की थी, उन्हें बंद करें और फिर से प्रयास करें। पहले अपना गेम सहेज लें।
+hindi.FushiErrProgramDir=इस फ़ोल्डर के लिए एडमिनिस्ट्रेटर अधिकार आवश्यक हैं, और हर अपडेट में भी इनकी ज़रूरत होगी। कृपया कोई अन्य स्थान चुनें।
+hindi.FushiErrDataAbsolute=पूरा पथ दर्ज करें, उदाहरण के लिए D:\FushiData।
+hindi.FushiErrDataOverlap=डेटा और प्रोग्राम के लिए अलग-अलग फ़ोल्डर होने चाहिए, और कोई भी दूसरे के अंदर नहीं हो सकता।
+hindi.FushiErrDataReserved=इस फ़ोल्डर में पहले से ही कोई दस्तावेज़ या सपोर्ट फ़ोल्डर मौजूद है। कृपया कोई खाली फ़ोल्डर चुनें।
+hindi.FushiErrDataWrite=आप इस फ़ोल्डर में लिख नहीं सकते। कृपया कोई अन्य स्थान चुनें।
+hindi.FushiUninstallTitle=Fushi अनइंस्टॉल करें
+hindi.FushiUninstallDetail=यह प्रोग्राम, इसके शॉर्टकट और इसकी "Open with" प्रविष्टियों को हटा देता है।
+hindi.FushiKeepData=मेरा डेटा सुरक्षित रखें
+hindi.FushiKeepDataDetail=आपकी लाइब्रेरी, शब्दकोश, समीक्षा इतिहास और सेटिंग्स सुरक्षित रहेंगी, ताकि दोबारा इंस्टॉल करने पर सब तैयार मिले।
+hindi.FushiDeleteData=मेरा डेटा भी हटाएं
+hindi.FushiDeleteDataDetail=आपकी लाइब्रेरी, शब्दकोश, समीक्षा इतिहास और सेटिंग्स स्थायी रूप से हट जाएंगी। अन्य फ़ोल्डर में मौजूद वीडियो और पुस्तकें सुरक्षित रहेंगी।
+hindi.FushiDeleteShared=उपलब्ध नहीं है: आपकी लाइब्रेरी Documents फ़ोल्डर को अन्य फ़ाइलों के साथ साझा करती है। इसे हटाने के लिए, पहले Fushi में सेटिंग्स → डेटा संग्रहण स्थान से इसे दूसरी जगह ले जाएं।
+hindi.FushiDeleteUnknown=उपलब्ध नहीं है: अभी Fushi के डेटा स्थान की पुष्टि नहीं की जा सकती।
+hindi.FushiUninstallButton=अनइंस्टॉल करें
+hindi.FushiUninstallDeleteButton=अनइंस्टॉल करें और डेटा हटाएं
+hindi.FushiUninstallingTitle=अनइंस्टॉल हो रहा है
+hindi.FushiDeletingData=डेटा हटाया जा रहा है
+hindi.FushiUninstalledTitle=Fushi अनइंस्टॉल हो गया है
+hindi.FushiUninstalledKept=आपका डेटा अभी भी सुरक्षित है। दोबारा इंस्टॉल करने पर Fushi इसे फिर से उपयोग कर लेगा।
+hindi.FushiUninstalledDeleted=प्रोग्राम और आपका डेटा हटा दिया गया है।
+hindi.FushiUninstalledLeft=कुछ फ़ाइलें हटाई नहीं जा सकीं। आप उन्हें यहां से स्वयं हटा सकते हैं:
+hindi.FushiOpenFolder=फ़ोल्डर खोलें
 
 ; ── Bahasa Indonesia ───────────────────────────────────────────────────
 indonesian.FushiStepInstalling=Menginstal

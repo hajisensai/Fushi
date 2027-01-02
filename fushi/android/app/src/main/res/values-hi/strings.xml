@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_continue_label">Fushi जारी रखें</string>
+    <string name="widget_continue_desc">अपनी पिछली पुस्तक, मंगा या वीडियो वहीं से शुरू करें जहाँ छोड़ा था।</string>
+    <string name="widget_shelf_label">Fushi लाइब्रेरी शेल्फ़</string>
+    <string name="widget_shelf_desc">हाल ही में खोली गई सामग्री के कवर।</string>
+    <string name="widget_today_label">Fushi इमर्शन</string>
+    <string name="widget_today_desc">श्रेणी के अनुसार आज का इमर्शन समय, लक्ष्य प्रगति और स्ट्रीक।</string>
+    <string name="widget_srs_label">Fushi समीक्षा</string>
+    <string name="widget_srs_desc">Fushi SRS या AnkiDroid से शेष कार्ड, समीक्षा शॉर्टकट के साथ।</string>
+    <string name="widget_srs_small_label">Fushi शेष कार्ड (छोटा)</string>
+    <string name="widget_srs_small_desc">एक ही सेल में शेष कार्ड और पूरा होने का अनुमानित समय।</string>
+    <string name="widget_week_label">Fushi साप्ताहिक प्रगति</string>
+    <string name="widget_week_desc">साप्ताहिक अध्ययन बार, पिछले सप्ताह से बदलाव और 35-दिन का हीटमैप।</string>
+    <string name="widget_shortcuts_label">Fushi त्वरित क्रियाएं</string>
+    <string name="widget_shortcuts_desc">समीक्षा, पुस्तकें, वीडियो, शब्दकोश, शब्दावली, आँकड़े और सेटिंग्स।</string>
+    <string name="widget_goals_label">Fushi दैनिक लक्ष्य</string>
+    <string name="widget_goals_desc">आपके दैनिक सीखने के लक्ष्यों के लिए प्रगति रिंग।</string>
+    <string name="widget_streak_label">Fushi स्ट्रीक</string>
+    <string name="widget_streak_desc">अध्ययन स्ट्रीक, पिछले सात दिन और मासिक गतिविधि कैलेंडर।</string>
+    <string name="widget_vocab_label">Fushi शब्दावली</string>
+    <string name="widget_vocab_desc">आपकी सहेजी गई शब्दावली से एक शब्द, अगला बटन के साथ।</string>
+    <string name="widget_nowplaying_label">Fushi अभी चल रहा है</string>
+    <string name="widget_nowplaying_desc">कवर, प्रगति और प्लेबैक नियंत्रण के साथ वर्तमान संगीत या ऑडियोबुक।</string>
+    <string name="widget_downloads_label">Fushi डाउनलोड</string>
+    <string name="widget_downloads_desc">कुल प्रगति, गति और शीर्ष कार्यों के साथ सक्रिय डाउनलोड।</string>
+    <string name="widget_on_deck_label">Fushi ऑन डेक</string>
+    <string name="widget_on_deck_desc">आप अपने मीडिया सर्वर पर जो देख या सुन रहे हैं।</string>
+    <string name="widget_anki_missing">AnkiDroid इंस्टॉल नहीं है</string>
+    <string name="widget_anki_unavailable">AnkiDroid अनुपलब्ध है</string>
+    <string name="widget_anki_missing_short">AnkiDroid नहीं है</string>
+    <string name="widget_anki_permission_short">पहुंच की अनुमति दें</string>
+    <string name="widget_anki_unavailable_short">अनुपलब्ध</string>
+    <string name="widget_config_title">विजेट सेटिंग्स</string>
+    <string name="quick_tile_dictionary">शब्दकोश</string>
+</resources>

@@ -39,7 +39,7 @@ void main() {
     final RegExp banned = RegExp(r'\bM3E\b|\bMD3\b|Material Design 3');
     final List<String> hits = <String>[];
     final List<String> locales = appI18nLocales();
-    expect(locales.length, 17);
+    expect(locales.length, 18);
     for (final String locale in locales) {
       appI18nTable(locale).forEach((String key, String value) {
         if (banned.hasMatch(value)) hits.add('$locale: $key');

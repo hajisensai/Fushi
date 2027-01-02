@@ -179,9 +179,9 @@ void main() {
       reason: '页脚必须如实说明这些开关依赖「启用互联」。',
     );
 
-    // 17 个语言文件都得有这个 key（Slang 缺 key 直接编译报错）。
+    // 18 个语言文件都得有这个 key（Slang 缺 key 直接编译报错）。
     final List<String> locales = appI18nLocales();
-    expect(locales.length, 17);
+    expect(locales.length, 18);
     for (final String locale in locales) {
       expect(
         appI18nTable(locale).containsKey('interconnect_upload_section_footer'),

@@ -27,6 +27,7 @@ const List<String> _hanForbiddenLocales = <String>[
   'de',
   'es',
   'fr',
+  'hi',
   'id',
   'it',
   'ko',
