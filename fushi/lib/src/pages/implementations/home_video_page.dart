@@ -118,6 +118,10 @@ import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/media/video/youtube_metadata_backfill.dart';
 import 'package:fushi/src/media/video/scraper/cover_scraper_service.dart';
 import 'package:fushi/src/media/media_cover_service.dart';
+import 'package:fushi_engine/media/cover_file_writer.dart'
+    show publishStagedCoverFile, stagedCoverPath;
+import 'package:fushi_engine/media/video/library/remote_auto_cover.dart'
+    show discardStagedVideoCover;
 import 'package:fushi/src/media/async_file_existence_cache.dart';
 import 'package:fushi_engine/media/video/m3u8_playlist.dart';
 import 'package:fushi_engine/media/video/video_folder_collection_policy.dart';
@@ -4726,66 +4730,82 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       );
     }
     // 封面（先 host 封面、再抽帧）是慢的可选增强，绝不能挡在建行前——否则用户
-    // 「下载完」要等到封面结束才看到视频。这里建行已落库，封面单独落好后再
-    // updateCover 回写并刷新一次（extractVideoCover 内部已吞失败返 null，移动端无
-    // ffmpeg 时留空占位，与本地导入一致）。
-    final VideoScrapeOperationLease? coverLease =
-        VideoScrapeOperationGate.tryEnterOperation();
-    if (coverLease == null) return;
-    try {
-      final bool wroteCover = await VideoCoverMutationGate.runExclusive(
-        () async {
-          final CoverMetaStore? coverMetaStore =
-              await prepareAutoFrameCoverWrite(bookUid);
-          if (coverMetaStore == null) return false;
-          final String? hostCover = await _fetchHostCoverToDisk(
-            client,
-            video,
-            bookUid,
-          );
-          final String? coverPath =
-              hostCover ??
-              await extractVideoCover(videoPath: dest.path, bookUid: bookUid);
-          if (coverPath == null) return false;
-          await widget.repo.updateCover(
-            bookUid,
-            rootRegistry.toStored(coverPath),
-          );
-          return commitAutoFrameCoverWrite(coverMetaStore, bookUid);
-        },
-      );
-      if (wroteCover && mounted) _refresh();
-    } finally {
-      coverLease.release();
-    }
-  }
-
-  /// 把 host 下发的封面（[RemoteVideoInfo.coverUrl]，`/cover` 端点）拉到
-  /// `remote_videos/<uid>.cover.jpg`，返回落盘路径；无 coverUrl / client 不具备
-  /// [RemoteCoverFetcher] 能力 / 拉取失败 / 空响应一律返回 null 让调用方退回抽帧。
-  Future<String?> _fetchHostCoverToDisk(
-    RemoteVideoClient client,
-    RemoteVideoInfo video,
-    String bookUid,
-  ) async {
+    // 「下载完」要等到封面结束才看到视频。这里建行已落库，封面单独落好后再回写并刷新
+    // 一次（extractVideoCover 内部已吞失败返 null，移动端无 ffmpeg 时留空占位，与本地
+    // 导入一致）。host 无封面 / client 不具备 [RemoteCoverFetcher] 能力就直接抽帧。
     final String? coverUrl = video.coverUrl;
     final RemoteCoverFetcher? fetcher = remoteCoverFetcherFor(client);
-    if (coverUrl == null || coverUrl.isEmpty || fetcher == null) return null;
+    await _addDownloadedVideoCover(
+      bookUid: bookUid,
+      videoPath: dest.path,
+      fetchRemote: (File staged) async {
+        if (coverUrl == null || coverUrl.isEmpty || fetcher == null) {
+          return false;
+        }
+        final Uint8List bytes = await fetcher.fetchRemoteCover(coverUrl);
+        if (bytes.isEmpty) return false;
+        await staged.writeAsBytes(bytes, flush: true);
+        return true;
+      },
+    );
+  }
+
+  /// 给刚下载落库的视频补封面：先试远端封面（[fetchRemote] 写进给它的暂存文件，没有就
+  /// 返回 false），拿不到再从视频抽帧。
+  ///
+  /// 联网在 [VideoCoverMutationGate] 外面：那道门是进程级的，手选封面、清封面、刮削都
+  /// 排它，慢请求不能占着。下载完进门重判一次来源准入再发布——下载期间用户手选的封面
+  /// 不会被盖掉。发布经收口（同路径覆盖要驱逐解码缓存，BUG-1118）。
+  Future<void> _addDownloadedVideoCover({
+    required String bookUid,
+    required String videoPath,
+    required Future<bool> Function(File staged) fetchRemote,
+  }) async {
+    final VideoScrapeOperationLease? lease =
+        VideoScrapeOperationGate.tryEnterOperation();
+    if (lease == null) return;
+    File? staged;
     try {
-      final Uint8List bytes = await fetcher.fetchRemoteCover(coverUrl);
-      if (bytes.isEmpty) return null;
-      final File coverDest = await _remoteCoverDestination(bookUid);
-      // 经收口写：bookUid 稳定 ⇒ 同一远端视频重下就是**同路径覆盖**，裸
-      // writeAsBytes 不驱逐解码缓存，重下后照旧画旧封面（BUG-1118 的回归形态）。
-      // applyCoverBytes 把「落稳 rename + 双键 evict」收在一个函数里。
-      await MediaCoverService.applyCoverBytes(
-        bytes: bytes,
-        destPath: coverDest.path,
-      );
-      return coverDest.path;
-    } catch (e) {
-      debugPrint('[home-video] host video cover download failed: $e');
-      return null;
+      if (await prepareAutoFrameCoverWrite(bookUid) == null) return;
+      File? remote;
+      String? remoteDest;
+      try {
+        remoteDest = (await _remoteCoverDestination(bookUid)).path;
+        final File target = staged = File(stagedCoverPath(remoteDest));
+        if (await fetchRemote(target)) remote = target;
+      } catch (e) {
+        debugPrint('[home-video] remote video cover download failed: $e');
+      }
+      final bool wrote = await VideoCoverMutationGate.runExclusive(() async {
+        final CoverMetaStore? store = await prepareAutoFrameCoverWrite(bookUid);
+        if (store == null) return false;
+        String? coverPath;
+        if (remote != null && remoteDest != null) {
+          try {
+            await publishStagedCoverFile(staged: remote, destPath: remoteDest);
+            coverPath = remoteDest;
+          } catch (e) {
+            debugPrint('[home-video] remote video cover rejected: $e');
+          }
+        }
+        coverPath ??= await extractVideoCover(
+          videoPath: videoPath,
+          bookUid: bookUid,
+        );
+        if (coverPath == null) return false;
+        await widget.repo.updateCover(
+          bookUid,
+          rootRegistry.toStored(coverPath),
+        );
+        return commitAutoFrameCoverWrite(store, bookUid);
+      });
+      if (wrote && mounted) _refresh();
+    } finally {
+      try {
+        await discardStagedVideoCover(staged);
+      } finally {
+        lease.release();
+      }
     }
   }
 
@@ -4832,44 +4852,12 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       );
     }
     // 封面：先试云端封面资产（可选，无封面记录返回 false 不抛）；失败/无则本地抽帧兜底。
-    // 与建行解耦（抽帧走 ffmpeg 慢，绝不挡建行落库），抽好后 updateCover 回写并刷新一次。
-    final VideoScrapeOperationLease? coverLease =
-        VideoScrapeOperationGate.tryEnterOperation();
-    if (coverLease == null) return;
-    try {
-      final bool wroteCover = await VideoCoverMutationGate.runExclusive(
-        () async {
-          final CoverMetaStore? coverMetaStore =
-              await prepareAutoFrameCoverWrite(bookUid);
-          if (coverMetaStore == null) return false;
-          try {
-            final File coverDest = await _remoteCoverDestination(bookUid);
-            if (await cloud.getRemoteVideoCover(bookUid, coverDest)) {
-              await widget.repo.updateCover(
-                bookUid,
-                rootRegistry.toStored(coverDest.path),
-              );
-              return await commitAutoFrameCoverWrite(coverMetaStore, bookUid);
-            }
-          } catch (e) {
-            debugPrint('[home-video] cloud video cover download failed: $e');
-          }
-          final String? coverPath = await extractVideoCover(
-            videoPath: dest.path,
-            bookUid: bookUid,
-          );
-          if (coverPath == null) return false;
-          await widget.repo.updateCover(
-            bookUid,
-            rootRegistry.toStored(coverPath),
-          );
-          return commitAutoFrameCoverWrite(coverMetaStore, bookUid);
-        },
-      );
-      if (wroteCover && mounted) _refresh();
-    } finally {
-      coverLease.release();
-    }
+    // 与建行解耦（抽帧走 ffmpeg 慢，绝不挡建行落库）。
+    await _addDownloadedVideoCover(
+      bookUid: bookUid,
+      videoPath: dest.path,
+      fetchRemote: (File staged) => cloud.getRemoteVideoCover(bookUid, staged),
+    );
   }
 
   /// 云视频封面下载落点：`<documents>/remote_videos/<safeUid>.cover.jpg`（与视频落点

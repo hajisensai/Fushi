@@ -70,9 +70,15 @@ Future<File?> stageRemoteVideoCover({
   return null;
 }
 
-/// 删掉没发布的暂存封面（已发布的早已改名走，这里什么都不做）。
+/// 删掉没发布的暂存封面（已发布的早已改名走，这里什么都不做）。只是清理：删不掉
+/// （Windows 上杀毒、索引正占着它）只记日志，不改变调用方已经得到的结果。
 Future<void> discardStagedVideoCover(File? staged) async {
-  if (staged != null && await staged.exists()) await staged.delete();
+  if (staged == null) return;
+  try {
+    if (await staged.exists()) await staged.delete();
+  } on FileSystemException catch (error) {
+    engineLog.logDiagnostic('RemoteAutoCover.discard', '$error');
+  }
 }
 
 /// 给 [bookUid] 补一张远端封面。[stillWanted] 看当前行是否还是要补的那条（例如地址没变）。
@@ -139,7 +145,10 @@ Future<RemoteAutoCoverResult> downloadAndCommitAutoVideoCover(
       return RemoteAutoCoverResult.written;
     });
   } finally {
-    await discardStagedVideoCover(staged);
-    lease.release();
+    try {
+      await discardStagedVideoCover(staged);
+    } finally {
+      lease.release();
+    }
   }
 }

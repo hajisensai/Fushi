@@ -688,6 +688,40 @@ void main() {
       );
     });
 
+    test('暂存封面删不掉（被别的进程占用）：不抛错、不中断，操作门照常放开', () async {
+      await seedPlaceholder(0);
+      RandomAccessFile? held;
+      try {
+        await downloadAndCommitAutoVideoCover(
+          db,
+          bookUid: uidAt(0),
+          coverUrls: <String>['https://i.ytimg.com/vi/x/mqdefault.jpg'],
+          coversDir: coversDir,
+          stillWanted: (VideoBookRow _) => true,
+          download:
+              ({required String coverUrl, required String outputPath}) async {
+                await File(outputPath).writeAsBytes(_fakeJpegBytes());
+                // Windows：开着的文件改不了名也删不掉；POSIX：目录只读时同样。
+                if (Platform.isWindows) {
+                  held = await File(outputPath).open();
+                } else {
+                  Process.runSync('chmod', <String>['555', coversDir.path]);
+                }
+                return outputPath;
+              },
+        );
+      } finally {
+        await held?.close();
+        if (!Platform.isWindows) {
+          Process.runSync('chmod', <String>['755', coversDir.path]);
+        }
+      }
+      final VideoScrapeOperationLease? maintenance =
+          VideoScrapeOperationGate.tryEnterMaintenance();
+      expect(maintenance, isNotNull, reason: '普通 lease 没还，清理刮削资料永远进不去');
+      maintenance!.release();
+    });
+
     test('部分成功（标题成功、封面下载失败）：立即保留标题并进入冷却，过冷却后只补封面', () async {
       const String uid = 'video/stream/yt:dQw4w9WgXcQ';
       const String url = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ';
