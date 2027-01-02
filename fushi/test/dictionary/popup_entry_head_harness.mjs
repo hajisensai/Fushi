@@ -381,6 +381,19 @@ return { r, inMenu, down: down[0], closed, open: !!menu(), out };`, (r) => {
   eq(r.out, ['content', null], '向下回正文');
 });
 
+// 吸住的词典名底色与词条头同宽，文字不因此挪位。
+for (const [name, cols] of [['one', 1], ['three', 3]]) for (const cls of ['fushi-m3e', 'fushi-apple', 'eink']) {
+  add('stuck-label-width-' + name + '-' + cls, { cls, width: cols > 1 ? 760 : 412, setup: "document.documentElement.style.setProperty('--dict-columns', '" + cols + "');" }, `
+await ready(3); await scrollY(150); const head = box(active());
+const labels = [...entries()[0].querySelectorAll('.dict-label.fushi-stuck')]; const b = labels.map(box);
+return { n: labels.length, left: Math.min(...b.map((x) => x.l)) - head.l, right: head.r - Math.max(...b.map((x) => x.r)),
+  shift: labels.map((l) => box(l.querySelector('.dict-name')).l - box(l.parentNode).l), over: scroller().scrollWidth - scroller().clientWidth, errors: w.__errors };`, (r) => {
+    eq([r.n, r.left, r.right], [cols, 0, 0], '底色铺满整行');
+    eq(r.shift, Array(cols).fill(0), '词典名仍与释义对齐');
+    eq([r.over, r.errors], [0, []], '不撑出横向滚动');
+  });
+}
+
 add('columns', { width: 760, setup: "document.documentElement.style.setProperty('--dict-columns', '3');" }, `
 await ready(3); const g = [...entries()[0].querySelectorAll('.glossary-group')]; const body = g[0].parentNode;
 const b = g.map(box); w.scrollTo(0, 150); await sleep(120);

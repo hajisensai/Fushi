@@ -4442,6 +4442,10 @@ html.fushi-touch .dict-label {
     position: sticky;
     top: calc(var(--fushi-nav-row, 0px) + var(--fushi-sticky-top, 0px) + var(--fushi-head-height));
     z-index: 3;
+    /* 吸住后的底色要和上面的词条头一样宽：盒子伸到弹窗边，文字位置不变。分栏时伸进栏间空白
+       （24px），够不到邻栏的字。 */
+    margin-inline: calc(-1 * var(--fushi-inset));
+    padding-inline: var(--fushi-inset);
 }
 
 .glossary-section > .category-body > .glossary-group > .dict-label.fushi-stuck {
