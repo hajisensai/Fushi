@@ -298,13 +298,13 @@ GateLockHolder? _readLedger(File ledger) {
 /// Asynchronous: a built app is gigabytes to delete, and the process that
 /// does it may be answering others meanwhile (cloud_itest.dart).
 Future<bool> removeOwnedWorktree(String root, String path) async {
-  await Process.run('git', <String>[
-    'worktree',
-    'remove',
-    '--force',
-    '--force',
-    path,
-  ], workingDirectory: root);
+  await Process.run(
+    'git',
+    <String>['worktree', 'remove', '--force', '--force', path],
+    workingDirectory: root,
+    stdoutEncoding: utf8,
+    stderrEncoding: utf8,
+  );
   final Directory d = Directory(path);
   if (d.existsSync()) {
     try {
@@ -313,9 +313,12 @@ Future<bool> removeOwnedWorktree(String root, String path) async {
       stderr.writeln('local_gate: could not remove $path: ${e.message}');
     }
   }
-  await Process.run('git', <String>[
-    'worktree',
-    'prune',
-  ], workingDirectory: root);
+  await Process.run(
+    'git',
+    <String>['worktree', 'prune'],
+    workingDirectory: root,
+    stdoutEncoding: utf8,
+    stderrEncoding: utf8,
+  );
   return !d.existsSync();
 }

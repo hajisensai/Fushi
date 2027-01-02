@@ -443,14 +443,19 @@ Future<String?> heavyWorkingTree(
 }) async {
   File? copy;
   try {
-    final ProcessResult where = await Process.run('git', <String>[
-      '-C',
-      checkout,
-      'rev-parse',
-      '--path-format=absolute',
-      '--git-path',
-      'index',
-    ]);
+    final ProcessResult where = await Process.run(
+      'git',
+      <String>[
+        '-C',
+        checkout,
+        'rev-parse',
+        '--path-format=absolute',
+        '--git-path',
+        'index',
+      ],
+      stdoutEncoding: utf8,
+      stderrEncoding: utf8,
+    );
     if (where.exitCode != 0) return null;
     final File index = File((where.stdout as String).trim());
     scratch.createSync(recursive: true);
@@ -473,20 +478,21 @@ Future<String?> heavyWorkingTree(
       // Never wait on / take the checkout's own index lock.
       'GIT_OPTIONAL_LOCKS': '0',
     };
-    final ProcessResult add = await Process.run('git', <String>[
-      '-C',
-      checkout,
-      'add',
-      '-A',
-      '--',
-      '.',
-    ], environment: env);
+    final ProcessResult add = await Process.run(
+      'git',
+      <String>['-C', checkout, 'add', '-A', '--', '.'],
+      environment: env,
+      stdoutEncoding: utf8,
+      stderrEncoding: utf8,
+    );
     if (add.exitCode != 0) return null;
-    final ProcessResult tree = await Process.run('git', <String>[
-      '-C',
-      checkout,
-      'write-tree',
-    ], environment: env);
+    final ProcessResult tree = await Process.run(
+      'git',
+      <String>['-C', checkout, 'write-tree'],
+      environment: env,
+      stdoutEncoding: utf8,
+      stderrEncoding: utf8,
+    );
     if (tree.exitCode != 0) return null;
     final String sha = (tree.stdout as String).trim();
     return RegExp(r'^[0-9a-f]{40,64}$').hasMatch(sha) ? sha : null;
@@ -509,17 +515,22 @@ Future<List<String>> heavyChangedFiles(
   String after,
 ) async {
   try {
-    final ProcessResult r = await Process.run('git', <String>[
-      '-C',
-      checkout,
-      'diff-tree',
-      '--no-commit-id',
-      '--name-only',
-      '-r',
-      '-z',
-      before,
-      after,
-    ], stdoutEncoding: utf8);
+    final ProcessResult r = await Process.run(
+      'git',
+      <String>[
+        '-C',
+        checkout,
+        'diff-tree',
+        '--no-commit-id',
+        '--name-only',
+        '-r',
+        '-z',
+        before,
+        after,
+      ],
+      stdoutEncoding: utf8,
+      stderrEncoding: utf8,
+    );
     if (r.exitCode != 0) return const <String>[];
     return <String>[
       for (final String p in '${r.stdout}'.split('\x00'))

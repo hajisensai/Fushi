@@ -163,22 +163,19 @@ class CheckoutContent {
 
   static Future<CheckoutContent?> readCheckout(String root, String tree) async {
     final String checkout = _normalRoot(Directory(root).absolute.path);
-    final ProcessResult r = await Process.run('git', <String>[
-      '-C',
-      root,
-      'ls-tree',
-      '-r',
-      '-t',
-      '-z',
-      '--full-tree',
-      tree,
-    ], stdoutEncoding: utf8);
+    final ProcessResult r = await Process.run(
+      'git',
+      <String>['-C', root, 'ls-tree', '-r', '-t', '-z', '--full-tree', tree],
+      stdoutEncoding: utf8,
+      stderrEncoding: utf8,
+    );
     if (r.exitCode != 0) return null;
     final ProcessResult i = await Process.run(
       'git',
       <String>['ls-files', '-s', '-z'],
       workingDirectory: root,
       stdoutEncoding: utf8,
+      stderrEncoding: utf8,
     );
     if (i.exitCode != 0) return null;
     return CheckoutContent.parse(

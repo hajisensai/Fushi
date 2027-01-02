@@ -636,18 +636,23 @@ TextMergeResult gitMergeFileText(String base, String ours, String theirs) {
     final File o = File('${tmp.path}/base')..writeAsStringSync(base);
     final File a = File('${tmp.path}/ours')..writeAsStringSync(ours);
     final File b = File('${tmp.path}/theirs')..writeAsStringSync(theirs);
-    final ProcessResult r = Process.runSync('git', <String>[
-      'merge-file',
-      '-L',
-      'ours',
-      '-L',
-      'base',
-      '-L',
-      'theirs',
-      a.path,
-      o.path,
-      b.path,
-    ]);
+    final ProcessResult r = Process.runSync(
+      'git',
+      <String>[
+        'merge-file',
+        '-L',
+        'ours',
+        '-L',
+        'base',
+        '-L',
+        'theirs',
+        a.path,
+        o.path,
+        b.path,
+      ],
+      stdoutEncoding: utf8,
+      stderrEncoding: utf8,
+    );
     if (r.exitCode < 0) {
       throw BugToolError('git merge-file 失败：${r.stderr}');
     }
@@ -677,18 +682,23 @@ int cmdMergeIndex(List<String> args) {
   );
   if (result == null) {
     logWarn('bug 索引合并：有一边拆不开（缺 marker / 已带冲突标记），退回按行合并');
-    final ProcessResult r = Process.runSync('git', <String>[
-      'merge-file',
-      '-L',
-      'ours',
-      '-L',
-      'base',
-      '-L',
-      'theirs',
-      args[1],
-      args[0],
-      args[2],
-    ]);
+    final ProcessResult r = Process.runSync(
+      'git',
+      <String>[
+        'merge-file',
+        '-L',
+        'ours',
+        '-L',
+        'base',
+        '-L',
+        'theirs',
+        args[1],
+        args[0],
+        args[2],
+      ],
+      stdoutEncoding: utf8,
+      stderrEncoding: utf8,
+    );
     return r.exitCode == 0 ? 0 : 1;
   }
   final String eol = ours.contains('\r\n') ? '\r\n' : '\n';

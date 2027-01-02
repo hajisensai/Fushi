@@ -50,7 +50,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../test_flow/git_objects.dart'
-    show gitObjectsDirOf, gitObjectsEnvironment;
+    show gitAlternateObjectsEnvironment, gitObjectsDirOf, gitObjectsEnvironment;
 import '../test_flow/heavy_project_ops.dart' show kCloudGuestPackages;
 import '../test_flow/step_processes.dart' show StepProcesses;
 import 'sched_proc.dart' show collectDistProcess;
@@ -703,7 +703,7 @@ class CloudBox {
           ..._env,
           'GIT_INDEX_FILE': ?index,
           if (objects != null) ...gitObjectsEnvironment(objects),
-          'GIT_ALTERNATE_OBJECT_DIRECTORIES': ?lent,
+          if (lent != null) ...gitAlternateObjectsEnvironment(lent),
         },
       );
     } on ProcessException catch (e) {
@@ -1011,27 +1011,52 @@ class CloudBox {
     String? from,
     String? at,
     String? kept,
-    List<String> options = const <String>[],
+    bool partial = false,
     Duration? within,
     Future<void>? stop,
   }) async {
     final String ref =
         '$_takes/${DateTime.now().millisecondsSinceEpoch}/$pid-${_taken++}';
     // Every push has its own commit without a parent: there is no history to
-    // leave out.
-    await git(
-      <String>[
-        'fetch',
-        '--quiet',
-        '--no-tags',
-        ...options,
-        from ?? remote,
-        '+refs/heads/$branch:$ref',
-      ],
-      at: at,
-      within: within,
-      stop: stop,
-    );
+    // leave out. For a partial fetch, supply the promisor config via `-c` so
+    // concurrent `git fetch --filter=blob:none` calls never race to lock and
+    // rewrite the shared repository's `config` file.
+    if (partial) {
+      await git(
+        <String>[
+          '-c',
+          'remote.origin.url=${from ?? remote}',
+          '-c',
+          'remote.origin.promisor=true',
+          '-c',
+          'remote.origin.partialclonefilter=blob:none',
+          'fetch',
+          '--quiet',
+          '--no-tags',
+          '--no-write-fetch-head',
+          '--recurse-submodules=no',
+          '--filter=blob:none',
+          'origin',
+          '+refs/heads/$branch:$ref',
+        ],
+        at: at,
+        within: within,
+        stop: stop,
+      );
+    } else {
+      await git(
+        <String>[
+          'fetch',
+          '--quiet',
+          '--no-tags',
+          from ?? remote,
+          '+refs/heads/$branch:$ref',
+        ],
+        at: at,
+        within: within,
+        stop: stop,
+      );
+    }
     try {
       return await use(ref);
     } finally {
@@ -1484,8 +1509,7 @@ class CloudBox {
     final Map<String, String> tips = _snapshotTips(branch, all);
     final String dir = '$repo-bases';
     final String objects = '${Directory(dir).absolute.path}/objects';
-    // git reads a list there, with this between its entries.
-    if (tips.isEmpty || objects.contains(Platform.isWindows ? ';' : ':')) {
+    if (tips.isEmpty) {
       return null;
     }
     try {
@@ -1505,11 +1529,7 @@ class CloudBox {
         )).trim(),
         at: dir,
         kept: 'refs/heads/base',
-        options: const <String>[
-          '--no-write-fetch-head',
-          '--recurse-submodules=no',
-          '--filter=blob:none',
-        ],
+        partial: true,
         within: left(),
         stop: stop,
       );

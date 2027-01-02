@@ -19,6 +19,7 @@
 //     app to use here.
 // Everything else (builds whose output is used here, integration test
 // launches, `--update-goldens`, sharding / file reporters) stays here.
+import 'dart:convert';
 import 'dart:io';
 
 import '../sched/sched_work.dart';
@@ -154,22 +155,27 @@ List<String> heavyEnvReadHere(
 /// themselves. A checkout git cannot search counts as mentioning it: a run
 /// that stays here is slower, one that lost its variable is wrong.
 bool heavySourcesRead(String root, String name) {
-  final ProcessResult r = Process.runSync('git', <String>[
-    '-C',
-    root,
-    'grep',
-    '-qwF',
-    '--untracked',
-    '-e',
-    name,
-    '--',
-    'fushi/test',
-    'fushi/lib',
-    'packages',
-    'native',
-    ':(exclude)fushi/test/tools',
-    ':(exclude)*.md',
-  ]);
+  final ProcessResult r = Process.runSync(
+    'git',
+    <String>[
+      '-C',
+      root,
+      'grep',
+      '-qwF',
+      '--untracked',
+      '-e',
+      name,
+      '--',
+      'fushi/test',
+      'fushi/lib',
+      'packages',
+      'native',
+      ':(exclude)fushi/test/tools',
+      ':(exclude)*.md',
+    ],
+    stdoutEncoding: utf8,
+    stderrEncoding: utf8,
+  );
   return r.exitCode != 1;
 }
 

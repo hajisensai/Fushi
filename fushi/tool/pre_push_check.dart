@@ -1275,12 +1275,13 @@ String? _mergeBase(String root, String? base) {
       'upstream/develop',
       'origin/develop',
     ]) {
-      final ProcessResult r = Process.runSync('git', <String>[
-        'rev-parse',
-        '--verify',
-        '--quiet',
-        candidate,
-      ], workingDirectory: root);
+      final ProcessResult r = Process.runSync(
+        'git',
+        <String>['rev-parse', '--verify', '--quiet', candidate],
+        workingDirectory: root,
+        stdoutEncoding: utf8,
+        stderrEncoding: utf8,
+      );
       if (r.exitCode == 0) {
         ref = candidate;
         break;
@@ -1288,11 +1289,13 @@ String? _mergeBase(String root, String? base) {
     }
   }
   if (ref == null) return null;
-  final ProcessResult mb = Process.runSync('git', <String>[
-    'merge-base',
-    'HEAD',
-    ref,
-  ], workingDirectory: root);
+  final ProcessResult mb = Process.runSync(
+    'git',
+    <String>['merge-base', 'HEAD', ref],
+    workingDirectory: root,
+    stdoutEncoding: utf8,
+    stderrEncoding: utf8,
+  );
   return mb.exitCode == 0 ? (mb.stdout as String).trim() : null;
 }
 
@@ -1368,11 +1371,13 @@ List<String> _changedFromGit(String root, String? base) {
   } on ProcessException catch (e) {
     _fail('git diff against the merge base $mergeBase failed: ${e.message}');
   }
-  final ProcessResult untracked = Process.runSync('git', <String>[
-    'ls-files',
-    '--others',
-    '--exclude-standard',
-  ], workingDirectory: root);
+  final ProcessResult untracked = Process.runSync(
+    'git',
+    <String>['ls-files', '--others', '--exclude-standard'],
+    workingDirectory: root,
+    stdoutEncoding: utf8,
+    stderrEncoding: utf8,
+  );
   return <String>[
     ...diff,
     ...(untracked.stdout as String).split(RegExp(r'\r?\n')),
