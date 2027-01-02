@@ -2520,8 +2520,14 @@ void FlutterWindow::RegisterGalHookTextChannel() {
   // （BUG-1479），两个窗口都抢置顶带最顶就会互相顶掉、卡片周期性闪到浮窗底下。
   // 有可见卡片时正文窗插在卡片正下方，仍在全屏游戏之上。
   gal_hook_text_window_->SetTopmostCeilingProvider([this]() -> HWND {
-    return global_lookup_window_ != nullptr
-               ? global_lookup_window_->TopmostCeilingHandle()
+    if (global_lookup_window_ != nullptr) {
+      if (const HWND ceiling = global_lookup_window_->TopmostCeilingHandle();
+          ceiling != nullptr) {
+        return ceiling;
+      }
+    }
+    return gal_lookup_card_window_ != nullptr
+               ? gal_lookup_card_window_->TopmostCeilingHandle()
                : nullptr;
   });
   attached_text_surface_window_ =
