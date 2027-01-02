@@ -183,8 +183,22 @@ void main() {
       "github.ref == 'refs/heads/develop'",
     ]) {
       expect(save['if'], contains(condition));
+    }
+    for (final String condition in <String>[
+      "github.event_name != 'pull_request'",
+      "github.ref == 'refs/heads/develop'",
+    ]) {
       expect(step('stage')['if'], contains(condition));
     }
+    // 调试版暂停时上面那个写入者整段跳过，预热的这个照写，两边是同一条。
+    final YamlMap warm = workflowDirectSteps(
+      'actions-cache-warm.yml',
+      'android-arm64-libs',
+    ).namedStep('Save verified develop Android arm64 libraries');
+    expect(warm['uses'], save['uses']);
+    expect(warm['with']['path'], restore['with']['path']);
+    expect(warm['with']['key'], r'${{ steps.libs.outputs.arm64-key }}');
+    expect(warm['if'], contains("github.ref == 'refs/heads/develop'"));
     expect(save['if'], contains("steps.native_build.outcome == 'success'"));
     expect(
       workflowDirectSteps(

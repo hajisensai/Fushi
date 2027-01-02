@@ -11,7 +11,10 @@ prints one JSON object:
   state     passed: the commit has the status `release-gate` or `release-static`, or a run of
                     GitHub ran the whole suite green on this very content (ci_reuse_pr_results.py)
             red:    a part of release.yml's tests or its build failed on this commit and was green
-                    in no run of it: the release could not go out
+                    in no run of it: the release could not go out. Of a release that was started by
+                    hand only the analysis counts, which says the same every time: the rest may have
+                    been the machine's doing, and such a run cannot be run again (its other half was
+                    cancelled, its `ship-` tag is deleted), only started anew -- which is what asks
             open:   neither
   analysis  true: the analysis is green already, only the guards are not known
   why       for a person; names what is red
@@ -42,6 +45,7 @@ def reds(api: reuse.Api, repo: str, sha: str) -> List[str]:
     bad: Dict[str, str] = {}
     good = set()
     for run in reuse.release_runs(api, repo, sha):
+        by_hand = run["event"] == "workflow_dispatch"
         for job in reuse.jobs_of(api, repo, run["id"]):
             name = job["name"]
             if not PART.match(name):
@@ -50,6 +54,8 @@ def reds(api: reuse.Api, repo: str, sha: str) -> List[str]:
                 good.add(name)
             elif job["conclusion"] in ("failure", "timed_out") and name not in bad:
                 steps = [s["name"] for s in job["steps"] if s["conclusion"] in ("failure", "timed_out")]
+                if by_hand and not set(steps) & set(reuse.ANALYSIS_STEPS):
+                    continue
                 bad[name] = f"{name}: {', '.join(steps) or job['conclusion']} ({job['html_url']})"
     return [line for name, line in bad.items() if name not in good]
 

@@ -53,7 +53,8 @@ develop 那条被驱逐，下一个 PR run 就 miss 并在自己的 PR 桶里存
 - **每个只读缓存都要有 develop 上的写入者**（BUG-6904）：PR 只读得到自己的桶和 develop 的桶，写入者若只在
   pull_request 上跑，别的 PR 永远 miss，而步骤照样是绿的。守卫 `fushi/test/build/workflow_cache_develop_writer_guard_test.dart`
   把每个 `actions/cache/restore` 与带 `save-if` 的 rust-cache 展开成「平台 + path + key」，要求某个 develop push / schedule 会跑的
-  workflow 写同一条。小件的写入者放 `actions-cache-warm.yml`：每次 develop push 加每小时一次，命中只是一次还原，被驱逐了就补回。
+  workflow 写同一条；写入者不能只在被仓库变量关掉的 job 里（调试版暂停时的 `release.yml` build），存量两条列在守卫里只减不增。小件的写入者放 `actions-cache-warm.yml`：每次 develop push 加每小时一次，命中只是一次还原，被驱逐了就补回。
+  PR 的 R8 校验要的 Android arm64 原生库也由它写（2027-01-02：调试版暂停后没人写，6 次抽样每次都从头编 9～15 分钟）；键认 NDK 与钉死的 Rust，不认镜像版本号。
 - **RWKV 权重**（约 13 MB）一律先 `uses: ./.github/actions/rwkv-weights-cache` 再跑 `fetch_model.sh`：key 是 `fetch_model.sh` 的内容哈希，只有
   `actions-cache-warm.yml` 传 `seed: 'true'` 写缓存，其余只读。权重没有再分发许可，只能放 Actions 缓存，不许进 artifact / release / 仓库
   （`native/fushi_rwkv/UPSTREAM.md`「小模型权重的许可」）。

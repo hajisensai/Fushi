@@ -18,9 +18,11 @@ def digest(value):
 
 
 def plan(root, env):
-    # Unidentified runner/toolchain: compile normally without reading or writing.
-    identity = {k: env.get(k) for k in ("ImageOS", "ImageVersion", "RUNNER_ARCH",
-                                        "ANDROID_NDK_LATEST_HOME")}
+    # Unidentified runner/toolchain: compile normally without reading or writing. What compiles
+    # these libraries is the NDK (its revision below) and the pinned Rust, not the image's own
+    # compilers, so the image version is not in the key: hosted runners hand out two of them side
+    # by side for days, and the reader then misses what the writer saved on the other.
+    identity = {k: env.get(k) for k in ("ImageOS", "RUNNER_ARCH", "ANDROID_NDK_LATEST_HOME")}
     if not all(identity.values()):
         return None
     ndk = Path(identity["ANDROID_NDK_LATEST_HOME"]) / "source.properties"
@@ -36,7 +38,7 @@ def plan(root, env):
         "tool/native_crates.py", "native/crates.json", "rust-toolchain.toml",
         ".cargo", "tool/vendored_binaries.json",
     ], strict=False)
-    prefix = "android-arm64-v1-" + digest(identity) + "-"
+    prefix = "android-arm64-v2-" + digest(identity) + "-"
     crates = registry.load(root)
     entries = {}
     for crate in registry.select(crates, android_local=True):

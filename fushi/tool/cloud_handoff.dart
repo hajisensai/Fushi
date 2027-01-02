@@ -469,8 +469,8 @@ class HandoffServer {
   final SessionQueue? queue;
   final Stopwatch _sinceDesk = Stopwatch();
 
-  /// The last of each: the gates one after another, the integration tests,
-  /// and everything else.
+  /// The last of each: the gates one after another, the integration tests, the
+  /// releases, and everything else.
   final Map<String, Future<void>> _lanes = <String, Future<void>>{};
 
   /// How many of them are not over.
@@ -615,7 +615,10 @@ class HandoffServer {
   }
 
   void _begin(String desk, HandoffAsk ask) {
-    final String lane = ask.op == 'gate' || ask.op == 'itest' ? ask.op : '';
+    // What runs tests first. A release does when nobody has said yet that its
+    // commit is green (cloud_release.dart `check`): half an hour, and whoever
+    // goes through the feedback waits six minutes ([kHandoffAnswerWait]).
+    final String lane = kHandoffOwnerAllows.containsKey(ask.op) ? ask.op : '';
     _open++;
     _lanes[lane] = (_lanes[lane] ?? Future<void>.value())
         .then((_) => _do(desk, ask))

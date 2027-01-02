@@ -239,6 +239,10 @@ const Map<String, CiPlacement> kCiJobPlacement = <String, CiPlacement>{
     CiHosted.run,
     '写 Actions 缓存',
   ),
+  'actions-cache-warm.yml/android-arm64-libs': CiPlacement.hosted(
+    CiHosted.run,
+    '写 Actions 缓存',
+  ),
   'native-cache-warm.yml/changes': CiPlacement.hosted(
     CiHosted.run,
     '定本次跑哪些 job',

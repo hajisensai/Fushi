@@ -294,7 +294,7 @@ dispatch 只收分支或标签，run 里每次检出也按那个名字取，所�
    云端会话没有 Actions 写权限，用 `fushi-handoff release beta`（或 `formal`），由主人的电脑代触发，走的是同一段代码，见 [cloud-units.md](cloud-units.md#发版-release)。不要直接敲 `gh workflow run` 发 beta / formal：那样不会先查下面这一步。
 
    **发版前先过静态检查**（2027-01-02）：触发之前先要到这个提交的静态检查（analyze、独立包 analyze）和目录枚举型守卫的结论，没过就什么都不触发、也不暂停调试版，直接说哪条红。起因是 2027-01-01 两轮测试版等了约半小时才报红，一轮漏登记、一轮静态检查没过。
-   - 先问 GitHub（`tool/release_static.py`）：已有凭证 `release-gate` 或 `release-static`、或同一内容的全量已跑绿，直接过；`release.yml` 的某个测试 / 构建 job 在这个提交上红过而没有哪轮绿过，直接拒绝（是机器的问题就重跑那个 job）。
+   - 先问 GitHub（`tool/release_static.py`）：已有凭证 `release-gate` 或 `release-static`、或同一内容的全量已跑绿，直接过；`release.yml` 的某个测试 / 构建 job 在这个提交的 push 那轮红过而没有哪轮绿过，直接拒绝（是机器的问题就重跑那个 job）。手动发的那轮只看静态检查红没红：别的片可能是偶发红，而那轮重跑不了（另一半已撤、`ship-` 标签会删），只能再叫一次发版，所以照下一条把守卫查一遍就放行。
    - 都没有才在自己的机器上跑（`dart tool/local_gate.dart --release-static=<提交>`，经调度器），红的守卫再按 GitHub 的跑法复跑一次，只在自家机器上红的不拦。绿了写提交状态 `release-static`，下次不重跑；它只省这一步，不能代替 `release-gate`。
    - 没查出来（没机器、跑到一半断了）也不触发，说明写「NOT KNOWN」，再叫一次即可。
    - 检查期间 `develop` 又合了别的，发的仍是查过的那个提交（打 `ship-` 标签触发）。
