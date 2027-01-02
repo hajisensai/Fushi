@@ -30,6 +30,8 @@ import 'package:fushi/src/second_screen/companion/companion_protocol.dart';
 import 'package:fushi/src/second_screen/companion/modules/library_companion_schema.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart'
     show FushiIconButton;
+import 'package:fushi/src/utils/components/section_swipe_navigator.dart';
+import 'package:fushi/src/utils/components/section_tab_order.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_music/music_plugin_host.dart';
 import 'package:material_ui/material_ui.dart';
@@ -193,6 +195,59 @@ void main() {
       musicLibrarySectionGroupOf(MusicLibrarySection.albums),
       LibrarySectionGroup.library,
     );
+  });
+
+  testWidgets('曲库改序立即同步横滑，只有新首项向外滑才交给外壳', (WidgetTester tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1400, 900);
+    addTearDown(tester.view.reset);
+    final FushiDatabase db = await _seed();
+    addTearDown(db.close);
+    // 「在线 › 来源」读音源顺序与开关的偏好：与真机一样，音乐页出现时偏好已就绪。
+    final PreferencesRepository prefs = PreferencesRepository(db);
+    await tester.runAsync(prefs.loadFromDb);
+    final AppModel app = AppModel(testPlatformServices())
+      ..wireDatabaseForTesting(db)
+      ..wirePreferencesForTesting(prefs)
+      ..musicHost.wireMusicPluginManagerForTesting(_noPlugins());
+    final PrefsSectionTabOrderStore store = PrefsSectionTabOrderStore(prefs);
+    final List<bool> overflow = <bool>[];
+    await _pump(
+      tester,
+      app,
+      SectionTabOrderScope(
+        store: store,
+        child: SectionSwipeOverflowScope(
+          onOverflow: ({required bool forward}) => overflow.add(forward),
+          child: const MusicLibraryPage(),
+        ),
+      ),
+    );
+    final Finder navigator = find.byType(
+      SectionSwipeNavigator<MusicLibrarySection>,
+    );
+    SectionSwipeNavigator<MusicLibrarySection> nav() =>
+        tester.widget(navigator);
+    final MusicLibrarySection first = nav().selected;
+    final MusicLibrarySection second = nav().sections.firstWhere(
+      (MusicLibrarySection s) =>
+          s != first &&
+          musicLibrarySectionGroupOf(s) == LibrarySectionGroup.library,
+    );
+    await tester.runAsync(
+      () => store.write('music-library', <String>['$second', '$first']),
+    );
+    await tester.pumpAndSettle();
+    expect(nav().sections.take(2), <MusicLibrarySection>[second, first]);
+    await tester.drag(navigator, const Offset(300, 0));
+    await tester.pumpAndSettle();
+    expect(nav().selected, second);
+    expect(overflow, isEmpty);
+    await tester.drag(navigator, const Offset(300, 0));
+    await tester.pumpAndSettle();
+    expect(overflow, <bool>[false]);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
   });
 
   testWidgets('五个分区；专辑网格 → 歌曲 → 作品空态', (WidgetTester tester) async {

@@ -401,7 +401,7 @@ class _VideoLibraryShellState extends State<VideoLibraryShell> {
     // 媒体库 = 首页 / 系列 / IPTV / 全部视频 / 媒体服务器，在线 = 发现 / 订阅 / 来源 / 扩展，
     // 组内由二级分区切换；导入是工具栏右端的按钮。每组的代表值就是该组「当前 /
     // 上次停留」的分区，点组即回到组内上次的位置，选中判据仍是 `_section`，横滑
-    // 顺序仍是上面的扁平分区表。外壳怎么画由 [LibraryLayout] 按设计系统分派。
+    // 顺序由组内页签排序派生。外壳怎么画由 [LibraryLayout] 按设计系统分派。
     final LibrarySectionGroup? currentGroup = _groupOf(_section);
     final List<LibraryChromeGroup<VideoLibrarySection>> groups =
         <LibraryChromeGroup<VideoLibrarySection>>[];
@@ -451,15 +451,7 @@ class _VideoLibraryShellState extends State<VideoLibraryShell> {
           ),
           actionsSlot: _actionsSlot,
           chrome: _chromeFor(_VideoShellPage.of(_section)),
-          // 导入不是页签，只在停在导入页时留在序里（从它滑回相邻分区）。
-          swipe: LibraryChromeSwipe<VideoLibrarySection>(
-            sections: <VideoLibrarySection>[
-              for (final LibrarySectionTab<VideoLibrarySection> tab in tabs)
-                if (tab.value != VideoLibrarySection.sources ||
-                    _section == VideoLibrarySection.sources)
-                  tab.value,
-            ],
-          ),
+          swipeSelected: _section,
           // M3E：横滑区域包住二级页签行（与改造前一致）。
           swipeCoversSubNavigation: true,
           iconOf: _iconOf,

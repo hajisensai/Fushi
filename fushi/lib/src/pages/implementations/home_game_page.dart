@@ -4,6 +4,8 @@ import 'package:fushi/src/pages/implementations/browse_navigation.dart';
 import 'package:fushi/src/models/library_landing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi/src/utils/components/section_swipe_navigator.dart'
+    show SectionPrimaryScrollScope;
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/home_tab.dart' show HomeTab;
@@ -52,7 +54,6 @@ import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/pages/shared/library_section_tabs.dart';
-import 'package:fushi/src/utils/components/section_swipe_navigator.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 
@@ -356,43 +357,31 @@ class _HomeGamePageState extends State<HomeGamePage>
         focusIdPrefix: 'game-library-view',
       ),
       iconOf: gameSectionIcon,
+      swipeSelected: _section,
     );
     final Widget body = LibrarySectionFollowScope(
       current: gameSectionNotifier,
-      // 触屏横滑按页签**视觉序**（[kGameSectionTabOrder]）切相邻子区；诊断不在
-      // 页签序里，停在诊断时横滑不响应（导航层级只对页签序负责）。
-      child: SectionSwipeNavigator<GameSection>(
-        // 导入不是页签，只在停在导入页时留在序里（从它滑回相邻子区）。
-        sections: <GameSection>[
-          for (final GameSection section in kGameSectionTabOrder)
-            if (section != GameSection.importGames ||
-                _section == GameSection.importGames)
-              section,
-        ],
-        selected: _section,
-        onSelect: _selectLibraryTab,
-        child: IndexedStack(
-          index: _section.index,
-          children: <Widget>[
-            for (final GameSection section in GameSection.values)
-              // [IndexedStack] 比 [Offstage] 更狠：它**急切构建全部子区**并以完整约束
-              // 布局，而 desktop_drop 是进程级全局广播、只按各 drop target 的
-              // `RenderBox.paintBounds` 过滤 —— 于是六个子区的 drop target 会全部命中
-              // 同一次 OS drop。外层 home-shell 的作用域只回答「游戏 tab 可见吗」，
-              // 用户停在诊断/导入子区时答案照样是 true。判据与 `index:` 用的是同一个
-              // `_section`，且写成回调、在 drop 落地那一刻求值。
-              // 每个子区自己的主滚动控制器：六个子区同时挂在 IndexedStack 里，
-              // 共用 tab 外壳那一个会让多个主滚动视图附着同一控制器、Scrollbar 断言。
-              DropSurfaceScope(
-                isActive: () => _section == section,
-                // 子区让出浮动工具栏的高度（工具栏叠在内容上，见下方
-                // [FushiFloatingChromeOverlay]），见 [_chromeInsetFor]。
-                child: SectionPrimaryScrollScope(
-                  child: _chromeInsetFor(section, child: sections[section]!),
-                ),
+      child: IndexedStack(
+        index: _section.index,
+        children: <Widget>[
+          for (final GameSection section in GameSection.values)
+            // [IndexedStack] 比 [Offstage] 更狠：它**急切构建全部子区**并以完整约束
+            // 布局，而 desktop_drop 是进程级全局广播、只按各 drop target 的
+            // `RenderBox.paintBounds` 过滤 —— 于是六个子区的 drop target 会全部命中
+            // 同一次 OS drop。外层 home-shell 的作用域只回答「游戏 tab 可见吗」，
+            // 用户停在诊断/导入子区时答案照样是 true。判据与 `index:` 用的是同一个
+            // `_section`，且写成回调、在 drop 落地那一刻求值。
+            // 每个子区自己的主滚动控制器：六个子区同时挂在 IndexedStack 里，
+            // 共用 tab 外壳那一个会让多个主滚动视图附着同一控制器、Scrollbar 断言。
+            DropSurfaceScope(
+              isActive: () => _section == section,
+              // 子区让出浮动工具栏的高度（工具栏叠在内容上，见下方
+              // [FushiFloatingChromeOverlay]），见 [_chromeInsetFor]。
+              child: SectionPrimaryScrollScope(
+                child: _chromeInsetFor(section, child: sections[section]!),
               ),
-          ],
-        ),
+            ),
+        ],
       ),
     );
     return Material(
