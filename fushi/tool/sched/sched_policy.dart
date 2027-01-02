@@ -512,7 +512,19 @@ Duration? schedEta(
           ..addAll(rest);
       }
       running.add(
-        _projectedRun('~eta-${taskSeq++}', jobs[p.job]!, p, running, w.nowUs),
+        _projectedRun(
+          '~eta-${taskSeq++}',
+          jobs[p.job]!,
+          p,
+          running,
+          w.nowUs,
+          foreignWorktrees:
+              w.nodes
+                  .where((SchedNode n) => n.local)
+                  .firstOrNull
+                  ?.foreignWorktrees ??
+              const <SchedWorktree>{},
+        ),
       );
       jobs[p.job] = _jobStarted(jobs[p.job]!, p, reclaimed: reclaimed);
     }
@@ -691,8 +703,9 @@ SchedRunning _projectedRun(
   SchedJob job,
   SchedPlacement p,
   List<SchedRunning> running,
-  int nowUs,
-) => SchedRunning(
+  int nowUs, {
+  Set<SchedWorktree> foreignWorktrees = const <SchedWorktree>{},
+}) => SchedRunning(
   task: task,
   job: p.job,
   node: p.node,
@@ -710,7 +723,10 @@ SchedRunning _projectedRun(
       ? schedWorktreeHeld(
           job.worktreeExclusive,
           job.localCopies,
-          running.map((SchedRunning r) => r.worktreeExclusive),
+          <SchedWorktree?>[
+            ...running.map((SchedRunning r) => r.worktreeExclusive),
+            ...foreignWorktrees,
+          ],
         )
       : null,
   duplicateOf: p.duplicateOf,
@@ -800,7 +816,19 @@ SchedCloudDemand schedCloudDemand(
     final SchedJob j = jobs[p.job]!;
     if (!immediate(j)) continue;
     running.add(
-      _projectedRun('~now-${running.length}', j, p, running, world.nowUs),
+      _projectedRun(
+        '~now-${running.length}',
+        j,
+        p,
+        running,
+        world.nowUs,
+        foreignWorktrees:
+            world.nodes
+                .where((SchedNode n) => n.local)
+                .firstOrNull
+                ?.foreignWorktrees ??
+            const <SchedWorktree>{},
+      ),
     );
     jobs[p.job] = _jobStarted(j, p);
   }
@@ -2357,7 +2385,10 @@ bool _inCopy(SchedJob job, SchedNode node, List<_Run> runs) {
   final SchedWorktree? w = job.localCopies;
   return w != null &&
       node.local &&
-      runs.any((_Run r) => r.node == node.name && r.worktreeExclusive == w);
+      (node.foreignWorktrees.contains(w) ||
+          runs.any(
+            (_Run r) => r.node == node.name && r.worktreeExclusive == w,
+          ));
 }
 
 /// Why a batch in a checkout of its own ([_inCopy]) leaves [unit] of [job]
@@ -2550,13 +2581,14 @@ typedef _Starts = ({_JobState job, bool light});
   }
   final SchedWorktree? wx = job.worktreeExclusive;
   if (node.local && wx != null) {
-    for (final _Run r in runs) {
-      if (r.node == node.name && r.worktreeExclusive == wx) {
-        return (
-          kind: SchedWaitKind.worktree,
-          why: 'this worktree already has a run going',
-        );
-      }
+    if (node.foreignWorktrees.contains(wx) ||
+        runs.any(
+          (_Run r) => r.node == node.name && r.worktreeExclusive == wx,
+        )) {
+      return (
+        kind: SchedWaitKind.worktree,
+        why: 'this worktree already has a run going',
+      );
     }
   }
   final bool lane =
@@ -3228,7 +3260,9 @@ class _Round {
     int booked = _nativeMbOn(node);
     int slots = node.slots - node.foreignSlots - node.busySlots.length;
     int lanes = _lanesFree(node, const <_Run>[]);
-    final Set<SchedWorktree> held = <SchedWorktree>{};
+    final Set<SchedWorktree> held = <SchedWorktree>{
+      if (node.local) ...node.foreignWorktrees,
+    };
     for (final _Run r in beside) {
       booked += r.memMb;
       r.light ? lanes-- : slots--;
@@ -4049,7 +4083,10 @@ class _Round {
             ? schedWorktreeHeld(
                 s.job.worktreeExclusive,
                 s.job.localCopies,
-                runs.map((_Run r) => r.worktreeExclusive),
+                <SchedWorktree?>[
+                  ...runs.map((_Run r) => r.worktreeExclusive),
+                  ...c.node.foreignWorktrees,
+                ],
               )
             : null,
         guest: s.job.kind == SchedJobKind.guest,

@@ -920,6 +920,13 @@ const Map<String, Set<String>> kSchedDelegateOptional = <String, Set<String>>{
 /// go to another machine.
 const int kSchedTimedOutDone = 120;
 
+/// From this client generation on, a retiring daemon stops placing remaining
+/// unstarted units of an already-started job (unless they carry client-side
+/// `avoid` constraints), drains in-flight tasks, and ends with `failed`
+/// (`retiring: true`) so the client hands only the remaining units to the next
+/// scheduler without re-running completed batches.
+const int kSchedPartialHandOver = 123;
+
 /// The oldest client generation a daemon serves ([kSchedGeneration] is the
 /// newest). Raise it -- with a new [kSchedGeneration] -- when the daemon
 /// stops understanding what older clients send, and delete their form
