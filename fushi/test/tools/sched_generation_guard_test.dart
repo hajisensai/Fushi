@@ -12,9 +12,13 @@ import 'package:test/test.dart';
 
 import '../../tool/sched/sched_launch.dart';
 import '../../tool/sched/sched_protocol.dart';
+import '../../tool/test_flow/git_bash.dart'
+    show findGitBash, kGitBashUnavailableReason;
 import '../../tool/test_flow/sched_since_this.dart';
 
 void main() {
+  final String? bash = findGitBash();
+  final Object? bashSkip = bash == null ? kGitBashUnavailableReason : null;
   late Directory repo;
   final String hooks = Directory(
     '../tool/git_hooks',
@@ -54,7 +58,7 @@ void main() {
 
   /// What the hook says of the index; null: it lets it pass.
   String? refused() {
-    final ProcessResult r = Process.runSync('bash', <String>[
+    final ProcessResult r = Process.runSync(bash!, <String>[
       '$hooks/sched_generation_guard.sh',
     ], workingDirectory: repo.path);
     return r.exitCode == 0 ? null : '${r.stderr}';
@@ -212,7 +216,7 @@ void main() {
       commit('settle $next');
       expectNumber(next);
     }
-  });
+  }, skip: bashSkip);
 
   test('a number somebody wrote by hand is not given again', () {
     write(protocol, 'const int kSchedGeneration = 12;\n');
@@ -254,7 +258,7 @@ void main() {
     write(protocol, 'const int kSchedGeneration = 7;\n');
     git(<String>['add', '-A']);
     expect(refused(), contains('says 7'));
-  });
+  }, skip: bashSkip);
 
   test('merged and not numbered yet, or never: known by being develop\'s '
       'code, until it has changes of its own', () {

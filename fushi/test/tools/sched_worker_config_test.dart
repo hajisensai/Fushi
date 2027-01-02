@@ -10,6 +10,7 @@ import '../../tool/sched/sched_proc.dart';
 import '../../tool/sched/sched_worker_config.dart';
 import '../../tool/test_flow/dist_plan.dart';
 import '../../tool/test_flow/flutter_sdk_executables.dart';
+import '../../tool/test_flow/git_bash.dart' show resolveGitBashOrSkip;
 import '../../tool/test_flow/step_processes.dart';
 import '../../tool/test_flow/step_processes_windows.dart'
     show processHasConsole;
@@ -551,6 +552,7 @@ void main() {
 
   group('integration tests', () {
     test('the generated entry imports and dispatches every manifest test', () {
+      if (resolveGitBashOrSkip(markTestSkipped) == null) return;
       final String bash = distBashExecutable();
       final ProcessResult r = Process.runSync(bash, <String>[
         'tool/dist_test/itest_entry.sh',

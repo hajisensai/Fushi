@@ -10,6 +10,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import '../test_flow/git_bash.dart' show resolveBash;
 import 'sched_worker_config.dart' show DistWorkerError;
 
 /// Path characters per local `flutter test` process (cmd.exe stops at 8191).
@@ -17,13 +18,7 @@ const int kLocalMaxCommandChars = 6000;
 
 /// bash for the worker-side scripts run on this machine: Git for Windows' own
 /// on Windows (never the WSL `bash.exe` System32 may put first on PATH).
-String distBashExecutable() {
-  if (!Platform.isWindows) return 'bash';
-  final String exec =
-      '${Process.runSync('git', <String>['--exec-path']).stdout}'.trim();
-  // <Git>/mingw64/libexec/git-core -> <Git>/bin/bash.exe
-  return '${File(exec).parent.parent.parent.path}/bin/bash.exe';
-}
+String distBashExecutable() => resolveBash();
 
 /// Proxy variables never reach a test process: CI has none, and a
 /// `NO_PROXY=127.0.0.1` makes ffmpeg drop an explicit `-http_proxy`, which
