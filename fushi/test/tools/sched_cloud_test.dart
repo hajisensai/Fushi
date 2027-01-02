@@ -854,9 +854,7 @@ void main() {
       gitAt(<String>[
         'config',
         'remote.origin.uploadpack',
-        r'f() { touch "$1/../fetch.at"; '
-            r'while [ ! -e "$1/../fetch.go" ]; do sleep 0.1; done; '
-            r'git-upload-pack "$@"; }; f',
+        r'f() { touch "$1/../fetch.at"; while [ ! -e "$1/../fetch.go" ]; do sleep 0.1; done; git-upload-pack "$@"; }; f',
       ], at: repo);
       final CloudBox slow = CloudBox(
         repo: repo,

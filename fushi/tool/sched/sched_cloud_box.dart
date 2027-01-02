@@ -1032,12 +1032,10 @@ class CloudBox {
           'push.negotiate=false',
           // It would pack the directory of this one fetch ([_Aside]), not the
           // repository: [_tidy] does that.
-          if (args.contains('fetch')) ...<String>[
-            '-c',
-            'maintenance.auto=false',
-            '-c',
-            'gc.auto=0',
-          ],
+          '-c',
+          'maintenance.auto=false',
+          '-c',
+          'gc.auto=0',
           ...args,
         ],
         workingDirectory: at ?? repo,
@@ -1420,24 +1418,41 @@ class CloudBox {
 
   Future<void> _gc(String at, {required bool partial}) async {
     try {
-      await git(
-        <String>[
-          // Else what a partial fetch left out is missing.
-          if (partial) ...<String>[
+      // `gc.auto` as git has it: [_gitNow] turns it off. Of a partial
+      // repository git has to know that, or what was left out is missing.
+      if (partial) {
+        await git(
+          <String>[
             '-c',
             'remote.origin.promisor=true',
             '-c',
             'remote.origin.partialclonefilter=blob:none',
+            '-c',
+            'gc.auto=6700',
+            '-c',
+            'gc.autoDetach=false',
+            'gc',
+            '--auto',
+            '--quiet',
           ],
-          '-c',
-          'gc.autoDetach=false',
-          'gc',
-          '--auto',
-          '--quiet',
-        ],
-        at: at,
-        within: const Duration(minutes: 10),
-      );
+          at: at,
+          within: const Duration(minutes: 10),
+        );
+      } else {
+        await git(
+          <String>[
+            '-c',
+            'gc.auto=6700',
+            '-c',
+            'gc.autoDetach=false',
+            'gc',
+            '--auto',
+            '--quiet',
+          ],
+          at: at,
+          within: const Duration(minutes: 10),
+        );
+      }
     } on CloudBoxError {
       // Another one is at it, or this box was closed: the next one does.
     }
