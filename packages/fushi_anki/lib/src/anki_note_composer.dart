@@ -280,11 +280,13 @@ mixin AnkiNoteComposer {
   @protected
   Future<List<String>> newNoteTags(
     AnkiSettings settings,
-    AnkiMiningContext context,
-  ) async => buildNoteTagsForContext(
+    AnkiMiningContext context, {
+    bool nsfwCover = false,
+  }) async => buildNoteTagsForContext(
     await _newNoteUserTags(settings, context),
     settings,
     context,
+    nsfwCover: nsfwCover,
   );
 
   /// 用户标签 [userTags] 加上按设置附带的 `fushi` / 分类 / 书名 / 合集标签。
@@ -292,8 +294,9 @@ mixin AnkiNoteComposer {
   List<String> buildNoteTagsForContext(
     String userTags,
     AnkiSettings settings,
-    AnkiMiningContext context,
-  ) => buildNoteTags(
+    AnkiMiningContext context, {
+    bool nsfwCover = false,
+  }) => buildNoteTags(
     userTags,
     source: context.source,
     includeHibiki: settings.tagIncludeHibiki,
@@ -301,7 +304,7 @@ mixin AnkiNoteComposer {
     nestTitleUnderCategory: settings.tagNestTitleUnderCategory,
     titleTag: context.bookTitleTag,
     collectionTag: context.collectionTag,
-    nsfwCover: context.nsfwCover,
+    nsfwCover: context.nsfwCover || nsfwCover,
     speechTag: context.speechSubtitle && settings.tagSpeechSubtitle
         ? sanitizeTitleTag(settings.speechSubtitleTag) ??
               kDefaultSpeechSubtitleTag
@@ -477,6 +480,52 @@ mixin AnkiNoteComposer {
   /// 漫画阅读器的分类标签（反馈 uOanUXUIDt 拍板）。仅决定新制卡默认标签，此前打成
   /// `book` 的旧漫画卡不迁移不重写。
   static const String mangaTag = 'manga';
+
+  /// 给制卡生成的 `<img ...>` 或可见 `<video ...>` 挂上全图模糊 + 悬停取消打码属性：
+  /// 鼠标移入时平滑取消模糊，点击事件不拦截（照常触发 Lapis / Fushi 卡片放大层），
+  /// 鼠标移出后恢复模糊。隐藏的托管视频源（`hidden`）不动，由 `NSFW` 标签交给模板处理。
+  static String? applyHoverUnblurToCoverRef(String? coverRef) {
+    if (coverRef == null || coverRef.isEmpty) return coverRef;
+    if (coverRef.contains('data-fushi-blur="1"')) return coverRef;
+    final RegExp tagPattern = RegExp(
+      r'<(img|video)\b([^>]*)>',
+      caseSensitive: false,
+    );
+    return coverRef.replaceFirstMapped(tagPattern, (Match m) {
+      final String tagName = m.group(1)!;
+      final String attrs = m.group(2)!;
+      if (tagName.toLowerCase() == 'video' &&
+          RegExp(r'\bhidden\b', caseSensitive: false).hasMatch(attrs)) {
+        return m.group(0)!;
+      }
+      final bool selfClosing = attrs.trimRight().endsWith('/');
+      String cleanAttrs = selfClosing
+          ? attrs.trimRight().substring(0, attrs.trimRight().length - 1)
+          : attrs;
+      const String blurStyle = 'filter:blur(24px);transition:filter 0.2s';
+      final RegExp styleAttr = RegExp(
+        r'''\bstyle\s*=\s*"([^"]*)"''',
+        caseSensitive: false,
+      );
+      if (styleAttr.hasMatch(cleanAttrs)) {
+        cleanAttrs = cleanAttrs.replaceFirstMapped(styleAttr, (Match sm) {
+          final String existing = sm.group(1)!.trim();
+          final String sep = existing.isEmpty || existing.endsWith(';')
+              ? ''
+              : ';';
+          return 'style="$existing$sep$blurStyle"';
+        });
+      } else {
+        cleanAttrs = '$cleanAttrs style="$blurStyle"';
+      }
+      const String blurEvents =
+          ' data-fushi-blur="1"'
+          ' onmouseenter="this.style.filter=\'none\'"'
+          ' onmouseleave="this.style.filter=\'blur(24px)\'"';
+      final String closing = selfClosing ? ' />' : '>';
+      return '<$tagName$cleanAttrs$blurEvents$closing';
+    });
+  }
 
   /// 把制卡来源类别映射成分类标签；`null`（未指定来源）时返回 `null`（不追加）。
   static String? _categoryTagForSource(AnkiMiningSource? source) {
@@ -1094,6 +1143,9 @@ mixin AnkiNoteComposer {
         // Custom templates without sentence audio retain a playable Picture.
         sentenceAudioRef = null;
       }
+    }
+    if (payload.overrides?.blurImage == true && coverRef != null) {
+      coverRef = applyHoverUnblurToCoverRef(coverRef);
     }
     final AnkiMiningContext mediaContext = context.withMediaRefs(
       coverRef: coverRef,

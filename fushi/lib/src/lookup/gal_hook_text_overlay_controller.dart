@@ -6,11 +6,15 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:flutter/foundation.dart';
 import 'package:fushi_core/fushi_core.dart' show rawPrefAccess;
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
+import 'package:flutter_riverpod/flutter_riverpod.dart'
+    show ProviderContainer, ProviderScope;
 import 'package:material_ui/material_ui.dart'
     show BuildContext, Theme, ThemeData;
 import 'package:fushi_anki/fushi_anki.dart';
+import 'package:fushi/src/anki/advanced_mining_deck_section.dart';
 import 'package:fushi/src/anki/mined_card_undo.dart';
 import 'package:fushi/src/anki/mined_state_signal.dart';
+import 'package:fushi/src/lookup/advanced_mining_handoff.dart';
 import 'package:fushi/src/lookup/pre_mine_sentence_edit.dart';
 import 'package:fushi/src/lookup/gal_attached_text_controller.dart';
 import 'package:fushi/src/lookup/gal_hook_overlay_palette.dart';
@@ -25,11 +29,15 @@ import 'package:fushi/src/lookup/global_lookup_log.dart';
 import 'package:fushi/src/lookup/latin_word_lookup.dart';
 import 'package:fushi/src/lookup/gal_line_tts.dart';
 import 'package:fushi/src/lookup/gal_line_tts_player.dart';
+import 'package:fushi/src/lookup/lookup_audio_playback.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_ui_text.dart';
 import 'package:fushi_engine/tts/tts_types.dart';
 import 'package:fushi/src/lookup/overlay_bridge_handlers.dart';
 import 'package:fushi/src/lookup/overlay_queued_mines.dart';
+import 'package:fushi/src/mining/advanced_mining/advanced_mining_capabilities.dart';
+import 'package:fushi/src/mining/advanced_mining/advanced_mining_dialog.dart';
+import 'package:fushi/src/mining/advanced_mining/advanced_mining_word_audio.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/utils/misc/desktop_audio_playback.dart';
 import 'package:fushi/src/mining/gal_hook_mining_coordinator.dart';
@@ -48,6 +56,10 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/app_font_loader.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
+    show applyConfirmMineChoices;
+import 'package:fushi/src/pages/implementations/dictionary_webview_media.dart'
+    show writeDictionaryMediaCache;
 import 'package:fushi/src/pages/implementations/home_game_page.dart';
 import 'package:fushi/src/pages/implementations/home_page.dart';
 import 'package:fushi/src/platform/gal_hook_text_overlay_channel.dart';
@@ -565,6 +577,7 @@ class GalHookTextOverlayController extends ChangeNotifier
     await _ingameLookup.start(
       appModel: appModel,
       miningResolver: _ingameMiningHandlerFor,
+      advancedMiningResolver: _ingameAdvancedMiningHandlerFor,
       preferenceReader: _preferenceReader,
     );
     GalHookTextOverlayChannel.setEventHandlers(
@@ -2766,6 +2779,7 @@ class GalHookTextOverlayController extends ChangeNotifier
                 updateNote: updateNote,
                 captureLeaseFactory: captureLeaseFactory,
               ),
+      advancedMiningHandler: _overlayAdvancedMiningHandlerFor(entry),
       consumeOutsideClicksOwnerHwnd: consumeOutsideClicksOwnerHwnd,
     );
   }
@@ -3035,6 +3049,234 @@ class GalHookTextOverlayController extends ChangeNotifier
     };
   }
 
+  bool _advancedMiningDialogOpen = false;
+
+  OverlayAdvancedMiningHandler _overlayAdvancedMiningHandlerFor(
+    TexthookerLineEntry entry,
+  ) {
+    final String lineId = entry.id;
+    return ({
+      required AdvancedMiningHandoff handoff,
+      required Map<String, String>? fields,
+    }) => _openGalAdvancedMiningDialog(
+      handoff: handoff,
+      baseFields: fields,
+      resolveLineId: () {
+        final TexthookerLineEntry? live = _session.entryById(lineId);
+        return live != null && _session.isLineInCurrentSession(live)
+            ? live.id
+            : null;
+      },
+      dismissLookup: () => GlobalLookupChannel.hide(),
+    );
+  }
+
+  OverlayAdvancedMiningHandler _ingameAdvancedMiningHandlerFor(
+    String line, {
+    required int? textGeneration,
+  }) {
+    final DateTime? sessionStartedAt = _session.state.sessionStartedAt;
+    final int? targetHwnd = _session.state.boundWindow?.hwnd;
+    final GalIngameMiningBinding? occurrence = textGeneration == null
+        ? null
+        : GalIngameMiningBinding(
+            textEventId: textGeneration,
+            sessionStartedAt: sessionStartedAt,
+            targetHwnd: targetHwnd,
+            selectedLines: _session.selectedSessionLines,
+          );
+    return ({
+      required AdvancedMiningHandoff handoff,
+      required Map<String, String>? fields,
+    }) => _openGalAdvancedMiningDialog(
+      handoff: handoff,
+      baseFields: fields,
+      resolveLineId: () => occurrence != null
+          ? occurrence.resolve(
+              currentSessionStartedAt: _session.state.sessionStartedAt,
+              currentTargetHwnd: _session.state.boundWindow?.hwnd,
+              selectedLines: _session.selectedSessionLines,
+            )
+          : _resolveIngameMiningLineId(
+              line,
+              textGeneration: textGeneration,
+              sessionStartedAt: sessionStartedAt,
+              targetHwnd: targetHwnd,
+            ),
+      occurrence: occurrence,
+      sentenceOverride: line,
+      dismissLookup: _ingameLookup.dismissActiveLookup,
+    );
+  }
+
+  /// Galgame 查词框（台词浮窗 / 附着表面 / 游戏内嵌查词卡）点击「高级制卡」：
+  /// 1. 收起当前查词框并立刻冻结一帧干净的游戏画面（赶在唤起主窗盖住游戏前）；
+  /// 2. 把 Fushi 主窗唤到前台，直接在当前页面上弹 [showAdvancedMiningDialog]
+  ///    （不跳去查词页、不重查词典，预填字段直接取自查词框传来的 payload）；
+  /// 3. 确认后走 [_mineFromLookup] 完整保留游戏语音、截图 / 全图打码与游戏统计；
+  /// 4. 无论确认还是取消，关窗后自动最小化主窗把前台焦点交还给游戏。
+  Future<void> _openGalAdvancedMiningDialog({
+    required AdvancedMiningHandoff handoff,
+    required Map<String, String>? baseFields,
+    required String? Function() resolveLineId,
+    required Future<void> Function() dismissLookup,
+    GalIngameMiningBinding? occurrence,
+    String? sentenceOverride,
+  }) async {
+    if (_advancedMiningDialogOpen) return;
+    final AppModel? model = _appModel;
+    if (model == null) return;
+    final String? lineId = resolveLineId();
+    if (lineId == null) {
+      FushiToast.show(
+        msg: _session.selectedSessionLines.isEmpty
+            ? t.game_hook_mining_no_session_lines
+            : t.game_hook_line_unavailable,
+        severity: ToastSeverity.error,
+      );
+      return;
+    }
+    _advancedMiningDialogOpen = true;
+    bool raisedMainWindow = false;
+    try {
+      await dismissLookup();
+      GalHookLineScreenshot? frozenStill;
+      final Future<Uint8List?> stillFuture = _miningCoordinator
+          .captureBoundWindowStill()
+          .then((Uint8List? png) {
+            if (png != null && png.isNotEmpty) {
+              frozenStill = GalHookLineScreenshot(
+                lineId: lineId,
+                pngBytes: png,
+              );
+            }
+            return png;
+          });
+      // 在把主窗唤到前台之前先拿到当前游戏的干净静帧，避免遮挡或独占全屏最小化后截不到。
+      await stillFuture;
+
+      await DesktopLookupService.instance.bringMainWindowToFront();
+      raisedMainWindow = true;
+      final BuildContext? dialogContext = model.navigatorKey.currentContext;
+      if (dialogContext == null || !dialogContext.mounted) return;
+      final ProviderContainer container = ProviderScope.containerOf(
+        dialogContext,
+        listen: false,
+      );
+
+      final TexthookerLineEntry? entry = _session.entryById(lineId);
+      final String cardSentence = entry == null
+          ? (sentenceOverride ?? '')
+          : _cardSentenceForGame(entry, sentenceOverride ?? entry.text);
+      final Map<String, String> effectiveBaseFields = <String, String>{
+        if (baseFields != null) ...baseFields,
+        if (baseFields == null || (baseFields['expression'] ?? '').isEmpty)
+          'expression': handoff.expression,
+        if (baseFields == null || (baseFields['reading'] ?? '').isEmpty)
+          'reading': handoff.reading,
+        if (baseFields == null || (baseFields['matched'] ?? '').isEmpty)
+          'matched': handoff.matched,
+        if (cardSentence.isNotEmpty) 'sentence': cardSentence,
+      };
+
+      final AdvancedMiningDeckSection deck =
+          await loadAdvancedMiningDeckSectionFromContainer(container);
+      final AdvancedMiningFieldsSection? fieldsSection =
+          await loadAdvancedMiningFieldsSectionFromContainer(
+            container,
+            fetchPayload: () async => effectiveBaseFields,
+            fallbackSentence: () => cardSentence,
+          );
+      if (!dialogContext.mounted) return;
+
+      final List<TexthookerLineEntry> live = TexthookerService.instance.entries;
+      final bool historical = live.isEmpty || live.last.id != lineId;
+      final GalMiningSettings mining = model.galMiningSettingsForGame(
+        _session.activityGameKey,
+      );
+      final String audioReading = handoff.reading.isEmpty
+          ? handoff.expression
+          : handoff.reading;
+      final WordAudioRequest wordAudio = handoff.wordAudio.expression.isEmpty
+          ? WordAudioRequest(
+              expression: handoff.expression,
+              reading: audioReading,
+              matched: handoff.matched,
+            )
+          : handoff.wordAudio;
+
+      await showAdvancedMiningDialog(
+        context: dialogContext,
+        capabilities: AdvancedMiningCapabilities(
+          matched: handoff.matched,
+          expression: handoff.expression.isEmpty ? null : handoff.expression,
+          deck: deck,
+          fields: fieldsSection,
+          layout: model.prefsRepo.advancedMiningLayout,
+          setLayout: model.prefsRepo.setAdvancedMiningLayout,
+          wordAudio: handoff.expression.isEmpty
+              ? null
+              : buildAdvancedMiningWordAudioSection(
+                  initialChoice: wordAudio.choice,
+                  listChoices: () =>
+                      listWordAudioWebViewChoices(model, wordAudio),
+                  refreshSource: (int sourceIndex) =>
+                      listWordAudioWebViewChoicesForSource(
+                        model,
+                        wordAudio,
+                        sourceIndex,
+                      ),
+                ),
+          sections: AdvancedMiningSections(
+            stillImage: AdvancedMiningStillImageSection(
+              loadImage: () => stillFuture,
+              historicalLine: historical,
+            ),
+          ),
+          onConfirm:
+              (MiningRequestOverrides overrides, {String? wordAudioUrl}) async {
+                final Map<String, String> finalFields = applyConfirmMineChoices(
+                  effectiveBaseFields,
+                  overrides: overrides,
+                  wordAudioUrl: wordAudioUrl,
+                );
+                await writeDictionaryMediaCache(
+                  finalFields['dictionaryMedia'] ?? '',
+                );
+                final Map<String, Object?> reply = await _mineFromLookup(
+                  lineId: lineId,
+                  occurrence: occurrence,
+                  fields: finalFields,
+                  updateNote: null,
+                  sentenceOverride: sentenceOverride,
+                  providedLineScreenshot: mining.imageMode.isStill
+                      ? frozenStill
+                      : null,
+                );
+                if (reply['ankiConnect'] == true && reply['queued'] != true) {
+                  unawaited(
+                    recordOverlayMinedStats(
+                      model,
+                      finalFields,
+                      AnkiNoteHandle.fromMap(reply),
+                      resolveMineSentence(finalFields, cardSentence),
+                    ),
+                  );
+                }
+                // _mineFromLookup 已通过 toast 汇报过具体成败原因，这里恒返回 true 避免
+                // 对话框再补弹一条「找不到制卡按钮」的误报提示。
+                return true;
+              },
+        ),
+      );
+    } finally {
+      _advancedMiningDialogOpen = false;
+      if (raisedMainWindow) {
+        await DesktopLookupService.instance.minimizeMainWindow();
+      }
+    }
+  }
+
   Future<Map<String, Object?>> _mineFromLookup({
     required String lineId,
     required Map<String, String> fields,
@@ -3042,6 +3284,7 @@ class GalHookTextOverlayController extends ChangeNotifier
     String? sentenceOverride,
     GalIngameMiningBinding? occurrence,
     GalHookCaptureLeaseFactory? captureLeaseFactory,
+    GalHookLineScreenshot? providedLineScreenshot,
   }) async {
     final AppModel? model = _appModel;
     if (model == null) {
@@ -3097,6 +3340,7 @@ class GalHookTextOverlayController extends ChangeNotifier
       clipFormat: mining.clipFormat,
       audioLimit: mining.audioLimit,
       captureLeaseFactory: captureLeaseFactory,
+      providedLineScreenshot: providedLineScreenshot,
     );
     final String mineSentence = resolveMineSentence(fields, cardSentence ?? '');
     // 反馈 y90oiVojic：弹窗只陪到**采样**结束（画面与句音必须趁台词还在屏上拿）。编码

@@ -160,7 +160,11 @@ class AnkiSyncMiner with AnkiNoteComposer {
         deck: deck.name,
         fields: ordered,
         fieldNames: noteType.fields,
-        tags: await newNoteTags(settings, context),
+        tags: await newNoteTags(
+          settings,
+          context,
+          nsfwCover: payload.overrides?.blurImage == true,
+        ),
         media: media,
         allowDuplicate: allowDuplicate,
       ),

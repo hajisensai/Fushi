@@ -838,7 +838,11 @@ class SrsMiner with AnkiNoteComposer {
       noteTypeId: noteType?.id ?? store.lapisNoteTypeId,
       fieldsById: fieldsById,
       deckId: target.deckId,
-      tags: await newNoteTags(settings, context),
+      tags: await newNoteTags(
+        settings,
+        context,
+        nsfwCover: payload.overrides?.blurImage == true,
+      ),
       source: srsSourceRefFromMiningContext(
         context,
         sourceLanguage: payload.sourceLanguage,
@@ -954,7 +958,12 @@ class SrsMiner with AnkiNoteComposer {
         fieldsById: fields,
         tags: <String>{
           ...note.tags,
-          ...buildNoteTagsForContext(settings.noteTags, settings, context),
+          ...buildNoteTagsForContext(
+            settings.noteTags,
+            settings,
+            context,
+            nsfwCover: payload.overrides?.blurImage == true,
+          ),
         }.toList(),
       );
       // 追加语境不换笔记的出处：笔记级出处只有一个，仍是原来那份语境的。

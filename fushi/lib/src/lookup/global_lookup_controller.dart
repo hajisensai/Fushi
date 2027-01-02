@@ -442,6 +442,7 @@ class GlobalLookupController {
   // 唯一用途是「制卡后行为」按它归行（[_afterMineAcceptedFor]）。每次根查词重置
   // （_lookupExternal），关卡清空。
   ModuleId? _currentHostModule;
+  OverlayAdvancedMiningHandler? _currentAdvancedMiningHandler;
   // 拍板 design-cross-app-audio-desktop：本次**应用外**查词那一刻钉住的最近一段其他 app
   // 声音（跨应用语音缓存开着才有；调用方没给的表面——应用内文字、galgame——为 null）。
   // 默认制卡 / 覆写据此截出查词前最后一句语音当句子音频，查词卡的「调整句子音频」面板
@@ -1418,6 +1419,7 @@ class GlobalLookupController {
         physicalPlacement: null,
         autoRead: true,
         miningHandler: null,
+        advancedMiningHandler: null,
         sentenceAudio: sentenceAudio,
         // 卡上「高级制卡」转交主窗时带过去的前后句（拍板台 rf--UcsGta-overlay）。
         capturedContext: sentences,
@@ -1699,6 +1701,7 @@ class GlobalLookupController {
         physicalPlacement: physicalPlacement,
         autoRead: true,
         miningHandler: null,
+        advancedMiningHandler: null,
         sentenceAudio: sentenceAudio,
         sourceStrip: strip,
       ),
@@ -1727,6 +1730,7 @@ class GlobalLookupController {
     GlobalLookupPhysicalPlacement? physicalPlacement,
     bool autoRead = true,
     OverlayMiningHandler? miningHandler,
+    OverlayAdvancedMiningHandler? advancedMiningHandler,
     int? consumeOutsideClicksOwnerHwnd,
     List<FushiRubySpan> rubySpans = const <FushiRubySpan>[],
     Future<CrossAppAudioSnapshot?>? sentenceAudio,
@@ -1747,6 +1751,7 @@ class GlobalLookupController {
         physicalPlacement: physicalPlacement,
         autoRead: autoRead,
         miningHandler: miningHandler,
+        advancedMiningHandler: advancedMiningHandler,
         consumeOutsideClicksOwnerHwnd: consumeOutsideClicksOwnerHwnd,
         rubySpans: rubySpans,
         sentenceAudio: sentenceAudio,
@@ -1764,6 +1769,7 @@ class GlobalLookupController {
     required GlobalLookupPhysicalPlacement? physicalPlacement,
     required bool autoRead,
     required OverlayMiningHandler? miningHandler,
+    required OverlayAdvancedMiningHandler? advancedMiningHandler,
     int? consumeOutsideClicksOwnerHwnd,
     List<FushiRubySpan> rubySpans = const <FushiRubySpan>[],
     Future<CrossAppAudioSnapshot?>? sentenceAudio,
@@ -1818,6 +1824,7 @@ class GlobalLookupController {
         physicalPlacement: physicalPlacement,
         autoRead: autoRead,
         miningHandler: miningHandler,
+        advancedMiningHandler: advancedMiningHandler,
         consumeOutsideClicksOwnerHwnd: consumeOutsideClicksOwnerHwnd,
         rubySpans: termRubySpans,
         pendingSearch: search,
@@ -2067,6 +2074,7 @@ class GlobalLookupController {
     required GlobalLookupPhysicalPlacement? physicalPlacement,
     required bool autoRead,
     OverlayMiningHandler? miningHandler,
+    OverlayAdvancedMiningHandler? advancedMiningHandler,
     int? consumeOutsideClicksOwnerHwnd,
     List<FushiRubySpan> rubySpans = const <FushiRubySpan>[],
     Future<DictionarySearchResult>? pendingSearch,
@@ -2119,6 +2127,7 @@ class GlobalLookupController {
       _currentCapturedContext = capturedContext;
       _currentMiningHandler = miningHandler;
       _currentHostModule = hostModule;
+      _currentAdvancedMiningHandler = advancedMiningHandler;
       _lookupEventSource = lookupEventSourceFor(
         GlobalLookupChannel.currentRoute,
         hostModule,
@@ -2594,6 +2603,7 @@ class GlobalLookupController {
     _originFloorTop = 0;
     _currentMiningHandler = null;
     _currentHostModule = null;
+    _currentAdvancedMiningHandler = null;
     _currentCapturedContext = null;
     _currentExcursion = null;
     glog('overlayHidden: dismissed — reveal state reset');
@@ -3645,6 +3655,7 @@ class GlobalLookupController {
       preMineSentenceEdit: _preMineSentenceEditAvailable(route),
       cardTextInput: _cardTextInputAvailable(route),
       rootAnchorVertical: _rootAnchorVertical,
+      advancedMiningIncludePayload: _currentAdvancedMiningHandler != null,
       staticRevisions: _hostStaticRevisions,
       hostKey: hostKey,
       entriesStore: entriesStore,
@@ -3720,15 +3731,16 @@ class GlobalLookupController {
     return edited.value;
   }
 
-  /// 这张覆盖窗卡给不给「高级制卡」（转交主窗）入口（拍板台 rf--UcsGta-overlay）。
+  /// 这张覆盖窗卡给不给「高级制卡」入口（拍板台 rf--UcsGta-overlay + galgame 查词框
+  /// 直弹高级制卡）：
   ///
-  /// 只给走默认制卡路径的卡（[_currentMiningHandler] 为 null：热键查词、悬浮字幕 /
-  /// 歌词行……）——主窗查词页制出来的卡与覆盖窗「+」同一条默认路径、同一句例句。
-  /// 带制卡委托的表面（galgame 台词浮窗、截屏识字、网页视频）会往卡里加游戏画面 /
-  /// 截图 / 视频片段，主窗重现不了，转交过去反而少东西，不给；游戏内查词卡
-  /// （`galCard`）同理。制卡模块关着时 popup.js 自己不渲染（「+」都没有）。
+  /// - 提供了自定义委托（[_currentAdvancedMiningHandler]，如 galgame 台词浮窗 /
+  ///   游戏内嵌查词卡）→ 给入口，点击后由委托先冻结场景画面再在主窗直弹对话框；
+  /// - 否则只给走默认制卡路径的桌面卡（[_currentMiningHandler] 为 null 且非 `galCard`）
+  ///   → 转交主窗查词页。制卡模块关着时 popup.js 自己不渲染（「+」都没有）。
   bool _advancedMiningHandoffAvailable(GlobalLookupRoute route) =>
-      route.source != 'galCard' && _currentMiningHandler == null;
+      _currentAdvancedMiningHandler != null ||
+      (route.source != 'galCard' && _currentMiningHandler == null);
 
   /// 这张卡能不能把句子放在卡里改：给了编辑入口、且原生窗口能交出键盘。
   bool _cardTextInputAvailable(GlobalLookupRoute route) =>
@@ -3740,8 +3752,11 @@ class GlobalLookupController {
   bool _preMineSentenceEditAvailable(GlobalLookupRoute route) =>
       route.source != 'galCard';
 
-  /// 卡上点了「高级制卡」：收起覆盖窗，把这一层的查询串 + 上下文 + 词条身份交给主窗
-  /// 出口（[AppModel.queueExternalLookup]），主窗查词页唤到前台、查完后打开对话框。
+  /// 卡上点了「高级制卡」：
+  /// - 有自定义委托（[_currentAdvancedMiningHandler]，如 galgame 查词卡）时直接交由
+  ///   委托处理（附带查词框已算好的 `fields` 载荷，不重查词典）；
+  /// - 否则收起覆盖窗，把这一层的查询串 + 上下文 + 词条身份交给主窗查词页出口
+  ///   （[AppModel.queueExternalLookup]），主窗查词页唤到前台、查完后打开对话框。
   void _handOffAdvancedMining(Map<String, Object?> message) {
     final AppModel? model = _appModel;
     final AdvancedMiningHandoff? handoff = AdvancedMiningHandoff.fromBridgeArgs(
@@ -3754,6 +3769,15 @@ class GlobalLookupController {
     // 入口门控之外的来源（理论上不会渲染按钮）一律不转交，免得主窗制出缺媒体的卡。
     if (!_advancedMiningHandoffAvailable(GlobalLookupChannel.currentRoute)) {
       glog('advancedMining handoff: ignored on a delegated-mining surface');
+      return;
+    }
+    final OverlayAdvancedMiningHandler? customHandler =
+        _currentAdvancedMiningHandler;
+    if (customHandler != null) {
+      final Map<String, String>? fields = parseAdvancedMiningBridgeFields(
+        message['args'],
+      );
+      unawaited(customHandler(handoff: handoff, fields: fields));
       return;
     }
     final OverlayHandoffSource? source = resolveOverlayHandoffSource(

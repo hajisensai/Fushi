@@ -47,6 +47,8 @@
   "popup_advanced_mining_fields_preview_failed": "Não foi possível gerar os valores dos campos. Campos deixados vazios são preenchidos automaticamente.",
   "popup_advanced_mining_fields_section": "Campos do cartão",
   "popup_advanced_mining_frame_modifier_hint": "Segure Shift para mover 10 quadros",
+  "popup_advanced_mining_full_blur": "Full-image blur",
+  "popup_advanced_mining_full_blur_hint": "Blur the whole card image by default; hover to reveal and click to zoom in Anki.",
   "popup_advanced_mining_image_clip_needs_audio": "Um clipe de vídeo precisa do áudio da frase",
   "popup_advanced_mining_image_first_frame": "Primeiro quadro ${time}",
   "popup_advanced_mining_image_frame_back": "Quadro anterior",

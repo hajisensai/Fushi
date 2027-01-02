@@ -5137,6 +5137,34 @@ async function testSchemeButtonOpensAdvancedMiningThenMinesItself() {
   assert.equal(named(plain.calls, 'mineEntry').length, 1, 'no dialog host: mines directly');
 }
 
+async function testAdvancedMiningIncludePayloadForCustomHost() {
+  const context = loadPopup();
+  const calls = [];
+  context.window.flutter_inappwebview.callHandler = (name, payload) => {
+    calls.push([name, payload]);
+    if (name === 'duplicateCheck') return Promise.resolve(false);
+    return Promise.resolve(null);
+  };
+  context.window.advancedMiningEnabled = true;
+  context.window.advancedMiningIncludePayload = true;
+  context.window.i18nCtx = { advancedMining: 'Advanced mining', adjust: 'Adjust context' };
+  mountEntriesWith(context, ['辞書', '事典']);
+  await flush();
+  const entries = context.window.__fushiRoot.children[0].children;
+  const second = findByClassName(entries[1], 'ctx-adjust-button');
+  assert.ok(second, 'advanced-mining button renders when includePayload is true');
+  second.onclick();
+  await flush();
+  await flush();
+  const opened = calls.filter(([name]) => name === 'openAdvancedMining');
+  assert.equal(opened.length, 1, 'includePayload mode sends openAdvancedMining once');
+  assert.equal(opened[0][1].entryIndex, 1);
+  assert.equal(opened[0][1].expression, '事典');
+  assert.equal(opened[0][1].fields && opened[0][1].fields.expression, '事典',
+    'includePayload mode attaches built mine fields payload');
+  assert.equal(second.disabled, false, 'button unlocks after sending payload');
+}
+
 async function testAdvancedMiningButtonGating() {
   // 没注入任何能力 → 不渲染。
   const bare = loadPopup();
@@ -6336,6 +6364,7 @@ testCrossAppAudioPanelGeometryAndProbe()
   .then(testCrossAppAudioTrimOffsetStaysWithItsOwnRequest)
   .then(testCrossAppAudioPreviewSupersedesPendingDecode)
   .then(testCrossAppAudioSkipSentenceAudioForThisCard)
+  .then(testAdvancedMiningIncludePayloadForCustomHost)
   .then(
   () => console.log('cross-app audio panel tests passed'),
   (error) => {

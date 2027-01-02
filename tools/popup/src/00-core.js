@@ -9588,6 +9588,32 @@ function createEntryHeader(entry, idx) {
     // wordAudioRequestOf 构造（BUG-5946），选过发音时带上它的身份。
     const openAdvancedMiningDialog = (button, slot) => {
         const wordAudio = wordAudioRequestOf(entry);
+        if (window.advancedMiningIncludePayload === true) {
+            if (button.dataset.openingAdvanced === '1') return;
+            button.dataset.openingAdvanced = '1';
+            button.disabled = true;
+            const args = {
+                entryIndex: entryDomIndexOf(button),
+                matched: matched,
+                expression: expression,
+                reading: reading || '',
+                wordAudio: wordAudioRequestWithChoice(wordAudio, selectedWordAudio.get(audioCacheKey(wordAudio))),
+                slot: slot,
+            };
+            buildMinePayload(
+                expression, reading, frequencies, pitches, rules, matched, idx, lastSelection
+            ).then((fields) => {
+                args.fields = fields;
+                __fushiPopupBridge.callHandler('openAdvancedMining', args);
+            }).catch((err) => {
+                window.__fushiReportCaughtError?.('openAdvancedMining.buildMinePayload', err);
+                __fushiPopupBridge.callHandler('openAdvancedMining', args);
+            }).finally(() => {
+                button.dataset.openingAdvanced = '';
+                button.disabled = false;
+            });
+            return;
+        }
         __fushiPopupBridge.callHandler(
             'openAdvancedMining',
             { entryIndex: entryDomIndexOf(button), matched: matched, expression: expression, reading: reading || '', wordAudio: wordAudioRequestWithChoice(wordAudio, selectedWordAudio.get(audioCacheKey(wordAudio))), slot: slot });

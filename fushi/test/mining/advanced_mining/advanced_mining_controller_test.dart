@@ -806,32 +806,31 @@ void main() {
       expect(o.mosaic, isEmpty);
     });
 
-    test('静态截图分区：截图到手才能打码；清除 / 恢复默认清空', () async {
+    test('静态截图分区：截图到手才能全图打码；恢复默认关闭', () async {
       final Uint8List png = Uint8List.fromList(<int>[1, 2, 3]);
       final AdvancedMiningController c = await loaded(
         AdvancedMiningController(
           host.capabilities(
             deck: host.deck(),
-            still: AdvancedMiningStillImageSection(
-              loadImage: () async => png,
-              mosaicForcesStill: true,
-            ),
+            still: AdvancedMiningStillImageSection(loadImage: () async => png),
           ),
         ),
       );
       expect(c.stillImageBytes, same(png));
-      expect(c.mosaicApplicable, isTrue);
-      expect(c.buildOverrides().isEmpty, isTrue, reason: '没打码 = 一键「+」');
-      c.setMosaicRegions(<MiningMosaicRegion>[a, b]);
-      expect(c.buildOverrides().mosaic, hasLength(2));
-      c.clearMosaic();
+      expect(c.blurStillImage, isFalse);
+      expect(c.buildOverrides().isEmpty, isTrue, reason: '没开全图打码 = 一键「+」');
+      c.setBlurStillImage(true);
+      expect(c.buildOverrides().blurImage, isTrue);
+      expect(c.buildOverrides().mosaic, isEmpty);
+      c.setBlurStillImage(false);
       expect(c.buildOverrides().isEmpty, isTrue);
-      c.setMosaicRegions(<MiningMosaicRegion>[b]);
+      c.setBlurStillImage(true);
       await c.resetToDefaults();
-      expect(c.mosaicRegions, isEmpty);
+      expect(c.blurStillImage, isFalse);
+      expect(c.buildOverrides().blurImage, isFalse);
     });
 
-    test('静态截图分区：抓不到图时不能打码', () async {
+    test('静态截图分区：抓不到图时不出全图打码覆盖项', () async {
       final AdvancedMiningController c = await loaded(
         AdvancedMiningController(
           host.capabilities(
@@ -841,8 +840,8 @@ void main() {
       );
       expect(c.stillImageBytes, isNull);
       expect(c.stillImageLoading, isFalse);
-      c.setMosaicRegions(<MiningMosaicRegion>[a]);
-      expect(c.buildOverrides().mosaic, isEmpty);
+      c.setBlurStillImage(true);
+      expect(c.buildOverrides().blurImage, isFalse);
     });
   });
 

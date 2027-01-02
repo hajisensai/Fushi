@@ -12,7 +12,6 @@ import 'package:image/image.dart' as img;
 import 'package:material_ui/material_ui.dart';
 
 import 'advanced_mining_test_host.dart';
-import '../../helpers/pump_real_until.dart';
 
 /// 「高级制卡」打码：拖动 → 归一化区域的换算、画布框选交互，以及对话框里
 /// 「打码 → 编辑页框选 / 撤销 / 完成 → 确认」一路产出的覆盖项。
@@ -167,82 +166,24 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    /// 编辑页从字节读尺寸是真异步（引擎解码），在真实时间里等它摆出画布。
-    Future<void> waitForCanvas(WidgetTester tester) async {
-      await pumpRealUntil(
-        tester,
-        () => find.byType(MiningMosaicCanvas).evaluate().isNotEmpty,
-        what: '马赛克画布出现',
-        realStep: const Duration(milliseconds: 20),
-      );
-    }
-
-    Rect canvasImageRect(WidgetTester tester) {
-      final Rect box = tester.getRect(find.byType(MiningMosaicCanvas));
-      // 400×300 图 contain 进画布。
-      final double scale = (box.width / 400) < (box.height / 300)
-          ? box.width / 400
-          : box.height / 300;
-      final Size size = Size(400 * scale, 300 * scale);
-      return Rect.fromCenter(
-        center: box.center,
-        width: size.width,
-        height: size.height,
-      );
-    }
-
-    testWidgets('框两块 → 撤销一块 → 完成 → 确认：覆盖项带剩下那块', (WidgetTester tester) async {
+    testWidgets('打开「全图打码」开关 → 确认：覆盖项带 blurImage=true 且不走局部马赛克', (
+      WidgetTester tester,
+    ) async {
       await open(tester);
       expect(find.text(t.popup_advanced_mining_image_section), findsOneWidget);
-      expect(find.text(t.popup_advanced_mining_mosaic_none), findsOneWidget);
+      expect(find.text(t.popup_advanced_mining_full_blur), findsOneWidget);
+      expect(find.text(t.popup_advanced_mining_full_blur_hint), findsOneWidget);
 
-      await tester.tap(find.text(t.popup_advanced_mining_mosaic_edit));
+      await tester.tap(find.text(t.popup_advanced_mining_full_blur));
       await tester.pumpAndSettle();
-      await waitForCanvas(tester);
-      expect(find.text(t.popup_advanced_mining_mosaic_hint), findsOneWidget);
-
-      final Rect image = canvasImageRect(tester);
-      Offset at(double x, double y) =>
-          Offset(image.left + image.width * x, image.top + image.height * y);
-      await tester.dragFrom(at(0.1, 0.1), at(0.4, 0.4) - at(0.1, 0.1));
-      await tester.pumpAndSettle();
-      await tester.dragFrom(at(0.6, 0.6), at(0.9, 0.9) - at(0.6, 0.6));
-      await tester.pumpAndSettle();
-      expect(
-        find.text(t.popup_advanced_mining_mosaic_count(count: 2)),
-        findsOneWidget,
-      );
-
-      await tester.tap(find.text(t.popup_advanced_mining_mosaic_undo));
-      await tester.pumpAndSettle();
-      expect(
-        find.text(t.popup_advanced_mining_mosaic_count(count: 1)),
-        findsOneWidget,
-      );
-
-      await tester.tap(find.text(t.popup_advanced_mining_crop_done));
-      await tester.pumpAndSettle();
-      // 回到对话框：打码行显示 1 处，并提示改出静图（一键「+」是动图）。
-      expect(
-        find.text(t.popup_advanced_mining_mosaic_count(count: 1)),
-        findsOneWidget,
-      );
-      expect(
-        find.text(t.popup_advanced_mining_mosaic_forces_still),
-        findsOneWidget,
-      );
 
       await tester.tap(
         find.text(t.popup_advanced_mining_confirm_to_deck(deck: '日语::挖矿')),
       );
       await tester.pumpAndSettle();
       final MiningRequestOverrides o = host.confirms.single;
-      expect(o.mosaic, hasLength(1));
-      final MiningMosaicRegion r = o.mosaic.single;
-      expect(r.left, closeTo(0.1, 0.03));
-      expect(r.top, closeTo(0.1, 0.03));
-      expect(r.right, closeTo(0.4, 0.03));
-      expect(r.bottom, closeTo(0.4, 0.03));
+      expect(o.blurImage, isTrue);
+      expect(o.mosaic, isEmpty);
     });
 
     testWidgets('历史台词：截图分区提示这不是那句当时的画面', (WidgetTester tester) async {
@@ -255,31 +196,15 @@ void main() {
       expect(find.text(t.popup_advanced_mining_still_stale), findsNothing);
     });
 
-    testWidgets('编辑页「×」放弃：不改对话框里的码；「清除」可撤销', (WidgetTester tester) async {
+    testWidgets('默认不打开全图打码 → 直接确认：覆盖项为空', (WidgetTester tester) async {
       await open(tester);
-      await tester.tap(find.text(t.popup_advanced_mining_mosaic_edit));
-      await tester.pumpAndSettle();
-      await waitForCanvas(tester);
-      final Rect image = canvasImageRect(tester);
-      await tester.dragFrom(
-        image.topLeft + const Offset(10, 10),
-        const Offset(80, 60),
+      await tester.tap(
+        find.text(t.popup_advanced_mining_confirm_to_deck(deck: '日语::挖矿')),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text(t.popup_advanced_mining_mosaic_clear));
-      await tester.pumpAndSettle();
-      expect(find.text(t.popup_advanced_mining_mosaic_hint), findsOneWidget);
-      await tester.tap(find.text(t.popup_advanced_mining_mosaic_undo));
-      await tester.pumpAndSettle();
-      expect(
-        find.text(t.popup_advanced_mining_mosaic_count(count: 1)),
-        findsOneWidget,
-        reason: '清除也能撤销',
-      );
-
-      await tester.tap(find.byTooltip(t.popup_ctx_cancel).last);
-      await tester.pumpAndSettle();
-      expect(find.text(t.popup_advanced_mining_mosaic_none), findsOneWidget);
+      final MiningRequestOverrides o = host.confirms.single;
+      expect(o.blurImage, isFalse);
+      expect(o.isEmpty, isTrue);
     });
   });
 }

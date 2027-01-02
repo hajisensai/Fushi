@@ -47,6 +47,8 @@
   "popup_advanced_mining_fields_preview_failed": "Không thể tạo giá trị trường. Các trường để trống sẽ được điền tự động.",
   "popup_advanced_mining_fields_section": "Trường thẻ",
   "popup_advanced_mining_frame_modifier_hint": "Giữ Shift để dịch 10 khung hình",
+  "popup_advanced_mining_full_blur": "Full-image blur",
+  "popup_advanced_mining_full_blur_hint": "Blur the whole card image by default; hover to reveal and click to zoom in Anki.",
   "popup_advanced_mining_image_clip_needs_audio": "Đoạn video cần có âm thanh câu",
   "popup_advanced_mining_image_first_frame": "Khung hình đầu ${time}",
   "popup_advanced_mining_image_frame_back": "Khung hình trước",

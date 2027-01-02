@@ -47,6 +47,8 @@
   "popup_advanced_mining_fields_preview_failed": "필드 값을 생성하지 못했습니다. 비워 둔 필드는 자동으로 채워집니다.",
   "popup_advanced_mining_fields_section": "카드 필드",
   "popup_advanced_mining_frame_modifier_hint": "Shift를 누르면 10프레임씩 이동",
+  "popup_advanced_mining_full_blur": "Full-image blur",
+  "popup_advanced_mining_full_blur_hint": "Blur the whole card image by default; hover to reveal and click to zoom in Anki.",
   "popup_advanced_mining_image_clip_needs_audio": "비디오 클립에는 문장 오디오가 필요합니다",
   "popup_advanced_mining_image_first_frame": "첫 프레임 ${time}",
   "popup_advanced_mining_image_frame_back": "이전 프레임",

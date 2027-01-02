@@ -200,6 +200,7 @@ class MiningRequestOverrides {
     this.coverFrameAtMs,
     this.crop,
     this.mosaic = const <MiningMosaicRegion>[],
+    this.blurImage = false,
     this.fieldValues = const <String, String>{},
     this.fieldTemplates = const <String, String>{},
     this.noteTypeName,
@@ -246,6 +247,11 @@ class MiningRequestOverrides {
   /// 非空时宿主**只能**出静态图（动图 / 视频片段逐帧打码做不到所见即所得），且打码
   /// 失败时宁可不要卡图也不能退回原图——用户打码就是不想让那块进卡。
   final List<MiningMosaicRegion> mosaic;
+
+  /// 全图打码（可逆）：原图无损写入卡片，卡片图片默认整图模糊，鼠标移到图片上取消
+  /// 打码，点击图片照常走模板的放大（Lightbox），并追加 `NSFW` 标签以兼容 Lapis /
+  /// Kiku / Fushi 卡片的原生规则。不强制将动图 / 视频片段降级为静态截图。
+  final bool blurImage;
 
   /// 用户在对话框里手改的卡片字段（Anki 字段名 → 写进卡片的值，反馈 -K86qlwBg6）。
   ///
@@ -355,6 +361,7 @@ class MiningRequestOverrides {
       coverFrameAtMs == null &&
       crop == null &&
       mosaic.isEmpty &&
+      !blurImage &&
       fieldValues.isEmpty &&
       fieldTemplates.isEmpty &&
       noteTypeName == null &&
@@ -376,6 +383,7 @@ class MiningRequestOverrides {
     MiningImageCrop? crop,
     bool clearCrop = false,
     List<MiningMosaicRegion>? mosaic,
+    bool? blurImage,
     Map<String, String>? fieldValues,
     Map<String, String>? fieldTemplates,
     String? noteTypeName,
@@ -397,6 +405,7 @@ class MiningRequestOverrides {
         : (coverFrameAtMs ?? this.coverFrameAtMs),
     crop: clearCrop ? null : (crop ?? this.crop),
     mosaic: mosaic ?? this.mosaic,
+    blurImage: blurImage ?? this.blurImage,
     fieldValues: fieldValues ?? this.fieldValues,
     fieldTemplates: fieldTemplates ?? this.fieldTemplates,
     noteTypeName: clearNoteTypeName
@@ -419,6 +428,7 @@ class MiningRequestOverrides {
       'mosaic': <Map<String, Object?>>[
         for (final MiningMosaicRegion region in mosaic) region.toJson(),
       ],
+    if (blurImage) 'blurImage': true,
     if (fieldValues.isNotEmpty) 'fields': fieldValues,
     if (fieldTemplates.isNotEmpty) 'fieldTemplates': fieldTemplates,
     if (noteTypeName != null) 'noteType': noteTypeName,
@@ -476,6 +486,7 @@ class MiningRequestOverrides {
       coverFrameAtMs: frame is num ? frame.toInt() : null,
       crop: MiningImageCrop.fromJson(json['crop']),
       mosaic: MiningMosaicRegion.listFromJson(json['mosaic']),
+      blurImage: json['blurImage'] == true,
       fieldValues: _fieldValuesFromJson(json['fields']),
       fieldTemplates: _fieldTemplatesFromJson(json['fieldTemplates']),
       noteTypeName: noteType is String && noteType.trim().isNotEmpty

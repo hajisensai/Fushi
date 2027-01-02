@@ -572,7 +572,11 @@ class AnkiMobileRepository extends BaseAnkiRepository {
         );
       }
 
-      final tags = await newNoteTags(settings, context);
+      final tags = await newNoteTags(
+        settings,
+        context,
+        nsfwCover: payload.overrides?.blurImage == true,
+      );
       // `x-success` 是 AnkiMobile「卡已经加进去了」的权威信号（手册：use to
       // automatically return to another app **after the note is added**），带回的
       // `expression` 就是 [AnkiMobileMinedLedger] 的落账依据、也是之后 `isDuplicate`

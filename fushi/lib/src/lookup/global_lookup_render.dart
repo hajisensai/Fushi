@@ -103,6 +103,7 @@ GlobalLookupFrameSettingsJs buildFrameSettingsJsParts({
   required DictionarySearchResult result,
   GlobalLookupEntriesStore? entriesStore,
   bool advancedMiningHandoff = false,
+  bool advancedMiningIncludePayload = false,
   bool preMineSentenceEdit = false,
   bool cardTextInput = false,
   SourceLookupStrip? sourceStrip,
@@ -178,6 +179,7 @@ GlobalLookupFrameSettingsJs buildFrameSettingsJsParts({
     $kPopupTopPullReleaseJs
     $kPopupTouchSideSwipeReleaseJs
     window.advancedMiningEnabled = $advancedMiningHandoff;
+    window.advancedMiningIncludePayload = $advancedMiningIncludePayload;
     window.__fushiPreMineSentenceEdit = $preMineSentenceEdit;
     window.__fushiSourceStrip = $sourceStripJson;
     window.__fushiNotice = $noticeJson;
@@ -577,8 +579,12 @@ StackRenderScript buildStackRenderScript({
   // only the children's coordinate origin, so it must stay at window-local 0.
   bool clampRootShellToWorkArea = true,
   // 拍板台 rf--UcsGta-overlay — 卡上给不给「高级制卡」（转交主窗）入口，见
-  // [buildFrameSettingsJsParts]。调用方按表面决定（带制卡委托的表面不给）。
+  // [buildFrameSettingsJsParts]。调用方按表面决定（带制卡委托的表面需显式给
+  // advancedMiningHandler 才开放）。
   bool advancedMiningHandoff = false,
+  // 自定义「高级制卡」委托（如 galgame 查词卡）需要在点击时顺带把该词条的完整
+  // 制卡载荷发回 Dart，避免切去查词页重查。
+  bool advancedMiningIncludePayload = false,
   // 反馈 uEnwXmBIR0 — 卡上给不给「编辑例句后制卡」入口，见 [buildFrameSettingsJsParts]。
   // 调用方按表面决定（宿主给不出编辑框的表面不给）。
   bool preMineSentenceEdit = false,
@@ -641,6 +647,7 @@ StackRenderScript buildStackRenderScript({
       result: p.result,
       entriesStore: entriesStore,
       advancedMiningHandoff: advancedMiningHandoff,
+      advancedMiningIncludePayload: advancedMiningIncludePayload,
       preMineSentenceEdit: preMineSentenceEdit,
       cardTextInput: cardTextInput,
       sourceStrip: p.sourceStrip,

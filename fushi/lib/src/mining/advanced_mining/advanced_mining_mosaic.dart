@@ -19,6 +19,7 @@ import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_expressive_controls.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi_anki/fushi_anki_core.dart' show MiningMosaicRegion;
 import 'package:fushi_engine/media/image_mosaic.dart' show applyMosaicRgba;
@@ -738,8 +739,12 @@ class AdvancedMiningMosaicBar extends StatelessWidget {
   }
 }
 
-/// 静态截图分区（galgame texthooker）：冻结的那一帧（打好码的样子）+ 打码行。
-class AdvancedMiningStillImagePanel extends StatelessWidget {
+/// 静态截图分区（galgame 工作台 / 查词框高级制卡）：冻结的那一帧 + 「全图打码」开关。
+///
+/// 全图打码在卡片上以可逆模糊实现（鼠标移到图片上取消打码、点击放大、原图无损且
+/// 不强制把动图 / 视频片段降级成静态截图）；这里的预览区同样支持鼠标悬停实时预览
+/// 消码效果。
+class AdvancedMiningStillImagePanel extends StatefulWidget {
   const AdvancedMiningStillImagePanel({
     super.key,
     required this.controller,
@@ -750,8 +755,17 @@ class AdvancedMiningStillImagePanel extends StatelessWidget {
   final bool embedded;
 
   @override
+  State<AdvancedMiningStillImagePanel> createState() =>
+      _AdvancedMiningStillImagePanelState();
+}
+
+class _AdvancedMiningStillImagePanelState
+    extends State<AdvancedMiningStillImagePanel> {
+  bool _hoveringPreview = false;
+
+  @override
   Widget build(BuildContext context) {
-    final AdvancedMiningController c = controller;
+    final AdvancedMiningController c = widget.controller;
     final ColorScheme scheme = Theme.of(context).colorScheme;
     final Uint8List? bytes = c.stillImageBytes;
     final Widget body;
@@ -768,30 +782,51 @@ class AdvancedMiningStillImagePanel extends StatelessWidget {
         ),
       );
     } else {
+      final bool blurred = c.blurStillImage && !_hoveringPreview;
       body = Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          ClipRRect(
-            borderRadius: const BorderRadius.all(Radius.circular(10)),
-            child: SizedBox(
-              height: 180,
-              child: ColoredBox(
-                color: FushiDesignTokens.of(context).surfaces.search,
-                child: MiningMosaicImage(
-                  bytes: bytes,
-                  regions: c.mosaicRegions,
+          MouseRegion(
+            onEnter: (_) => setState(() => _hoveringPreview = true),
+            onExit: (_) => setState(() => _hoveringPreview = false),
+            child: ClipRRect(
+              borderRadius: const BorderRadius.all(Radius.circular(10)),
+              child: SizedBox(
+                height: 180,
+                child: ColoredBox(
+                  color: FushiDesignTokens.of(context).surfaces.search,
+                  child: ImageFiltered(
+                    enabled: blurred,
+                    imageFilter: ui.ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+                    child: Image.memory(
+                      bytes,
+                      fit: BoxFit.contain,
+                      gaplessPlayback: true,
+                    ),
+                  ),
                 ),
               ),
             ),
           ),
           const SizedBox(height: 8),
-          AdvancedMiningMosaicBar(
-            controller: c,
-            loadBytes: () async => c.stillImageBytes,
-            note: c.stillSection?.mosaicForcesStill ?? false
-                ? t.popup_advanced_mining_mosaic_forces_still
-                : null,
+          FushiSwitchListTile(
+            value: c.blurStillImage,
+            onChanged: c.locked ? null : c.setBlurStillImage,
+            contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+            dense: true,
+            title: Text(
+              t.popup_advanced_mining_full_blur,
+              style: context.fushiType.bodyMedium.copyWith(
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+            subtitle: Text(
+              t.popup_advanced_mining_full_blur_hint,
+              style: context.fushiType.bodySmall.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
           ),
         ],
       );
@@ -799,7 +834,7 @@ class AdvancedMiningStillImagePanel extends StatelessWidget {
     final bool historical = c.stillSection?.historicalLine ?? false;
     return AdvancedMiningSectionShell(
       title: t.popup_advanced_mining_image_section,
-      embedded: embedded,
+      embedded: widget.embedded,
       child: historical
           ? Column(
               mainAxisSize: MainAxisSize.min,
@@ -820,15 +855,14 @@ class AdvancedMiningStillImagePanel extends StatelessWidget {
   }
 }
 
-/// 窄屏摘要行里的静态截图说明：`截图 · 已打码 2 处`。
+/// 窄屏摘要行里的静态截图说明：`截图 · 全图打码`。
 String advancedMiningStillSummary(AdvancedMiningController c) {
   if (c.stillImageLoading) return '…';
   if (c.stillImageBytes == null) {
     return t.popup_advanced_mining_still_unavailable;
   }
-  final int count = c.mosaicRegions.length;
-  return count == 0
-      ? t.popup_advanced_mining_still_screenshot
-      : '${t.popup_advanced_mining_still_screenshot} · '
-            '${t.popup_advanced_mining_mosaic_count(count: count)}';
+  return c.blurStillImage
+      ? '${t.popup_advanced_mining_still_screenshot} · '
+            '${t.popup_advanced_mining_full_blur}'
+      : t.popup_advanced_mining_still_screenshot;
 }

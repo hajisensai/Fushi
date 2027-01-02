@@ -47,6 +47,8 @@
   "popup_advanced_mining_fields_preview_failed": "Kon de veldwaarden niet genereren. Lege velden worden automatisch ingevuld.",
   "popup_advanced_mining_fields_section": "Kaartvelden",
   "popup_advanced_mining_frame_modifier_hint": "Houd Shift ingedrukt om 10 frames te verschuiven",
+  "popup_advanced_mining_full_blur": "Full-image blur",
+  "popup_advanced_mining_full_blur_hint": "Blur the whole card image by default; hover to reveal and click to zoom in Anki.",
   "popup_advanced_mining_image_clip_needs_audio": "Een videoclip heeft zinsaudio nodig",
   "popup_advanced_mining_image_first_frame": "Eerste frame ${time}",
   "popup_advanced_mining_image_frame_back": "Vorig frame",

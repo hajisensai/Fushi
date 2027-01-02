@@ -86,6 +86,36 @@ class AdvancedMiningHandoff {
       'matched: $matched, wordAudio: $wordAudio, slot: $slot)';
 }
 
+/// 应用外查词卡自定义「高级制卡」委托（galgame 台词浮窗 / 游戏内嵌查词卡）。
+///
+/// 与 [OverlayMiningHandler] 对称：调用方持有场景媒体（游戏窗口截图 / 逐句语音 /
+/// 行归属），收到点按后先收起查词卡、冻结游戏画面，再拉起主窗直弹
+/// `showAdvancedMiningDialog` 并走自己的制卡路径，关窗后把主窗最小化交还焦点给游戏；
+/// 不转交给主窗查词页重查（重查会丢游戏画面与语音）。
+typedef OverlayAdvancedMiningHandler =
+    Future<void> Function({
+      required AdvancedMiningHandoff handoff,
+      required Map<String, String>? fields,
+    });
+
+/// 解析 popup.js `openAdvancedMining` 参数里的 `fields`（当宿主启用
+/// `window.advancedMiningIncludePayload = true` 时随参数发来的该词条完整制卡载荷）。
+/// 缺省或不是 Map 时返回 null。
+Map<String, String>? parseAdvancedMiningBridgeFields(Object? args) {
+  final Object? first = args is List && args.isNotEmpty ? args.first : null;
+  if (first is! Map) return null;
+  final Object? rawFields = first['fields'];
+  if (rawFields is! Map) return null;
+  final Map<String, String> out = <String, String>{};
+  for (final MapEntry<Object?, Object?> entry in rawFields.entries) {
+    final Object? key = entry.key;
+    if (key == null) continue;
+    final Object? value = entry.value;
+    out[key.toString()] = value == null ? '' : value.toString();
+  }
+  return out;
+}
+
 /// 覆盖窗把哪段文本、哪份上下文交给主窗查词页。
 typedef OverlayHandoffSource = ({
   String text,

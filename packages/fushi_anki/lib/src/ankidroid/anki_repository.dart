@@ -337,7 +337,11 @@ class AnkiRepository extends BaseAnkiRepository {
     // TODO-062: append the `fushi` tag (de-duped, order preserved) to the
     // user's configured tags via the shared base helper — same behavior as the
     // AnkiConnect backend.
-    final tags = await newNoteTags(settings, context);
+    final tags = await newNoteTags(
+      settings,
+      context,
+      nsfwCover: payload.overrides?.blurImage == true,
+    );
 
     try {
       // TODO-270 B / 拍板台 pr5240a：native addNote 回 `{noteId, package}`——新建
@@ -606,6 +610,7 @@ class AnkiRepository extends BaseAnkiRepository {
         settings.noteTags,
         settings,
         context,
+        nsfwCover: payload.overrides?.blurImage == true,
       );
 
       try {

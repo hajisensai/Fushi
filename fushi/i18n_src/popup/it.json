@@ -47,6 +47,8 @@
   "popup_advanced_mining_fields_preview_failed": "Impossibile generare i valori dei campi. I campi lasciati vuoti vengono compilati automaticamente.",
   "popup_advanced_mining_fields_section": "Campi della carta",
   "popup_advanced_mining_frame_modifier_hint": "Tieni Maiusc per spostare di 10 fotogrammi",
+  "popup_advanced_mining_full_blur": "Full-image blur",
+  "popup_advanced_mining_full_blur_hint": "Blur the whole card image by default; hover to reveal and click to zoom in Anki.",
   "popup_advanced_mining_image_clip_needs_audio": "Una clip video richiede l'audio della frase",
   "popup_advanced_mining_image_first_frame": "Primo fotogramma ${time}",
   "popup_advanced_mining_image_frame_back": "Fotogramma precedente",

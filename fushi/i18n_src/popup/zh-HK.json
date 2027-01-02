@@ -47,6 +47,8 @@
   "popup_advanced_mining_fields_preview_failed": "字段內容生成失敗。留空的字段會照常自動生成。",
   "popup_advanced_mining_fields_section": "卡片字段",
   "popup_advanced_mining_frame_modifier_hint": "按住 Shift 一次移 10 幀",
+  "popup_advanced_mining_full_blur": "全图打码",
+  "popup_advanced_mining_full_blur_hint": "卡片图片默认全图模糊，鼠标移到图片上取消打码，点击可放大查看。",
   "popup_advanced_mining_image_clip_needs_audio": "影片片段需要句子音訊",
   "popup_advanced_mining_image_first_frame": "首幀 ${time}",
   "popup_advanced_mining_image_frame_back": "上一幀",
