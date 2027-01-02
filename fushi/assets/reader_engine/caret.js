@@ -599,6 +599,7 @@ window.fushiCaret = {
       if (this._rectInViewport(er, vp)) {
         out.push({
           node: null, offset: 0, el: els[k], rect: er,
+          box: els[k].getBoundingClientRect(),
           cx: er.left + er.width / 2,
           cy: er.top + er.height / 2
         });
@@ -635,7 +636,11 @@ window.fushiCaret = {
       if (!s.el && this.node && s.node === this.node && s.offset === this.offset) continue;
       var dx = s.cx - acx, dy = s.cy - acy;
       var ovY = Math.min(a.bottom, s.rect.bottom) - Math.max(a.top, s.rect.top);
-      var ovX = Math.min(a.right, s.rect.right) - Math.max(a.left, s.rect.left);
+      // Column overlap is asked of what can be clicked, not of its ink: a
+      // dictionary's title is a whole row, but its text ends short of the header's
+      // rightmost button, and Down from there skipped the entry's definitions.
+      var col = s.box || s.rect;
+      var ovX = Math.min(a.right, col.right) - Math.max(a.left, col.left);
       // Up/Down must cross to a DIFFERENT row: a same-row control (e.g. the ♪
       // beside the headword, whose centre sits a hair above it) is reachable only
       // via Left/Right, so Up from the top row blocks and Dart escapes to the

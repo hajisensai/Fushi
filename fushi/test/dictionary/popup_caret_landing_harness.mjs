@@ -155,6 +155,21 @@ return { moved, relayout, replaced, steppedAfterReplace, home, keyboard: at(), e
   eq(r.errors, [], '页面报错');
 });
 
+// 词条头最右一颗（不管是哪颗）往下：停在本词条的第一本词典名上，不跳过释义去下一词条。
+add('down-from-rightmost', {}, `
+open('mine');
+const right = [...d.querySelectorAll('.entry')][0].querySelectorAll('.inline-action-button');
+const last = [...right].filter((e) => e.getClientRects().length)
+  .sort((a, b) => b.getBoundingClientRect().right - a.getBoundingClientRect().right)[0];
+for (let i = 0; i < 4 && c.el !== last; i++) c.move('right');
+const from = c.el === last;
+c.move('down');
+return { from, to: at(), errors: w.__errors };`, (r) => {
+  ok(r.from, '光标到了最右一颗');
+  ok(/^0:dict-label/.test(r.to), `往下到本词条的词典名：${r.to}`);
+  eq(r.errors, [], '页面报错');
+});
+
 const driver = await launchChromeDriver({ budgetMs: 150000 });
 let failed = 0;
 try {

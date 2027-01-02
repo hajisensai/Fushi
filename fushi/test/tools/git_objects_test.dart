@@ -20,6 +20,7 @@ import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:analyzer/source/line_info.dart';
 import 'package:test/test.dart';
 
+import '../helpers/ast_receiver.dart';
 import '../../tool/sched/sched_cloud_box.dart';
 import '../../tool/sched/sched_remote_cloud.dart' show CloudLink;
 import '../../tool/sched/sched_worker_config.dart' show kDistPushStall;
@@ -804,7 +805,7 @@ class _GitProcessRunUtf8Visitor extends RecursiveAstVisitor<void> {
     super.visitMethodInvocation(node);
     final String methodName = node.methodName.name;
     if (methodName != 'run' && methodName != 'runSync') return;
-    final Expression? target = node.target;
+    final Expression? target = receiverOf(node);
     final bool isProcessTarget =
         (target is SimpleIdentifier && target.name == 'Process') ||
         (target is PrefixedIdentifier && target.identifier.name == 'Process');
