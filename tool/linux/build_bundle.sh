@@ -49,7 +49,8 @@ if [[ "$SKIP_NATIVE" == 0 ]]; then
       echo "unexpected torrent runtime dependencies: $deps" >&2
       exit 1
     fi
-    install -Dm755 "$cache/torrent/$bridge" "native/fushi_torrent/prebuilt/linux-x64/$bridge"
+    mkdir -p native/fushi_torrent/prebuilt/linux-x64
+    install -m755 "$cache/torrent/$bridge" "native/fushi_torrent/prebuilt/linux-x64/$bridge"
   else
     step "native: fushi_torrent (vcpkg static)"
     bash native/fushi_torrent/build_linux_so.sh "$VCPKG_ROOT"
@@ -108,7 +109,7 @@ if cache_hit "${FUSHI_LINUX_ANKI_HIT:-}"; then
   anki_args=(--prebuilt-binary "$cache/anki/fushi-anki-sync")
 fi
 FUSHI_SOURCE_COMMIT="${FUSHI_SOURCE_COMMIT:-unknown}" \
-  bash native/fushi_anki_sync/build.sh --install-dir "$BUNDLE" "${anki_args[@]}"
+  bash native/fushi_anki_sync/build.sh --install-dir "$BUNDLE" ${anki_args[@]+"${anki_args[@]}"}
 
 step "mihon_bridge runtime into bundle"
 # FUSHI_MIHON_RUNTIME_DIR (release-desktop.yml linux job): a directory the host restored from

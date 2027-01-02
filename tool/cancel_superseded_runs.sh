@@ -59,6 +59,22 @@ force_after="${SUPERSEDE_FORCE_AFTER_SECONDS:-90}"
 wait_for_run="${SUPERSEDE_WAIT_FOR_RUN_SECONDS:-90}"
 statuses="requested pending waiting queued in_progress"
 
+# Portable UTC timestamp subtraction (GNU date on Linux/Git Bash; BSD date on macOS).
+gnu_date=0
+if date --version >/dev/null 2>&1; then
+  gnu_date=1
+fi
+utc_minutes_ago() {
+  local base="$1" mins="$2"
+  if [ "$gnu_date" -eq 1 ]; then
+    date -u -d "$base - ${mins} minutes" +%Y-%m-%dT%H:%M:%SZ
+  elif [ "$base" = now ]; then
+    date -u -v"-${mins}M" +%Y-%m-%dT%H:%M:%SZ
+  else
+    date -u -j -v"-${mins}M" -f '%Y-%m-%dT%H:%M:%SZ' "$base" +%Y-%m-%dT%H:%M:%SZ
+  fi
+}
+
 # All active runs of one workflow as TSV: id, sha, branch, event, status, created_at.
 active_runs() {
   local wf="$1" st
@@ -97,14 +113,14 @@ for wf in $WORKFLOWS; do
   finished="$(gh api -X GET "repos/$REPO/actions/workflows/$wf/runs" -f status=completed -f per_page=100 \
     --jq '.workflow_runs[] | select(.conclusion == "success" or .conclusion == "failure") | [.head_branch, .event, .updated_at] | @tsv' \
     | awk -F'\t' -v b="$BRANCH" '$1 == b && $2 == "push" && $3 > last { last = $3 } END { print last }')"
-  gap_cutoff="$(date -u -d "${SUPERSEDE_NOW:-now} - ${max_gap} minutes" +%Y-%m-%dT%H:%M:%SZ)"
+  gap_cutoff="$(utc_minutes_ago "${SUPERSEDE_NOW:-now}" "$max_gap")"
   if [[ ! "$finished" > "$gap_cutoff" ]]; then
     echo "$wf: the last push run finished ${finished:-(unknown)}, more than ${max_gap} min ago -> the running one runs to its end."
     continue
   fi
 
-  push_cutoff="$(date -u -d "$new_created - ${window} minutes" +%Y-%m-%dT%H:%M:%SZ)"
-  safety_cutoff="$(date -u -d "${SUPERSEDE_NOW:-now} - ${max_elapsed} minutes" +%Y-%m-%dT%H:%M:%SZ)"
+  push_cutoff="$(utc_minutes_ago "$new_created" "$window")"
+  safety_cutoff="$(utc_minutes_ago "${SUPERSEDE_NOW:-now}" "$max_elapsed")"
   echo "$wf: new run $new_id (created $new_created). Cancel older $BRANCH push runs whose first job started after $push_cutoff and after $safety_cutoff, or not started."
 
   # 2. Older active push runs on the same branch.

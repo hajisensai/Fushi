@@ -192,7 +192,7 @@ if wants build; then
       [ "$jobs" -eq 0 ] || job_args=(-j "$jobs")
       echo "==> gn + ninja $out"
       (cd "$src" && python3 ./flutter/tools/gn "${gn_args[@]}")
-      "$ninja" -C "$src/out/$out" "${job_args[@]}" flutter/shell/platform/android:abi_jars
+      "$ninja" -C "$src/out/$out" ${job_args[@]+"${job_args[@]}"} flutter/shell/platform/android:abi_jars
     done
   done
 fi

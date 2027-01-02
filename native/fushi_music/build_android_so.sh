@@ -49,7 +49,7 @@ args+=(build --release)
 cd "$SCRIPT_DIR"
 echo "==> cargo ${args[*]}"
 # 连字符变量名 bash 不能 export，经 env 传给 cargo。
-env "${bindgen_env[@]}" cargo "${args[@]}"
+env ${bindgen_env[@]+"${bindgen_env[@]}"} cargo "${args[@]}"
 for abi in "${ABIS[@]}"; do
   # cargo-ndk 顺带拷出的依赖 cdylib 副本无人加载（见 .ps1 版注释）。
   find "$OUT_DIR/$abi" -name '*.so' ! -name libfushi_music.so -delete

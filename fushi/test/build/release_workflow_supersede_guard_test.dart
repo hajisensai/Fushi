@@ -96,7 +96,16 @@ void main() {
       script,
       contains(r'max_elapsed="${SUPERSEDE_MAX_ELAPSED_MINUTES:-10}"'),
     );
-    expect(script, contains(r'date -u -d "$new_created - ${window} minutes"'));
+    expect(script, contains(r'utc_minutes_ago "$new_created" "$window"'));
+    expect(
+      script,
+      contains(r'utc_minutes_ago "${SUPERSEDE_NOW:-now}" "$max_elapsed"'),
+    );
+    expect(script, contains(r'date -u -d "$base - ${mins} minutes"'));
+    expect(
+      script,
+      contains(r"""date -u -j -v"-${mins}M" -f '%Y-%m-%dT%H:%M:%SZ' "$base"""),
+    );
     expect(script, contains(r'/actions/runs/$id/jobs'));
     expect(script, isNot(contains('.run_started_at')));
     expect(
@@ -124,45 +133,56 @@ void main() {
     setUp(() => tmp = Directory.systemTemp.createTempSync('fushi_supersede_'));
     tearDown(() => tmp.deleteSync(recursive: true));
 
-    /// 现在 12:00。run 1 占着组、11:58 起第一个 job；run 2 是最新 push。返回是否取消了 run 1。
-    bool cancels({required String finished, String newSha = 'new'}) {
+    /// 默认现在 12:00。run 1 占着组、11:58 起第一个 job；run 2 是最新 push。返回是否取消了 run 1。
+    bool cancels({
+      required String finished,
+      String newSha = 'new',
+      String? now = '2026-12-31T12:00:00Z',
+      String newCreated = '2026-12-31T11:59:00Z',
+      String oldCreated = '2026-12-31T11:50:00Z',
+      String firstStarted = '2026-12-31T11:58:00Z',
+    }) {
       File('${tmp.path}/log').writeAsStringSync('');
       File('${tmp.path}/gh').writeAsStringSync('''
 #!/usr/bin/env bash
 case "\$*" in
   *"-X POST"*) echo "\$*" >> "\$(dirname "\$0")/log" ;;
   *"status=completed"*) printf '%b' '$finished' ;;
-  *"status=pending"*) printf '2\\tnew\\tdevelop\\tpush\\tpending\\t2026-12-31T11:59:00Z\\n' ;;
-  *"status=in_progress"*) printf '1\\told\\tdevelop\\tpush\\tin_progress\\t2026-12-31T11:50:00Z\\n' ;;
+  *"status=pending"*) printf '2\\tnew\\tdevelop\\tpush\\tpending\\t$newCreated\\n' ;;
+  *"status=in_progress"*) printf '1\\told\\tdevelop\\tpush\\tin_progress\\t$oldCreated\\n' ;;
   *"status="*) ;;
-  *"/jobs?"*) echo 2026-12-31T11:58:00Z ;;
+  *"/jobs?"*) echo $firstStarted ;;
   *"--jq .status") echo completed ;;
   *) echo "unexpected: \$*" >&2; exit 9 ;;
 esac
 ''');
-      final ProcessResult r = Process.runSync(
-        resolveBash(),
-        <String>[
-          '-c',
-          r'chmod +x "$1/gh"; PATH="$1:$PATH" exec bash "$2"',
-          'supersede',
-          tmp.path,
-          File('../tool/cancel_superseded_runs.sh').absolute.path,
-        ],
-        environment: <String, String>{
-          'REPO': 'o/r',
-          'HEAD_SHA': newSha,
-          'BRANCH': 'develop',
-          'WORKFLOWS': 'release.yml',
-          'SUPERSEDE_NOW': '2026-12-31T12:00:00Z',
-          'SUPERSEDE_WAIT_FOR_RUN_SECONDS': '0',
-          'SUPERSEDE_FORCE_AFTER_SECONDS': '0',
-        },
-      );
+      final Map<String, String> env = <String, String>{
+        'REPO': 'o/r',
+        'HEAD_SHA': newSha,
+        'BRANCH': 'develop',
+        'WORKFLOWS': 'release.yml',
+        'SUPERSEDE_WAIT_FOR_RUN_SECONDS': '0',
+        'SUPERSEDE_FORCE_AFTER_SECONDS': '0',
+      };
+      if (now != null) env['SUPERSEDE_NOW'] = now;
+      final ProcessResult r = Process.runSync(resolveBash(), <String>[
+        '-c',
+        r'chmod +x "$1/gh"; PATH="$1:$PATH" exec bash "$2"',
+        'supersede',
+        tmp.path,
+        File('../tool/cancel_superseded_runs.sh').absolute.path,
+      ], environment: env);
       expect(r.exitCode, 0, reason: '${r.stdout}${r.stderr}');
       return File(
         '${tmp.path}/log',
       ).readAsStringSync().contains('actions/runs/1/cancel');
+    }
+
+    String isoUtc(DateTime t) {
+      final DateTime u = t.toUtc();
+      String two(int n) => n.toString().padLeft(2, '0');
+      return '${u.year.toString().padLeft(4, '0')}-${two(u.month)}-${two(u.day)}'
+          'T${two(u.hour)}:${two(u.minute)}:${two(u.second)}Z';
     }
 
     String done(String at, {String branch = 'develop'}) =>
@@ -184,6 +204,19 @@ esac
     test('最新 push 没触发发布时，按还在等的那条最新 push run 判', () {
       expect(
         cancels(finished: done('2026-12-31T11:45:00Z'), newSha: 'docs-only'),
+        isTrue,
+      );
+    });
+    test('不传 SUPERSEDE_NOW 时按当前 UTC 时间计算（BSD/GNU date 兼容）', () {
+      final DateTime now = DateTime.now().toUtc();
+      expect(
+        cancels(
+          now: null,
+          finished: done(isoUtc(now.subtract(const Duration(minutes: 5)))),
+          oldCreated: isoUtc(now.subtract(const Duration(minutes: 6))),
+          firstStarted: isoUtc(now.subtract(const Duration(minutes: 2))),
+          newCreated: isoUtc(now.subtract(const Duration(minutes: 1))),
+        ),
         isTrue,
       );
     });
