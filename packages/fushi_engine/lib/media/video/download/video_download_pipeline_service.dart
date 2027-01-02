@@ -350,6 +350,9 @@ class VideoDownloadManualEnqueueRequest {
     this.metadataProvider,
     this.externalId,
     this.year,
+    this.collectionId,
+    this.ownerWorkKey,
+    this.ownerWorkKeys = const <String>[],
     this.discoveryKind,
     this.importAfterDownload = true,
     this.mediaKind = VideoMetadataMediaKind.movie,
@@ -376,6 +379,14 @@ class VideoDownloadManualEnqueueRequest {
 
   /// 作品年份（电影版本区分 / 合集命名 / 字幕搜索都用它）；null = 不知道。
   final int? year;
+
+  /// 已知归属的合集 id（如从某作品/合集入口触发的手动任务）；null = 创建时未知。
+  final int? collectionId;
+
+  /// 已知归属的作品键（如 `book:<uid>` / `manga:<key>` / `video:<uid>` / 合集键）；
+  /// 与 [ownerWorkKeys] 一同持久化进 `identityJson`，供隐私锁按归属过滤（#6293）。
+  final String? ownerWorkKey;
+  final List<String> ownerWorkKeys;
   final DiscoveryMediaKind? discoveryKind;
 
   /// 非视频任务下载后是否交给发现导入器。false 时只完成下载任务。
@@ -1387,6 +1398,10 @@ class VideoDownloadPipelineService
       ).writeAsBytes(metainfo.bytes, flush: true);
     }
     final int now = _now().millisecondsSinceEpoch;
+    final String? ownershipJson = encodeDownloadWorkOwnership(<String>[
+      if (request.ownerWorkKey != null) request.ownerWorkKey!,
+      ...request.ownerWorkKeys,
+    ]);
     await database.transaction(() async {
       await database.upsertVideoDownloadJob(
         VideoDownloadJobsCompanion(
@@ -1408,6 +1423,8 @@ class VideoDownloadPipelineService
           magnetUri: Value<String?>(magnet),
           metadataProvider: Value<String?>(request.metadataProvider),
           externalId: Value<String?>(request.externalId),
+          collectionId: Value<int?>(request.collectionId),
+          identityJson: Value<String?>(ownershipJson),
           // mediaKind 的值域按 organizationPolicy 分治：视频任务放
           // VideoMetadataMediaKind.name（organize/import 消费），discovery 任务放
           // DiscoveryMediaKind.name（仅展示与 import 阶段消费，二者不交叉读）。

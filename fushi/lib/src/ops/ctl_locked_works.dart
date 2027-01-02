@@ -109,12 +109,11 @@ final class CtlLockedWorks {
     };
   }
 
-  bool _namesText(String text) {
-    if (visibility.hidesWork(title: text) || _collectionNames.contains(text)) {
-      return true;
-    }
-    // `book:<键>`、`video_collection:collection:<id>`、`epub NUL <键>`；键里自己也可能带冒号。
-    String rest = text;
+  /// 按作品键 / 合集键 / 配对字幕书 uid 判定 [key] 是否属于上锁作品；
+  /// 绝不拿标题做猜测（#6293）。
+  bool hidesOwnerKey(String key) {
+    if (!visibility.hidesAnything) return false;
+    String rest = key.trim();
     for (int depth = 0; depth < 3; depth++) {
       if (rest.isEmpty) return false;
       if (visibility.hidesWork(key: rest) || _srtUids.contains(rest)) {
@@ -131,18 +130,27 @@ final class CtlLockedWorks {
     return false;
   }
 
+  bool _namesText(String text) {
+    if (visibility.hidesWork(title: text) || _collectionNames.contains(text)) {
+      return true;
+    }
+    return hidesOwnerKey(text);
+  }
+
   static final RegExp _prefixEnd = RegExp('[:\u0000]');
 
   /// 清单里的一行：属于上锁作品就遮，否则原样。
   ///
-  /// [hidden]：行里看不出、调用方从别处认出来的（音频文件、整理记录里的成员）；[keep]：这种行
-  /// 自己的、说不出是哪部作品的字段，原样给。
+  /// [hidden]：行里看不出、调用方从别处认出来的（音频文件、整理记录里的成员、已记录归属的下载任务）；
+  /// [matchContent]：为 false 时只按 [hidden] 判定，不拿行内标题/文本做启发式匹配（#6293）；
+  /// [keep]：这种行自己的、说不出是哪部作品的字段，原样给。
   Map<String, Object?> row(
     Map<String, Object?> row, {
     bool hidden = false,
+    bool matchContent = true,
     Set<String> keep = const <String>{},
   }) {
-    if (!hidden && !names(row)) return row;
+    if (!hidden && (!matchContent || !names(row))) return row;
     final Map<String, Object?> out = <String, Object?>{
       for (final MapEntry<String, Object?> e in row.entries)
         if (_keyFields.contains(e.key))
