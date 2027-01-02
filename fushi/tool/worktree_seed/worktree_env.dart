@@ -1,6 +1,7 @@
 // Shared lookups for the worktree_seed tool: sibling worktrees and the
 // machine-wide cache root. Tests: test/tools/worktree_seed_hook_downloads_test.dart.
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
@@ -32,13 +33,12 @@ List<String> parseWorktreeList(String porcelain) => <String>[
 
 /// Every worktree of the repository at [repoRoot] (including itself).
 List<String> listWorktrees(String repoRoot) {
-  final ProcessResult r = Process.runSync('git', <String>[
-    '-C',
-    repoRoot,
-    'worktree',
-    'list',
-    '--porcelain',
-  ]);
+  final ProcessResult r = Process.runSync(
+    'git',
+    <String>['-C', repoRoot, 'worktree', 'list', '--porcelain'],
+    stdoutEncoding: utf8,
+    stderrEncoding: utf8,
+  );
   if (r.exitCode != 0) {
     throw StateError('git worktree list failed: ${r.stderr}');
   }
@@ -47,12 +47,12 @@ List<String> listWorktrees(String repoRoot) {
 
 /// The top level of the git worktree containing [dir].
 String gitTopLevel(String dir) {
-  final ProcessResult r = Process.runSync('git', <String>[
-    '-C',
-    dir,
-    'rev-parse',
-    '--show-toplevel',
-  ]);
+  final ProcessResult r = Process.runSync(
+    'git',
+    <String>['-C', dir, 'rev-parse', '--show-toplevel'],
+    stdoutEncoding: utf8,
+    stderrEncoding: utf8,
+  );
   if (r.exitCode != 0) {
     throw StateError('not inside a git worktree: $dir');
   }

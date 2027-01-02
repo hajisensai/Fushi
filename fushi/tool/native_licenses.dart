@@ -605,13 +605,13 @@ File resolveNativeLicenseSymlink(File file) {
     final Directory? root = _gitCheckoutRoot(current.parent);
     if (root == null) return current;
     final String rel = _relativePath(root, current);
-    final ProcessResult ls = Process.runSync('git', <String>[
-      '--literal-pathspecs',
-      'ls-files',
-      '-s',
-      '--',
-      rel,
-    ], workingDirectory: root.path);
+    final ProcessResult ls = Process.runSync(
+      'git',
+      <String>['--literal-pathspecs', 'ls-files', '-s', '--', rel],
+      workingDirectory: root.path,
+      stdoutEncoding: utf8,
+      stderrEncoding: utf8,
+    );
     if (ls.exitCode != 0) {
       throw StateError('git ls-files 失败（${root.path}，$rel）：${ls.stderr}');
     }
@@ -625,12 +625,13 @@ File resolveNativeLicenseSymlink(File file) {
       );
     }
     if (!entry.startsWith('120000 ')) return current;
-    final ProcessResult blob = Process.runSync('git', <String>[
-      '--literal-pathspecs',
-      'cat-file',
-      'blob',
-      ':$rel',
-    ], workingDirectory: root.path);
+    final ProcessResult blob = Process.runSync(
+      'git',
+      <String>['--literal-pathspecs', 'cat-file', 'blob', ':$rel'],
+      workingDirectory: root.path,
+      stdoutEncoding: utf8,
+      stderrEncoding: utf8,
+    );
     if (blob.exitCode != 0) {
       throw StateError('git cat-file 失败（${root.path}，$rel）：${blob.stderr}');
     }

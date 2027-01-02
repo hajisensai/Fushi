@@ -20,7 +20,8 @@ const int kLocalMaxCommandChars = 6000;
 String distBashExecutable() {
   if (!Platform.isWindows) return 'bash';
   final String exec =
-      '${Process.runSync('git', <String>['--exec-path']).stdout}'.trim();
+      '${Process.runSync('git', <String>['--exec-path'], stdoutEncoding: utf8, stderrEncoding: utf8).stdout}'
+          .trim();
   // <Git>/mingw64/libexec/git-core -> <Git>/bin/bash.exe
   return '${File(exec).parent.parent.parent.path}/bin/bash.exe';
 }

@@ -319,6 +319,7 @@ class DiskRoom {
     environment: _gitEnv,
     includeParentEnvironment: false,
     stdoutEncoding: utf8,
+    stderrEncoding: utf8,
   );
 
   /// Everything there is of [kDiskProducts], with why it stays, by the times

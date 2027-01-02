@@ -69,6 +69,7 @@ class GitCheckout {
     args,
     workingDirectory: root,
     stdoutEncoding: utf8,
+    stderrEncoding: utf8,
     environment: environment,
   );
 }

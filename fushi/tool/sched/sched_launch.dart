@@ -131,6 +131,8 @@ bool schedReleaseExported(Directory root) =>
       args,
       workingDirectory: cwd ?? toolDir,
       environment: env,
+      stdoutEncoding: utf8,
+      stderrEncoding: utf8,
     );
     if (r.exitCode != 0) {
       throw StateError('git ${args.join(' ')}: ${r.stderr}'.trim());
@@ -375,10 +377,13 @@ SchedReleased? _readGenerationFile(String toolDir) {
 /// repository, or null when it cannot be read (no such ref, no git).
 SchedReleased? _readReleasedRef(String toolDir) {
   try {
-    final ProcessResult r = Process.runSync('git', <String>[
-      'show',
-      '$kSchedReleasedRef:./$kSchedGenerationFile',
-    ], workingDirectory: toolDir);
+    final ProcessResult r = Process.runSync(
+      'git',
+      <String>['show', '$kSchedReleasedRef:./$kSchedGenerationFile'],
+      workingDirectory: toolDir,
+      stdoutEncoding: utf8,
+      stderrEncoding: utf8,
+    );
     if (r.exitCode != 0) return null;
     return schedParseGenerationRecord('${r.stdout}');
   } on Object {
@@ -400,18 +405,24 @@ const int kSchedFormerlyReleased = 60;
 /// within generation 116 at 08:37, seven private schedulers by 09:45).
 List<SchedReleased> schedFormerlyReleased(String toolDir) {
   try {
-    final ProcessResult r = Process.runSync('git', <String>[
-      'log',
-      '--first-parent',
-      '-m',
-      '-p',
-      '-U20',
-      '--format=',
-      '-$kSchedFormerlyReleased',
-      kSchedReleasedRef,
-      '--',
-      './$kSchedGenerationFile',
-    ], workingDirectory: toolDir);
+    final ProcessResult r = Process.runSync(
+      'git',
+      <String>[
+        'log',
+        '--first-parent',
+        '-m',
+        '-p',
+        '-U20',
+        '--format=',
+        '-$kSchedFormerlyReleased',
+        kSchedReleasedRef,
+        '--',
+        './$kSchedGenerationFile',
+      ],
+      workingDirectory: toolDir,
+      stdoutEncoding: utf8,
+      stderrEncoding: utf8,
+    );
     return r.exitCode == 0
         ? schedReleasedOfLog('${r.stdout}')
         : const <SchedReleased>[];
@@ -427,30 +438,38 @@ List<SchedReleased> schedFormerlyReleased(String toolDir) {
 /// came before the last one. False where git cannot say.
 bool schedMergedUnchanged(String toolDir) {
   try {
-    final ProcessResult base = Process.runSync('git', <String>[
-      'merge-base',
-      'HEAD',
-      kSchedReleasedRef,
-    ], workingDirectory: toolDir);
+    final ProcessResult base = Process.runSync(
+      'git',
+      <String>['merge-base', 'HEAD', kSchedReleasedRef],
+      workingDirectory: toolDir,
+      stdoutEncoding: utf8,
+      stderrEncoding: utf8,
+    );
     if (base.exitCode != 0) return false;
-    final ProcessResult r = Process.runSync('git', <String>[
-      'diff',
-      '--quiet',
-      '${base.stdout}'.trim(),
-      '--',
-      ...schedSourceFiles(toolDir),
-      ...kSchedResourceFiles,
-      'sched',
-    ], workingDirectory: toolDir);
+    final ProcessResult r = Process.runSync(
+      'git',
+      <String>[
+        'diff',
+        '--quiet',
+        '${base.stdout}'.trim(),
+        '--',
+        ...schedSourceFiles(toolDir),
+        ...kSchedResourceFiles,
+        'sched',
+      ],
+      workingDirectory: toolDir,
+      stdoutEncoding: utf8,
+      stderrEncoding: utf8,
+    );
     if (r.exitCode != 0) return false;
     // All of sched/ is part of the daemon by being there.
-    final ProcessResult added = Process.runSync('git', <String>[
-      'ls-files',
-      '--others',
-      '--exclude-standard',
-      '--',
-      'sched',
-    ], workingDirectory: toolDir);
+    final ProcessResult added = Process.runSync(
+      'git',
+      <String>['ls-files', '--others', '--exclude-standard', '--', 'sched'],
+      workingDirectory: toolDir,
+      stdoutEncoding: utf8,
+      stderrEncoding: utf8,
+    );
     return added.exitCode == 0 && '${added.stdout}'.trim().isEmpty;
   } on ProcessException {
     return false;
