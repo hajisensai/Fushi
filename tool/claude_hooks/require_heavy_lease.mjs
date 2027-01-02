@@ -12,13 +12,13 @@ import { fileURLToPath } from 'node:url';
 import { applySessionEnvironment } from '../cloud_session/environment.mjs';
 import { LIST, guestOperand, guestTarget, nativePath, rootOf, shellOnly } from './heavy_guest.mjs';
 import { projectCommand, reviewProjects, withProjectNotices } from './heavy_projects.mjs';
-import { commandsIn, programWords } from './shell_inner.mjs';
-import { baseName, commandWords, exeName, segmentSpans, splitSegments } from './shell_segments.mjs';
+import {
+  commandsIn, expandCommandWords, isHeavyClientInvocation, isHeavyExecInvocation, programWords,
+} from './shell_inner.mjs';
+import { commandWords, exeName, segmentSpans, splitSegments } from './shell_segments.mjs';
 import { SUBAGENT_FOREGROUND_TIMEOUT_MS, slicedToolInput } from './subagent_wait_slice.mjs';
 
 export { splitSegments };
-
-const RUNNER_NAME = 'heavy_exec.mjs';
 
 const RUNNER_PATH = fileURLToPath(new URL('./heavy_exec.mjs', import.meta.url));
 const RUNNER = RUNNER_PATH.replace(/\\/g, '/');
@@ -264,28 +264,33 @@ export function workspaceScript(words, dir) {
 /** An already scheduled run needs only the SDK and session configuration
  * on a new cloud shell. No such prefix on the desktop or inside a worker. */
 function sessionClient(words) {
-  if (exeName(words[0]) === 'dart') {
-    const script = words[words[1] === 'run' ? 2 : 1];
-    return !!script && LIST.clients.includes(path.posix.basename(script.replaceAll('\\', '/'))) &&
-      (script.endsWith('heavy.dart') ? words.includes('--') : !words.includes('--help'));
+  const first = words[0] ?? '';
+  if (exeName(first) === 'dart' || /[$`]/.test(first)) {
+    let i = 1;
+    while (i < words.length && words[i].startsWith('-')) {
+      i += LIST.dartTests.valueOptions.includes(words[i]) ? 2 : 1;
+    }
+    if (words[i] === 'run') {
+      i += 1;
+      while (i < words.length && words[i].startsWith('-')) {
+        i += LIST.dartTests.valueOptions.includes(words[i]) ? 2 : 1;
+      }
+    }
+    const script = words[i];
+    if (script && LIST.clients.includes(path.posix.basename(script.replaceAll('\\', '/')))) {
+      return script.endsWith('heavy.dart') ? words.slice(i + 1).includes('--') : !words.slice(i + 1).includes('--help');
+    }
+    if (exeName(first) !== 'dart') return false;
   }
   return scriptEntry(words[0], words.slice(1), LIST.self) !== null;
 }
 
-/** node's own options that take the next word as their value. */
-const NODE_VALUE_OPTIONS = new Set(['-r', '--require', '--import', '--loader', '--experimental-loader', '-C', '--conditions']);
-
-/** Whether [words] put a command through the scheduler by hand, as this hook's own answers spell it: the runner behind
- * `node` and its options, or as a program itself, with a command. Not `--projects list`. */
+/** Whether [words] put a command through the scheduler by hand, as this hook's own answers spell it: `heavy_exec.mjs`
+ * behind `node` and its options (or directly), `heavy_client.mjs heavy -- ...`, or a compiled `client-heavy-* -- ...`.
+ * Not `--projects list`. */
 function callsRunner(words) {
-  let i = 0;
-  if (exeName(words[0]) === 'node') {
-    i = 1;
-    while (words[i]?.startsWith('-')) i += NODE_VALUE_OPTIONS.has(words[i]) ? 2 : 1;
-  }
-  if (baseName(words[i] ?? '') !== RUNNER_NAME) return false;
-  const rest = words.slice(i + 1);
-  return rest[0] !== '--projects' && rest.some((w) => !w.startsWith('--'));
+  return isHeavyExecInvocation(words, { requireCommand: true, allowVarExe: true }) ||
+    isHeavyClientInvocation(words, { prefixOnly: false, allowVarExe: true });
 }
 
 /** Where [segment]'s words leave the shell that was in [dir] (null: not known). */
@@ -343,13 +348,14 @@ export function bareHeavyRuns(command, cwd = process.cwd(), session = false, pow
     const said = words.map((w) => bare(w.text));
     keepSet(set, said, text);
     dir = dirAfter(said, dir);
-    const tool = exeName(said[0]) === 'fvm' ? said.slice(1) : said;
+    const expanded = powershell || !c.vars?.size ? said : expandCommandWords(words, c.vars);
+    const tool = exeName(expanded[0] ?? '') === 'fvm' ? expanded.slice(1) : expanded;
     if (!tool.length) continue;
-    const own = heavyEntry(tool) ?? (perhapsDartTest(tool, c.input) ? {} : null);
     const client = sessionClient(tool);
-    const heavy = own !== null || workspaceRun(tool) || workspaceScript(tool, dir) || externalCargo(tool, dir) ||
-      externalCTest(tool, dir) || isGuestRun(tool, dir);
     const entered = client || callsRunner(tool);
+    const own = entered ? null : (heavyEntry(tool) ?? (perhapsDartTest(tool, c.input) ? {} : null));
+    const heavy = !entered && (own !== null || workspaceRun(tool) || workspaceScript(tool, dir) || externalCargo(tool, dir) ||
+      externalCTest(tool, dir) || isGuestRun(tool, dir));
     const skips = heavy || entered ? skipsScheduler([...set, ...c.assigned], own !== null || entered) : null;
     if (!heavy && skips === null && !(session && client)) continue;
     found.push({
