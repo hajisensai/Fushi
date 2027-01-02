@@ -142,6 +142,16 @@ void LookupShadowWindow::Hide() {
   }
 }
 
+HWND LookupShadowWindow::TopmostHandle() const {
+  if (hwnd_ == nullptr || !IsWindow(hwnd_) || !IsWindowVisible(hwnd_)) {
+    return nullptr;
+  }
+  if ((GetWindowLongPtr(hwnd_, GWL_EXSTYLE) & WS_EX_TOPMOST) == 0) {
+    return nullptr;
+  }
+  return hwnd_;
+}
+
 void LookupShadowWindow::Sync(
     HWND anchor, bool show,
     const std::vector<std::array<double, 4>>& cards_css, int radius_css,

@@ -1,6 +1,7 @@
 #include "hook_toolbar_window.h"
 
 #include "low_level_mouse_hook.h"
+#include "overlay_z_order_policy.h"
 #include "window_activation_policy.h"
 
 #include <d2d1helper.h>
@@ -884,7 +885,8 @@ bool HookToolbarWindow::EnsureDeviceResources() {
 bool HookToolbarWindow::Show(hook_toolbar::Profile profile,
                              const hook_toolbar::Layout& layout,
                              const hook_toolbar::Style& style,
-                             const hook_toolbar::States& states) {
+                             const hook_toolbar::States& states,
+                             HWND topmost_ceiling) {
   const int width = layout.rect.right - layout.rect.left;
   const int height = layout.rect.bottom - layout.rect.top;
   if (width <= 0 || height <= 0) {
@@ -916,8 +918,16 @@ bool HookToolbarWindow::Show(hook_toolbar::Profile profile,
   states_ = states;
   has_layout_ = true;
   tooltip_.SetColors(style.tooltip_bg_color, style.tooltip_text_color);
-  SetWindowPos(hwnd_, HWND_TOPMOST, layout.rect.left, layout.rect.top, width,
-               height, SWP_NOACTIVATE);
+  const HWND insert_after = fushi::overlay_z_order::ToolbarInsertAfter(
+      hwnd_, topmost_ceiling,
+      topmost_ceiling != nullptr && IsWindow(topmost_ceiling));
+  const bool needs_reorder = fushi::overlay_z_order::NeedsZReorder(
+      hwnd_, insert_after,
+      insert_after != HWND_TOPMOST && insert_after != HWND_NOTOPMOST
+          ? GetWindow(insert_after, GW_HWNDNEXT)
+          : nullptr);
+  SetWindowPos(hwnd_, insert_after, layout.rect.left, layout.rect.top, width,
+               height, SWP_NOACTIVATE | (needs_reorder ? 0u : SWP_NOZORDER));
   ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
   visible_ = true;
   // BUG-2613 — 工具条压在游戏上、按钮又是可点的：点按钮的物理左键同样得对采样型
@@ -956,10 +966,19 @@ bool HookToolbarWindow::IsShowing() const {
 void HookToolbarWindow::Sync(hook_toolbar::Profile profile,
                              const hook_toolbar::Layout& layout,
                              const hook_toolbar::Style& style,
-                             const hook_toolbar::States& states) {
+                             const hook_toolbar::States& states,
+                             HWND topmost_ceiling) {
   if (hwnd_ == nullptr || !visible_) {
     return;
   }
+  const HWND insert_after = fushi::overlay_z_order::ToolbarInsertAfter(
+      hwnd_, topmost_ceiling,
+      topmost_ceiling != nullptr && IsWindow(topmost_ceiling));
+  const bool needs_reorder = fushi::overlay_z_order::NeedsZReorder(
+      hwnd_, insert_after,
+      insert_after != HWND_TOPMOST && insert_after != HWND_NOTOPMOST
+          ? GetWindow(insert_after, GW_HWNDNEXT)
+          : nullptr);
   const bool moved = !has_layout_ || !SameLayout(layout, layout_);
   // profile 也是重绘判据：槽表换了而几何 / 配色 / 状态恰好没变时，不重绘就会一直
   // 画着上一张表的图标（按钮位置对、图标全错），这是最难查的一类「没反应」。
@@ -968,13 +987,17 @@ void HookToolbarWindow::Sync(hook_toolbar::Profile profile,
   if (!repaint) {
     // Still re-assert Z: the body window raises itself to HWND_TOPMOST on show
     // / clamp / DPI change, which would otherwise tint this pill from above.
+    // Yield to |topmost_ceiling| (visible lookup card + shadow) so the card
+    // and toolbar never trade HWND_TOPMOST every guard tick (#6283).
     //
     // 🔴 **不要**把这里改成跟随 states_.topmost。看着像「药丸和正文脱钩了」，实际
     // 是 BUG-951 的不变式：穿透态下这个独立小窗是用户**唯一**点得到的东西，跟着
     // 取消置顶一起沉到游戏底下就是彻底失联。守卫在
     // gal_overlay_shift_hover_pin_guard_test.dart「置顶只作用于正文窗」。
-    SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0,
-                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    if (needs_reorder) {
+      SetWindowPos(hwnd_, insert_after, 0, 0, 0, 0,
+                   SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
     return;
   }
   profile_ = profile;
@@ -984,11 +1007,12 @@ void HookToolbarWindow::Sync(hook_toolbar::Profile profile,
   has_layout_ = true;
   tooltip_.SetColors(style.tooltip_bg_color, style.tooltip_text_color);
   if (moved) {
-    SetWindowPos(hwnd_, HWND_TOPMOST, layout.rect.left, layout.rect.top,
+    SetWindowPos(hwnd_, insert_after, layout.rect.left, layout.rect.top,
                  layout.rect.right - layout.rect.left,
-                 layout.rect.bottom - layout.rect.top, SWP_NOACTIVATE);
-  } else {
-    SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0,
+                 layout.rect.bottom - layout.rect.top,
+                 SWP_NOACTIVATE | (needs_reorder ? 0u : SWP_NOZORDER));
+  } else if (needs_reorder) {
+    SetWindowPos(hwnd_, insert_after, 0, 0, 0, 0,
                  SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
   }
   Render();

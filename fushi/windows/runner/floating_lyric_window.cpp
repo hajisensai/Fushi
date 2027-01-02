@@ -2,6 +2,7 @@
 
 #include "low_level_mouse_hook.h"
 #include "lyric_vertical_text.h"
+#include "overlay_z_order_policy.h"
 #include "window_activation_policy.h"
 
 #include <d2d1helper.h>
@@ -493,7 +494,9 @@ void FloatingLyricWindow::ClampCurrentPositionToWindowMonitor() {
   const POINT clamped =
       ClampOriginToWorkArea(rc.left, rc.top, width, height, mi.rcWork);
   if (clamped.x != rc.left || clamped.y != rc.top) {
-    SetWindowPos(hwnd_, topmost_ ? HWND_TOPMOST : HWND_NOTOPMOST, clamped.x, clamped.y, 0, 0,
+    const HWND insert_after = fushi::overlay_z_order::BodyInsertAfter(
+        topmost_, hwnd_, ResolveTopmostCeiling(), /*ceiling_is_live=*/true);
+    SetWindowPos(hwnd_, insert_after, clamped.x, clamped.y, 0, 0,
                  SWP_NOSIZE | SWP_NOACTIVATE);
     // Same invariant as MoveBodyTo: anything that relocates the body must
     // re-push the toolbar geometry, or WM_EXITSIZEMOVE's clamp strands it.
@@ -604,6 +607,9 @@ bool FloatingLyricWindow::Show(HWND owner) {
   // BUG-951: a re-show while pass-through is still on must re-create the
   // escape-hatch toolbar and re-arm the body's click-through in one place.
   ApplyPassThroughExStyle();
+  if (topmost_ && ResolveTopmostCeiling() != nullptr) {
+    ReassertTopmost();
+  }
   StartTopmostGuard();
   RequestRender();
   return true;
@@ -745,8 +751,9 @@ void FloatingLyricWindow::ApplyStyleWidth() {
   if (target_px == current_px) {
     return;
   }
-  SetWindowPos(hwnd_, topmost_ ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0,
-               target_px, rc.bottom - rc.top,
+  const HWND insert_after = fushi::overlay_z_order::BodyInsertAfter(
+      topmost_, hwnd_, ResolveTopmostCeiling(), /*ceiling_is_live=*/true);
+  SetWindowPos(hwnd_, insert_after, 0, 0, target_px, rc.bottom - rc.top,
                SWP_NOMOVE | SWP_NOACTIVATE);
   ClampCurrentPositionToWindowMonitor();
 }
@@ -788,8 +795,9 @@ void FloatingLyricWindow::SetToolbarProfile(hook_toolbar::Profile profile) {
   if (GetWindowRect(hwnd_, &rc)) {
     const int min_width = static_cast<int>(ScaleForDpi(MinStripWidthDip()));
     if (rc.right - rc.left < min_width) {
-      SetWindowPos(hwnd_, topmost_ ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0,
-                   min_width, rc.bottom - rc.top,
+      const HWND insert_after = fushi::overlay_z_order::BodyInsertAfter(
+          topmost_, hwnd_, ResolveTopmostCeiling(), /*ceiling_is_live=*/true);
+      SetWindowPos(hwnd_, insert_after, 0, 0, min_width, rc.bottom - rc.top,
                    SWP_NOMOVE | SWP_NOACTIVATE);
       SyncStripSizeFromWindow();
       ClampCurrentPositionToWindowMonitor();
@@ -1468,7 +1476,8 @@ bool FloatingLyricWindow::ApplyToolbarVisibility() {
   }
   return pass_through_toolbar_.Show(toolbar_profile_,
                                     ComputePassThroughToolbarLayout(),
-                                    ToolbarStyle(), ToolbarStates());
+                                    ToolbarStyle(), ToolbarStates(),
+                                    ResolveTopmostCeiling());
 }
 
 void FloatingLyricWindow::StartToolbarRevealPolling() {
@@ -1539,12 +1548,21 @@ void FloatingLyricWindow::SyncPassThroughToolbar() {
   }
   pass_through_toolbar_.Sync(toolbar_profile_,
                              ComputePassThroughToolbarLayout(), ToolbarStyle(),
-                             ToolbarStates());
+                             ToolbarStates(), ResolveTopmostCeiling());
 }
 
 void FloatingLyricWindow::SetTopmostCeilingProvider(
     std::function<HWND()> provider) {
   topmost_ceiling_ = std::move(provider);
+}
+
+HWND FloatingLyricWindow::ResolveTopmostCeiling() const {
+  if (!topmost_ceiling_) {
+    return nullptr;
+  }
+  const HWND ceiling = topmost_ceiling_();
+  return fushi::overlay_z_order::LiveCeiling(
+      hwnd_, ceiling, ceiling != nullptr && IsWindow(ceiling));
 }
 
 void FloatingLyricWindow::ReassertTopmost() {
@@ -1555,21 +1573,29 @@ void FloatingLyricWindow::ReassertTopmost() {
   if (!topmost_) {
     return;
   }
-  // 查词卡也有自己的 800ms 置顶守卫（BUG-1479）。两个窗口都往置顶带最顶抢的话，
-  // 卡片会周期性地闪到浮窗底下，所以有卡片时正文窗插在**卡片正下方**：既仍在游戏
-  // 之上（卡片的守卫保证卡片在游戏之上），又不会把卡片压掉。没有卡片时才抢最顶。
-  HWND ceiling = topmost_ceiling_ ? topmost_ceiling_() : nullptr;
-  if (ceiling != nullptr && IsWindow(ceiling) && ceiling != hwnd_) {
-    SetWindowPos(hwnd_, ceiling, 0, 0, 0, 0,
-                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+  // 查词卡（及其可见投影）也有自己的 800ms 置顶守卫（BUG-1479）。先让独立工具条
+  // 同步到天花板下方，再把正文窗插到工具条下方（无工具条时直接插到天花板下方），
+  // 保持「查词卡 > 投影 > 工具条 > 正文 > 游戏」，既消除同一 tick 内正文短暂盖过
+  // 工具条，也避免工具条和查词卡互抢 HWND_TOPMOST（#6283）。
+  HWND ceiling = ResolveTopmostCeiling();
+  if (pass_through_toolbar_.IsShowing()) {
+    SyncPassThroughToolbar();
+    const HWND toolbar_hwnd = pass_through_toolbar_.WindowHandle();
+    if (toolbar_hwnd != nullptr && IsWindow(toolbar_hwnd) &&
+        toolbar_hwnd != hwnd_) {
+      ceiling = toolbar_hwnd;
+    }
+  }
+  if (ceiling != nullptr) {
+    if (fushi::overlay_z_order::NeedsZReorder(
+            hwnd_, ceiling, GetWindow(ceiling, GW_HWNDNEXT))) {
+      SetWindowPos(hwnd_, ceiling, 0, 0, 0, 0,
+                   SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
   } else {
     SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0,
                  SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
   }
-  // 正文窗刚抬到工具条窗之上，逃生口就被自己的正文盖住了（BUG-951 说的「用户再也
-  // 点不回来」）。同一个 tick 里把工具条重新顶上去——它的 Sync 在无需重绘时只做一次
-  // SetWindowPos，代价与这里的一次相同。
-  SyncPassThroughToolbar();
 }
 
 void FloatingLyricWindow::StartTopmostGuard() {
@@ -1623,8 +1649,9 @@ void FloatingLyricWindow::MoveBodyTo(int x, int y) {
       y = clamped.y;
     }
   }
-  SetWindowPos(hwnd_, topmost_ ? HWND_TOPMOST : HWND_NOTOPMOST, x, y, 0, 0,
-               SWP_NOSIZE | SWP_NOACTIVATE);
+  const HWND insert_after = fushi::overlay_z_order::BodyInsertAfter(
+      topmost_, hwnd_, ResolveTopmostCeiling(), /*ceiling_is_live=*/true);
+  SetWindowPos(hwnd_, insert_after, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
   SyncPassThroughToolbar();
 }
 

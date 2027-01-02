@@ -329,18 +329,22 @@ class HookToolbarWindow {
   //
   // |profile| 决定这条工具条画哪张槽表。它随每次 Show / Sync 推进来（而不是构造时
   // 定死）：owner 是哪种用途只有 owner 知道，工具条窗自己不该猜。
+  // |topmost_ceiling| is a visible topmost window (lookup card or its shadow)
+  // that the toolbar must stay below so the two never trade HWND_TOPMOST on
+  // every guard tick (#6283). Pass nullptr when no lookup card is visible.
   bool Show(hook_toolbar::Profile profile, const hook_toolbar::Layout& layout,
             const hook_toolbar::Style& style,
-            const hook_toolbar::States& states);
+            const hook_toolbar::States& states, HWND topmost_ceiling);
   void Hide();
   bool IsShowing() const;
+  HWND WindowHandle() const { return hwnd_; }
 
   // Idempotent re-sync of geometry / colours / states. No-op (not even a
   // repaint) when nothing changed, so the owner can call it from every render
   // without turning caption updates into toolbar redraws.
   void Sync(hook_toolbar::Profile profile, const hook_toolbar::Layout& layout,
             const hook_toolbar::Style& style,
-            const hook_toolbar::States& states);
+            const hook_toolbar::States& states, HWND topmost_ceiling);
 
  private:
   static LRESULT CALLBACK WndProc(HWND hwnd, UINT message, WPARAM wparam,
