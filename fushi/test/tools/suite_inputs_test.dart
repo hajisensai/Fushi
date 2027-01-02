@@ -255,7 +255,14 @@ flutter:
       void Function()? before,
     }) async {
       before?.call();
-      final SuiteObservation o = (await c.inputs()).observe(reads);
+      final SuiteInputs i = await c.inputs();
+      // It ran against the bundle its tree makes.
+      if (reads.looks.values.any(
+        (Set<String> p) => p.any((String s) => s.contains('/unit_test_assets')),
+      )) {
+        reads.bundleFiles.addAll(madeBundle(i));
+      }
+      final SuiteObservation o = i.observe(reads);
       expect((await c.inputs()).holds(o), isTrue, reason: 'unchanged');
       edit();
       return (await c.inputs()).holds(o);
@@ -591,6 +598,9 @@ flutter:
         c.writeAssetManifest(fullManifest);
         c.write('fushi/build/unit_test_assets/FontManifest.json', fullFonts);
 
+        // As recorded where it ran: the disk, as it is when asked.
+        SuiteReads ran(SuiteReads r) => r..bundleFiles.addAll(c.bundleOnDisk());
+
         final SuiteReads readManifest = suiteLooks(
           looks: <SuiteLook, List<String>>{
             SuiteLook.read: <String>[
@@ -618,9 +628,9 @@ flutter:
 
         // Matches disk before any deletion: observing succeeds.
         final SuiteInputs fresh = await c.inputs();
-        expect(fresh.observe(readManifest).questions, <String>['i:fushi']);
-        expect(fresh.observe(readFonts).questions, isEmpty);
-        expect(fresh.observe(listAssets).questions, <String>[
+        expect(fresh.observe(ran(readManifest)).questions, <String>['i:fushi']);
+        expect(fresh.observe(ran(readFonts)).questions, isEmpty);
+        expect(fresh.observe(ran(listAssets)).questions, <String>[
           'a:fushi/build/unit_test_assets/assets',
         ]);
 
@@ -637,17 +647,17 @@ flutter:
           c.delete(deleted);
           final SuiteInputs stale = await c.inputs();
           expect(
-            () => stale.observe(readManifest),
+            () => stale.observe(ran(readManifest)),
             throwsA(isA<SuiteUnkeyed>()),
             reason: 'read AssetManifest.bin after deleting $deleted',
           );
           expect(
-            () => stale.observe(listAssets),
+            () => stale.observe(ran(listAssets)),
             throwsA(isA<SuiteUnkeyed>()),
             reason: 'list unit_test_assets/assets after deleting $deleted',
           );
           // A suite that never looked at the bundle is unaffected.
-          expect(stale.observe(unrelated).questions, <String>[
+          expect(stale.observe(ran(unrelated)).questions, <String>[
             'b:docs/note.md',
           ]);
           c.write(deleted, saved);
@@ -661,12 +671,12 @@ flutter:
         );
         final SuiteInputs staleFonts = await c.inputs();
         expect(
-          () => staleFonts.observe(readManifest),
+          () => staleFonts.observe(ran(readManifest)),
           throwsA(isA<SuiteUnkeyed>()),
           reason: 'read AssetManifest.bin after removing dependency font',
         );
         expect(
-          () => staleFonts.observe(readFonts),
+          () => staleFonts.observe(ran(readFonts)),
           throwsA(isA<SuiteUnkeyed>()),
           reason: 'read FontManifest.json after removing dependency font',
         );
@@ -714,23 +724,167 @@ flutter:
         final SuiteInputs okWithOutside = await c.inputs();
         expect(checkoutHasUnitTestBundle(c.path, 'fushi'), isTrue);
         expect(checkoutBundleMismatch(okWithOutside, 'fushi'), isNull);
-        expect(okWithOutside.observe(readManifest).questions, <String>[
+        expect(okWithOutside.observe(ran(readManifest)).questions, <String>[
           'i:fushi',
         ]);
-        expect(okWithOutside.observe(readFonts).questions, isEmpty);
+        expect(okWithOutside.observe(ran(readFonts)).questions, isEmpty);
 
-        // Worker-captured bundle files override local disk (remote runs where
-        // the coordinator disk differs from the worker checkout).
-        final Uint8List staleBytes = encodeTestAssetManifestBin(fullManifest);
-        final Uint8List freshBytes = encodeTestAssetManifestBin(withOutside);
-        final List<SuiteReads> parsedStale = parseSuiteReads(
+        // What a record says is what the bundle was where it ran, on whatever
+        // machine: this disk is never asked instead.
+        const String fontsLine =
+            '[{"family":"F","fonts":'
+            '[{"asset":"fonts/f.ttf"}]}]';
+        SuiteReads recorded(
+          Map<String, List<String>>? manifest,
+        ) => parseSuiteReads(
           'P\t1\tfushi/build/unit_test_assets/AssetManifest.bin\n'
           'L\tsuite.reads\n'
           'R\t1\n'
-          'B\tfushi\tAssetManifest.bin\t${base64.encode(staleBytes)}\n',
+          'B\tfushi\tAssetManifest.bin\t'
+          '${manifest == null ? '-' : base64.encode(encodeTestAssetManifestBin(manifest))}\n'
+          'B\tfushi\tFontManifest.json\t'
+          '${base64.encode(utf8.encode(fontsLine))}\n',
+        ).single;
+        final Matcher stale = throwsA(
+          isA<SuiteUnkeyed>().having(
+            (SuiteUnkeyed u) => u.kind,
+            'kind',
+            kSuiteUnkeyedStaleBundle,
+          ),
+        );
+        // An older bundle there, a right one here.
+        expect(checkoutBundleMismatch(okWithOutside, 'fushi'), isNull);
+        expect(() => okWithOutside.observe(recorded(fullManifest)), stale);
+        // The other way round.
+        c.writeAssetManifest(fullManifest);
+        expect(checkoutBundleMismatch(okWithOutside, 'fushi'), isNotNull);
+        expect(okWithOutside.observe(recorded(withOutside)).questions, <String>[
+          'i:fushi',
+        ]);
+        // Not there, or two that disagree.
+        expect(() => okWithOutside.observe(recorded(null)), stale);
+        expect(
+          () => okWithOutside.observe(
+            recorded(withOutside)..addAll(recorded(fullManifest)),
+          ),
+          stale,
+        );
+      });
+
+      test('a green of this machine goes by the bundle on this disk, one of '
+          'another machine never', () async {
+        c.write(
+          'fushi/pubspec.yaml',
+          'name: fushi\nflutter:\n  assets: [assets/]\n',
+        );
+        c.write('packages/eng/pubspec.yaml', 'name: eng\n');
+        Future<String?> why({
+          required bool ranHere,
+          bool recordedStale = false,
+          String? package = 'fushi',
+          String? root,
+        }) => greenBundleProblem(
+          root: c.path,
+          package: package,
+          ranHere: ranHere,
+          recordedStale: recordedStale,
+          inputs: () async => SuiteInputs.openCheckout(
+            root ?? c.path,
+            (await c.inputs()).content.tree,
+          ),
+        );
+        // None was made here yet.
+        expect(await why(ranHere: true), isNull);
+        c.writeAssetManifest(<String, List<String>>{
+          for (final String n in <String>['one', 'two'])
+            'assets/$n.txt': <String>['assets/$n.txt'],
+        });
+        // However the root is spelled: git and dart:io answer with `\` on
+        // Windows, and there every package was outside the checkout.
+        for (final String root in <String>[
+          c.path,
+          '${c.path}/',
+          '${c.path}/.',
+          if (Platform.isWindows) c.path.replaceAll('/', r'\'),
+        ]) {
+          expect(await why(ranHere: true, root: root), isNull, reason: root);
+        }
+        c.delete('fushi/assets/two.txt');
+        // `dart test` has no bundle; another machine has its own.
+        expect(await why(ranHere: true, package: null), isNull);
+        expect(await why(ranHere: false), isNull);
+        expect(await why(ranHere: false, recordedStale: true), isNotNull);
+        expect(await why(ranHere: true), contains('two.txt'));
+      });
+
+      test('a stale bundle is made older than the pubspec, which has '
+          'flutter_tools make it anew', () async {
+        final File manifest = File(
+          '${c.path}/fushi/build/unit_test_assets/AssetManifest.bin',
+        );
+        final File pubspec = File('${c.path}/fushi/pubspec.yaml');
+        final File lock = File('${c.path}/pubspec.lock');
+        c.write(
+          'fushi/pubspec.yaml',
+          'name: fushi\nflutter:\n  assets: [assets/]\n',
+        );
+        c.write('packages/eng/pubspec.yaml', 'name: eng\n');
+        void made(List<String> names) {
+          c.writeAssetManifest(<String, List<String>>{
+            for (final String n in names)
+              'assets/$n.txt': <String>['assets/$n.txt'],
+          });
+          manifest.setLastModifiedSync(
+            DateTime.now().add(const Duration(seconds: 5)),
+          );
+        }
+
+        bool anew() =>
+            pubspec.lastModifiedSync().isAfter(manifest.lastModifiedSync());
+
+        made(<String>['one', 'two']);
+        expect(renewStaleBundle(await c.inputs(), 'fushi'), isNull);
+        expect(anew(), isFalse);
+        c.delete('fushi/assets/two.txt');
+        expect(renewStaleBundle(await c.inputs(), 'fushi'), isNotNull);
+        expect(anew(), isTrue);
+        // Another version of a package outside the checkout.
+        made(<String>['one']);
+        expect(renewStaleBundle(await c.inputs(), 'fushi'), isNull);
+        lock.setLastModifiedSync(
+          DateTime.now().add(const Duration(minutes: 1)),
         );
         expect(
-          () => okWithOutside.observe(parsedStale.single),
+          renewStaleBundle(await c.inputs(), 'fushi'),
+          contains('pubspec.lock'),
+        );
+        expect(anew(), isTrue);
+        // One that cannot be worked out is no reason to make it again.
+        lock.setLastModifiedSync(DateTime.utc(2000));
+        made(<String>['one']);
+        expect(renewStaleBundle(null, 'fushi'), isNotNull);
+        expect(anew(), isFalse);
+      });
+
+      test('a record that does not bring the bundle it looked into is not '
+          'made up for by the one on this disk', () async {
+        final SuiteInputs i = await c.inputs();
+        madeBundle(i).forEach(
+          (String at, Uint8List? bytes) => c.writeBytes(
+            at.replaceFirst('/', '/build/unit_test_assets/'),
+            bytes!,
+          ),
+        );
+        expect(checkoutBundleMismatch(i, 'fushi'), isNull);
+        final SuiteReads bare = suiteLooks(
+          looks: <SuiteLook, List<String>>{
+            SuiteLook.read: <String>[
+              'fushi/build/unit_test_assets/AssetManifest.bin',
+            ],
+          },
+        );
+        expect(
+          () => i.observe(bare),
           throwsA(
             isA<SuiteUnkeyed>().having(
               (SuiteUnkeyed u) => u.kind,
@@ -739,41 +893,9 @@ flutter:
             ),
           ),
         );
-        // Corrupt on local disk, but worker-captured fresh bytes match: ok.
-        c.writeBytes('fushi/build/unit_test_assets/AssetManifest.bin', <int>[
-          1,
-          2,
-          3,
-        ]);
-        expect(checkoutBundleMismatch(okWithOutside, 'fushi'), isNotNull);
         expect(
-          () => okWithOutside.observe(readManifest),
-          throwsA(isA<SuiteUnkeyed>()),
-        );
-        final List<SuiteReads> parsedFresh = parseSuiteReads(
-          'P\t1\tfushi/build/unit_test_assets/AssetManifest.bin\n'
-          'L\tsuite.reads\n'
-          'R\t1\n'
-          'B\tfushi\tAssetManifest.bin\t${base64.encode(freshBytes)}\n',
-        );
-        expect(okWithOutside.observe(parsedFresh.single).questions, <String>[
-          'i:fushi',
-        ]);
-        // Missing captured manifest ('-') or conflicting merges fail closed.
-        final List<SuiteReads> parsedMissing = parseSuiteReads(
-          'P\t1\tfushi/build/unit_test_assets/AssetManifest.bin\n'
-          'L\tsuite.reads\n'
-          'R\t1\n'
-          'B\tfushi\tAssetManifest.bin\t-\n',
-        );
-        expect(
-          () => okWithOutside.observe(parsedMissing.single),
-          throwsA(isA<SuiteUnkeyed>()),
-        );
-        parsedFresh.single.addAll(parsedStale.single);
-        expect(
-          () => okWithOutside.observe(parsedFresh.single),
-          throwsA(isA<SuiteUnkeyed>()),
+          i.observe(bare..bundleFiles.addAll(c.bundleOnDisk())).questions,
+          <String>['i:fushi'],
         );
       });
     });
@@ -838,9 +960,16 @@ flutter:
               looks: <SuiteLook, List<String>>{
                 SuiteLook.read: <String>['fushi/build/unit_test_assets/$a'],
               },
+              bundle: madeBundle(i),
             ),
           ),
-          throwsA(isA<SuiteUnkeyed>()),
+          throwsA(
+            isA<SuiteUnkeyed>().having(
+              (SuiteUnkeyed u) => u.kind,
+              'kind',
+              isNot(kSuiteUnkeyedStaleBundle),
+            ),
+          ),
           reason: a,
         );
       }
@@ -1102,6 +1231,7 @@ flutter:
               'fushi/build/unit_test_assets/assets/one.txt',
             ],
           },
+          bundle: madeBundle(beforeAsset),
         ),
       );
       c.write('fushi/assets/one.txt', 'changed');

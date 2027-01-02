@@ -165,11 +165,7 @@ import 'test_flow/step_processes.dart';
 import 'test_flow/suite_load_stall.dart';
 import 'test_flow/dist_plan.dart' show DistUnit;
 import 'test_flow/suite_inputs.dart'
-    show
-        SuiteInputs,
-        checkoutBundleMismatch,
-        checkoutHasUnitTestBundle,
-        kSuiteEdgesFile;
+    show SuiteInputs, greenBundleProblem, kSuiteEdgesFile;
 import 'test_flow/suite_results.dart';
 import 'test_flow/test_entry.dart';
 import 'worktree_seed/hook_needs.dart';
@@ -679,6 +675,14 @@ class _Heavy {
   /// the tree it ran on is still the one it started on.
   HeavyCachedResult? _green;
 
+  /// Whether any of [_green]'s run was on this machine: what the disk of this
+  /// checkout has then counts.
+  bool _ranHere = false;
+
+  /// Whether the run reads what `flutter test` bundles. `dart test` does not.
+  bool get _usesAssetBundle =>
+      classified.kind == HeavyKind.test && heavyReadsAssetBundle(sdkCommand);
+
   /// The suites of this run that need not run, and what it adds to them; null:
   /// they all run and nothing is remembered but the whole ([_recall]).
   SuiteMemory? _memory;
@@ -984,13 +988,16 @@ class _Heavy {
   }
 
   /// Holds a green run of a cacheable command for [settle] to remember.
+  /// [onThisDisk]: some of it ran on this machine, whatever [where] calls it.
   void _remember(
     HeavyRanWhere where,
     int code, {
     required Duration ran,
     String tail = '',
+    bool? onThisDisk,
   }) {
     if (cacheKey == null || code != 0) return;
+    _ranHere = onThisDisk ?? where == HeavyRanWhere.here;
     _green = HeavyCachedResult(
       at: DateTime.now(),
       label: command.join(' '),
@@ -1074,21 +1081,19 @@ class _Heavy {
     final HeavyCachedResult? green = _green;
     final String? key = cacheKey;
     if (green != null && key != null && heavyMayRemember(t)) {
-      String? bundleWhy = staleBundle
-          ? 'a suite ran against a stale asset bundle'
-          : null;
-      if (bundleWhy == null &&
-          classified.kind == HeavyKind.test &&
-          before != null) {
-        final String? pkg = _memory?.package ?? heavyCwdInCheckout(_cwd, root);
-        if (pkg != null && checkoutHasUnitTestBundle(root, pkg)) {
-          bundleWhy = checkoutBundleMismatch(await of(before), pkg);
-        }
-      }
+      final String? bundleWhy = await greenBundleProblem(
+        root: _repoRoot,
+        package: before != null && _usesAssetBundle
+            ? _memory?.package ?? heavyCwdInCheckout(_cwd, root)
+            : null,
+        ranHere: _ranHere,
+        recordedStale: staleBundle,
+        inputs: () => of(before!),
+      );
       if (bundleWhy != null) {
         stderr.writeln(
-          'heavy: green result not cached ($bundleWhy); clean or rebuild '
-          'build/unit_test_assets before caching',
+          'heavy: green result not cached ($bundleWhy); the next flutter test '
+          'here makes the bundle anew',
         );
       } else {
         writeHeavyResult(heavyStateDir(), key, green, now: DateTime.now());
@@ -1234,7 +1239,13 @@ class _Heavy {
     // A green made of other runs' is found suite by suite again, for as long as
     // each of them holds.
     if (_memory?.partly != true) {
-      _remember(o.where, code, ran: sw.elapsed - o.queued, tail: o.tail);
+      _remember(
+        o.where,
+        code,
+        ran: sw.elapsed - o.queued,
+        tail: o.tail,
+        onThisDisk: o.anyHere,
+      );
     }
     return code;
   }
@@ -2131,9 +2142,18 @@ class _LocalRun {
 /// the batches.jsonl it wrote; [tail] is the end of its run.log (what a
 /// cache hit repeats).
 class _JobOutcome {
-  const _JobOutcome(this.where, this.queued, this.tail);
+  const _JobOutcome(
+    this.where,
+    this.queued,
+    this.tail, {
+    required this.anyHere,
+  });
 
+  /// [HeavyRanWhere.elsewhere] when any batch ran there.
   final HeavyRanWhere where;
+
+  /// Whether any batch ran here, others elsewhere or not.
+  final bool anyHere;
   final Duration queued;
   final String tail;
 
@@ -2142,13 +2162,18 @@ class _JobOutcome {
     final DateTime begun = end.subtract(took);
     DateTime? first;
     bool elsewhere = false;
+    bool here = false;
     try {
       for (final String line in File(
         '${dir.path}/batches.jsonl',
       ).readAsLinesSync()) {
         final Object? j = jsonDecode(line);
         if (j is! Map<String, Object?>) continue;
-        if (j['node'] != kSchedLocalNode) elsewhere = true;
+        if (j['node'] == kSchedLocalNode) {
+          here = true;
+        } else {
+          elsewhere = true;
+        }
         final DateTime? start = DateTime.tryParse('${j['start']}');
         if (start != null && (first == null || start.isBefore(first))) {
           first = start;
@@ -2165,6 +2190,8 @@ class _JobOutcome {
       elsewhere ? HeavyRanWhere.elsewhere : HeavyRanWhere.here,
       queued,
       tail,
+      // Nothing on record: where it ran is not known.
+      anyHere: here || !elsewhere,
     );
   }
 

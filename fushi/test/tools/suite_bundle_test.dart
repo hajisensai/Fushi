@@ -157,7 +157,7 @@ flutter:
           'fushi/build/unit_test_assets/AssetManifest.bin',
           baseManifestBytes,
         );
-        if (i.bundleMismatch('fushi') == null) {
+        if (checkoutBundleMismatch(i, 'fushi') == null) {
           differ.add('$state: stale AssetManifest.bin was not detected');
         }
       }

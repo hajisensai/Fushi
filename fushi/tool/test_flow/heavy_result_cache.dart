@@ -188,6 +188,16 @@ bool heavyResultCacheable({
   return true;
 }
 
+/// Whether a test run of [argv] reads the asset bundle `flutter test` makes
+/// before it starts: all but `dart test`, which has none.
+bool heavyReadsAssetBundle(List<String> argv) =>
+    !(argv.length > 1 &&
+        argv[1] == 'test' &&
+        RegExp(
+          r'(?:^|[\\/])dart(?:\.exe|\.bat)?$',
+          caseSensitive: false,
+        ).hasMatch(argv.first));
+
 /// The cache key of [argv] run from [cwdInCheckout] (relative, `/`-separated,
 /// '' for the root) on the working tree [tree] with the project variables
 /// [environment] (only [heavyResultKeyEnvironment] of it counts).

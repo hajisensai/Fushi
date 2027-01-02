@@ -3,6 +3,8 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import '../../tool/test_flow/dist_plan.dart' show DistUnit;
+import '../../tool/test_flow/suite_assets.dart'
+    show PlannedBundle, PlannedFont, PlannedFontAsset;
 import '../../tool/test_flow/suite_inputs.dart';
 import '../../tool/test_flow/suite_reads.dart';
 import '../../tool/test_flow/suite_results.dart';
@@ -77,14 +79,31 @@ class SuiteCheckout {
 
   /// Writes a StandardMessageCodec `AssetManifest.bin` (same wire format as
   /// flutter_tools `ManifestAssetBundle._createAssetManifestBinary`) for
-  /// [package] (e.g. `fushi`).
+  /// [package] (e.g. `fushi`), and a FontManifest.json without fonts, which it
+  /// always writes as well.
   void writeAssetManifest(
     Map<String, List<String>> manifest, {
     String package = 'fushi',
-  }) => writeBytes(
-    '$package/build/unit_test_assets/AssetManifest.bin',
-    encodeTestAssetManifestBin(manifest),
-  );
+  }) {
+    writeBytes(
+      '$package/build/unit_test_assets/AssetManifest.bin',
+      encodeTestAssetManifestBin(manifest),
+    );
+    write('$package/build/unit_test_assets/FontManifest.json', '[]');
+  }
+
+  /// The manifests of the bundle on this disk, as suite_reads.sh `collect`
+  /// brings them along.
+  Map<String, Uint8List?> bundleOnDisk([
+    String package = 'fushi',
+  ]) => <String, Uint8List?>{
+    for (final String name in const <String>[
+      'AssetManifest.bin',
+      'FontManifest.json',
+    ])
+      if (File('$path/$package/build/unit_test_assets/$name') case final File f)
+        '$package/$name': f.existsSync() ? f.readAsBytesSync() : null,
+  };
 
   /// The native crates' registry with one crate that links `native/core`, and
   /// the script that says what it is built from.
@@ -186,13 +205,42 @@ SuiteReads suiteLooks({
   Map<SuiteLook, List<String>> looks = const <SuiteLook, List<String>>{},
   List<String> git = const <String>[],
   List<String> lost = const <String>[],
+  Map<String, Uint8List?> bundle = const <String, Uint8List?>{},
 }) {
-  final SuiteReads r = SuiteReads();
+  final SuiteReads r = SuiteReads()..bundleFiles.addAll(bundle);
   if (suite != null) r.suites.add(suite);
   looks.forEach((SuiteLook l, List<String> p) => r.looks[l] = p.toSet());
   r.git.addAll(git);
   r.lost.addAll(lost);
   return r;
+}
+
+/// The manifests of the bundle the tree of [i] makes for [package].
+Map<String, Uint8List?> madeBundle(SuiteInputs i, [String package = 'fushi']) {
+  final PlannedBundle b = i.bundleOf(package);
+  return <String, Uint8List?>{
+    '$package/AssetManifest.bin':
+        encodeTestAssetManifestBin(<String, List<String>>{
+          for (final MapEntry<String, List<String>> e in b.manifest.entries)
+            Uri.decodeFull(e.key): e.value.map(Uri.decodeFull).toList(),
+        }),
+    '$package/FontManifest.json': utf8.encode(
+      jsonEncode(<Object?>[
+        for (final PlannedFont f in b.fonts)
+          <String, Object?>{
+            'family': f.family,
+            'fonts': <Object?>[
+              for (final PlannedFontAsset a in f.fonts)
+                <String, Object?>{
+                  'asset': a.asset,
+                  'weight': ?a.weight,
+                  'style': ?a.style,
+                },
+            ],
+          },
+      ]),
+    ),
+  };
 }
 
 /// [text] of suite_reads.sh `collect` as the line it comes back in.

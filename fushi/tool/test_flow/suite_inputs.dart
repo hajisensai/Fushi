@@ -54,30 +54,97 @@ const String kSuiteEdgesFile = 'suite-edges-v3.json';
 /// [kSuiteEdgesFile].
 const String kSuiteCratesFile = 'suite-crates-v1.json';
 
-/// [SuiteUnkeyed.kind] when the on-disk (or worker-captured) asset bundle
-/// manifests disagree with what the current tree plans.
+/// [SuiteUnkeyed.kind] when the asset bundle a suite ran against is not known to
+/// be the one its tree makes.
 const String kSuiteUnkeyedStaleBundle = 'stale bundle';
 
-/// Whether [checkout]/[package] currently has a generated Flutter unit-test
-/// asset bundle manifest on disk.
-bool checkoutHasUnitTestBundle(String checkout, String package) =>
-    File(
-      '$checkout/$package/build/unit_test_assets/AssetManifest.bin',
-    ).existsSync() ||
-    File(
-      '$checkout/$package/build/unit_test_assets/FontManifest.json',
-    ).existsSync();
+const String _assetManifestFile = 'AssetManifest.bin';
+const String _fontManifestFile = 'FontManifest.json';
 
-/// Why [package]'s on-disk `build/unit_test_assets/` makes a green test run
-/// uncacheable, or null when it matches [inputs]'s planned bundle (or does not
-/// exist). Fails closed when [inputs] is null or throws [SuiteUnkeyed].
+File _bundleFile(String checkout, String package, String name) =>
+    File('$checkout/$package/build/unit_test_assets/$name');
+
+/// Whether the disk of [checkout] has a bundle `flutter test` made for
+/// [package].
+bool checkoutHasUnitTestBundle(String checkout, String package) =>
+    _bundleFile(checkout, package, _assetManifestFile).existsSync() ||
+    _bundleFile(checkout, package, _fontManifestFile).existsSync();
+
+/// Why the bundle [package] has on the disk of [inputs]' checkout is not known
+/// to be the one that tree makes, or null (also when there is none). Of a run
+/// on that very disk only: what another machine ran against, its record says
+/// ([SuiteReads.bundleFiles]), and its checkout was got ready for the snapshot
+/// (dist_test/worker_cache.sh `bundles`).
 String? checkoutBundleMismatch(SuiteInputs? inputs, String package) {
-  if (inputs == null) return 'cannot verify $package asset bundle';
+  if (inputs == null) return 'the bundle of $package cannot be checked';
+  final String root = inputs.content.root;
+  if (!checkoutHasUnitTestBundle(root, package)) return null;
   try {
-    return inputs.bundleMismatch(package);
+    final Map<String, Uint8List?> files = <String, Uint8List?>{
+      for (final String name in const <String>[
+        _assetManifestFile,
+        _fontManifestFile,
+      ])
+        if (_bundleFile(root, package, name) case final File f)
+          '$package/$name': f.existsSync() ? f.readAsBytesSync() : null,
+    };
+    if (inputs.bundleMismatch(package, files) case final String why) return why;
+    // What a package of the pub cache puts there is not compared: the lock file
+    // says which it is, and a file of it is no younger for being of another
+    // version.
+    final File lock = File('$root/pubspec.lock');
+    return lock.existsSync() &&
+            lock.lastModifiedSync().isAfter(
+              _bundleFile(root, package, _assetManifestFile).lastModifiedSync(),
+            )
+        ? '$_assetManifestFile of $package is older than pubspec.lock'
+        : null;
   } on SuiteUnkeyed catch (e) {
     return '$e';
+  } on FileSystemException catch (e) {
+    return '$e';
   }
+}
+
+/// [checkoutBundleMismatch], and the next `flutter test` of [package] in that
+/// checkout makes the bundle anew when it says something: flutter_tools
+/// (`_needsRebuild`) takes one older than the package's pubspec for outdated,
+/// but not one that has a file too many. The bundle stays readable until then.
+String? renewStaleBundle(SuiteInputs? inputs, String package) {
+  final String? why = checkoutBundleMismatch(inputs, package);
+  if (why == null || inputs == null) return why;
+  final File manifest = _bundleFile(
+    inputs.content.root,
+    package,
+    _assetManifestFile,
+  );
+  try {
+    // Without one it makes the bundle anew by itself.
+    if (manifest.existsSync()) manifest.setLastModifiedSync(DateTime.utc(1980));
+  } on FileSystemException catch (e) {
+    return '$why; it stays: $e';
+  }
+  return why;
+}
+
+/// Why the bundle a green run of [package] (null: of none) went by keeps the
+/// run as a whole from being remembered, or null. [recordedStale]: a record of
+/// its suites says so. [ranHere]: some of it ran on this machine: only then
+/// does the bundle on the disk of [root] say anything about it. [inputs] opens
+/// those of the tree it ran on.
+Future<String?> greenBundleProblem({
+  required String root,
+  required String? package,
+  required bool ranHere,
+  required bool recordedStale,
+  required Future<SuiteInputs?> Function() inputs,
+}) async {
+  if (package != null && ranHere && checkoutHasUnitTestBundle(root, package)) {
+    if (renewStaleBundle(await inputs(), package) case final String why) {
+      return why;
+    }
+  }
+  return recordedStale ? 'a suite ran against a stale asset bundle' : null;
 }
 
 /// Why a suite's green cannot be remembered, or asked for.
@@ -1377,113 +1444,39 @@ class SuiteInputs {
     );
   }();
 
-  /// Why the actual asset bundle of [package] (`AssetManifest.bin`,
-  /// `FontManifest.json`) disagrees with what this tree plans ([bundleOf]), or
-  /// null when it matches (or when no bundle exists on disk and none was
-  /// captured by `suite_reads.sh`).
+  /// Why [files], the manifests of the bundle [package] ran with
+  /// (`<package>/AssetManifest.bin`, `<package>/FontManifest.json` -> bytes,
+  /// null for one that was not there), are not those this tree makes
+  /// ([bundleOf]); null when they are. A manifest [files] does not speak of is
+  /// not known to be right.
   ///
-  /// `flutter_tools` `_needsRebuild` skips rewriting `build/unit_test_assets/`
-  /// when files are deleted from a declared directory, resolution variants are
-  /// removed, or a dependency pubspec changes: a suite that passed against such
-  /// a stale manifest must not be remembered for other worktrees.
-  String? bundleMismatch(
-    String package, {
-    Map<String, Uint8List?>? captured,
-    bool requireFontManifest = false,
-  }) {
-    final bool hasCaptured =
-        captured != null &&
-        (captured.containsKey('$package/AssetManifest.bin') ||
-            captured.containsKey('$package/FontManifest.json'));
-    return _checkBundle(
-      package,
-      captured: hasCaptured ? captured : null,
-      requireFontManifest: requireFontManifest,
-    );
-  }
-
-  String? _checkBundle(
-    String package, {
-    Map<String, Uint8List?>? captured,
-    required bool requireFontManifest,
-  }) {
+  /// flutter_tools (`_needsRebuild`) leaves the bundle as it is when a file of a
+  /// declared directory or a resolution variant goes, or a dependency's pubspec
+  /// changes: a suite that passed against that one says nothing about this tree.
+  String? bundleMismatch(String package, Map<String, Uint8List?> files) {
     final PlannedBundle planned = bundleOf(package);
-    final String manifestKey = '$package/AssetManifest.bin';
-    Uint8List? manifestBytes;
-    if (captured != null && captured.containsKey(manifestKey)) {
-      manifestBytes = captured[manifestKey];
-      if (manifestBytes == null) {
-        return '$package/build/unit_test_assets/AssetManifest.bin is missing '
-            'or unreadable';
-      }
-    } else if (content.root.isNotEmpty) {
-      final File file = File(
-        '${content.root}/$package/build/unit_test_assets/AssetManifest.bin',
-      );
-      if (file.existsSync()) {
-        try {
-          manifestBytes = file.readAsBytesSync();
-        } on FileSystemException catch (e) {
-          return '$package/build/unit_test_assets/AssetManifest.bin: $e';
-        }
-      }
+    final Uint8List? manifest = files['$package/$_assetManifestFile'];
+    if (manifest == null) return 'no $_assetManifestFile of $package on record';
+    final Map<String, List<String>> made;
+    try {
+      made = decodeAssetManifestBin(manifest);
+    } on FormatException catch (e) {
+      return '$package/$_assetManifestFile: ${e.message}';
     }
-    if (manifestBytes != null) {
-      final Map<String, List<String>> disk;
-      try {
-        disk = decodeAssetManifestBin(manifestBytes);
-      } on FormatException catch (e) {
-        return '$package/build/unit_test_assets/AssetManifest.bin: '
-            '${e.message}';
-      }
-      final String? diff = planned.manifestMismatch(
-        disk,
+    if (planned.manifestMismatch(made, isOutside: _outside.contains)
+        case final String why) {
+      return why;
+    }
+    final Uint8List? fonts = files['$package/$_fontManifestFile'];
+    if (fonts == null) return 'no $_fontManifestFile of $package on record';
+    try {
+      return planned.fontManifestMismatch(
+        utf8.decode(fonts),
         isOutside: _outside.contains,
       );
-      if (diff != null) return diff;
+    } on FormatException catch (e) {
+      return '$package/$_fontManifestFile: ${e.message}';
     }
-
-    final String fontKey = '$package/FontManifest.json';
-    String? fontJson;
-    if (captured != null && captured.containsKey(fontKey)) {
-      final Uint8List? bytes = captured[fontKey];
-      if (bytes == null) {
-        if (requireFontManifest || planned.fonts.isNotEmpty) {
-          return '$package/build/unit_test_assets/FontManifest.json is missing '
-              'or unreadable';
-        }
-      } else {
-        try {
-          fontJson = utf8.decode(bytes);
-        } on FormatException catch (e) {
-          return '$package/build/unit_test_assets/FontManifest.json: '
-              '${e.message}';
-        }
-      }
-    } else if (content.root.isNotEmpty) {
-      final File file = File(
-        '${content.root}/$package/build/unit_test_assets/FontManifest.json',
-      );
-      if (file.existsSync()) {
-        try {
-          fontJson = file.readAsStringSync();
-        } on FileSystemException catch (e) {
-          return '$package/build/unit_test_assets/FontManifest.json: $e';
-        }
-      } else if (requireFontManifest &&
-          manifestBytes != null &&
-          planned.fonts.isNotEmpty) {
-        return '$package/build/unit_test_assets/FontManifest.json is missing';
-      }
-    }
-    if (fontJson != null) {
-      final String? diff = planned.fontManifestMismatch(
-        fontJson,
-        isOutside: _outside.contains,
-      );
-      if (diff != null) return diff;
-    }
-    return null;
   }
 
   /// What the bundle of the package in [root] has under [name], as it is
@@ -1597,14 +1590,12 @@ class SuiteInputs {
     }
     final Set<String> q = <String>{};
     final Set<String> made = reads.of(SuiteLook.made);
-    final Set<String> touchedBundles = <String>{};
-    final Set<String> touchedFontManifests = <String>{};
+    // The packages whose bundle it looked into.
+    final Set<String> bundles = <String>{};
     void noteBundle(String path) {
-      final RegExpMatch? m = _bundle.firstMatch(path);
-      if (m == null) return;
-      final String pkg = m.group(1)!;
-      touchedBundles.add(pkg);
-      if (m.group(2) == 'FontManifest.json') touchedFontManifests.add(pkg);
+      if (_bundle.firstMatch(path)?.group(1) case final String package) {
+        bundles.add(package);
+      }
     }
 
     // What the suite made, and what is inside such a directory.
@@ -1717,13 +1708,10 @@ class SuiteInputs {
         q.addAll(_derived(path));
       }
     }
-    for (final String pkg in touchedBundles) {
-      if (bundleMismatch(
-            pkg,
-            captured: reads.bundleFiles,
-            requireFontManifest: touchedFontManifests.contains(pkg),
-          )
-          case final String why) {
+    // By what was recorded where it ran, never by this disk: that may be
+    // another machine's, and has been written to since.
+    for (final String package in bundles) {
+      if (bundleMismatch(package, reads.bundleFiles) case final String why) {
         throw SuiteUnkeyed(kSuiteUnkeyedStaleBundle, why);
       }
     }

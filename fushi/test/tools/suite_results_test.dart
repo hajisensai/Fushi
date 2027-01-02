@@ -6,6 +6,7 @@ import 'package:test/test.dart';
 import '../../tool/disk/products.dart' show kDiskKeptState;
 import '../../tool/test_flow/dist_plan.dart' show DistUnit;
 import '../../tool/test_flow/dist_results.dart';
+import '../../tool/test_flow/heavy_aside.dart' show recallAside;
 import '../../tool/test_flow/suite_inputs.dart'
     show SuiteInputs, kSuiteEdgesFile;
 import '../../tool/test_flow/suite_reads.dart';
@@ -519,6 +520,7 @@ void main() {
               'fushi/build/unit_test_assets/AssetManifest.bin',
             ],
           },
+          bundle: c.bundleOnDisk(),
         ),
       ],
     );
@@ -526,6 +528,26 @@ void main() {
       ..complete = true
       ..remember();
     expect(staleRun.sawStaleBundle, isTrue);
+
+    // Asked before the next run: that one does not start on it again.
+    bool anew() =>
+        File('${c.path}/fushi/pubspec.yaml').lastModifiedSync().isAfter(
+          File(
+            '${c.path}/fushi/build/unit_test_assets/AssetManifest.bin',
+          ).lastModifiedSync(),
+        );
+    expect(anew(), isFalse);
+    await recallAside(
+      root: c.path,
+      tree: staleRun.tree,
+      edgeCache: File('${tmp.path}/edges.json'),
+      store: store,
+      package: 'fushi',
+      flutterArgs: const <String>[],
+      units: <DistUnit>[suiteUnit(a)],
+      log: (_) {},
+    );
+    expect(anew(), isTrue);
 
     // A second worktree on the exact same tree (without two.txt, clean disk)
     // must NOT inherit the stale-manifest green.
@@ -557,6 +579,7 @@ void main() {
               'fushi/build/unit_test_assets/AssetManifest.bin',
             ],
           },
+          bundle: c.bundleOnDisk(),
         ),
       ],
     );
