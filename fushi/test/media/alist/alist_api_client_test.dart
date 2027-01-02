@@ -187,4 +187,34 @@ void main() {
       ),
     );
   });
+
+  test('concurrent calls deduplicate initial login and 401 re-login', () async {
+    int logins = 0;
+    final AListApiClient api = AListApiClient(
+      baseUrl: 'https://od.example.com',
+      providerId: 't',
+      username: 'alice',
+      password: 'pw',
+      client: MockClient((http.Request request) async {
+        if (request.url.path == '/api/auth/login') {
+          logins++;
+          await Future<void>.delayed(const Duration(milliseconds: 15));
+          return _json(_ok(<String, dynamic>{'token': 'tok$logins'}));
+        }
+        if (request.headers['Authorization'] == 'tok1') {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+          return _json(<String, dynamic>{'code': 401, 'message': 'expired'});
+        }
+        return _json(
+          _ok(<String, dynamic>{'content': <dynamic>[], 'total': 0}),
+        );
+      }),
+    );
+
+    await Future.wait<AListPage>(<Future<AListPage>>[
+      for (int i = 0; i < 6; i++) api.list('/d$i'),
+    ]);
+    // 首次登录 1 次（tok1）+ 6 路同时 401 后共享重登 1 次（tok2）= 共 2 次登录。
+    expect(logins, 2);
+  });
 }

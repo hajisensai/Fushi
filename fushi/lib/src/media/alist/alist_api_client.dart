@@ -95,6 +95,10 @@ class AListApiClient {
   /// 已换取的登录 token（游客恒 null）。
   String? _token;
 
+  /// 在飞的登录请求：并发列目录时首个批次多个请求共用同一次 `/api/auth/login`，
+  /// 避免同时发 N 次登录。
+  Future<void>? _tokenPending;
+
   /// 站点根地址（无尾斜杠）。
   String get baseUrl => _baseUrl;
 
@@ -197,11 +201,12 @@ class AListApiClient {
     bool retriedAuth = false,
   }) async {
     await _ensureToken();
+    final String? usedToken = _token;
     final http.Response response = await _client.post(
       Uri.parse('$_baseUrl$apiPath'),
       headers: <String, String>{
         'Content-Type': 'application/json',
-        if (_token != null) 'Authorization': _token!,
+        if (usedToken != null) 'Authorization': usedToken,
       },
       body: jsonEncode(body),
     );
@@ -218,7 +223,10 @@ class AListApiClient {
         jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
     final int code = (envelope['code'] as num?)?.toInt() ?? -1;
     if (code == 401 && !retriedAuth && _username != null) {
-      _token = null;
+      // 只作废本次请求实际用过的旧 token，防止另一个并发请求刚换回的新 token 被误清。
+      if (_token == usedToken) {
+        _token = null;
+      }
       return post(apiPath, body, retriedAuth: true);
     }
     if (code != 200) {
@@ -235,9 +243,15 @@ class AListApiClient {
     return (envelope['data'] as Map<String, dynamic>?) ?? <String, dynamic>{};
   }
 
-  Future<void> _ensureToken() async {
+  Future<void> _ensureToken() {
     final String? user = _username;
-    if (user == null || _token != null) return;
+    if (user == null || _token != null) return Future<void>.value();
+    return _tokenPending ??= _login(user).whenComplete(() {
+      _tokenPending = null;
+    });
+  }
+
+  Future<void> _login(String user) async {
     final http.Response response = await _client.post(
       Uri.parse('$_baseUrl/api/auth/login'),
       headers: <String, String>{'Content-Type': 'application/json'},

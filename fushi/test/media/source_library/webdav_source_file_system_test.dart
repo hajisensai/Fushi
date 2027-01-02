@@ -26,6 +26,10 @@ class _FakeWebDavServer {
   final HttpServer server;
   final String origin;
   final List<String?> authHeaders = <String?>[];
+  final Map<String, List<_DavRes>> extraCollections = <String, List<_DavRes>>{};
+  Duration propfindDelay = Duration.zero;
+  int _inFlightPropfind = 0;
+  int peakInFlightPropfind = 0;
 
   static const String novelBody = 'PK-novel-epub-bytes';
   static const String subEpBody = 'PK-season1-ep1-epub-bytes';
@@ -52,7 +56,18 @@ class _FakeWebDavServer {
       await req.drain<Object?>();
       final String path = req.uri.path;
       if (req.method == 'PROPFIND') {
-        _handlePropfind(req, path);
+        _inFlightPropfind++;
+        if (_inFlightPropfind > peakInFlightPropfind) {
+          peakInFlightPropfind = _inFlightPropfind;
+        }
+        try {
+          if (propfindDelay > Duration.zero) {
+            await Future<void>.delayed(propfindDelay);
+          }
+          _handlePropfind(req, path);
+        } finally {
+          _inFlightPropfind--;
+        }
       } else if (req.method == 'GET') {
         _handleGet(req, path);
       } else {
@@ -73,6 +88,14 @@ class _FakeWebDavServer {
   }
 
   void _handlePropfind(HttpRequest req, String path) {
+    final String normalized = path.length > 1 && path.endsWith('/')
+        ? path.substring(0, path.length - 1)
+        : path;
+    final List<_DavRes>? extra = extraCollections[normalized];
+    if (extra != null) {
+      _respondXml(req, _multistatus(extra));
+      return;
+    }
     if (path == '/dav/books' || path == '/dav/books/') {
       _respondXml(
         req,
@@ -295,6 +318,95 @@ void main() {
     expect(
       await v6fs.readText(byName['novel.srt']!.path),
       _FakeWebDavServer.srtBody,
+    );
+  });
+
+  test(
+    'listFiles(recursive) 并发列多目录且遵守 maxListingConcurrency 上限，输出与串行一致',
+    () async {
+      const int subdirCount = 12;
+      fakeServer.propfindDelay = const Duration(milliseconds: 25);
+      fakeServer.extraCollections['/dav/wide'] = <_DavRes>[
+        const _DavRes('/dav/wide/', 'wide', true),
+        for (int i = 0; i < subdirCount; i++)
+          _DavRes('/dav/wide/s${i.toString().padLeft(2, '0')}/', 's$i', true),
+      ];
+      for (int i = 0; i < subdirCount; i++) {
+        final String tag = 's${i.toString().padLeft(2, '0')}';
+        fakeServer.extraCollections['/dav/wide/$tag'] = <_DavRes>[
+          _DavRes('/dav/wide/$tag/', tag, true),
+          _DavRes('/dav/wide/$tag/ep01.mkv', 'ep01.mkv', false),
+        ];
+      }
+
+      final NetworkSourceFileSystem boundedFs = NetworkSourceFileSystem(
+        NetworkSourceConfig(
+          transport: 'webdav',
+          host: '127.0.0.1',
+          port: fakeServer.server.port,
+          username: 'reader',
+          password: 'pw',
+        ),
+        db: _testDb(),
+        maxListingConcurrency: 3,
+      );
+      final NetworkSourceFileSystem serialFs = NetworkSourceFileSystem(
+        NetworkSourceConfig(
+          transport: 'webdav',
+          host: '127.0.0.1',
+          port: fakeServer.server.port,
+          username: 'reader',
+          password: 'pw',
+        ),
+        db: _testDb(),
+        maxListingConcurrency: 1,
+      );
+      addTearDown(() async {
+        await boundedFs.close();
+        await serialFs.close();
+      });
+
+      final String wideUrl = '${fakeServer.origin}/dav/wide';
+      final List<SourceFileEntry> concurrent = await boundedFs.listFiles(
+        wideUrl,
+        recursive: true,
+      );
+      final int concurrentPeak = fakeServer.peakInFlightPropfind;
+
+      fakeServer.propfindDelay = Duration.zero;
+      fakeServer.peakInFlightPropfind = 0;
+      final List<SourceFileEntry> serial = await serialFs.listFiles(
+        wideUrl,
+        recursive: true,
+      );
+
+      expect(concurrent, hasLength(subdirCount));
+      expect(
+        concurrentPeak,
+        inInclusiveRange(2, 3),
+        reason: 'WebDAV 递归列目录应真实并发且不超过 maxListingConcurrency=3',
+      );
+      expect(
+        concurrent.map((SourceFileEntry e) => e.path).toList(),
+        serial.map((SourceFileEntry e) => e.path).toList(),
+      );
+    },
+  );
+
+  test('maxListingConcurrency < 1 抛 ArgumentError', () {
+    expect(
+      () => NetworkSourceFileSystem(
+        NetworkSourceConfig(
+          transport: 'webdav',
+          host: '127.0.0.1',
+          port: fakeServer.server.port,
+          username: 'reader',
+          password: 'pw',
+        ),
+        db: _testDb(),
+        maxListingConcurrency: 0,
+      ),
+      throwsArgumentError,
     );
   });
 }

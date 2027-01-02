@@ -151,6 +151,8 @@ class _BenchConfig {
     required this.mokuroVolumes,
     required this.networkDirRttMs,
     required this.networkFileRttMs,
+    required this.networkListingConcurrency,
+    required this.includeLocal,
     required this.includeNetwork,
   });
 
@@ -166,6 +168,8 @@ class _BenchConfig {
   final int mokuroVolumes;
   final int networkDirRttMs;
   final int networkFileRttMs;
+  final int networkListingConcurrency;
+  final bool includeLocal;
   final bool includeNetwork;
 
   static _BenchConfig parse(List<String> args) {
@@ -193,6 +197,11 @@ class _BenchConfig {
       mokuroVolumes: readInt('mokuro-volumes', quick ? 4 : 10),
       networkDirRttMs: readInt('network-dir-rtt-ms', quick ? 2 : 8),
       networkFileRttMs: readInt('network-file-rtt-ms', quick ? 1 : 2),
+      networkListingConcurrency: readInt(
+        'net-concurrency',
+        kDefaultNetworkListingConcurrency,
+      ),
+      includeLocal: !args.contains('--network-only'),
       includeNetwork: !args.contains('--local-only'),
     );
   }
@@ -312,6 +321,7 @@ class _SimulatedNetworkFs implements SourceFileSystem, SourceByteReader {
     required this.trace,
     required this.dirRtt,
     required this.fileRtt,
+    this.maxListingConcurrency = kDefaultNetworkListingConcurrency,
   });
 
   final String localRoot;
@@ -319,6 +329,7 @@ class _SimulatedNetworkFs implements SourceFileSystem, SourceByteReader {
   final _StageTrace trace;
   final Duration dirRtt;
   final Duration fileRtt;
+  final int maxListingConcurrency;
 
   @override
   bool get isLocal => false;
@@ -346,15 +357,17 @@ class _SimulatedNetworkFs implements SourceFileSystem, SourceByteReader {
   }) async {
     final int start = trace.nowUs();
     final String baseLocal = _toLocal(dirPath);
-    final List<SourceFileEntry> out = <SourceFileEntry>[];
-    List<String> level = <String>[baseLocal];
     int dirs = 0;
-    while (level.isNotEmpty) {
-      final List<String> next = <String>[];
-      for (final String current in level) {
+    final List<SourceFileEntry> out = await walkSourceDirectoriesConcurrently(
+      rootDir: baseLocal,
+      recursive: recursive,
+      maxConcurrency: maxListingConcurrency,
+      listDirectory: (String current) async {
         dirs++;
         // 真实 WebDAV PROPFIND Depth:1 / SFTP readdir：每个子目录至少一次网络往返。
         await _sleep(dirRtt);
+        final List<SourceFileEntry> entries = <SourceFileEntry>[];
+        final List<String> subdirs = <String>[];
         await for (final FileSystemEntity e in Directory(
           current,
         ).list(followLinks: false)) {
@@ -362,7 +375,7 @@ class _SimulatedNetworkFs implements SourceFileSystem, SourceByteReader {
             final FileStat stat = e.statSync();
             final String remote = _toRemote(e.path);
             final int mtimeMs = stat.modified.toUtc().millisecondsSinceEpoch;
-            out.add(
+            entries.add(
               SourceFileEntry(
                 name: p.basename(e.path),
                 path: remote,
@@ -374,9 +387,9 @@ class _SimulatedNetworkFs implements SourceFileSystem, SourceByteReader {
             );
           } else if (e is Directory) {
             if (recursive) {
-              next.add(e.path);
+              subdirs.add(e.path);
             } else {
-              out.add(
+              entries.add(
                 SourceFileEntry(
                   name: p.basename(e.path),
                   path: _toRemote(e.path),
@@ -386,11 +399,8 @@ class _SimulatedNetworkFs implements SourceFileSystem, SourceByteReader {
             }
           }
         }
-      }
-      level = next;
-    }
-    out.sort(
-      (SourceFileEntry a, SourceFileEntry b) => a.path.compareTo(b.path),
+        return (entries: entries, subdirs: subdirs);
+      },
     );
     trace.walkUs += trace.nowUs() - start;
     trace.listedDirs += dirs;
@@ -468,12 +478,14 @@ class _TracingTransport implements SourceTransportPort {
     required this.remoteMounts,
     required this.dirRtt,
     required this.fileRtt,
+    required this.networkListingConcurrency,
   });
 
   final _StageTrace trace;
   final Map<String, String> remoteMounts;
   final Duration dirRtt;
   final Duration fileRtt;
+  final int networkListingConcurrency;
 
   @override
   Future<OpenedSourceFileSystem> open(
@@ -504,6 +516,7 @@ class _TracingTransport implements SourceTransportPort {
         trace: trace,
         dirRtt: dirRtt,
         fileRtt: fileRtt,
+        maxListingConcurrency: networkListingConcurrency,
       ),
       scanRoot: source.rootPath,
       close: () async {},
@@ -524,12 +537,14 @@ class _BenchHost implements LibraryScanHost {
     required Map<String, String> remoteMounts,
     required Duration dirRtt,
     required Duration fileRtt,
+    required int networkListingConcurrency,
   }) : _activity = _TracingActivity(trace),
        _transport = _TracingTransport(
          trace: trace,
          remoteMounts: remoteMounts,
          dirRtt: dirRtt,
          fileRtt: fileRtt,
+         networkListingConcurrency: networkListingConcurrency,
        );
 
   final _StageTrace trace;
@@ -1327,6 +1342,7 @@ Future<void> _benchmarkSuite({
       remoteMounts: remoteMounts,
       dirRtt: Duration(milliseconds: cfg.networkDirRttMs),
       fileRtt: Duration(milliseconds: cfg.networkFileRttMs),
+      networkListingConcurrency: cfg.networkListingConcurrency,
     );
     final SourceLibraryScanner scanner = SourceLibraryScanner(
       db,
@@ -1409,7 +1425,9 @@ Future<void> main(List<String> args) async {
       'book=${cfg.bookSeries}x${cfg.volumesPerSeries}+${cfg.standaloneBooks}singles, '
       'manga=${cfg.mangaSeries}x${cfg.mangaVolumesPerSeries}x${cfg.pagesPerMangaVolume}pages'
       '+${cfg.mokuroVolumes}mokuro\n'
-      'Simulated network RTT: dir=${cfg.networkDirRttMs}ms, file=${cfg.networkFileRttMs}ms',
+      'Simulated network RTT: dir=${cfg.networkDirRttMs}ms, '
+      'file=${cfg.networkFileRttMs}ms, '
+      'concurrency=${cfg.networkListingConcurrency}',
     );
 
     final double idleGapMs = await _measureIdleTimerGapMs();
@@ -1434,43 +1452,45 @@ Future<void> main(List<String> args) async {
       '${(genSw.elapsedMicroseconds / 1000.0).toStringAsFixed(1)}ms',
     );
 
-    await _runPureComputeMicrobench(
-      videoRoot: localVideo,
-      bookRoot: localBook,
-      mangaRoot: localManga,
-    );
+    if (cfg.includeLocal) {
+      await _runPureComputeMicrobench(
+        videoRoot: localVideo,
+        bookRoot: localBook,
+        mangaRoot: localManga,
+      );
 
-    // 本地盘三类库（首次 / 无变化重扫 / 增量重扫）
-    await _benchmarkSuite(
-      suiteName: 'Local Video',
-      kind: SourceLibraryKind.video,
-      transport: 'local',
-      rootPath: localVideo.path,
-      remoteMounts: const <String, String>{},
-      workDir: Directory(p.join(tmp.path, 'run_local_video')),
-      cfg: cfg,
-      mutateForIncremental: () => _mutateVideoFixture(localVideo),
-    );
-    await _benchmarkSuite(
-      suiteName: 'Local Book',
-      kind: SourceLibraryKind.book,
-      transport: 'local',
-      rootPath: localBook.path,
-      remoteMounts: const <String, String>{},
-      workDir: Directory(p.join(tmp.path, 'run_local_book')),
-      cfg: cfg,
-      mutateForIncremental: () => _mutateBookFixture(localBook),
-    );
-    await _benchmarkSuite(
-      suiteName: 'Local Manga',
-      kind: SourceLibraryKind.manga,
-      transport: 'local',
-      rootPath: localManga.path,
-      remoteMounts: const <String, String>{},
-      workDir: Directory(p.join(tmp.path, 'run_local_manga')),
-      cfg: cfg,
-      mutateForIncremental: () => _mutateMangaFixture(localManga),
-    );
+      // 本地盘三类库（首次 / 无变化重扫 / 增量重扫）
+      await _benchmarkSuite(
+        suiteName: 'Local Video',
+        kind: SourceLibraryKind.video,
+        transport: 'local',
+        rootPath: localVideo.path,
+        remoteMounts: const <String, String>{},
+        workDir: Directory(p.join(tmp.path, 'run_local_video')),
+        cfg: cfg,
+        mutateForIncremental: () => _mutateVideoFixture(localVideo),
+      );
+      await _benchmarkSuite(
+        suiteName: 'Local Book',
+        kind: SourceLibraryKind.book,
+        transport: 'local',
+        rootPath: localBook.path,
+        remoteMounts: const <String, String>{},
+        workDir: Directory(p.join(tmp.path, 'run_local_book')),
+        cfg: cfg,
+        mutateForIncremental: () => _mutateBookFixture(localBook),
+      );
+      await _benchmarkSuite(
+        suiteName: 'Local Manga',
+        kind: SourceLibraryKind.manga,
+        transport: 'local',
+        rootPath: localManga.path,
+        remoteMounts: const <String, String>{},
+        workDir: Directory(p.join(tmp.path, 'run_local_manga')),
+        cfg: cfg,
+        mutateForIncremental: () => _mutateMangaFixture(localManga),
+      );
+    }
 
     if (cfg.includeNetwork) {
       // 网络盘用全新未变异的独立 fixture 副本，确保与本地盘输入一致。

@@ -32,6 +32,12 @@ class _FakeAListServer {
   /// 直链下载请求的 Authorization 记录。
   final List<String?> rawAuthHeaders = <String?>[];
 
+  final Map<String, List<Map<String, Object?>>> extraTree =
+      <String, List<Map<String, Object?>>>{};
+  Duration listDelay = Duration.zero;
+  int _inFlightList = 0;
+  int peakInFlightList = 0;
+
   static const String epBody = 'mkv-bytes-of-ep01';
   static const String assBody = '[Script Info]\nTitle: ep01\n';
   static const String token = 'alist-token-xyz';
@@ -94,7 +100,7 @@ class _FakeAListServer {
             jsonDecode(await utf8.decoder.bind(req).join())
                 as Map<String, dynamic>;
         apiCalls.add((path, auth));
-        _handleApi(req, path, body, auth);
+        await _handleApi(req, path, body, auth);
         return;
       }
       await req.drain<Object?>();
@@ -129,12 +135,12 @@ class _FakeAListServer {
     req.response.close();
   }
 
-  void _handleApi(
+  Future<void> _handleApi(
     HttpRequest req,
     String path,
     Map<String, dynamic> body,
     String? auth,
-  ) {
+  ) async {
     if (path == '/api/auth/login') {
       final bool ok = body['username'] == 'alice' && body['password'] == 'pw';
       _json(req, <String, Object?>{
@@ -150,30 +156,41 @@ class _FakeAListServer {
       return;
     }
     if (path == '/api/fs/list') {
-      final String dir = body['path'] as String;
-      final List<Map<String, Object?>>? all = tree[dir];
-      if (all == null) {
-        _json(req, <String, Object?>{
-          'code': 500,
-          'message': 'object not found',
-          'data': null,
-        });
-        return;
+      _inFlightList++;
+      if (_inFlightList > peakInFlightList) {
+        peakInFlightList = _inFlightList;
       }
-      final int page = body['page'] as int;
-      final int perPage = body['per_page'] as int;
-      final int start = (page - 1) * perPage;
-      final List<Map<String, Object?>> slice = start >= all.length
-          ? <Map<String, Object?>>[]
-          : all.sublist(
-              start,
-              (start + perPage) > all.length ? all.length : start + perPage,
-            );
-      _json(req, <String, Object?>{
-        'code': 200,
-        'message': 'success',
-        'data': <String, Object?>{'content': slice, 'total': all.length},
-      });
+      try {
+        if (listDelay > Duration.zero) {
+          await Future<void>.delayed(listDelay);
+        }
+        final String dir = body['path'] as String;
+        final List<Map<String, Object?>>? all = extraTree[dir] ?? tree[dir];
+        if (all == null) {
+          _json(req, <String, Object?>{
+            'code': 500,
+            'message': 'object not found',
+            'data': null,
+          });
+          return;
+        }
+        final int page = body['page'] as int;
+        final int perPage = body['per_page'] as int;
+        final int start = (page - 1) * perPage;
+        final List<Map<String, Object?>> slice = start >= all.length
+            ? <Map<String, Object?>>[]
+            : all.sublist(
+                start,
+                (start + perPage) > all.length ? all.length : start + perPage,
+              );
+        _json(req, <String, Object?>{
+          'code': 200,
+          'message': 'success',
+          'data': <String, Object?>{'content': slice, 'total': all.length},
+        });
+      } finally {
+        _inFlightList--;
+      }
       return;
     }
     if (path == '/api/fs/get') {
@@ -380,6 +397,83 @@ void main() {
         );
       } finally {
         await fs.close();
+      }
+    },
+  );
+
+  test(
+    'listFiles(recursive) bounds concurrent fs/list requests and logs in once',
+    () async {
+      const int subdirCount = 12;
+      fake.listDelay = const Duration(milliseconds: 25);
+      fake.extraTree['/wide'] = <Map<String, Object?>>[
+        for (int i = 0; i < subdirCount; i++)
+          <String, Object?>{
+            'name': 's${i.toString().padLeft(2, '0')}',
+            'is_dir': true,
+            'size': 0,
+          },
+      ];
+      for (int i = 0; i < subdirCount; i++) {
+        final String tag = 's${i.toString().padLeft(2, '0')}';
+        fake.extraTree['/wide/$tag'] = <Map<String, Object?>>[
+          <String, Object?>{'name': 'ep01.mkv', 'is_dir': false, 'size': 42},
+        ];
+      }
+
+      final NetworkSourceFileSystem boundedFs = NetworkSourceFileSystem(
+        NetworkSourceConfig(
+          transport: 'alist',
+          host: '127.0.0.1',
+          port: fake.server.port,
+          username: 'alice',
+          password: 'pw',
+          baseUrl: fake.origin,
+        ),
+        db: _testDb(),
+        maxListingConcurrency: 3,
+      );
+      final NetworkSourceFileSystem serialFs = NetworkSourceFileSystem(
+        NetworkSourceConfig(
+          transport: 'alist',
+          host: '127.0.0.1',
+          port: fake.server.port,
+          username: '',
+          baseUrl: fake.origin,
+        ),
+        db: _testDb(),
+        maxListingConcurrency: 1,
+      );
+      try {
+        final String root = alistSourceUrlFor(
+          baseUrl: fake.origin,
+          path: '/wide',
+        );
+        final List<SourceFileEntry> concurrent = await boundedFs.listFiles(
+          root,
+          recursive: true,
+        );
+        final int peak = fake.peakInFlightList;
+        final int loginCount = fake.apiCalls
+            .where(((String, String?) c) => c.$1 == '/api/auth/login')
+            .length;
+
+        fake.listDelay = Duration.zero;
+        final List<SourceFileEntry> serial = await serialFs.listFiles(
+          root,
+          recursive: true,
+        );
+
+        expect(concurrent, hasLength(subdirCount));
+        expect(peak, inInclusiveRange(2, 3));
+        expect(loginCount, 1);
+        expect(
+          concurrent.map((SourceFileEntry e) => e.path).toList(),
+          serial.map((SourceFileEntry e) => e.path).toList(),
+        );
+      } finally {
+        await boundedFs.close();
+        await serialFs.close();
       }
     },
   );

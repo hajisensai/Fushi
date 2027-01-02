@@ -110,7 +110,16 @@ class NetworkSourceFileSystem implements SourceFileSystem, SourceByteReader {
     this.config, {
     required this.db,
     this.onDirectoryListed,
-  });
+    this.maxListingConcurrency = kDefaultNetworkListingConcurrency,
+  }) {
+    if (maxListingConcurrency < 1) {
+      throw ArgumentError.value(
+        maxListingConcurrency,
+        'maxListingConcurrency',
+        'must be >= 1',
+      );
+    }
+  }
 
   final NetworkSourceConfig config;
 
@@ -119,6 +128,10 @@ class NetworkSourceFileSystem implements SourceFileSystem, SourceByteReader {
 
   /// 同 [LocalSourceFileSystem.onDirectoryListed]：每开始列一个远端目录回调一次。
   final SourceListingProgressCallback? onDirectoryListed;
+
+  /// 递归列目录时同时在飞的最大目录请求数（SFTP / WebDAV / AList 生效；FTP 控制通道
+  /// 为有状态单连接 `cwd`，恒为 1）。默认 [kDefaultNetworkListingConcurrency]。
+  final int maxListingConcurrency;
 
   // SFTP 连接状态。
   SSHClient? _ssh;
@@ -231,48 +244,50 @@ class NetworkSourceFileSystem implements SourceFileSystem, SourceByteReader {
     bool recursive,
   ) async {
     final SftpClient sftp = await _ensureSftp();
-    final List<SourceFileEntry> result = <SourceFileEntry>[];
-
-    Future<void> walk(String dir) async {
-      onDirectoryListed?.call(dir, result.length);
-      final List<SftpName> entries = await sftp.listdir(dir);
-      for (final SftpName e in entries) {
-        if (e.filename == '.' || e.filename == '..') {
-          continue;
-        }
-        final String childPath = _joinRemote(dir, e.filename);
-        final bool isDir = e.attr.isDirectory;
-        if (isDir) {
-          if (recursive) {
-            await walk(childPath);
+    return walkSourceDirectoriesConcurrently(
+      rootDir: dirPath,
+      recursive: recursive,
+      maxConcurrency: maxListingConcurrency,
+      onDirectoryListed: onDirectoryListed,
+      listDirectory: (String dir) async {
+        final List<SftpName> entries = await sftp.listdir(dir);
+        final List<SourceFileEntry> files = <SourceFileEntry>[];
+        final List<String> subdirs = <String>[];
+        for (final SftpName e in entries) {
+          if (e.filename == '.' || e.filename == '..') {
+            continue;
+          }
+          final String childPath = _joinRemote(dir, e.filename);
+          if (e.attr.isDirectory) {
+            if (recursive) {
+              subdirs.add(childPath);
+            } else {
+              files.add(
+                SourceFileEntry(
+                  name: e.filename,
+                  path: childPath,
+                  isDirectory: true,
+                ),
+              );
+            }
           } else {
-            result.add(
+            files.add(
               SourceFileEntry(
                 name: e.filename,
                 path: childPath,
-                isDirectory: true,
+                isDirectory: false,
+                sizeBytes: e.attr.size,
+                // SFTP mtime 是秒。
+                modifiedAt: e.attr.modifyTime == null
+                    ? null
+                    : e.attr.modifyTime! * 1000,
               ),
             );
           }
-        } else {
-          result.add(
-            SourceFileEntry(
-              name: e.filename,
-              path: childPath,
-              isDirectory: false,
-              sizeBytes: e.attr.size,
-              // SFTP mtime 是秒。
-              modifiedAt: e.attr.modifyTime == null
-                  ? null
-                  : e.attr.modifyTime! * 1000,
-            ),
-          );
         }
-      }
-    }
-
-    await walk(dirPath);
-    return result;
+        return (entries: files, subdirs: subdirs);
+      },
+    );
   }
 
   Future<String> _copySftp(String filePath, String destDir) async {
@@ -361,47 +376,51 @@ class NetworkSourceFileSystem implements SourceFileSystem, SourceByteReader {
 
   Future<List<SourceFileEntry>> _listFtp(String dirPath, bool recursive) async {
     final FTPConnect ftp = await _ensureFtp();
-    final List<SourceFileEntry> result = <SourceFileEntry>[];
-
-    Future<void> walk(String dir) async {
-      onDirectoryListed?.call(dir, result.length);
-      // dir 恒绝对路径：changeDirectory 用绝对路径消除 cwd 漂移。
-      // 被拒时会话停在上一个目录，不看结果会把那个目录的内容当成 [dir] 的。
-      if (!await ftp.changeDirectory(dir)) {
-        throw FileSystemException('FTP folder not found', dir);
-      }
-      final List<FTPEntry> entries = await ftp.listDirectoryContent();
-      for (final FTPEntry e in entries) {
-        final String name = e.name;
-        if (name == '.' || name == '..' || name.isEmpty) {
-          continue;
+    // FTP 控制通道是有状态单连接（changeDirectory 修改会话 cwd），不能并发列目录，
+    // 故固定 maxConcurrency: 1，仍复用同一遍历原语以保证防环与确定性排序。
+    return walkSourceDirectoriesConcurrently(
+      rootDir: _absFtp(dirPath),
+      recursive: recursive,
+      maxConcurrency: 1,
+      onDirectoryListed: onDirectoryListed,
+      listDirectory: (String dir) async {
+        // dir 恒绝对路径：changeDirectory 用绝对路径消除 cwd 漂移。
+        // 被拒时会话停在上一个目录，不看结果会把那个目录的内容当成 [dir] 的。
+        if (!await ftp.changeDirectory(dir)) {
+          throw FileSystemException('FTP folder not found', dir);
         }
-        final String childPath = _joinRemote(dir, name);
-        final bool isDir = e.type == FTPEntryType.dir;
-        if (isDir) {
-          if (recursive) {
-            await walk(childPath);
+        final List<FTPEntry> entries = await ftp.listDirectoryContent();
+        final List<SourceFileEntry> files = <SourceFileEntry>[];
+        final List<String> subdirs = <String>[];
+        for (final FTPEntry e in entries) {
+          final String name = e.name;
+          if (name == '.' || name == '..' || name.isEmpty) {
+            continue;
+          }
+          final String childPath = _joinRemote(dir, name);
+          if (e.type == FTPEntryType.dir) {
+            if (recursive) {
+              subdirs.add(childPath);
+            } else {
+              files.add(
+                SourceFileEntry(name: name, path: childPath, isDirectory: true),
+              );
+            }
           } else {
-            result.add(
-              SourceFileEntry(name: name, path: childPath, isDirectory: true),
+            files.add(
+              SourceFileEntry(
+                name: name,
+                path: childPath,
+                isDirectory: false,
+                sizeBytes: e.size,
+                modifiedAt: e.modifyTime?.toUtc().millisecondsSinceEpoch,
+              ),
             );
           }
-        } else {
-          result.add(
-            SourceFileEntry(
-              name: name,
-              path: childPath,
-              isDirectory: false,
-              sizeBytes: e.size,
-              modifiedAt: e.modifyTime?.toUtc().millisecondsSinceEpoch,
-            ),
-          );
         }
-      }
-    }
-
-    await walk(_absFtp(dirPath));
-    return result;
+        return (entries: files, subdirs: subdirs);
+      },
+    );
   }
 
   Future<String> _copyFtp(String filePath, String destDir) async {
@@ -467,47 +486,51 @@ class NetworkSourceFileSystem implements SourceFileSystem, SourceByteReader {
 
   Future<List<SourceFileEntry>> _listDav(String dirPath, bool recursive) async {
     final WebDavOps dav = _ensureDav(dirPath);
-    final List<SourceFileEntry> result = <SourceFileEntry>[];
-
-    Future<void> walk(String dirUrl) async {
-      onDirectoryListed?.call(dirUrl, result.length);
-      final String dir = _ensureTrailingSlash(dirUrl);
-      final List<DavEntry> children = await dav.propfindChildren(dir);
-      final String dirKey = _stripTrailingSlash(dir);
-      for (final DavEntry e in children) {
-        // Depth:1 的 PROPFIND 会把集合自身也列出来，跳过（尾斜杠归一后相等）。
-        if (_stripTrailingSlash(e.href) == dirKey) {
-          continue;
-        }
-        if (e.isCollection) {
-          if (recursive) {
-            await walk(e.href);
+    return walkSourceDirectoriesConcurrently(
+      rootDir: dirPath,
+      recursive: recursive,
+      maxConcurrency: maxListingConcurrency,
+      normalizeKey: _stripTrailingSlash,
+      onDirectoryListed: onDirectoryListed,
+      listDirectory: (String dirUrl) async {
+        final String dir = _ensureTrailingSlash(dirUrl);
+        final List<DavEntry> children = await dav.propfindChildren(dir);
+        final String dirKey = _stripTrailingSlash(dir);
+        final List<SourceFileEntry> files = <SourceFileEntry>[];
+        final List<String> subdirs = <String>[];
+        for (final DavEntry e in children) {
+          // Depth:1 的 PROPFIND 会把集合自身也列出来，跳过（尾斜杠归一后相等）。
+          if (_stripTrailingSlash(e.href) == dirKey) {
+            continue;
+          }
+          if (e.isCollection) {
+            if (recursive) {
+              subdirs.add(e.href);
+            } else {
+              files.add(
+                SourceFileEntry(
+                  name: e.displayName,
+                  path: _stripTrailingSlash(e.href),
+                  isDirectory: true,
+                ),
+              );
+            }
           } else {
-            result.add(
+            files.add(
               SourceFileEntry(
                 name: e.displayName,
-                path: _stripTrailingSlash(e.href),
-                isDirectory: true,
+                path: e.href,
+                isDirectory: false,
+                sizeBytes: e.contentLength,
+                modifiedAt: e.modifiedAt,
+                etag: e.etag,
               ),
             );
           }
-        } else {
-          result.add(
-            SourceFileEntry(
-              name: e.displayName,
-              path: e.href,
-              isDirectory: false,
-              sizeBytes: e.contentLength,
-              modifiedAt: e.modifiedAt,
-              etag: e.etag,
-            ),
-          );
         }
-      }
-    }
-
-    await walk(dirPath);
-    return result;
+        return (entries: files, subdirs: subdirs);
+      },
+    );
   }
 
   Future<String> _copyDav(String filePath, String destDir) async {
@@ -612,41 +635,46 @@ class NetworkSourceFileSystem implements SourceFileSystem, SourceByteReader {
   ) async {
     final AListApiClient api = _ensureAList();
     final String base = _alistBaseUrl;
-    final List<SourceFileEntry> result = <SourceFileEntry>[];
-
-    Future<void> walk(String path) async {
-      onDirectoryListed?.call(path, result.length);
-      final List<AListEntry> children = await api.listAll(path);
-      for (final AListEntry e in children) {
-        if (e.name.isEmpty) continue;
-        final String childPath = path == '/' ? '/${e.name}' : '$path/${e.name}';
-        final String url = alistSourceUrlFor(baseUrl: base, path: childPath);
-        if (e.isDir) {
-          if (recursive) {
-            await walk(childPath);
+    return walkSourceDirectoriesConcurrently(
+      rootDir: _alistPathOf(dirPath),
+      recursive: recursive,
+      maxConcurrency: maxListingConcurrency,
+      onDirectoryListed: onDirectoryListed,
+      listDirectory: (String path) async {
+        final List<AListEntry> children = await api.listAll(path);
+        final List<SourceFileEntry> files = <SourceFileEntry>[];
+        final List<String> subdirs = <String>[];
+        for (final AListEntry e in children) {
+          if (e.name.isEmpty) continue;
+          final String childPath = path == '/'
+              ? '/${e.name}'
+              : '$path/${e.name}';
+          final String url = alistSourceUrlFor(baseUrl: base, path: childPath);
+          if (e.isDir) {
+            if (recursive) {
+              subdirs.add(childPath);
+            } else {
+              files.add(
+                SourceFileEntry(name: e.name, path: url, isDirectory: true),
+              );
+            }
           } else {
-            result.add(
-              SourceFileEntry(name: e.name, path: url, isDirectory: true),
+            files.add(
+              SourceFileEntry(
+                name: e.name,
+                path: url,
+                isDirectory: false,
+                sizeBytes: e.sizeBytes,
+                modifiedAt: DateTime.tryParse(
+                  e.modified ?? '',
+                )?.toUtc().millisecondsSinceEpoch,
+              ),
             );
           }
-        } else {
-          result.add(
-            SourceFileEntry(
-              name: e.name,
-              path: url,
-              isDirectory: false,
-              sizeBytes: e.sizeBytes,
-              modifiedAt: DateTime.tryParse(
-                e.modified ?? '',
-              )?.toUtc().millisecondsSinceEpoch,
-            ),
-          );
         }
-      }
-    }
-
-    await walk(_alistPathOf(dirPath));
-    return result;
+        return (entries: files, subdirs: subdirs);
+      },
+    );
   }
 
   /// 最近一次换到的签名直链（远程曲库扫描对同一个文件连着要几段字节，不为每段都调一次
