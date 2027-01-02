@@ -347,6 +347,8 @@ List<String> _callHeads(AstNode call) => switch (call) {
       'c:${methodName.name}',
       if (realTarget is SimpleIdentifier)
         'c:${realTarget.name}.${methodName.name}',
+      if (realTarget is PrefixedIdentifier)
+        'c:${realTarget.identifier.name}.${methodName.name}',
     ],
   final InstanceCreationExpression c => <String>[
     switch (constructedNameOf(c)) {
@@ -407,13 +409,14 @@ final class _Unknown extends _Val {
 
 /// 确定不是路径的对象（别的类的构造调用）：在它上面调 `list()` 不是列目录。
 final class _Other extends _Val {
-  const _Other([this.type, this.named, this.args, this.env]);
+  const _Other([this.named, this.args, this.env, this.cls]);
 
-  /// 构造调用的类名、命名构造名与实参：取 `.字段` 时按 `this.字段` 形参绑定回实参。
-  final String? type;
+  /// 构造调用的命名构造名、实参与解析出的类声明：取 `.字段` 时按 `this.字段` 形参绑定回
+  /// 实参，且只看本构造实际指向的那个类。
   final String? named;
   final ArgumentList? args;
   final _Env? env;
+  final ClassDeclaration? cls;
 }
 
 const _Val _unknown = _Unknown();
@@ -445,10 +448,11 @@ const int _kEvalDepth = 16;
 /// [_kEvalDepth] 的集合元素版（元素来源比值求值少走一级）。
 const int _kElementsDepth = 14;
 
-/// 形参绑定：进函数体时形参名 → 本调用点的实参（连同实参自己的绑定）。
+/// 形参绑定：进函数体时形参声明节点 → 本调用点的实参（连同实参自己的绑定）。
+/// 按 AST 节点身份而不是按名字索引，内层同名局部变量 / 嵌套闭包形参不会误吃外层实参。
 class _Env {
   _Env(this.bindings);
-  final Map<String, List<_Src>> bindings;
+  final Map<FormalParameter, List<_Src>> bindings;
 }
 
 class _Resolver {
@@ -470,13 +474,7 @@ class _Resolver {
   /// 测试侧：命名空间里看得见的产品代码文件（[_visibleLibs]），只按这些文件里的摘要匹配。
   Set<String> visibleLibs = const <String>{};
 
-  String? _pathOf(AstNode n) {
-    final CompilationUnit? unit = n.thisOrAncestorOfType<CompilationUnit>();
-    for (final MapEntry<String, CompilationUnit> e in units.entries) {
-      if (identical(e.value, unit)) return e.key;
-    }
-    return null;
-  }
+  String? _pathOf(AstNode n) => _index.pathOf(n);
 
   /// 列目录的结果直接 `.whereType<File>()`：只取文件，子目录的增删看不见。
   static bool _filesOnly(MethodInvocation call) {
@@ -542,28 +540,40 @@ class _Resolver {
       if (!summaries.containsKey('f:$name') &&
           !summaries.containsKey('c:$name') &&
           !(t is SimpleIdentifier &&
-              summaries.containsKey('c:${t.name}.$name'))) {
+              summaries.containsKey('c:${t.name}.$name')) &&
+          !(t is PrefixedIdentifier &&
+              summaries.containsKey('c:${t.identifier.name}.$name'))) {
         return;
       }
-      final List<CompilationUnit>? pref = t is SimpleIdentifier
-          ? _nonEmpty(_prefixedUnits(t.name, call))
-          : null;
-      final bool bare = t == null || pref != null;
+      final bool prefixTarget =
+          t is SimpleIdentifier &&
+          !_isShadowedLocally(call, t.name) &&
+          _index.isImportPrefix(call, t.name);
+      final String? prefix = prefixTarget ? t.name : null;
+      final bool bare = t == null || prefixTarget;
       if (bare &&
-          _index
-              .callables(name, at: call, prefixUnits: pref)
-              .any((_Callable c) => !summary || _sameUnit(c.node, call))) {
+          _resolveCallTargets(
+            call,
+          ).any((_Callable c) => !summary || _sameUnit(c.node, call))) {
         return;
       }
-      if (bare && RegExp(r'^_*[A-Z]').hasMatch(name)) {
-        if (_declaresClass(name, call)) return;
+      if (bare && _looksLikeTypeName(name)) {
+        if (_declaresClass(name, call, prefix: prefix)) return;
         heads.add('c:$name');
       } else {
         heads.add('f:$name');
         if (t is SimpleIdentifier &&
-            RegExp(r'^_*[A-Z]').hasMatch(t.name) &&
+            !prefixTarget &&
+            !_isShadowedLocally(call, t.name) &&
+            _looksLikeTypeName(t.name) &&
             !_declaresClass(t.name, call)) {
           heads.add('c:${t.name}.$name');
+        } else if (t is PrefixedIdentifier &&
+            !_isShadowedLocally(call, t.prefix.name) &&
+            _index.isImportPrefix(call, t.prefix.name) &&
+            _looksLikeTypeName(t.identifier.name) &&
+            !_declaresClass(t.identifier.name, call, prefix: t.prefix.name)) {
+          heads.add('c:${t.identifier.name}.$name');
         }
       }
     } else if (call is InstanceCreationExpression) {
@@ -571,7 +581,8 @@ class _Resolver {
       final String type = constructedNameOf(call).type;
       final String? named = constructedNameOf(call).constructor;
       final String head = named == null ? 'c:$type' : 'c:$type.$named';
-      if (!summaries.containsKey(head) || _declaresClass(type, call)) {
+      if (!summaries.containsKey(head) ||
+          _declaresClass(type, call, prefix: _ctorImportPrefix(call))) {
         return;
       }
       heads.add(head);
@@ -594,9 +605,10 @@ class _Resolver {
     }
   }
 
-  /// 类 [name] 由程序声明（测试侧：程序里任一文件；摘要模式：[at] 所在文件）。
-  bool _declaresClass(String name, AstNode at) {
-    final ClassDeclaration? c = _index.classNamed(name);
+  /// 类 [name] 在 [at] 的声明作用域里由程序声明（测试侧：当前作用域可见的声明；摘要模式：
+  /// [at] 所在文件）。
+  bool _declaresClass(String name, AstNode at, {String? prefix}) {
+    final ClassDeclaration? c = _index.resolveClass(name, at, prefix: prefix);
     return c != null && (!summary || _sameUnit(c, at));
   }
 
@@ -695,9 +707,6 @@ class _Resolver {
     }
   }
 
-  static List<CompilationUnit>? _nonEmpty(List<CompilationUnit> l) =>
-      l.isEmpty ? null : l;
-
   /// 摘要里的形参（位置序号或命名形参名）对应 [args] 里的实参；没传返回 null。
   static Expression? _argumentFor(ArgumentList args, String param) {
     final int? index = int.tryParse(param);
@@ -737,13 +746,14 @@ class _Resolver {
     e.accept(m);
     for (final SimpleIdentifier id in m.found) {
       final String name = id.name;
-      if (env?.bindings[name] != null) continue;
-      if (_localSources(id, name) != null) continue;
-      final _ParamSite? site = _enclosingParam(id, name);
-      if (site != null) {
-        if (site.exported) _touched.add(_siteKey(site));
+      final AstNode? local = _resolveLocalDecl(id, name);
+      if (local is FormalParameter) {
+        if (env?.bindings[local] != null) continue;
+        final _ParamSite? site = _paramSiteFor(local);
+        if (site != null && site.exported) _touched.add(_siteKey(site));
         continue;
       }
+      if (local != null) continue;
       final ClassDeclaration? cls = id.thisOrAncestorOfType<ClassDeclaration>();
       final ClassBody? body = cls?.body;
       if (cls == null || body is! BlockClassBody) continue;
@@ -984,7 +994,13 @@ class _Resolver {
   }
 
   bool _isProcess(Expression? e) =>
-      e is SimpleIdentifier && e.name == 'Process';
+      (e is SimpleIdentifier &&
+          e.name == 'Process' &&
+          !_isShadowedLocally(e, 'Process')) ||
+      (e is PrefixedIdentifier &&
+          e.identifier.name == 'Process' &&
+          !_isShadowedLocally(e, e.prefix.name) &&
+          _index.isIoPrefix(e, e.prefix.name));
 
   /// 测试的工作目录是 `fushi/`：相对路径按它归一；追不到前缀的按仓库根归一（至少两段、首段
   /// 是仓库顶层目录才认）。越出仓库或（通配之前那段）不存在的返回 null。
@@ -1031,23 +1047,29 @@ class _Resolver {
     return false;
   }
 
-  /// 从 [from] 的函数体出发，沿调用（按名字，含 tear-off）能不能走到声明 [target]。
+  /// 从 [from] 的函数体出发，沿按声明作用域解析到的调用（含 tear-off）能不能走到声明 [target]。
   bool _reaches(AstNode from, AstNode target) {
     final Set<AstNode> seen = <AstNode>{};
     final List<AstNode> todo = <AstNode>[from];
     while (todo.isNotEmpty) {
       final AstNode f = todo.removeLast();
       if (!seen.add(f)) continue;
-      final _CallNames calls = _CallNames();
+      final _CallSites calls = _CallSites();
       f.accept(calls);
-      for (final (String name, AstNode site) in calls.found) {
-        // 作为实参的名字是局部变量 / 形参时不是 tear-off。
-        if (site is SimpleIdentifier &&
-            (_localSources(site, name) != null ||
-                _enclosingParam(site, name) != null)) {
-          continue;
+      for (final MethodInvocation call in calls.invocations) {
+        for (final _Callable c in _resolveCallTargets(call)) {
+          if (identical(c.node, target)) return true;
+          todo.add(c.node);
         }
-        for (final _Callable c in _index.callables(name, at: site)) {
+      }
+      for (final SimpleIdentifier tearOff in calls.bareTearOffs) {
+        for (final _Callable c in _resolveBareCallable(tearOff, tearOff.name)) {
+          if (identical(c.node, target)) return true;
+          todo.add(c.node);
+        }
+      }
+      for (final PrefixedIdentifier tearOff in calls.prefixedTearOffs) {
+        for (final _Callable c in _resolvePrefixedTearOff(tearOff)) {
           if (identical(c.node, target)) return true;
           todo.add(c.node);
         }
@@ -1068,10 +1090,15 @@ class _Resolver {
 
   Expression? _globPattern(Expression x) {
     if (x is MethodInvocation &&
-        x.realTarget == null &&
         x.methodName.name == 'Glob' &&
         x.argumentList.arguments.isNotEmpty) {
-      return x.argumentList.arguments.first.argumentExpression;
+      final Expression? t = x.realTarget;
+      if (t == null ||
+          (t is SimpleIdentifier &&
+              !_isShadowedLocally(x, t.name) &&
+              _index.isImportPrefix(x, t.name))) {
+        return x.argumentList.arguments.first.argumentExpression;
+      }
     }
     if (x is InstanceCreationExpression &&
         constructedNameOf(x).type == 'Glob' &&
@@ -1129,6 +1156,8 @@ class _Resolver {
           x.argumentList,
           env,
           depth,
+          at: x,
+          prefix: _ctorImportPrefix(x),
         );
       case MethodInvocation():
         yield* _invocation(x, env, depth);
@@ -1164,106 +1193,86 @@ class _Resolver {
     String? named,
     ArgumentList args,
     _Env? env,
-    int depth,
-  ) sync* {
+    int depth, {
+    required AstNode at,
+    String? prefix,
+  }) sync* {
+    final ClassDeclaration? cls = _index.resolveClass(type, at, prefix: prefix);
     if (args.arguments.isEmpty) {
-      yield const <String>{'Directory', 'File', 'Uri', 'Glob'}.contains(type)
+      yield const <String>{'Directory', 'File', 'Uri', 'Glob'}.contains(type) &&
+              cls == null
           ? _unknown
-          : _Other(type, named, args, env);
+          : _Other(named, args, env, cls);
       return;
     }
     final Expression first = args.arguments.first.argumentExpression;
-    if (type == 'Directory' && (named == null || named == 'fromUri')) {
+    if (cls == null &&
+        type == 'Directory' &&
+        (named == null || named == 'fromUri')) {
       yield* _eval(first, env, depth);
-    } else if (type == 'File' && named == null) {
+    } else if (cls == null && type == 'File' && named == null) {
       yield* _eval(first, env, depth);
-    } else if (type == 'Uri' &&
+    } else if (cls == null &&
+        type == 'Uri' &&
         (named == 'directory' || named == 'file' || named == 'parse')) {
       yield* _eval(first, env, depth);
-    } else if (type == 'Directory' || type == 'File' || type == 'Uri') {
+    } else if (cls == null &&
+        (type == 'Directory' || type == 'File' || type == 'Uri')) {
       yield _unknown;
     } else {
       // 别的类的实例：不是路径（取字段时按构造实参追）。
-      yield _Other(type, named, args, env);
+      yield _Other(named, args, env, cls);
     }
-  }
-
-  bool _isPathPrefix(String name, AstNode at) {
-    final CompilationUnit? unit = at.thisOrAncestorOfType<CompilationUnit>();
-    if (unit == null) return false;
-    for (final Directive d in unit.directives) {
-      if (d is ImportDirective &&
-          d.uri.stringValue == 'package:path/path.dart' &&
-          d.prefix?.name == name) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  bool _importsPathUnprefixed(AstNode at) {
-    final CompilationUnit? unit = at.thisOrAncestorOfType<CompilationUnit>();
-    if (unit == null) return false;
-    return unit.directives.any(
-      (Directive d) =>
-          d is ImportDirective &&
-          d.uri.stringValue == 'package:path/path.dart' &&
-          d.prefix == null,
-    );
-  }
-
-  /// `import … as h` 拉进来的那份文件（及其 export）。
-  List<CompilationUnit> _prefixedUnits(String prefix, AstNode at) {
-    final CompilationUnit? unit = at.thisOrAncestorOfType<CompilationUnit>();
-    final String? from = unit == null ? null : _pathOf(unit);
-    if (unit == null || from == null) return <CompilationUnit>[];
-    final List<CompilationUnit> out = <CompilationUnit>[];
-    for (final Directive d in unit.directives) {
-      if (d is ImportDirective && d.prefix?.name == prefix) {
-        final String? uri = d.uri.stringValue;
-        if (uri == null || uri.contains(':')) continue;
-        final String target = joinRepoPath(_dirOf(from), uri);
-        final List<String> todo = <String>[target];
-        final Set<String> seen = <String>{};
-        while (todo.isNotEmpty) {
-          final String p = todo.removeLast();
-          if (!seen.add(p)) continue;
-          final CompilationUnit? u = units[p];
-          if (u == null) continue;
-          out.add(u);
-          for (final Directive x in u.directives) {
-            if (x is ExportDirective) {
-              final String? xu = x.uri.stringValue;
-              if (xu != null && !xu.contains(':')) {
-                todo.add(joinRepoPath(_dirOf(p), xu));
-              }
-            }
-          }
-        }
-      }
-    }
-    return out;
   }
 
   Iterable<_Val> _invocation(MethodInvocation x, _Env? env, int depth) sync* {
     final String name = x.methodName.name;
     final Expression? target = x.realTarget;
     final ArgumentList args = x.argumentList;
-    // 构造调用（未解析树里 `Directory('x')` 是方法调用）。
+    // 构造调用（未解析树里 `Directory('x')`、`io.Directory('x')` 是方法调用）。
     if (target == null &&
-        const <String>{'Directory', 'File', 'Glob'}.contains(name)) {
-      yield* _creation(name, null, args, env, depth);
+        const <String>{'Directory', 'File', 'Glob'}.contains(name) &&
+        !_isShadowedLocally(x, name) &&
+        _index.resolveTypeDecl(name, x) == null) {
+      yield* _creation(name, null, args, env, depth, at: x);
       return;
     }
     if (target is SimpleIdentifier &&
-        const <String>{'Directory', 'File', 'Uri'}.contains(target.name)) {
-      yield* _creation(target.name, name, args, env, depth);
+        !_isShadowedLocally(x, target.name) &&
+        _index.isIoPrefix(x, target.name) &&
+        const <String>{'Directory', 'File'}.contains(name)) {
+      yield* _creation(name, null, args, env, depth, at: x);
       return;
     }
-    // path 包：任意前缀别名或不带前缀。
+    if (target is SimpleIdentifier &&
+        const <String>{'Directory', 'File', 'Uri'}.contains(target.name) &&
+        !_isShadowedLocally(x, target.name) &&
+        _index.resolveTypeDecl(target.name, x) == null) {
+      yield* _creation(target.name, name, args, env, depth, at: x);
+      return;
+    }
+    if (target is PrefixedIdentifier &&
+        !_isShadowedLocally(x, target.prefix.name) &&
+        _index.isIoPrefix(x, target.prefix.name) &&
+        const <String>{
+          'Directory',
+          'File',
+          'Uri',
+        }.contains(target.identifier.name)) {
+      yield* _creation(target.identifier.name, name, args, env, depth, at: x);
+      return;
+    }
+    // path 包：任意前缀别名或不带前缀（被局部声明或本库顶层声明遮住的除外）。
+    final String? fromLib = _index.libOf(x);
     final bool pathCall =
-        (target is SimpleIdentifier && _isPathPrefix(target.name, x)) ||
-        (target == null && _importsPathUnprefixed(x));
+        (target is SimpleIdentifier &&
+            !_isShadowedLocally(x, target.name) &&
+            _index.isPathPrefix(x, target.name)) ||
+        (target == null &&
+            !_isShadowedLocally(x, name) &&
+            fromLib != null &&
+            !_index.libDeclaresTopLevel(fromLib, name) &&
+            _index.importsPathUnprefixed(x, name));
     if (pathCall) {
       final List<Expression> a = <Expression>[
         for (final Argument arg in args.arguments)
@@ -1311,18 +1320,44 @@ class _Resolver {
       yield* _passthrough(target, env, depth);
       return;
     }
-    // 程序里声明的函数 / 方法：带着本调用点的绑定进函数体取 return。
-    final List<_Callable> decls = _index.callables(
-      name,
-      at: x,
-      prefixUnits: target is SimpleIdentifier
-          ? _prefixedUnits(target.name, x)
-          : null,
-    );
+    // 按声明作用域解析程序里声明的函数 / 方法：带着本调用点的绑定进函数体取 return。
+    final List<_Callable> decls = _resolveCallTargets(x);
     if (decls.isEmpty) {
-      // 不带接收者、大写开头又不是本程序里的函数：别的类的构造调用，不是路径。
-      final bool ctor = target == null && RegExp(r'^_*[A-Z]').hasMatch(name);
-      yield ctor ? _Other(name, null, args, env) : _unknown;
+      // 构造调用（未解析树里不带 const/new 的构造调用是 MethodInvocation）：不是路径。
+      if (target == null && _looksLikeTypeName(name)) {
+        yield _Other(null, args, env, _index.resolveClass(name, x));
+        return;
+      }
+      if (target is SimpleIdentifier && !_isShadowedLocally(x, target.name)) {
+        if (_index.isImportPrefix(x, target.name) && _looksLikeTypeName(name)) {
+          yield _Other(
+            null,
+            args,
+            env,
+            _index.resolveClass(name, x, prefix: target.name),
+          );
+          return;
+        }
+        final ClassDeclaration? cls = _index.resolveClass(target.name, x);
+        if (cls != null && _index.hasConstructor(cls, name)) {
+          yield _Other(name, args, env, cls);
+          return;
+        }
+      }
+      if (target is PrefixedIdentifier &&
+          !_isShadowedLocally(x, target.prefix.name) &&
+          _index.isImportPrefix(x, target.prefix.name)) {
+        final ClassDeclaration? cls = _index.resolveClass(
+          target.identifier.name,
+          x,
+          prefix: target.prefix.name,
+        );
+        if (cls != null && _index.hasConstructor(cls, name)) {
+          yield _Other(name, args, env, cls);
+          return;
+        }
+      }
+      yield _unknown;
       return;
     }
     for (final _Callable c in decls) {
@@ -1378,7 +1413,7 @@ class _Resolver {
   }
 
   _Env _bind(FormalParameterList? params, ArgumentList args, _Env? env) {
-    final Map<String, List<_Src>> b = <String, List<_Src>>{};
+    final Map<FormalParameter, List<_Src>> b = <FormalParameter, List<_Src>>{};
     final List<Expression> positional = <Expression>[
       for (final Argument a in args.arguments)
         if (a is! NamedArgument) a.argumentExpression,
@@ -1390,19 +1425,19 @@ class _Resolver {
       if (p.isNamed) {
         for (final Argument a in args.arguments) {
           if (a is NamedArgument && a.name.lexeme == n) {
-            b[n] = <_Src>[_ExprSrc(a.argumentExpression, env)];
+            b[p] = <_Src>[_ExprSrc(a.argumentExpression, env)];
           }
         }
-        if (!b.containsKey(n)) {
+        if (!b.containsKey(p)) {
           final Expression? dv = _defaultValue(p);
-          if (dv != null) b[n] = <_Src>[_ExprSrc(dv, null)];
+          if (dv != null) b[p] = <_Src>[_ExprSrc(dv, null)];
         }
       } else {
         if (i < positional.length) {
-          b[n] = <_Src>[_ExprSrc(positional[i], env)];
+          b[p] = <_Src>[_ExprSrc(positional[i], env)];
         } else {
           final Expression? dv = _defaultValue(p);
-          if (dv != null) b[n] = <_Src>[_ExprSrc(dv, null)];
+          if (dv != null) b[p] = <_Src>[_ExprSrc(dv, null)];
         }
         i++;
       }
@@ -1445,7 +1480,8 @@ class _Resolver {
       }
       return;
     }
-    if (target is SimpleIdentifier) {
+    if (target is SimpleIdentifier &&
+        !_isShadowedLocally(target, target.name)) {
       if (target.name == 'Platform' && name == 'pathSeparator') {
         yield const _Path('/');
         return;
@@ -1460,35 +1496,81 @@ class _Resolver {
         }
         return;
       }
-      final List<CompilationUnit> pref = _prefixedUnits(target.name, target);
-      if (pref.isNotEmpty) {
-        final List<Expression> found = <Expression>[
-          for (final CompilationUnit u in pref)
-            ..._index.topLevelValues(u, name),
-        ];
-        if (found.isEmpty) {
+      if (_index.isImportPrefix(target, target.name)) {
+        final _VarSources vs = _prefixedTopLevelSources(
+          target,
+          target.name,
+          name,
+        );
+        if (vs.values.isEmpty || vs.opaque) {
           yield _unknown;
         } else {
-          for (final Expression f in found) {
+          for (final Expression f in vs.values) {
             yield* _eval(f, null, depth);
           }
         }
         return;
       }
-      final List<Expression> statics = _index.staticFields(target.name, name);
-      if (statics.isNotEmpty) {
-        final _VarSources vs = _VarSources.of(
-          statics,
-          _staticWrites(target.name, name),
-        );
-        if (vs.opaque) {
+      final AstNode? typeDecl = _index.resolveTypeDecl(target.name, target);
+      if (typeDecl != null) {
+        if (name.startsWith('_') &&
+            _index.libOf(typeDecl) != _index.libOf(target)) {
           yield _unknown;
           return;
         }
-        for (final Expression f in vs.values) {
-          yield* _eval(f, null, depth);
+        final _VarSources vs = _staticFieldSources(typeDecl, name);
+        if (!vs.isEmpty) {
+          if (vs.opaque) {
+            yield _unknown;
+            return;
+          }
+          for (final Expression f in vs.values) {
+            yield* _eval(f, null, depth);
+          }
+          return;
         }
-        return;
+      }
+    } else if (target is PrefixedIdentifier &&
+        !_isShadowedLocally(target, target.prefix.name) &&
+        _index.isImportPrefix(target, target.prefix.name)) {
+      if (_index.isIoPrefix(target, target.prefix.name)) {
+        if (target.identifier.name == 'Platform' && name == 'pathSeparator') {
+          yield const _Path('/');
+          return;
+        }
+        if (target.identifier.name == 'Directory') {
+          if (name == 'current') {
+            yield const _Path('.');
+          } else if (name == 'systemTemp') {
+            yield _temp;
+          } else {
+            yield _unknown;
+          }
+          return;
+        }
+      }
+      final AstNode? typeDecl = _index.resolveTypeDecl(
+        target.identifier.name,
+        target,
+        prefix: target.prefix.name,
+      );
+      if (typeDecl != null) {
+        if (name.startsWith('_') &&
+            _index.libOf(typeDecl) != _index.libOf(target)) {
+          yield _unknown;
+          return;
+        }
+        final _VarSources vs = _staticFieldSources(typeDecl, name);
+        if (!vs.isEmpty) {
+          if (vs.opaque) {
+            yield _unknown;
+            return;
+          }
+          for (final Expression f in vs.values) {
+            yield* _eval(f, null, depth);
+          }
+          return;
+        }
       }
     }
     for (final _Val v in _eval(target, env, depth)) {
@@ -1509,9 +1591,7 @@ class _Resolver {
   /// 实参（没传取默认值）；字段有初值的取初值。
   Iterable<_Val> _objectField(_Other obj, String name, int depth) sync* {
     final ArgumentList? args = obj.args;
-    final ClassDeclaration? cls = obj.type == null
-        ? null
-        : _index.classNamed(obj.type!);
+    final ClassDeclaration? cls = obj.cls;
     if (cls == null || args == null || cls.body is! BlockClassBody) {
       yield _unknown;
       return;
@@ -1526,7 +1606,7 @@ class _Resolver {
               m.parameters,
               args,
               obj.env,
-            ).bindings[name];
+            ).bindings[p];
             if (bound == null) {
               yield _unknown;
             } else {
@@ -1537,7 +1617,7 @@ class _Resolver {
       }
     }
     if (found) return;
-    final _VarSources init = _index.fieldValues(cls, name);
+    final _VarSources init = _fieldValues(cls, name);
     if (init.values.isEmpty || init.opaque) {
       yield _unknown;
       return;
@@ -1649,59 +1729,91 @@ class _Resolver {
 
   Iterable<_Val> _identifier(SimpleIdentifier id, _Env? env, int depth) sync* {
     final String name = id.name;
-    final List<_Src>? bound = env?.bindings[name];
-    if (bound != null) {
-      yield* _srcVals(bound, depth);
-      return;
-    }
-    // 集合方法回调形参：被迭代集合的元素。
-    final Expression? over = _closureIterable(id, name);
-    if (over != null) {
-      yield* _elementsVals(over, env, depth);
-      return;
-    }
-    // for-in 循环变量。
-    final ForEachPartsWithDeclaration? loop = _enclosingLoopOver(id, name);
-    if (loop != null) {
-      yield* _elementsVals(loop.iterable, env, depth);
-      return;
-    }
-    // 形参：全部调用点的实参。
-    final _ParamSite? param = _enclosingParam(id, name);
-    if (param != null) {
-      yield* _paramValues(param, depth);
-      return;
-    }
-    // 局部变量：初值 + 赋值。
-    final _VarSources? local = _localSources(id, name);
-    if (local != null) {
-      if (local.values.isEmpty || local.opaque) {
+    final AstNode? localDecl = _resolveLocalDecl(id, name);
+    switch (localDecl) {
+      case FormalParameter():
+        final List<_Src>? bound = env?.bindings[localDecl];
+        if (bound != null) {
+          yield* _srcVals(bound, depth);
+          return;
+        }
+        // 集合方法回调形参：被迭代集合的元素。
+        final Expression? over = _closureIterableFor(localDecl);
+        if (over != null) {
+          yield* _elementsVals(over, env, depth);
+          return;
+        }
+        // 函数 / 方法 / 构造形参：按声明作用域取全部调用点的实参。
+        final _ParamSite? param = _paramSiteFor(localDecl);
+        if (param != null) {
+          yield* _paramValues(param, depth);
+          return;
+        }
         yield _unknown;
         return;
-      }
-      for (final Expression l in local.values) {
-        yield* _eval(l, env, depth);
-      }
-      return;
-    }
-    // 所在类的字段：初值、类内赋值、`this.x` 构造形参在构造调用点的实参。
-    final ClassDeclaration? cls = id.thisOrAncestorOfType<ClassDeclaration>();
-    if (cls != null) {
-      final _VarSources fields = _index.fieldValues(cls, name);
-      final List<_Src> ctor = _fieldFormalSources(cls, name);
-      if (!fields.isEmpty || ctor.isNotEmpty) {
-        if (fields.opaque) {
+      case DeclaredIdentifier():
+        final AstNode? parent = localDecl.parent;
+        if (parent is ForEachPartsWithDeclaration) {
+          yield* _elementsVals(parent.iterable, env, depth);
+        } else {
+          yield _unknown;
+        }
+        return;
+      case VariableDeclaration():
+        final _VarSources local = _localSourcesFor(localDecl);
+        if (local.values.isEmpty || local.opaque) {
           yield _unknown;
           return;
         }
-        for (final Expression f in fields.values) {
+        for (final Expression l in local.values) {
+          yield* _eval(l, env, depth);
+        }
+        return;
+      case CatchClauseParameter() || FunctionDeclaration():
+        yield _unknown;
+        return;
+      case null:
+        break;
+      default:
+        yield _unknown;
+        return;
+    }
+    // 所在类 / mixin / enum / extension 的字段：初值、类内赋值、`this.x` 构造形参在构造调用点的实参。
+    final AstNode? enc = _enclosingTypeDecl(id);
+    if (enc != null) {
+      final bool staticOnly = _inStaticMember(id);
+      if (enc is ClassDeclaration && !staticOnly) {
+        final _VarSources fields = _fieldValues(enc, name);
+        final List<_Src> ctor = _fieldFormalSources(enc, name);
+        if (!fields.isEmpty || ctor.isNotEmpty) {
+          if (fields.opaque) {
+            yield _unknown;
+            return;
+          }
+          for (final Expression f in fields.values) {
+            yield* _eval(f, null, depth);
+          }
+          yield* _srcVals(ctor, depth);
+          return;
+        }
+      }
+      final _VarSources statics = _staticFieldSources(enc, name);
+      if (!statics.isEmpty) {
+        if (statics.opaque) {
+          yield _unknown;
+          return;
+        }
+        for (final Expression f in statics.values) {
           yield* _eval(f, null, depth);
         }
-        yield* _srcVals(ctor, depth);
+        return;
+      }
+      if (_index.typeDeclHasMember(enc, name, staticOnly: staticOnly)) {
+        yield _unknown;
         return;
       }
     }
-    // 顶层常量 / 变量 / getter / 零参函数（本文件与闭包里的文件）。
+    // 顶层常量 / 变量 / getter / 零参函数（按本库与无前缀 import 的可见性解析）。
     final _VarSources top = _topLevelSources(id, name);
     if (top.values.isEmpty || top.opaque) {
       yield _unknown;
@@ -1723,55 +1835,254 @@ class _Resolver {
     }
   }
 
-  /// 顶层 [name] 的初值 / 零参函数的 return，加上程序里任何地方对它的写（没被同名局部
-  /// 变量或形参遮住的赋值、集合增元素）。
+  /// 在 [at] 的声明作用域里无前缀访问顶层 [name]：本库优先（含 part 文件；即使无初值也遮住
+  /// 外部导入），其次是无前缀 import 放行的公开顶层声明。
   _VarSources _topLevelSources(AstNode at, String name) {
-    final CompilationUnit? own = at.thisOrAncestorOfType<CompilationUnit>();
-    List<Expression> top = <Expression>[
-      if (own != null) ..._index.topLevelValues(own, name),
-    ];
-    if (top.isEmpty) {
-      top = <Expression>[
-        for (final CompilationUnit u in units.values)
-          if (!identical(u, own)) ..._index.topLevelValues(u, name),
-      ];
+    final String? fromLib = _index.libOf(at);
+    if (fromLib == null) return _VarSources.of(const <Expression>[], null);
+    if (_index.libDeclaresTopLevel(fromLib, name)) {
+      return _index.libDeclaresTopValue(fromLib, name)
+          ? _topLevelSourcesForLib(fromLib, name)
+          : _VarSources.of(const <Expression>[], null);
     }
-    final _Writes w = _topWrites.putIfAbsent(name, () {
-      final _Writes w = _Writes(
-        name,
-        skip: (SimpleIdentifier site) =>
-            _localSources(site, name) != null ||
-            _enclosingParam(site, name) != null,
-      );
-      for (final CompilationUnit u in units.values) {
-        u.accept(w);
-      }
-      return w;
-    });
-    return _VarSources.of(top, w);
+    if (name.startsWith('_')) return _VarSources.of(const <Expression>[], null);
+    final List<String> declLibs = <String>[
+      for (final String lib in _index.importedLibs(fromLib, null, name))
+        if (_index.libDeclaresTopValue(lib, name)) lib,
+    ];
+    return _mergeTopLevelSources(declLibs, name);
   }
+
+  /// 通过 import 前缀 `prefix.name` 访问公开顶层变量 / getter / 零参函数。
+  _VarSources _prefixedTopLevelSources(AstNode at, String prefix, String name) {
+    final String? fromLib = _index.libOf(at);
+    if (fromLib == null || name.startsWith('_')) {
+      return _VarSources.of(const <Expression>[], null);
+    }
+    final List<String> declLibs = <String>[
+      for (final String lib in _index.importedLibs(fromLib, prefix, name))
+        if (_index.libDeclaresTopValue(lib, name)) lib,
+    ];
+    return _mergeTopLevelSources(declLibs, name);
+  }
+
+  _VarSources _mergeTopLevelSources(List<String> declLibs, String name) {
+    if (declLibs.isEmpty) return _VarSources.of(const <Expression>[], null);
+    if (declLibs.length == 1) {
+      return _topLevelSourcesForLib(declLibs.single, name);
+    }
+    final List<Expression> init = <Expression>[];
+    final _Writes w = _Writes(name);
+    for (final String lib in declLibs) {
+      init.addAll(_index.topLevelValuesInLib(lib, name));
+      w.absorb(_topWritesFor(lib, name));
+    }
+    return _VarSources.of(init, w);
+  }
+
+  _VarSources _topLevelSourcesForLib(String declLib, String name) =>
+      _VarSources.of(
+        _index.topLevelValuesInLib(declLib, name),
+        _topWritesFor(declLib, name),
+      );
+
+  /// 声明库 [declLib] 的顶层变量 [name] 在所有可见使用方里的写（无前缀裸写与 `prefix.name` 写，
+  /// 跳过被局部变量 / 形参 / 所在类成员 / 别库同名顶层声明遮住的写）。
+  _Writes _topWritesFor(String declLib, String name) =>
+      _topWrites.putIfAbsent('$declLib|$name', () {
+        final _Writes out = _Writes(name);
+        for (final _Consumer c in _index.visibleConsumers(declLib, name)) {
+          final List<CompilationUnit> libUnits = _index.unitsOfLib(c.libId);
+          if (c.unprefixed &&
+              (c.libId == declLib ||
+                  !_index.libDeclaresTopLevel(c.libId, name))) {
+            final _Writes bare = _Writes(
+              name,
+              skip: (SimpleIdentifier site) => _isShadowedLocally(site, name),
+            );
+            for (final CompilationUnit u in libUnits) {
+              u.accept(bare);
+            }
+            out.absorb(bare);
+          }
+          for (final String prefix in c.prefixes) {
+            final _Writes pref = _Writes(
+              name,
+              qualifier: prefix,
+              skip: (SimpleIdentifier site) => _isShadowedLocally(site, prefix),
+            );
+            for (final CompilationUnit u in libUnits) {
+              u.accept(pref);
+            }
+            out.absorb(pref);
+          }
+        }
+        return out;
+      });
 
   final Map<String, _Writes> _topWrites = <String, _Writes>{};
+  final Map<String, _Writes> _staticWritesCache = <String, _Writes>{};
+  final Map<String, _Writes> _memberWritesCache = <String, _Writes>{};
 
-  /// 静态字段 `Cls.name` 的写：别处的 `Cls.name = …` / `Cls.name.add(…)`，类体里不带
-  /// 前缀的同名写。
-  _Writes _staticWrites(String className, String name) {
-    final _Writes w = _Writes(name, qualifier: className);
-    for (final CompilationUnit u in units.values) {
-      for (final CompilationUnitMember m in u.declarations) {
-        if (m is ClassDeclaration && m.namePart.typeName.lexeme == className) {
-          final _Writes inner = _Writes(name, fieldsToo: true);
-          m.accept(inner);
-          w.absorb(inner);
-        } else {
-          m.accept(w);
-        }
-      }
-    }
-    return w;
+  /// 类型声明 [typeDecl] 的静态字段 / getter [name] 的初值与所有可见使用方对它的写。
+  _VarSources _staticFieldSources(AstNode typeDecl, String name) {
+    final (bool declared, List<Expression> init) = _index.staticFieldsOf(
+      typeDecl,
+      name,
+    );
+    if (!declared) return _VarSources.of(const <Expression>[], null);
+    return _VarSources.of(init, _staticWritesFor(typeDecl, name));
   }
 
-  /// 类 [cls] 的 `this.name` 构造形参在各构造调用点的实参（与默认值）。
+  /// 类型 [typeDecl] 的静态字段 [name] 的写：类体里未遮蔽的裸写，以及所有可见使用方的
+  /// `Cls.name` / `prefix.Cls.name` 写。
+  _Writes _staticWritesFor(AstNode typeDecl, String name) {
+    final String? declLib = _index.libOf(typeDecl);
+    final String? className = _typeDeclName(typeDecl);
+    final String key =
+        '${declLib ?? ''}|${className ?? ''}|${typeDecl.offset}|$name';
+    return _staticWritesCache.putIfAbsent(key, () {
+      final _Writes out = _Writes(name);
+      final _Writes inner = _Writes(
+        name,
+        skip: (SimpleIdentifier site) => _resolveLocalDecl(site, name) != null,
+      );
+      typeDecl.accept(inner);
+      out.absorb(inner);
+      if (declLib == null || className == null) return out;
+      final List<_Consumer> consumers =
+          (className.startsWith('_') || name.startsWith('_'))
+          ? <_Consumer>[
+              (libId: declLib, unprefixed: true, prefixes: const <String>{}),
+            ]
+          : _index.visibleConsumers(declLib, className);
+      for (final _Consumer c in consumers) {
+        final List<CompilationUnit> libUnits = _index.unitsOfLib(c.libId);
+        if (c.unprefixed &&
+            (c.libId == declLib ||
+                !_index.libDeclaresTopLevel(c.libId, className))) {
+          final _Writes qual = _Writes(
+            name,
+            qualifier: className,
+            skip: (SimpleIdentifier site) =>
+                _isShadowedLocally(site, className),
+          );
+          for (final CompilationUnit u in libUnits) {
+            u.accept(qual);
+          }
+          out.absorb(qual);
+        }
+        for (final String prefix in c.prefixes) {
+          final _Writes prefQual = _Writes(
+            name,
+            qualifier: className,
+            qualifierPrefix: prefix,
+            skip: (SimpleIdentifier site) => _isShadowedLocally(site, prefix),
+          );
+          for (final CompilationUnit u in libUnits) {
+            u.accept(prefQual);
+          }
+          out.absorb(prefQual);
+        }
+      }
+      return out;
+    });
+  }
+
+  /// 类 [cls] 里实例字段 [name] 的初值、类内赋值（跳过被局部声明遮蔽的裸写）与类外实例写
+  /// （私有类 / 私有字段只扫同库，公开字段排除 import 前缀、静态类与不兼容接收者类型）。
+  _VarSources _fieldValues(ClassDeclaration cls, String name) {
+    final List<Expression> out = <Expression>[];
+    if (cls.body is! BlockClassBody) return _VarSources.of(out, null);
+    bool isField = false;
+    for (final ClassMember c in (cls.body as BlockClassBody).members) {
+      if (c is FieldDeclaration && !c.isStatic) {
+        for (final VariableDeclaration v in c.fields.variables) {
+          if (v.name.lexeme == name) {
+            isField = true;
+            if (v.initializer != null) out.add(v.initializer!);
+          }
+        }
+      } else if (c is MethodDeclaration &&
+          !c.isStatic &&
+          c.name.lexeme == name &&
+          c.isGetter) {
+        isField = true;
+        out.addAll(_returnsOf(c.body));
+      }
+    }
+    if (!isField) return _VarSources.of(out, null);
+    final _Writes w = _Writes(
+      name,
+      fieldsToo: true,
+      skip: (SimpleIdentifier site) {
+        final AstNode? p = site.parent;
+        if (p is PropertyAccess &&
+            identical(p.propertyName, site) &&
+            p.realTarget is ThisExpression) {
+          return false;
+        }
+        return _resolveLocalDecl(site, name) != null;
+      },
+    );
+    cls.accept(w);
+    w.absorb(_memberWritesFor(cls, name));
+    return _VarSources.of(out, w);
+  }
+
+  _Writes _memberWritesFor(ClassDeclaration cls, String name) {
+    final String? declLib = _index.libOf(cls);
+    final String clsName = cls.namePart.typeName.lexeme;
+    final bool libPrivate = clsName.startsWith('_') || name.startsWith('_');
+    final String key = '${declLib ?? ''}|$clsName|${cls.offset}|$name';
+    return _memberWritesCache.putIfAbsent(key, () {
+      final _Writes m = _Writes(
+        name,
+        memberOnly: true,
+        skip: (SimpleIdentifier site) => _skipMemberWrite(site, cls),
+      );
+      final Iterable<CompilationUnit> targetUnits =
+          libPrivate && declLib != null
+          ? _index.unitsOfLib(declLib)
+          : units.values;
+      for (final CompilationUnit u in targetUnits) {
+        u.accept(m);
+      }
+      return m;
+    });
+  }
+
+  bool _skipMemberWrite(SimpleIdentifier site, ClassDeclaration cls) {
+    final AstNode? p = site.parent;
+    if (p is PrefixedIdentifier && identical(p.identifier, site)) {
+      if (!_isShadowedLocally(p, p.prefix.name)) {
+        if (_index.isImportPrefix(p, p.prefix.name)) return true;
+        if (_index.resolveTypeDecl(p.prefix.name, p) != null) return true;
+      }
+      final ({AstNode? decl, String name})? known = _knownReceiverType(
+        p.prefix,
+      );
+      if (known != null && !_typeCompatibleWithOwner(known, cls)) return true;
+    } else if (p is PropertyAccess && identical(p.propertyName, site)) {
+      final Expression recv = p.realTarget;
+      if (recv is PrefixedIdentifier &&
+          !_isShadowedLocally(p, recv.prefix.name) &&
+          _index.isImportPrefix(p, recv.prefix.name) &&
+          _index.resolveTypeDecl(
+                recv.identifier.name,
+                p,
+                prefix: recv.prefix.name,
+              ) !=
+              null) {
+        return true;
+      }
+      final ({AstNode? decl, String name})? known = _knownReceiverType(recv);
+      if (known != null && !_typeCompatibleWithOwner(known, cls)) return true;
+    }
+    return false;
+  }
+
+  /// 类 [cls] 的 `this.name` 构造形参在可见构造调用点的实参（与默认值）。
   List<_Src> _fieldFormalSources(ClassDeclaration cls, String name) {
     final List<_Src> out = <_Src>[];
     final String className = cls.namePart.typeName.lexeme;
@@ -1781,12 +2092,12 @@ class _Resolver {
       if (m is! ConstructorDeclaration) continue;
       for (final FormalParameter p in m.parameters.parameters) {
         if (p is FieldFormalParameter && p.name.lexeme == name) {
-          for (final ArgumentList args in _index.constructorCalls(
-            className,
+          for (final ArgumentList args in _constructorCallsFor(
+            cls,
             m.name?.lexeme,
           )) {
             out.addAll(
-              _bind(m.parameters, args, null).bindings[name] ?? const <_Src>[],
+              _bind(m.parameters, args, null).bindings[p] ?? const <_Src>[],
             );
           }
           final Expression? dv = _defaultValue(p);
@@ -1808,17 +2119,16 @@ class _Resolver {
     return out;
   }
 
-  /// 形参 [site] 在全部调用点的实参；函数以 tear-off 交给集合方法（`roots.expand(_scan)`）
-  /// 的，第一个位置形参取那个集合的元素。
+  /// 形参 [site] 在可见调用点的实参；函数以 tear-off 交给集合方法（`roots.expand(_scan)`、
+  /// `roots.expand(h.scan)`）的，第一个位置形参取那个集合的元素。
   List<_Src> _paramSources(_ParamSite site, int depth) {
     final List<_Src> out = <_Src>[
-      for (final ArgumentList args in site.calls(_index))
-        ...?_bind(site.params, args, null).bindings[site.name],
+      for (final ArgumentList args in _callsForParamSite(site))
+        ...?_bind(site.params, args, null).bindings[site.param],
     ];
-    final String? fn = site.function;
     final List<FormalParameter> ps = site.params.parameters.toList();
-    if (fn != null && ps.isNotEmpty && ps.first.name?.lexeme == site.name) {
-      for (final MethodInvocation call in _index.tearOffs(fn)) {
+    if (ps.isNotEmpty && identical(ps.first, site.param)) {
+      for (final MethodInvocation call in _tearOffsForParamSite(site)) {
         final Expression? over = receiverOf(call);
         final List<_Src>? els = over == null
             ? null
@@ -1921,62 +2231,140 @@ class _Resolver {
       case SetOrMapLiteral():
         return _collectionElements(x.elements, env, depth);
       case SimpleIdentifier():
-        final List<_Src>? bound = env?.bindings[x.name];
-        final _ParamSite? param = bound == null
-            ? _enclosingParam(x, x.name)
-            : null;
+        final String name = x.name;
+        final AstNode? localDecl = _resolveLocalDecl(x, name);
         // 局部 / 顶层集合变量：初值与赋值之外，作用域里对它的写（`add` / `addAll` /
         // `insert` / `[i] = e` / 级联）也是元素；复合赋值等算不出的写就是追不到。
         _VarSources? vars;
         _Env? varEnv;
         final List<_Src> srcs;
-        if (bound != null) {
-          srcs = bound;
-        } else if (param != null) {
-          srcs = _paramSources(param, depth);
-        } else {
-          final _VarSources? local = _localSources(x, x.name);
-          final ClassDeclaration? cls = local == null
-              ? x.thisOrAncestorOfType<ClassDeclaration>()
-              : null;
-          final _VarSources? field = cls == null
-              ? null
-              : _index.fieldValues(cls, x.name);
-          final List<_Src> ctor = cls == null
-              ? const <_Src>[]
-              : _fieldFormalSources(cls, x.name);
-          // 局部变量与使用点同一帧，沿用当前绑定；字段与顶层的不带绑定。
-          varEnv = local != null ? env : null;
-          vars =
-              local ??
-              (field != null && (!field.isEmpty || ctor.isNotEmpty)
-                  ? field
-                  : _topLevelSources(x, x.name));
+        if (localDecl is FormalParameter) {
+          final List<_Src>? bound = env?.bindings[localDecl];
+          if (bound != null) {
+            srcs = bound;
+          } else {
+            final Expression? over = _closureIterableFor(localDecl);
+            if (over != null) {
+              final List<_Src>? els = _elements(over, env, depth + 1);
+              if (els == null) return null;
+              srcs = els;
+            } else {
+              final _ParamSite? param = _paramSiteFor(localDecl);
+              if (param == null) return null;
+              srcs = _paramSources(param, depth);
+            }
+          }
+        } else if (localDecl is DeclaredIdentifier) {
+          final AstNode? p = localDecl.parent;
+          if (p is! ForEachPartsWithDeclaration) return null;
+          final List<_Src>? els = _elements(p.iterable, env, depth + 1);
+          if (els == null) return null;
+          srcs = els;
+        } else if (localDecl is VariableDeclaration) {
+          varEnv = env;
+          vars = _localSourcesFor(localDecl);
           if (vars.opaque) return null;
           srcs = <_Src>[
             for (final Expression s in vars.values) _ExprSrc(s, varEnv),
-            if (identical(vars, field)) ...ctor,
           ];
+        } else if (localDecl != null) {
+          return null;
+        } else {
+          final AstNode? enc = _enclosingTypeDecl(x);
+          final bool staticOnly = _inStaticMember(x);
+          final ClassDeclaration? cls = enc is ClassDeclaration && !staticOnly
+              ? enc
+              : null;
+          final _VarSources? field = cls == null
+              ? null
+              : _fieldValues(cls, name);
+          final List<_Src> ctor = cls == null
+              ? const <_Src>[]
+              : _fieldFormalSources(cls, name);
+          final _VarSources? statics = enc == null
+              ? null
+              : _staticFieldSources(enc, name);
+          varEnv = null;
+          if (field != null && (!field.isEmpty || ctor.isNotEmpty)) {
+            vars = field;
+            if (vars.opaque) return null;
+            srcs = <_Src>[
+              for (final Expression s in vars.values) _ExprSrc(s, null),
+              ...ctor,
+            ];
+          } else if (statics != null && !statics.isEmpty) {
+            vars = statics;
+            if (vars.opaque) return null;
+            srcs = <_Src>[
+              for (final Expression s in vars.values) _ExprSrc(s, null),
+            ];
+          } else if (enc != null &&
+              _index.typeDeclHasMember(enc, name, staticOnly: staticOnly)) {
+            return null;
+          } else {
+            vars = _topLevelSources(x, name);
+            if (vars.opaque) return null;
+            srcs = <_Src>[
+              for (final Expression s in vars.values) _ExprSrc(s, null),
+            ];
+          }
         }
-        // 一个来源都没找到：只凭别处的写不能当成完整（初值可能在看不见的地方）。
-        if (srcs.isEmpty) return null;
-        final List<_Src> out = <_Src>[];
-        for (final _Src s in srcs) {
-          if (s is! _ExprSrc) return null;
-          final List<_Src>? sub = _elements(s.expr, s.env, depth + 1);
-          if (sub == null) return null;
-          out.addAll(sub);
+        return _expandElementSources(srcs, vars?.writes, varEnv, depth);
+      case PrefixedIdentifier():
+        final String pName = x.prefix.name;
+        final String idName = x.identifier.name;
+        if (!_isShadowedLocally(x, pName)) {
+          if (_index.isImportPrefix(x, pName)) {
+            final _VarSources vars = _prefixedTopLevelSources(x, pName, idName);
+            if (vars.opaque) return null;
+            final List<_Src> srcs = <_Src>[
+              for (final Expression s in vars.values) _ExprSrc(s, null),
+            ];
+            return _expandElementSources(srcs, vars.writes, null, depth);
+          }
+          final AstNode? typeDecl = _index.resolveTypeDecl(pName, x);
+          if (typeDecl != null) {
+            if (idName.startsWith('_') &&
+                _index.libOf(typeDecl) != _index.libOf(x)) {
+              return null;
+            }
+            final _VarSources vars = _staticFieldSources(typeDecl, idName);
+            if (!vars.isEmpty) {
+              if (vars.opaque) return null;
+              final List<_Src> srcs = <_Src>[
+                for (final Expression s in vars.values) _ExprSrc(s, null),
+              ];
+              return _expandElementSources(srcs, vars.writes, null, depth);
+            }
+          }
         }
-        final _Writes? writes = vars?.writes;
-        return writes == null ? out : _withWrites(out, writes, varEnv, depth);
-      case PrefixedIdentifier(:final SimpleIdentifier identifier)
-          when identifier.name == 'values' || identifier.name == 'keys':
-        return _mapEntries(x.prefix, identifier.name);
+        if (idName == 'values' || idName == 'keys') {
+          return _mapEntries(x.prefix, idName);
+        }
+        return null;
       case MethodInvocation():
         return _invocationElements(x, env, depth);
       default:
         return null;
     }
+  }
+
+  List<_Src>? _expandElementSources(
+    List<_Src> srcs,
+    _Writes? writes,
+    _Env? varEnv,
+    int depth,
+  ) {
+    // 一个来源都没找到：只凭别处的写不能当成完整（初值可能在看不见的地方）。
+    if (srcs.isEmpty) return null;
+    final List<_Src> out = <_Src>[];
+    for (final _Src s in srcs) {
+      if (s is! _ExprSrc) return null;
+      final List<_Src>? sub = _elements(s.expr, s.env, depth + 1);
+      if (sub == null) return null;
+      out.addAll(sub);
+    }
+    return writes == null ? out : _withWrites(out, writes, varEnv, depth);
   }
 
   List<_Src>? _invocationElements(MethodInvocation x, _Env? env, int depth) {
@@ -2016,14 +2404,19 @@ class _Resolver {
               f is ConstructorReference)) {
         return base;
       }
-      // 回调：函数字面量，或本程序里声明的函数的 tear-off（`map(_rootOf)`）。
+      // 回调：函数字面量，或本程序里按声明作用域可见的函数 tear-off（`map(_rootOf)` / `map(h.rootOf)`）。
       final FormalParameterList? params;
       final List<Expression> bodies;
       if (f is FunctionExpression) {
         params = f.parameters;
         bodies = _returnsOf(f.body);
       } else if (f is SimpleIdentifier) {
-        final List<_Callable> fns = _index.callables(f.name, at: f);
+        final List<_Callable> fns = _resolveBareCallable(f, f.name);
+        if (fns.length != 1) return null;
+        params = fns.single.params;
+        bodies = fns.single.returns;
+      } else if (f is PrefixedIdentifier) {
+        final List<_Callable> fns = _resolvePrefixedTearOff(f);
         if (fns.length != 1) return null;
         params = fns.single.params;
         bodies = fns.single.returns;
@@ -2032,13 +2425,13 @@ class _Resolver {
       }
       final List<FormalParameter> ps =
           params?.parameters.toList() ?? <FormalParameter>[];
-      final String? pn = ps.isNotEmpty ? ps.first.name?.lexeme : null;
-      if (pn == null || bodies.isEmpty) return null;
+      final FormalParameter? firstParam = ps.isNotEmpty ? ps.first : null;
+      if (firstParam == null || bodies.isEmpty) return null;
       final List<_Src> out = <_Src>[];
       for (final _Src el in base) {
-        final _Env bound = _Env(<String, List<_Src>>{
+        final _Env bound = _Env(<FormalParameter, List<_Src>>{
           ...?env?.bindings,
-          pn: <_Src>[el],
+          firstParam: <_Src>[el],
         });
         for (final Expression b in bodies) {
           if (n == 'map') {
@@ -2052,34 +2445,39 @@ class _Resolver {
       }
       return out;
     }
-    if (t == null ||
-        (t is SimpleIdentifier && _prefixedUnits(t.name, x).isNotEmpty)) {
-      final List<_Callable> decls = _index.callables(
-        n,
-        at: x,
-        prefixUnits: t is SimpleIdentifier ? _prefixedUnits(t.name, x) : null,
-      );
-      if (decls.isEmpty) return null;
-      final List<_Src> out = <_Src>[];
-      for (final _Callable c in decls) {
-        final _Env bound = _bind(c.params, x.argumentList, env);
-        if (c.returns.isEmpty) return null;
-        for (final Expression r in c.returns) {
-          final List<_Src>? sub = _elements(r, bound, depth + 1);
-          if (sub == null) return null;
-          out.addAll(sub);
-        }
+    final List<_Callable> decls = _resolveCallTargets(x);
+    if (decls.isEmpty) return null;
+    final List<_Src> out = <_Src>[];
+    for (final _Callable c in decls) {
+      final _Env bound = _bind(c.params, x.argumentList, env);
+      if (c.returns.isEmpty) return null;
+      for (final Expression r in c.returns) {
+        final List<_Src>? sub = _elements(r, bound, depth + 1);
+        if (sub == null) return null;
+        out.addAll(sub);
       }
-      return out;
     }
-    return null;
+    return out;
   }
 
   List<_Src>? _mapEntries(Expression mapExpr, String which) {
     Expression m = mapExpr.unParenthesized;
     if (m is SimpleIdentifier) {
-      final _VarSources srcs =
-          _localSources(m, m.name) ?? _topLevelSources(m, m.name);
+      final AstNode? localDecl = _resolveLocalDecl(m, m.name);
+      final _VarSources srcs;
+      if (localDecl is VariableDeclaration) {
+        srcs = _localSourcesFor(localDecl);
+      } else if (localDecl != null) {
+        return null;
+      } else {
+        final AstNode? enc = _enclosingTypeDecl(m);
+        if (enc is ClassDeclaration && !_inStaticMember(m)) {
+          final _VarSources field = _fieldValues(enc, m.name);
+          srcs = field.isEmpty ? _topLevelSources(m, m.name) : field;
+        } else {
+          srcs = _topLevelSources(m, m.name);
+        }
+      }
       final _Writes? w = srcs.writes;
       if (srcs.mutated ||
           (w != null && _mayBeRewritten(w)) ||
@@ -2096,43 +2494,29 @@ class _Resolver {
     ];
   }
 
-  /// 局部变量 [name] 的初值与赋值：按词法作用域找到使用点之前、包住它的那条声明
-  /// （同一函数体里别处同名的变量不算），再加上声明所在块里对它的赋值（`late` 变量在
-  /// `setUp` 闭包里赋值也算）。不是局部变量返回 null。
-  _VarSources? _localSources(AstNode at, String name) {
-    for (AstNode n = at; n.parent != null; n = n.parent!) {
-      final AstNode parent = n.parent!;
-      if (parent is Block) {
-        VariableDeclaration? decl;
-        for (final Statement st in parent.statements) {
-          if (identical(st, n)) break;
-          if (st is VariableDeclarationStatement) {
-            for (final VariableDeclaration v in st.variables.variables) {
-              if (v.name.lexeme == name) decl = v;
-            }
-          }
-        }
-        if (decl != null) {
-          final _Writes w = _Writes(name, local: true);
-          parent.accept(w);
-          return _VarSources.of(<Expression>[?decl.initializer], w);
-        }
-      } else if (parent is ForStatement &&
-          parent.forLoopParts is ForPartsWithDeclarations) {
-        final ForPartsWithDeclarations parts =
-            parent.forLoopParts as ForPartsWithDeclarations;
-        for (final VariableDeclaration v in parts.variables.variables) {
-          if (v.name.lexeme == name) {
-            final _Writes w = _Writes(name, local: true);
-            parent.accept(w);
-            return _VarSources.of(<Expression>[?v.initializer], w);
-          }
-        }
-      } else if (parent is CompilationUnit || parent is ClassBody) {
-        return null;
+  /// 局部变量声明 [decl] 的初值与作用域内写（跳过被内层同名变量 / 形参 / 闭包遮蔽的写）。
+  _VarSources _localSourcesFor(VariableDeclaration decl) {
+    final String name = decl.name.lexeme;
+    AstNode? scope;
+    for (AstNode? n = decl.parent; n != null; n = n.parent) {
+      if (n is Block ||
+          n is SwitchMember ||
+          n is ForStatement ||
+          n is ForElement) {
+        scope = n;
+        break;
       }
     }
-    return null;
+    if (scope == null)
+      return _VarSources.of(<Expression>[?decl.initializer], null);
+    final _Writes w = _Writes(
+      name,
+      local: true,
+      skip: (SimpleIdentifier site) =>
+          !identical(_resolveLocalDecl(site, name), decl),
+    );
+    scope.accept(w);
+    return _VarSources.of(<Expression>[?decl.initializer], w);
   }
 
   /// 集合变量除了 [w] 记下的写，还可能在别处被改：算不出的写、别名（赋给别的变量 / 字段、
@@ -2162,20 +2546,18 @@ class _Resolver {
     if (call is! MethodInvocation) return false;
     final String name = call.methodName.name;
     if (_readOnlyCallees.contains(name)) return true;
-    final Expression? t = call.realTarget;
-    final List<_Callable> decls = _index.callables(
-      name,
-      at: call,
-      prefixUnits: t is SimpleIdentifier
-          ? _nonEmpty(_prefixedUnits(t.name, call))
-          : null,
-    );
+    final List<_Callable> decls = _resolveCallTargets(call);
     if (decls.isEmpty) return false;
     for (final _Callable c in decls) {
-      final String? param = _paramFor(c.params, al, use);
-      if (param == null) return false;
+      final FormalParameter? param = _paramFor(c.params, al, use);
+      final String? paramName = param?.name?.lexeme;
+      if (param == null || paramName == null) return false;
       if (!seen.add((c.node, param))) continue;
-      final _Writes w = _Writes(param);
+      final _Writes w = _Writes(
+        paramName,
+        skip: (SimpleIdentifier site) =>
+            !identical(_resolveLocalDecl(site, paramName), param),
+      );
       c.node.accept(w);
       if (w.opaque || w.aliased || w.elems.isNotEmpty || w.iters.isNotEmpty) {
         return false;
@@ -2185,8 +2567,8 @@ class _Resolver {
     return true;
   }
 
-  /// [use] 在 [args] 里对应 [params] 的哪个形参。
-  static String? _paramFor(
+  /// [use] 在 [args] 里对应 [params] 的哪个形参节点。
+  static FormalParameter? _paramFor(
     FormalParameterList? params,
     ArgumentList args,
     Expression use,
@@ -2196,9 +2578,10 @@ class _Resolver {
     final AstNode? p = use.parent;
     if (p is NamedArgument) {
       final String n = p.name.lexeme;
-      return ps.any((FormalParameter f) => f.isNamed && f.name?.lexeme == n)
-          ? n
-          : null;
+      for (final FormalParameter f in ps) {
+        if (f.isNamed && f.name?.lexeme == n) return f;
+      }
+      return null;
     }
     int i = 0;
     for (final Argument a in args.arguments) {
@@ -2210,7 +2593,7 @@ class _Resolver {
       for (final FormalParameter f in ps)
         if (!f.isNamed) f,
     ];
-    return i < positional.length ? positional[i].name?.lexeme : null;
+    return i < positional.length ? positional[i] : null;
   }
 
   /// [base] 加上 [w] 写进集合的元素；有算不出的写返回 null（追不到）。
@@ -2267,113 +2650,1018 @@ class _Resolver {
     return out;
   }
 
-  Expression? _closureIterable(SimpleIdentifier id, String name) {
-    for (AstNode? n = id.parent; n != null; n = n.parent) {
-      if (n is FunctionDeclaration || n is MethodDeclaration) return null;
-      if (n is! FunctionExpression || n.parent is FunctionDeclaration) continue;
-      final List<FormalParameter> params =
-          n.parameters?.parameters ?? <FormalParameter>[];
-      if (!params.any((FormalParameter p) => p.name?.lexeme == name)) continue;
-      final AstNode? list = n.parent;
-      final AstNode? call = list?.parent;
-      if (list is ArgumentList &&
-          call is MethodInvocation &&
-          const <String>{
-            'expand',
-            'map',
-            'forEach',
-            'where',
-            'any',
-            'every',
-            'fold',
-          }.contains(call.methodName.name)) {
-        return receiverOf(call);
+  // ---- 词法作用域与声明解析 -------------------------------------------------
+
+  /// 从使用点 [at] 沿词法作用域向上找名为 [name] 的最近局部声明（局部变量、for 循环变量、
+  /// catch 变量、闭包/函数/方法/构造形参、局部函数声明）；到顶层或类成员边界时返回 null。
+  AstNode? _resolveLocalDecl(AstNode at, String name) {
+    for (AstNode n = at; n.parent != null; n = n.parent!) {
+      final AstNode parent = n.parent!;
+      if (parent is Block || parent is SwitchMember) {
+        final List<Statement> statements = parent is Block
+            ? parent.statements
+            : (parent as SwitchMember).statements;
+        AstNode? decl;
+        for (final Statement st in statements) {
+          if (st is FunctionDeclarationStatement &&
+              st.functionDeclaration.name.lexeme == name) {
+            decl = st.functionDeclaration;
+          }
+          if (identical(st, n)) {
+            if (st is VariableDeclarationStatement) {
+              for (final VariableDeclaration v in st.variables.variables) {
+                if (_isWithinNode(at, v)) break;
+                if (v.name.lexeme == name) decl = v;
+              }
+            }
+            break;
+          }
+          if (st is VariableDeclarationStatement) {
+            for (final VariableDeclaration v in st.variables.variables) {
+              if (v.name.lexeme == name) decl = v;
+            }
+          }
+        }
+        if (decl != null) return decl;
+      } else if (parent is ForStatement) {
+        final ForLoopParts parts = parent.forLoopParts;
+        if (parts is ForPartsWithDeclarations) {
+          for (final VariableDeclaration v in parts.variables.variables) {
+            if (v.name.lexeme == name &&
+                (!identical(n, parts) ||
+                    v.initializer == null ||
+                    !_isWithinNode(at, v.initializer!))) {
+              return v;
+            }
+          }
+        } else if (parts is ForEachPartsWithDeclaration &&
+            !identical(n, parts) &&
+            parts.loopVariable.name.lexeme == name) {
+          return parts.loopVariable;
+        }
+      } else if (parent is ForElement) {
+        final ForLoopParts parts = parent.forLoopParts;
+        if (parts is ForPartsWithDeclarations && !identical(n, parts)) {
+          for (final VariableDeclaration v in parts.variables.variables) {
+            if (v.name.lexeme == name) return v;
+          }
+        } else if (parts is ForEachPartsWithDeclaration &&
+            !identical(n, parts) &&
+            parts.loopVariable.name.lexeme == name) {
+          return parts.loopVariable;
+        }
+      } else if (parent is CatchClause && identical(n, parent.body)) {
+        if (parent.exceptionParameter?.name.lexeme == name) {
+          return parent.exceptionParameter;
+        }
+        if (parent.stackTraceParameter?.name.lexeme == name) {
+          return parent.stackTraceParameter;
+        }
+      } else if (parent is FunctionExpression) {
+        if (!identical(n, parent.parameters)) {
+          for (final FormalParameter p
+              in parent.parameters?.parameters ?? const <FormalParameter>[]) {
+            if (p.name?.lexeme == name) return p;
+          }
+        }
+      } else if (parent is MethodDeclaration) {
+        if (!identical(n, parent.parameters)) {
+          for (final FormalParameter p
+              in parent.parameters?.parameters ?? const <FormalParameter>[]) {
+            if (p.name?.lexeme == name) return p;
+          }
+        }
+      } else if (parent is ConstructorDeclaration) {
+        if (!identical(n, parent.parameters)) {
+          for (final FormalParameter p in parent.parameters.parameters) {
+            if (p.name?.lexeme == name) return p;
+          }
+        }
+      } else if (parent is CompilationUnit ||
+          parent is ClassDeclaration ||
+          parent is MixinDeclaration ||
+          parent is EnumDeclaration ||
+          parent is ExtensionDeclaration) {
+        return null;
       }
+    }
+    return null;
+  }
+
+  /// [at] 所在的类 / mixin / enum / extension 声明。
+  AstNode? _enclosingTypeDecl(AstNode at) {
+    for (AstNode? n = at.parent; n != null; n = n.parent) {
+      if (n is ClassDeclaration ||
+          n is MixinDeclaration ||
+          n is EnumDeclaration ||
+          n is ExtensionDeclaration) {
+        return n;
+      }
+    }
+    return null;
+  }
+
+  /// [at] 是否在静态方法 / 静态字段体内（实例成员不在作用域内）。
+  bool _inStaticMember(AstNode at) {
+    for (AstNode? n = at.parent; n != null; n = n.parent) {
+      if (n is MethodDeclaration) return n.isStatic;
+      if (n is FieldDeclaration) return n.isStatic;
+      if (n is ConstructorDeclaration ||
+          n is ClassDeclaration ||
+          n is MixinDeclaration ||
+          n is EnumDeclaration ||
+          n is ExtensionDeclaration) {
+        return false;
+      }
+    }
+    return false;
+  }
+
+  /// 名字 [name] 在 [at] 处是否被局部声明或所在类型成员遮蔽（因而不是 import 前缀 / 顶层名 / 类名）。
+  bool _isShadowedLocally(AstNode at, String name) {
+    if (_resolveLocalDecl(at, name) != null) return true;
+    final AstNode? enc = _enclosingTypeDecl(at);
+    return enc != null &&
+        _index.typeDeclHasMember(enc, name, staticOnly: _inStaticMember(at));
+  }
+
+  /// 闭包形参 [param] 作为集合方法回调参数时对应的被迭代集合。
+  Expression? _closureIterableFor(FormalParameter param) {
+    final AstNode? params = param.parent;
+    final AstNode? fn = params?.parent;
+    if (fn is! FunctionExpression || fn.parent is FunctionDeclaration) {
       return null;
     }
-    return null;
-  }
-
-  ForEachPartsWithDeclaration? _enclosingLoopOver(
-    SimpleIdentifier id,
-    String name,
-  ) {
-    for (AstNode? n = id.parent; n != null; n = n.parent) {
-      final ForLoopParts? parts = switch (n) {
-        ForStatement() => n.forLoopParts,
-        ForElement() => n.forLoopParts,
-        _ => null,
-      };
-      if (parts is ForEachPartsWithDeclaration &&
-          parts.loopVariable.name.lexeme == name) {
-        return parts;
-      }
+    final AstNode? list = fn.parent;
+    final AstNode? call = list?.parent;
+    if (list is ArgumentList &&
+        call is MethodInvocation &&
+        const <String>{
+          'expand',
+          'map',
+          'forEach',
+          'where',
+          'any',
+          'every',
+          'fold',
+        }.contains(call.methodName.name)) {
+      return receiverOf(call);
     }
     return null;
   }
 
-  _ParamSite? _enclosingParam(SimpleIdentifier id, String name) {
-    for (AstNode? n = id.parent; n != null; n = n.parent) {
-      final (String?, FormalParameterList?, String?, String?) fn = switch (n) {
-        FunctionDeclaration() => (
-          n.name.lexeme,
-          n.functionExpression.parameters,
-          null,
-          null,
-        ),
-        MethodDeclaration() => (n.name.lexeme, n.parameters, null, null),
-        ConstructorDeclaration() => (
-          null,
-          n.parameters,
-          n.thisOrAncestorOfType<ClassDeclaration>()?.namePart.typeName.lexeme,
-          n.name?.lexeme,
-        ),
-        _ => (null, null, null, null),
-      };
-      final FormalParameterList? params = fn.$2;
-      if (params == null) continue;
-      final bool has = params.parameters.any(
-        (FormalParameter p) => p.name?.lexeme == name,
-      );
-      if (!has) continue;
-      // 库外调得到：顶层函数 / 类成员，名字与所在类都不是私有的。
-      final ClassDeclaration? cls = n.thisOrAncestorOfType<ClassDeclaration>();
-      final bool exported =
-          (n is! FunctionDeclaration || n.parent is CompilationUnit) &&
-          !(fn.$1 ?? fn.$4 ?? '').startsWith('_') &&
-          !(cls?.namePart.typeName.lexeme.startsWith('_') ?? false);
-      if (fn.$1 != null) {
-        return _ParamSite.function(fn.$1!, params, name)..exported = exported;
-      }
-      if (fn.$3 != null) {
-        return _ParamSite.constructor(fn.$3!, fn.$4, params, name)
+  /// 将函数 / 方法 / 构造的形参节点 [param] 包装成 [_ParamSite]（附带精确声明节点）。
+  _ParamSite? _paramSiteFor(FormalParameter param) {
+    final String? name = param.name?.lexeme;
+    final AstNode? params = param.parent;
+    if (name == null || params is! FormalParameterList) return null;
+    final AstNode? owner = params.parent;
+    if (owner is FunctionExpression) {
+      final AstNode? decl = owner.parent;
+      if (decl is FunctionDeclaration) {
+        final String fnName = decl.name.lexeme;
+        final bool exported =
+            decl.parent is CompilationUnit && !fnName.startsWith('_');
+        return _ParamSite.function(decl, fnName, params, param, name)
           ..exported = exported;
       }
       return null;
     }
+    if (owner is MethodDeclaration) {
+      final String fnName = owner.name.lexeme;
+      final AstNode? typeDecl = _enclosingTypeDecl(owner);
+      final String? typeName = typeDecl == null
+          ? null
+          : _typeDeclName(typeDecl);
+      final bool exported =
+          !fnName.startsWith('_') &&
+          typeName != null &&
+          !typeName.startsWith('_');
+      return _ParamSite.function(owner, fnName, params, param, name)
+        ..exported = exported;
+    }
+    if (owner is ConstructorDeclaration) {
+      final ClassDeclaration? cls = owner
+          .thisOrAncestorOfType<ClassDeclaration>();
+      if (cls == null) return null;
+      final String className = cls.namePart.typeName.lexeme;
+      final String? ctorName = owner.name?.lexeme;
+      final bool exported =
+          !className.startsWith('_') && !(ctorName?.startsWith('_') ?? false);
+      return _ParamSite.constructor(
+        owner,
+        cls,
+        className,
+        ctorName,
+        params,
+        param,
+        name,
+      )..exported = exported;
+    }
     return null;
+  }
+
+  /// 无接收者裸调用 / 裸 tear-off `name` 在 [at] 的声明作用域里解析到的目标声明。
+  List<_Callable> _resolveBareCallable(AstNode at, String name) {
+    final AstNode? local = _resolveLocalDecl(at, name);
+    if (local is FunctionDeclaration) {
+      return <_Callable>[_callableOf(local)];
+    }
+    if (local != null) return const <_Callable>[];
+    final AstNode? enc = _enclosingTypeDecl(at);
+    if (enc != null) {
+      final bool staticOnly = _inStaticMember(at);
+      final List<_Callable> methods = staticOnly
+          ? _index.staticMethodsOf(enc, name)
+          : _index.methodsInHierarchy(enc, name);
+      if (methods.isNotEmpty) return methods;
+      if (_index.typeDeclHasMember(enc, name, staticOnly: staticOnly)) {
+        return const <_Callable>[];
+      }
+    }
+    final String? fromLib = _index.libOf(at);
+    if (fromLib == null) return const <_Callable>[];
+    if (_index.libDeclaresTopLevel(fromLib, name)) {
+      return _index.topCallablesInLib(fromLib, name);
+    }
+    if (name.startsWith('_')) return const <_Callable>[];
+    return <_Callable>[
+      for (final String lib in _index.importedLibs(fromLib, null, name))
+        ..._index.topCallablesInLib(lib, name),
+    ];
+  }
+
+  /// 带前缀 tear-off（`h.fn` 或 `Cls.staticFn`）解析到的目标声明。
+  List<_Callable> _resolvePrefixedTearOff(PrefixedIdentifier ref) {
+    final String prefix = ref.prefix.name;
+    final String name = ref.identifier.name;
+    if (_isShadowedLocally(ref, prefix)) return const <_Callable>[];
+    final String? fromLib = _index.libOf(ref);
+    if (fromLib == null) return const <_Callable>[];
+    if (_index.isImportPrefix(ref, prefix)) {
+      if (name.startsWith('_')) return const <_Callable>[];
+      return <_Callable>[
+        for (final String lib in _index.importedLibs(fromLib, prefix, name))
+          ..._index.topCallablesInLib(lib, name),
+      ];
+    }
+    final AstNode? typeDecl = _index.resolveTypeDecl(prefix, ref);
+    if (typeDecl != null) {
+      if (name.startsWith('_') && _index.libOf(typeDecl) != fromLib) {
+        return const <_Callable>[];
+      }
+      return _index.staticMethodsOf(typeDecl, name);
+    }
+    return const <_Callable>[];
+  }
+
+  /// 调用点 [call] 按声明作用域解析到的目标可调用声明（绝不把对象方法调用串进顶层 / 局部函数）。
+  List<_Callable> _resolveCallTargets(MethodInvocation call) {
+    final String name = call.methodName.name;
+    final Expression? t = call.realTarget;
+    if (t == null) return _resolveBareCallable(call, name);
+    if (t is ThisExpression) {
+      final AstNode? enc = _enclosingTypeDecl(call);
+      return enc == null
+          ? const <_Callable>[]
+          : _index.instanceMethodsOf(enc, name);
+    }
+    if (t is SuperExpression) {
+      final AstNode? enc = _enclosingTypeDecl(call);
+      if (enc == null) return const <_Callable>[];
+      return <_Callable>[
+        for (final AstNode sup in _index.supertypesOf(enc))
+          ..._index.instanceMethodsOf(sup, name),
+      ];
+    }
+    if (t is SimpleIdentifier && !_isShadowedLocally(call, t.name)) {
+      final String? fromLib = _index.libOf(call);
+      if (fromLib != null && _index.isImportPrefix(call, t.name)) {
+        if (name.startsWith('_')) return const <_Callable>[];
+        return <_Callable>[
+          for (final String lib in _index.importedLibs(fromLib, t.name, name))
+            ..._index.topCallablesInLib(lib, name),
+        ];
+      }
+      final AstNode? typeDecl = _index.resolveTypeDecl(t.name, call);
+      if (typeDecl != null) {
+        if (name.startsWith('_') && _index.libOf(typeDecl) != fromLib) {
+          return const <_Callable>[];
+        }
+        return _index.staticMethodsOf(typeDecl, name);
+      }
+    } else if (t is PrefixedIdentifier &&
+        !_isShadowedLocally(call, t.prefix.name) &&
+        _index.isImportPrefix(call, t.prefix.name)) {
+      final AstNode? typeDecl = _index.resolveTypeDecl(
+        t.identifier.name,
+        call,
+        prefix: t.prefix.name,
+      );
+      if (typeDecl != null) {
+        if (name.startsWith('_') &&
+            _index.libOf(typeDecl) != _index.libOf(call)) {
+          return const <_Callable>[];
+        }
+        return _index.staticMethodsOf(typeDecl, name);
+      }
+    }
+    return _resolveInstanceCallTargets(t, name, call);
+  }
+
+  List<_Callable> _resolveInstanceCallTargets(
+    Expression recv,
+    String name,
+    AstNode at,
+  ) {
+    final ({AstNode? decl, String name})? known = _knownReceiverType(recv);
+    final AstNode? decl = known?.decl;
+    if (decl == null) return const <_Callable>[];
+    if (name.startsWith('_') && _index.libOf(decl) != _index.libOf(at)) {
+      return const <_Callable>[];
+    }
+    return _index.instanceMethodsOf(decl, name);
+  }
+
+  /// 按声明作用域找形参 [site] 所属声明的全部实际调用点。
+  List<ArgumentList> _callsForParamSite(_ParamSite site) {
+    final AstNode decl = site.decl;
+    if (decl is FunctionDeclaration) {
+      if (decl.parent is! CompilationUnit) {
+        return _localFunctionCalls(decl);
+      }
+      return _topFunctionCalls(decl);
+    }
+    if (decl is MethodDeclaration) {
+      return _methodCalls(decl);
+    }
+    if (decl is ConstructorDeclaration && site.cls != null) {
+      return _constructorCallsFor(site.cls!, site.ctorName);
+    }
+    return const <ArgumentList>[];
+  }
+
+  /// 按声明作用域找形参 [site] 所属声明以 tear-off 交给集合方法的全部调用。
+  List<MethodInvocation> _tearOffsForParamSite(_ParamSite site) {
+    final AstNode decl = site.decl;
+    if (decl is FunctionDeclaration) {
+      if (decl.parent is! CompilationUnit) {
+        return _localFunctionTearOffs(decl);
+      }
+      return _topFunctionTearOffs(decl);
+    }
+    if (decl is MethodDeclaration) {
+      return _methodTearOffs(decl);
+    }
+    return const <MethodInvocation>[];
+  }
+
+  List<ArgumentList> _localFunctionCalls(FunctionDeclaration decl) {
+    final AstNode? scope = decl.parent?.parent;
+    final CompilationUnit? unit = decl.thisOrAncestorOfType<CompilationUnit>();
+    if (scope == null || unit == null) return const <ArgumentList>[];
+    final String name = decl.name.lexeme;
+    final List<ArgumentList> out = <ArgumentList>[];
+    for (final MethodInvocation call
+        in _UnitIndex.of(unit).bareCalls[name] ?? const <MethodInvocation>[]) {
+      if (call.offset < scope.offset || call.end > scope.end) continue;
+      if (_resolveBareCallable(
+        call,
+        name,
+      ).any((_Callable c) => identical(c.node, decl))) {
+        out.add(call.argumentList);
+      }
+    }
+    return out;
+  }
+
+  List<MethodInvocation> _localFunctionTearOffs(FunctionDeclaration decl) {
+    final AstNode? scope = decl.parent?.parent;
+    final CompilationUnit? unit = decl.thisOrAncestorOfType<CompilationUnit>();
+    if (scope == null || unit == null) return const <MethodInvocation>[];
+    final String name = decl.name.lexeme;
+    final List<MethodInvocation> out = <MethodInvocation>[];
+    for (final (MethodInvocation call, SimpleIdentifier id)
+        in _UnitIndex.of(unit).bareTearOffs[name] ??
+            const <(MethodInvocation, SimpleIdentifier)>[]) {
+      if (id.offset < scope.offset || id.end > scope.end) continue;
+      if (_resolveBareCallable(
+        id,
+        name,
+      ).any((_Callable c) => identical(c.node, decl))) {
+        out.add(call);
+      }
+    }
+    return out;
+  }
+
+  List<ArgumentList> _topFunctionCalls(FunctionDeclaration decl) {
+    final String? declLib = _index.libOf(decl);
+    if (declLib == null) return const <ArgumentList>[];
+    final String name = decl.name.lexeme;
+    final List<ArgumentList> out = <ArgumentList>[];
+    for (final _Consumer c in _index.visibleConsumers(declLib, name)) {
+      for (final CompilationUnit u in _index.unitsOfLib(c.libId)) {
+        final _UnitIndex ui = _UnitIndex.of(u);
+        if (c.unprefixed &&
+            (c.libId == declLib ||
+                !_index.libDeclaresTopLevel(c.libId, name))) {
+          for (final MethodInvocation call
+              in ui.bareCalls[name] ?? const <MethodInvocation>[]) {
+            if (_resolveBareCallable(
+              call,
+              name,
+            ).any((_Callable x) => identical(x.node, decl))) {
+              out.add(call.argumentList);
+            }
+          }
+        }
+        for (final String prefix in c.prefixes) {
+          for (final MethodInvocation call
+              in ui.namedTargetCalls[prefix]?[name] ??
+                  const <MethodInvocation>[]) {
+            if (!_isShadowedLocally(call, prefix)) {
+              out.add(call.argumentList);
+            }
+          }
+        }
+      }
+    }
+    return out;
+  }
+
+  List<MethodInvocation> _topFunctionTearOffs(FunctionDeclaration decl) {
+    final String? declLib = _index.libOf(decl);
+    if (declLib == null) return const <MethodInvocation>[];
+    final String name = decl.name.lexeme;
+    final List<MethodInvocation> out = <MethodInvocation>[];
+    for (final _Consumer c in _index.visibleConsumers(declLib, name)) {
+      for (final CompilationUnit u in _index.unitsOfLib(c.libId)) {
+        final _UnitIndex ui = _UnitIndex.of(u);
+        if (c.unprefixed &&
+            (c.libId == declLib ||
+                !_index.libDeclaresTopLevel(c.libId, name))) {
+          for (final (MethodInvocation call, SimpleIdentifier id)
+              in ui.bareTearOffs[name] ??
+                  const <(MethodInvocation, SimpleIdentifier)>[]) {
+            if (_resolveBareCallable(
+              id,
+              name,
+            ).any((_Callable x) => identical(x.node, decl))) {
+              out.add(call);
+            }
+          }
+        }
+        for (final String prefix in c.prefixes) {
+          for (final (MethodInvocation call, PrefixedIdentifier id)
+              in ui.prefixedTearOffs[prefix]?[name] ??
+                  const <(MethodInvocation, PrefixedIdentifier)>[]) {
+            if (!_isShadowedLocally(id, prefix)) {
+              out.add(call);
+            }
+          }
+        }
+      }
+    }
+    return out;
+  }
+
+  List<ArgumentList> _methodCalls(MethodDeclaration decl) {
+    final AstNode? owner = _enclosingTypeDecl(decl);
+    final String? declLib = _index.libOf(decl);
+    if (owner == null || declLib == null) return const <ArgumentList>[];
+    final String name = decl.name.lexeme;
+    final String? ownerName = _typeDeclName(owner);
+    final List<ArgumentList> out = <ArgumentList>[];
+    if (decl.isStatic) {
+      if (ownerName == null) return out;
+      final CompilationUnit? ownerUnit = owner
+          .thisOrAncestorOfType<CompilationUnit>();
+      if (ownerUnit != null) {
+        for (final MethodInvocation call
+            in _UnitIndex.of(ownerUnit).bareCalls[name] ??
+                const <MethodInvocation>[]) {
+          if (call.offset < owner.offset || call.end > owner.end) continue;
+          if (_resolveBareCallable(
+            call,
+            name,
+          ).any((_Callable x) => identical(x.node, decl))) {
+            out.add(call.argumentList);
+          }
+        }
+      }
+      final List<_Consumer> consumers =
+          (ownerName.startsWith('_') || name.startsWith('_'))
+          ? <_Consumer>[
+              (libId: declLib, unprefixed: true, prefixes: const <String>{}),
+            ]
+          : _index.visibleConsumers(declLib, ownerName);
+      for (final _Consumer c in consumers) {
+        for (final CompilationUnit u in _index.unitsOfLib(c.libId)) {
+          final _UnitIndex ui = _UnitIndex.of(u);
+          if (c.unprefixed &&
+              (c.libId == declLib ||
+                  !_index.libDeclaresTopLevel(c.libId, ownerName))) {
+            for (final MethodInvocation call
+                in ui.namedTargetCalls[ownerName]?[name] ??
+                    const <MethodInvocation>[]) {
+              if (!_isShadowedLocally(call, ownerName)) {
+                out.add(call.argumentList);
+              }
+            }
+          }
+          for (final String prefix in c.prefixes) {
+            for (final MethodInvocation call
+                in ui.prefixedNamedCalls[prefix]?[ownerName]?[name] ??
+                    const <MethodInvocation>[]) {
+              if (!_isShadowedLocally(call, prefix)) {
+                out.add(call.argumentList);
+              }
+            }
+          }
+        }
+      }
+      return out;
+    }
+    // 实例方法：
+    // 1. 裸调用只认所在类型（及其子类 / mixin）体内未遮蔽的调用；类外裸调用绝不算。
+    final bool libOnly =
+        name.startsWith('_') ||
+        ownerName == null ||
+        (ownerName.startsWith('_') && !_index.hasPublicSubtype(owner));
+    final Iterable<CompilationUnit> candidateUnits = libOnly
+        ? _index.unitsOfLib(declLib)
+        : units.values;
+    for (final CompilationUnit u in candidateUnits) {
+      final _UnitIndex ui = _UnitIndex.of(u);
+      for (final MethodInvocation call
+          in ui.bareCalls[name] ?? const <MethodInvocation>[]) {
+        final AstNode? enc = _enclosingTypeDecl(call);
+        if (enc == null || !_index.isSubtypeOrSame(enc, owner)) continue;
+        if (_resolveBareCallable(
+          call,
+          name,
+        ).any((_Callable x) => identical(x.node, decl))) {
+          out.add(call.argumentList);
+        }
+      }
+      // 2. 带接收者的调用：跳过 import 前缀、静态类、不兼容类型的接收者。
+      for (final MethodInvocation call
+          in ui.targetCalls[name] ?? const <MethodInvocation>[]) {
+        final Expression recv = call.realTarget!;
+        if (recv is ThisExpression) {
+          final AstNode? enc = _enclosingTypeDecl(call);
+          if (enc == null || !_index.typesCompatible(enc, owner)) continue;
+          out.add(call.argumentList);
+          continue;
+        }
+        if (recv is SuperExpression) {
+          final AstNode? enc = _enclosingTypeDecl(call);
+          if (enc == null || !_index.isSubtypeOrSame(enc, owner)) continue;
+          out.add(call.argumentList);
+          continue;
+        }
+        if (recv is SimpleIdentifier && !_isShadowedLocally(call, recv.name)) {
+          if (_index.isImportPrefix(call, recv.name)) continue;
+          if (_index.resolveTypeDecl(recv.name, call) != null) continue;
+        } else if (recv is PrefixedIdentifier &&
+            !_isShadowedLocally(call, recv.prefix.name) &&
+            _index.isImportPrefix(call, recv.prefix.name) &&
+            _index.resolveTypeDecl(
+                  recv.identifier.name,
+                  call,
+                  prefix: recv.prefix.name,
+                ) !=
+                null) {
+          continue;
+        }
+        final ({AstNode? decl, String name})? known = _knownReceiverType(recv);
+        if (known != null && !_typeCompatibleWithOwner(known, owner)) continue;
+        out.add(call.argumentList);
+      }
+    }
+    return out;
+  }
+
+  List<MethodInvocation> _methodTearOffs(MethodDeclaration decl) {
+    final AstNode? owner = _enclosingTypeDecl(decl);
+    final String? declLib = _index.libOf(decl);
+    if (owner == null || declLib == null) return const <MethodInvocation>[];
+    final String name = decl.name.lexeme;
+    final String? ownerName = _typeDeclName(owner);
+    final List<MethodInvocation> out = <MethodInvocation>[];
+    final CompilationUnit? ownerUnit = owner
+        .thisOrAncestorOfType<CompilationUnit>();
+    if (ownerUnit != null) {
+      for (final (MethodInvocation call, SimpleIdentifier id)
+          in _UnitIndex.of(ownerUnit).bareTearOffs[name] ??
+              const <(MethodInvocation, SimpleIdentifier)>[]) {
+        if (id.offset < owner.offset || id.end > owner.end) continue;
+        if (_resolveBareCallable(
+          id,
+          name,
+        ).any((_Callable x) => identical(x.node, decl))) {
+          out.add(call);
+        }
+      }
+    }
+    if (decl.isStatic && ownerName != null) {
+      final List<_Consumer> consumers =
+          (ownerName.startsWith('_') || name.startsWith('_'))
+          ? <_Consumer>[
+              (libId: declLib, unprefixed: true, prefixes: const <String>{}),
+            ]
+          : _index.visibleConsumers(declLib, ownerName);
+      for (final _Consumer c in consumers) {
+        for (final CompilationUnit u in _index.unitsOfLib(c.libId)) {
+          final _UnitIndex ui = _UnitIndex.of(u);
+          if (c.unprefixed &&
+              (c.libId == declLib ||
+                  !_index.libDeclaresTopLevel(c.libId, ownerName))) {
+            for (final (MethodInvocation call, PrefixedIdentifier id)
+                in ui.prefixedTearOffs[ownerName]?[name] ??
+                    const <(MethodInvocation, PrefixedIdentifier)>[]) {
+              if (!_isShadowedLocally(id, ownerName)) out.add(call);
+            }
+          }
+        }
+      }
+    }
+    return out;
+  }
+
+  /// 类 [cls] 的构造函数（[ctorName] 为 null 表示默认构造）在所有可见使用方里的构造调用。
+  List<ArgumentList> _constructorCallsFor(
+    ClassDeclaration cls,
+    String? ctorName,
+  ) {
+    final String? declLib = _index.libOf(cls);
+    if (declLib == null) return const <ArgumentList>[];
+    final String className = cls.namePart.typeName.lexeme;
+    final List<_Consumer> consumers =
+        (className.startsWith('_') || (ctorName?.startsWith('_') ?? false))
+        ? <_Consumer>[
+            (libId: declLib, unprefixed: true, prefixes: const <String>{}),
+          ]
+        : _index.visibleConsumers(declLib, className);
+    final List<ArgumentList> out = <ArgumentList>[];
+    for (final _Consumer c in consumers) {
+      final bool allowUnprefixed =
+          c.unprefixed &&
+          (c.libId == declLib ||
+              !_index.libDeclaresTopLevel(c.libId, className));
+      for (final CompilationUnit u in _index.unitsOfLib(c.libId)) {
+        final _UnitIndex ui = _UnitIndex.of(u);
+        if (ctorName == null) {
+          for (final InstanceCreationExpression ice
+              in ui.unnamedCtors[className] ??
+                  const <InstanceCreationExpression>[]) {
+            final String? pref = _ctorImportPrefix(ice);
+            if ((pref == null && allowUnprefixed) ||
+                (pref != null && c.prefixes.contains(pref))) {
+              out.add(ice.argumentList);
+            }
+          }
+          if (allowUnprefixed) {
+            for (final MethodInvocation call
+                in ui.bareCalls[className] ?? const <MethodInvocation>[]) {
+              if (!_isShadowedLocally(call, className)) {
+                out.add(call.argumentList);
+              }
+            }
+          }
+          for (final String prefix in c.prefixes) {
+            for (final MethodInvocation call
+                in ui.namedTargetCalls[prefix]?[className] ??
+                    const <MethodInvocation>[]) {
+              if (!_isShadowedLocally(call, prefix)) {
+                out.add(call.argumentList);
+              }
+            }
+          }
+        } else {
+          for (final InstanceCreationExpression ice
+              in ui.namedCtors[className]?[ctorName] ??
+                  const <InstanceCreationExpression>[]) {
+            final String? pref = _ctorImportPrefix(ice);
+            if ((pref == null && allowUnprefixed) ||
+                (pref != null && c.prefixes.contains(pref))) {
+              out.add(ice.argumentList);
+            }
+          }
+          if (allowUnprefixed) {
+            for (final MethodInvocation call
+                in ui.namedTargetCalls[className]?[ctorName] ??
+                    const <MethodInvocation>[]) {
+              if (!_isShadowedLocally(call, className)) {
+                out.add(call.argumentList);
+              }
+            }
+          }
+          for (final String prefix in c.prefixes) {
+            for (final MethodInvocation call
+                in ui.prefixedNamedCalls[prefix]?[className]?[ctorName] ??
+                    const <MethodInvocation>[]) {
+              if (!_isShadowedLocally(call, prefix)) {
+                out.add(call.argumentList);
+              }
+            }
+          }
+        }
+      }
+    }
+    return out;
+  }
+
+  /// 表达式 [recv] 从语法声明即可确定的静态类型（声明节点与类型名）；无法确定返回 null。
+  ({AstNode? decl, String name})? _knownReceiverType(Expression recv) {
+    final Expression x = recv.unParenthesized;
+    if (x is ThisExpression) {
+      final AstNode? enc = _enclosingTypeDecl(x);
+      final String? n = enc == null ? null : _typeDeclName(enc);
+      return n == null ? null : (decl: enc, name: n);
+    }
+    if (x is SuperExpression) {
+      final AstNode? enc = _enclosingTypeDecl(x);
+      if (enc == null) return null;
+      final List<AstNode> sups = _index.supertypesOf(enc);
+      if (sups.isEmpty) return null;
+      final String? n = _typeDeclName(sups.first);
+      return n == null ? null : (decl: sups.first, name: n);
+    }
+    if (x is InstanceCreationExpression) {
+      final String type = constructedNameOf(x).type;
+      return (
+        decl: _index.resolveTypeDecl(type, x, prefix: _ctorImportPrefix(x)),
+        name: type,
+      );
+    }
+    if (x is CascadeExpression) {
+      final Expression? target = receiverOf(x);
+      return target == null ? null : _knownReceiverType(target);
+    }
+    if (x is AsExpression) {
+      return _typeAnnotationInfo(x.type, x);
+    }
+    if (x is PostfixExpression && x.operator.lexeme == '!') {
+      return _knownReceiverType(x.operand);
+    }
+    if (x is MethodInvocation) {
+      return _directConstructedType(x);
+    }
+    if (x is SimpleIdentifier) {
+      final String name = x.name;
+      final AstNode? local = _resolveLocalDecl(x, name);
+      if (local != null) return _declTypeInfo(local);
+      final AstNode? enc = _enclosingTypeDecl(x);
+      if (enc != null) {
+        final ({AstNode? decl, String name})? memberType = _memberTypeInfo(
+          enc,
+          name,
+          staticOnly: _inStaticMember(x),
+        );
+        if (memberType != null) return memberType;
+      }
+      final String? fromLib = _index.libOf(x);
+      if (fromLib != null) {
+        return _topVarTypeInfo(fromLib, name);
+      }
+    }
+    return null;
+  }
+
+  ({AstNode? decl, String name})? _directConstructedType(Expression expr) {
+    final Expression x = expr.unParenthesized;
+    if (x is InstanceCreationExpression) {
+      final String type = constructedNameOf(x).type;
+      return (
+        decl: _index.resolveTypeDecl(type, x, prefix: _ctorImportPrefix(x)),
+        name: type,
+      );
+    }
+    if (x is CascadeExpression) {
+      final Expression? target = receiverOf(x);
+      return target == null ? null : _directConstructedType(target);
+    }
+    if (x is AsExpression) {
+      return _typeAnnotationInfo(x.type, x);
+    }
+    if (x is MethodInvocation) {
+      final Expression? t = x.realTarget;
+      final String m = x.methodName.name;
+      if (t == null && _looksLikeTypeName(m)) {
+        return (decl: _index.resolveTypeDecl(m, x), name: m);
+      }
+      if (t is SimpleIdentifier && !_isShadowedLocally(x, t.name)) {
+        if (_index.isImportPrefix(x, t.name) && _looksLikeTypeName(m)) {
+          return (decl: _index.resolveTypeDecl(m, x, prefix: t.name), name: m);
+        }
+        if (_looksLikeTypeName(t.name)) {
+          final AstNode? d = _index.resolveTypeDecl(t.name, x);
+          if (d != null && _index.hasConstructor(d, m)) {
+            return (decl: d, name: t.name);
+          }
+        }
+      }
+      if (t is PrefixedIdentifier &&
+          !_isShadowedLocally(x, t.prefix.name) &&
+          _index.isImportPrefix(x, t.prefix.name) &&
+          _looksLikeTypeName(t.identifier.name)) {
+        final AstNode? d = _index.resolveTypeDecl(
+          t.identifier.name,
+          x,
+          prefix: t.prefix.name,
+        );
+        if (d != null && _index.hasConstructor(d, m)) {
+          return (decl: d, name: t.identifier.name);
+        }
+      }
+    }
+    return null;
+  }
+
+  ({AstNode? decl, String name})? _typeAnnotationInfo(
+    TypeAnnotation? type,
+    AstNode at,
+  ) {
+    if (type is! NamedType) return null;
+    final String n = type.name.lexeme;
+    if (const <String>{'dynamic', 'Object', 'Never', 'void'}.contains(n)) {
+      return null;
+    }
+    return (
+      decl: _index.resolveTypeDecl(
+        n,
+        at,
+        prefix: type.importPrefix?.name.lexeme,
+      ),
+      name: n,
+    );
+  }
+
+  ({AstNode? decl, String name})? _declTypeInfo(AstNode decl) {
+    if (decl is VariableDeclaration) {
+      final AstNode? list = decl.parent;
+      final TypeAnnotation? type = list is VariableDeclarationList
+          ? list.type
+          : null;
+      final ({AstNode? decl, String name})? ann = _typeAnnotationInfo(
+        type,
+        decl,
+      );
+      if (ann != null) return ann;
+      final Expression? init = decl.initializer;
+      return init == null ? null : _directConstructedType(init);
+    }
+    if (decl is DeclaredIdentifier) {
+      return _typeAnnotationInfo(decl.type, decl);
+    }
+    if (decl is FormalParameter) {
+      final ({AstNode? decl, String name})? ann = _typeAnnotationInfo(
+        decl.type,
+        decl,
+      );
+      if (ann != null) return ann;
+      if (decl is FieldFormalParameter) {
+        final AstNode? enc = _enclosingTypeDecl(decl);
+        if (enc != null) {
+          return _memberTypeInfo(enc, decl.name.lexeme, staticOnly: false);
+        }
+      }
+      return null;
+    }
+    return null;
+  }
+
+  ({AstNode? decl, String name})? _memberTypeInfo(
+    AstNode typeDecl,
+    String name, {
+    required bool staticOnly,
+  }) {
+    for (final ClassMember m in _typeDeclMembers(typeDecl)) {
+      if (m is FieldDeclaration) {
+        if (staticOnly && !m.isStatic) continue;
+        for (final VariableDeclaration v in m.fields.variables) {
+          if (v.name.lexeme == name) {
+            return _typeAnnotationInfo(m.fields.type, v) ??
+                (v.initializer == null
+                    ? null
+                    : _directConstructedType(v.initializer!));
+          }
+        }
+      } else if (m is MethodDeclaration &&
+          m.isGetter &&
+          m.name.lexeme == name) {
+        if (staticOnly && !m.isStatic) continue;
+        return _typeAnnotationInfo(m.returnType, m);
+      }
+    }
+    if (!staticOnly) {
+      for (final AstNode sup in _index.supertypesOf(typeDecl)) {
+        final ({AstNode? decl, String name})? hit = _memberTypeInfo(
+          sup,
+          name,
+          staticOnly: false,
+        );
+        if (hit != null) return hit;
+      }
+    }
+    return null;
+  }
+
+  ({AstNode? decl, String name})? _topVarTypeInfo(String fromLib, String name) {
+    List<String> libs;
+    if (_index.libDeclaresTopLevel(fromLib, name)) {
+      libs = <String>[fromLib];
+    } else if (name.startsWith('_')) {
+      return null;
+    } else {
+      libs = _index.importedLibs(fromLib, null, name);
+    }
+    for (final String lib in libs) {
+      for (final CompilationUnit u in _index.unitsOfLib(lib)) {
+        final _UnitIndex ui = _UnitIndex.of(u);
+        for (final VariableDeclaration v
+            in ui.topVariables[name] ?? const <VariableDeclaration>[]) {
+          final ({AstNode? decl, String name})? info = _declTypeInfo(v);
+          if (info != null) return info;
+        }
+        for (final FunctionDeclaration f
+            in ui.topFunctions[name] ?? const <FunctionDeclaration>[]) {
+          if (f.isGetter) {
+            final ({AstNode? decl, String name})? info = _typeAnnotationInfo(
+              f.returnType,
+              f,
+            );
+            if (info != null) return info;
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  bool _typeCompatibleWithOwner(
+    ({AstNode? decl, String name}) known,
+    AstNode owner,
+  ) {
+    if (owner is ExtensionDeclaration) {
+      final TypeAnnotation? onType = owner.onClause?.extendedType;
+      if (onType is! NamedType) return true;
+      final String onName = onType.name.lexeme;
+      if (onName == 'dynamic' || onName == 'Object') return true;
+      final AstNode? onDecl = _index.resolveTypeDecl(
+        onName,
+        owner,
+        prefix: onType.importPrefix?.name.lexeme,
+      );
+      if (known.decl != null && onDecl != null) {
+        return _index.typesCompatible(known.decl!, onDecl);
+      }
+      if (known.decl != null) {
+        return _index.typeNameCompatible(known.decl!, onName);
+      }
+      return known.name == onName;
+    }
+    if (known.decl != null) {
+      return _index.typesCompatible(known.decl!, owner);
+    }
+    return _index.typeNameCompatible(owner, known.name);
   }
 }
 
 class _ParamSite {
-  _ParamSite.function(this.function, this.params, this.name)
-    : className = null,
+  _ParamSite.function(
+    this.decl,
+    this.function,
+    this.params,
+    this.param,
+    this.name,
+  ) : cls = null,
+      className = null,
       ctorName = null;
-  _ParamSite.constructor(this.className, this.ctorName, this.params, this.name)
-    : function = null;
+  _ParamSite.constructor(
+    this.decl,
+    this.cls,
+    this.className,
+    this.ctorName,
+    this.params,
+    this.param,
+    this.name,
+  ) : function = null;
 
+  /// 所属的声明节点（`FunctionDeclaration` / `MethodDeclaration` / `ConstructorDeclaration`）。
+  final AstNode decl;
+  final ClassDeclaration? cls;
   final String? function;
   final String? className;
   final String? ctorName;
   final FormalParameterList params;
+  final FormalParameter param;
   final String name;
 
   /// 库外调得到（摘要只给这种形参出占位）。
   bool exported = false;
-
-  List<ArgumentList> calls(_Index index) => function != null
-      ? index.callsTo(function!)
-      : index.constructorCalls(className!, ctorName);
 }
 
 /// 一个可调用声明：形参表与 return 表达式。
@@ -2385,6 +3673,16 @@ class _Callable {
   /// 声明本身（函数 / 方法）。
   final AstNode node;
 }
+
+_Callable _callableOf(AstNode d) => switch (d) {
+  FunctionDeclaration() => _Callable(
+    d.functionExpression.parameters,
+    _returnsOf(d.functionExpression.body),
+    d,
+  ),
+  MethodDeclaration() => _Callable(d.parameters, _returnsOf(d.body), d),
+  _ => throw StateError('unexpected declaration $d'),
+};
 
 class _Returns extends RecursiveAstVisitor<void> {
   final List<Expression> found = <Expression>[];
@@ -2408,159 +3706,594 @@ List<Expression> _returnsOf(FunctionBody body) {
   return r.found;
 }
 
-/// 全部被扫文件上的声明索引。
+/// 构造表达式 [node] 的 import 前缀（`const h.Box()` / `const h.Box.named()` → `'h'`；
+/// 无前缀或 `const Box.named()` 里的类名段返回 null）。
+String? _ctorImportPrefix(InstanceCreationExpression node) {
+  final ConstructorName ctor = node.constructorName;
+  final String? prefix = ctor.type.importPrefix?.name.lexeme;
+  if (prefix == null) return null;
+  if (ctor.name == null && _looksLikeTypeName(prefix)) return null;
+  return prefix;
+}
+
+bool _looksLikeTypeName(String name) {
+  for (final int unit in name.codeUnits) {
+    if (unit == 0x5F || unit == 0x24) continue;
+    return unit >= 0x41 && unit <= 0x5A;
+  }
+  return false;
+}
+
+/// 类 / mixin / enum / extension 声明的类型名（匿名 extension 返回 null）。
+String? _typeDeclName(AstNode node) => switch (node) {
+  ClassDeclaration() => node.namePart.typeName.lexeme,
+  MixinDeclaration() => node.name.lexeme,
+  EnumDeclaration() => node.namePart.typeName.lexeme,
+  ExtensionDeclaration() => node.name?.lexeme,
+  _ => null,
+};
+
+/// 类 / mixin / enum / extension 声明的成员列表。
+List<ClassMember> _typeDeclMembers(AstNode node) => switch (node) {
+  ClassDeclaration(:final ClassBody body) when body is BlockClassBody =>
+    body.members,
+  MixinDeclaration() => node.body.members,
+  EnumDeclaration() => node.body.members,
+  ExtensionDeclaration() => node.body.members,
+  _ => const <ClassMember>[],
+};
+
+/// `show` / `hide` 组合子是否放行公开符号 [name]（私有名一律不跨库导出/导入）。
+bool _combinatorsAllow(NodeList<Combinator> combinators, String name) {
+  if (name.startsWith('_')) return false;
+  for (final Combinator c in combinators) {
+    if (c is ShowCombinator) {
+      if (!c.shownNames.any((SimpleIdentifier id) => id.name == name)) {
+        return false;
+      }
+    } else if (c is HideCombinator) {
+      if (c.hiddenNames.any((SimpleIdentifier id) => id.name == name)) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+/// [node] 是否位于 [ancestor] 子树内（含自身）。
+bool _isWithinNode(AstNode node, AstNode ancestor) {
+  for (AstNode? n = node; n != null; n = n.parent) {
+    if (identical(n, ancestor)) return true;
+  }
+  return false;
+}
+
+typedef _ImportEdge = ({
+  String targetLib,
+  String? prefix,
+  NodeList<Combinator> combinators,
+});
+
+typedef _ExportEdge = ({String targetLib, NodeList<Combinator> combinators});
+
+typedef _Consumer = ({String libId, bool unprefixed, Set<String> prefixes});
+
+/// 全部被扫文件上的声明与库可见性索引（按库、`part`/`part of`、`import`/`export` 与
+/// `show`/`hide`/`as` 建图，不再把整个 import 闭包揉成一个全局平表）。
 class _Index {
-  _Index(this.units);
+  _Index(this.units) {
+    final Map<String, String> libNameToPath = <String, String>{};
+    final Map<String, String> partParent = <String, String>{};
+    for (final MapEntry<String, CompilationUnit> e in units.entries) {
+      _pathOfUnit[e.value] = e.key;
+      for (final Directive d in e.value.directives) {
+        if (d is LibraryDirective) {
+          final String? name = d.name?.toSource();
+          if (name != null && name.isNotEmpty) libNameToPath[name] = e.key;
+        } else if (d is PartDirective) {
+          final String? uri = d.uri.stringValue;
+          if (uri != null && !uri.contains(':')) {
+            final String p = joinRepoPath(_dirOf(e.key), uri);
+            if (units.containsKey(p)) partParent[p] = e.key;
+          }
+        }
+      }
+    }
+    for (final MapEntry<String, CompilationUnit> e in units.entries) {
+      if (partParent.containsKey(e.key)) continue;
+      for (final Directive d in e.value.directives) {
+        if (d is PartOfDirective) {
+          final String? uri = d.uri?.stringValue;
+          if (uri != null && !uri.contains(':')) {
+            final String owner = joinRepoPath(_dirOf(e.key), uri);
+            if (units.containsKey(owner)) partParent[e.key] = owner;
+          } else if (d.libraryName != null) {
+            final String? owner = libNameToPath[d.libraryName!.toSource()];
+            if (owner != null) partParent[e.key] = owner;
+          }
+        }
+      }
+    }
+    String rootLibOf(String path) {
+      String cur = path;
+      final Set<String> seen = <String>{cur};
+      while (partParent.containsKey(cur)) {
+        final String next = partParent[cur]!;
+        if (!seen.add(next)) break;
+        cur = next;
+      }
+      return cur;
+    }
 
-  final Map<String, _Writes> _memberWrites = <String, _Writes>{};
+    for (final String path in units.keys) {
+      final String libId = rootLibOf(path);
+      _libOfPath[path] = libId;
+      final List<CompilationUnit> list = _libUnits.putIfAbsent(
+        libId,
+        () => <CompilationUnit>[],
+      );
+      if (path == libId) {
+        list.insert(0, units[path]!);
+      } else {
+        list.add(units[path]!);
+      }
+    }
+    for (final MapEntry<String, List<CompilationUnit>> e in _libUnits.entries) {
+      final String libId = e.key;
+      final List<_ImportEdge> imps = _imports[libId] = <_ImportEdge>[];
+      final List<_ExportEdge> exps = _exports[libId] = <_ExportEdge>[];
+      final Set<String> prefixes = _allPrefixes[libId] = <String>{};
+      final Set<String> pathPrefs = _pathPrefixes[libId] = <String>{};
+      final List<NodeList<Combinator>> pathUnpref = _pathUnprefixed[libId] =
+          <NodeList<Combinator>>[];
+      final Set<String> ioPrefs = _ioPrefixes[libId] = <String>{};
+      for (final CompilationUnit u in e.value) {
+        final String uPath = _pathOfUnit[u]!;
+        for (final Directive d in u.directives) {
+          if (d is ImportDirective) {
+            final String? uri = d.uri.stringValue;
+            final String? prefix = d.prefix?.name;
+            if (prefix != null) prefixes.add(prefix);
+            if (uri == 'package:path/path.dart') {
+              if (prefix != null) {
+                pathPrefs.add(prefix);
+              } else {
+                pathUnpref.add(d.combinators);
+              }
+            } else if (uri == 'dart:io' && prefix != null) {
+              ioPrefs.add(prefix);
+            }
+            if (uri != null && !uri.contains(':')) {
+              final String targetPath = joinRepoPath(_dirOf(uPath), uri);
+              final String? targetLib = _libOfPath[targetPath];
+              if (targetLib != null) {
+                imps.add((
+                  targetLib: targetLib,
+                  prefix: prefix,
+                  combinators: d.combinators,
+                ));
+                (_directImporters[targetLib] ??= <String>{}).add(libId);
+              }
+            }
+          } else if (d is ExportDirective) {
+            final String? uri = d.uri.stringValue;
+            if (uri != null && !uri.contains(':')) {
+              final String targetPath = joinRepoPath(_dirOf(uPath), uri);
+              final String? targetLib = _libOfPath[targetPath];
+              if (targetLib != null) {
+                exps.add((targetLib: targetLib, combinators: d.combinators));
+                (_directExporters[targetLib] ??= <String>{}).add(libId);
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
   final Map<String, CompilationUnit> units;
+  final Map<CompilationUnit, String> _pathOfUnit =
+      Map<CompilationUnit, String>.identity();
+  final Map<String, String> _libOfPath = <String, String>{};
+  final Map<String, List<CompilationUnit>> _libUnits =
+      <String, List<CompilationUnit>>{};
+  final Map<String, List<_ImportEdge>> _imports = <String, List<_ImportEdge>>{};
+  final Map<String, List<_ExportEdge>> _exports = <String, List<_ExportEdge>>{};
+  final Map<String, Set<String>> _directImporters = <String, Set<String>>{};
+  final Map<String, Set<String>> _directExporters = <String, Set<String>>{};
+  final Map<String, Set<String>> _allPrefixes = <String, Set<String>>{};
+  final Map<String, Set<String>> _pathPrefixes = <String, Set<String>>{};
+  final Map<String, List<NodeList<Combinator>>> _pathUnprefixed =
+      <String, List<NodeList<Combinator>>>{};
+  final Map<String, Set<String>> _ioPrefixes = <String, Set<String>>{};
+  final Map<String, List<_Consumer>> _consumerCache =
+      <String, List<_Consumer>>{};
+  final Map<AstNode, List<AstNode>> _supertypesCache =
+      Map<AstNode, List<AstNode>>.identity();
+  final Map<AstNode, bool> _publicSubtypeCache = Map<AstNode, bool>.identity();
 
-  final Map<String, List<ArgumentList>> _calls = <String, List<ArgumentList>>{};
+  String? pathOf(AstNode node) {
+    final CompilationUnit? u = node.thisOrAncestorOfType<CompilationUnit>();
+    return u == null ? null : _pathOfUnit[u];
+  }
 
-  List<ArgumentList> callsTo(String name) => _calls.putIfAbsent(name, () {
-    final List<ArgumentList> out = <ArgumentList>[];
-    for (final CompilationUnit u in units.values) {
-      out.addAll(_UnitIndex.of(u).callsTo(name, null));
+  String? libOf(AstNode node) {
+    final String? p = pathOf(node);
+    return p == null ? null : _libOfPath[p];
+  }
+
+  List<CompilationUnit> unitsOfLib(String libId) =>
+      _libUnits[libId] ?? const <CompilationUnit>[];
+
+  bool isImportPrefix(AstNode at, String name) {
+    final String? lib = libOf(at);
+    return lib != null && (_allPrefixes[lib]?.contains(name) ?? false);
+  }
+
+  bool isPathPrefix(AstNode at, String name) {
+    final String? lib = libOf(at);
+    return lib != null && (_pathPrefixes[lib]?.contains(name) ?? false);
+  }
+
+  bool importsPathUnprefixed(AstNode at, String symbol) {
+    final String? lib = libOf(at);
+    if (lib == null) return false;
+    final List<NodeList<Combinator>>? combs = _pathUnprefixed[lib];
+    if (combs == null || combs.isEmpty) return false;
+    return combs.any((NodeList<Combinator> c) => _combinatorsAllow(c, symbol));
+  }
+
+  bool isIoPrefix(AstNode at, String name) {
+    final String? lib = libOf(at);
+    return lib != null && (_ioPrefixes[lib]?.contains(name) ?? false);
+  }
+
+  bool libDeclaresTopLevel(String libId, String name) => unitsOfLib(
+    libId,
+  ).any((CompilationUnit u) => _UnitIndex.of(u).topNames.contains(name));
+
+  bool libDeclaresTopValue(String libId, String name) {
+    for (final CompilationUnit u in unitsOfLib(libId)) {
+      final _UnitIndex ui = _UnitIndex.of(u);
+      if (ui.topVariables.containsKey(name)) return true;
+      for (final FunctionDeclaration f
+          in ui.topFunctions[name] ?? const <FunctionDeclaration>[]) {
+        if (!f.isSetter &&
+            (f.isGetter ||
+                (f.functionExpression.parameters?.parameters.isEmpty ??
+                    true))) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /// 从 [fromLib] 经指定 [prefix]（null 表示无前缀 import）能看到公开符号 [name] 的库列表
+  /// （沿 `export` 链传递，遵守沿途所有 `show` / `hide` 组合子与导出遮蔽）。
+  List<String> importedLibs(String fromLib, String? prefix, String name) {
+    if (name.startsWith('_')) return const <String>[];
+    final List<String> out = <String>[];
+    final Set<String> seen = <String>{};
+    final List<String> queue = <String>[
+      for (final _ImportEdge edge in _imports[fromLib] ?? const <_ImportEdge>[])
+        if (edge.prefix == prefix && _combinatorsAllow(edge.combinators, name))
+          edge.targetLib,
+    ];
+    while (queue.isNotEmpty) {
+      final String lib = queue.removeLast();
+      if (!seen.add(lib)) continue;
+      out.add(lib);
+      if (!libDeclaresTopLevel(lib, name)) {
+        for (final _ExportEdge exp in _exports[lib] ?? const <_ExportEdge>[]) {
+          if (_combinatorsAllow(exp.combinators, name)) {
+            queue.add(exp.targetLib);
+          }
+        }
+      }
+    }
+    return out;
+  }
+
+  /// 声明库 [declLib] 里的符号 [name] 对哪些库可见（私有名只对同库可见；公开名按反向
+  /// `export` + `import` 链核对 `show` / `hide` / `as`）。
+  List<_Consumer> visibleConsumers(
+    String declLib,
+    String name,
+  ) => _consumerCache.putIfAbsent('$declLib|$name', () {
+    if (name.startsWith('_')) {
+      return <_Consumer>[
+        (libId: declLib, unprefixed: true, prefixes: const <String>{}),
+      ];
+    }
+    final Set<String> exportedBy = <String>{};
+    final List<String> expQueue = <String>[declLib];
+    while (expQueue.isNotEmpty) {
+      final String cur = expQueue.removeLast();
+      if (!exportedBy.add(cur)) continue;
+      for (final String exporter in _directExporters[cur] ?? const <String>{}) {
+        expQueue.add(exporter);
+      }
+    }
+    final Set<String> candidates = <String>{
+      declLib,
+      for (final String expLib in exportedBy) ...?_directImporters[expLib],
+    };
+    final List<_Consumer> out = <_Consumer>[];
+    for (final String cand in candidates) {
+      final bool unprefixed =
+          cand == declLib || importedLibs(cand, null, name).contains(declLib);
+      final Set<String> prefixes = <String>{
+        for (final String p in _allPrefixes[cand] ?? const <String>{})
+          if (importedLibs(cand, p, name).contains(declLib)) p,
+      };
+      if (unprefixed || prefixes.isNotEmpty) {
+        out.add((libId: cand, unprefixed: unprefixed, prefixes: prefixes));
+      }
     }
     return out;
   });
 
-  List<ArgumentList> constructorCalls(String className, String? ctorName) {
-    final List<ArgumentList> out = <ArgumentList>[];
-    for (final CompilationUnit u in units.values) {
-      out.addAll(_UnitIndex.of(u).callsTo(className, ctorName));
-    }
-    return out;
-  }
-
-  /// 名为 [name] 的函数 / 方法。[at] 所在文件里有的只取那里的（就近的声明遮住别处同名的；
-  /// `_` 开头的私有名只在本文件找）。
-  List<_Callable> callables(
-    String name, {
-    AstNode? at,
-    List<CompilationUnit>? prefixUnits,
-  }) {
-    final CompilationUnit? own = at?.thisOrAncestorOfType<CompilationUnit>();
-    if (prefixUnits == null && own != null) {
-      final List<_Callable> local = _UnitIndex.of(own).callables(name);
-      if (local.isNotEmpty || name.startsWith('_')) return local;
-    }
-    final List<_Callable> out = <_Callable>[];
-    for (final CompilationUnit u in prefixUnits ?? units.values) {
-      out.addAll(_UnitIndex.of(u).callables(name));
-    }
-    return out;
-  }
-
-  /// 顶层同名变量初值、零参函数 / getter 的 return。
-  List<Expression> topLevelValues(CompilationUnit u, String name) {
-    final List<Expression> out = <Expression>[];
-    for (final CompilationUnitMember m in u.declarations) {
-      if (m is TopLevelVariableDeclaration) {
-        for (final VariableDeclaration v in m.variables.variables) {
-          if (v.name.lexeme == name && v.initializer != null) {
-            out.add(v.initializer!);
-          }
-        }
-      } else if (m is FunctionDeclaration &&
-          m.name.lexeme == name &&
-          (m.functionExpression.parameters?.parameters.isEmpty ?? true)) {
-        out.addAll(_returnsOf(m.functionExpression.body));
-      }
-    }
-    return out;
-  }
-
-  /// 函数 [name] 以 tear-off 交给集合方法的调用（`roots.expand(_scan)`）。
-  List<MethodInvocation> tearOffs(String name) => <MethodInvocation>[
-    for (final CompilationUnit u in units.values)
-      ...?_UnitIndex.of(u)._tearOffs[name],
+  List<AstNode> _typeDeclsInLib(String libId, String name) => <AstNode>[
+    for (final CompilationUnit u in unitsOfLib(libId))
+      ...?_UnitIndex.of(u).typeDecls[name],
   ];
 
-  /// 本程序里名为 [name] 的类。
-  ClassDeclaration? classNamed(String name) {
-    for (final CompilationUnit u in units.values) {
-      for (final CompilationUnitMember m in u.declarations) {
-        if (m is ClassDeclaration && m.namePart.typeName.lexeme == name) {
-          return m;
-        }
+  /// 在 [at] 的声明作用域里解析类型声明 [name]（无前缀或经 import 前缀 [prefix]）。
+  AstNode? resolveTypeDecl(String name, AstNode at, {String? prefix}) {
+    final String? fromLib = libOf(at);
+    if (fromLib == null) return null;
+    if (prefix == null) {
+      final List<AstNode> own = _typeDeclsInLib(fromLib, name);
+      if (own.isNotEmpty) return own.first;
+      if (libDeclaresTopLevel(fromLib, name)) return null;
+      if (name.startsWith('_')) return null;
+      for (final String lib in importedLibs(fromLib, null, name)) {
+        final List<AstNode> found = _typeDeclsInLib(lib, name);
+        if (found.isNotEmpty) return found.first;
       }
+      return null;
+    }
+    if (name.startsWith('_')) return null;
+    for (final String lib in importedLibs(fromLib, prefix, name)) {
+      final List<AstNode> found = _typeDeclsInLib(lib, name);
+      if (found.isNotEmpty) return found.first;
     }
     return null;
   }
 
-  /// 类 [className] 的静态字段 / getter [name]。
-  List<Expression> staticFields(String className, String name) {
+  ClassDeclaration? resolveClass(String name, AstNode at, {String? prefix}) {
+    final AstNode? d = resolveTypeDecl(name, at, prefix: prefix);
+    return d is ClassDeclaration ? d : null;
+  }
+
+  List<_Callable> topCallablesInLib(String libId, String name) => <_Callable>[
+    for (final CompilationUnit u in unitsOfLib(libId))
+      for (final FunctionDeclaration f
+          in _UnitIndex.of(u).topFunctions[name] ??
+              const <FunctionDeclaration>[])
+        if (!f.isSetter) _callableOf(f),
+  ];
+
+  List<Expression> topLevelValuesInLib(String libId, String name) {
     final List<Expression> out = <Expression>[];
-    for (final CompilationUnit u in units.values) {
-      for (final CompilationUnitMember m in u.declarations) {
-        if (m is! ClassDeclaration || m.namePart.typeName.lexeme != className) {
-          continue;
-        }
-        if (m.body is! BlockClassBody) continue;
-        for (final ClassMember c in (m.body as BlockClassBody).members) {
-          if (c is FieldDeclaration) {
-            for (final VariableDeclaration v in c.fields.variables) {
-              if (v.name.lexeme == name && v.initializer != null) {
-                out.add(v.initializer!);
-              }
-            }
-          } else if (c is MethodDeclaration &&
-              c.name.lexeme == name &&
-              c.isGetter) {
-            out.addAll(_returnsOf(c.body));
-          }
+    for (final CompilationUnit u in unitsOfLib(libId)) {
+      final _UnitIndex ui = _UnitIndex.of(u);
+      for (final VariableDeclaration v
+          in ui.topVariables[name] ?? const <VariableDeclaration>[]) {
+        if (v.initializer != null) out.add(v.initializer!);
+      }
+      for (final FunctionDeclaration f
+          in ui.topFunctions[name] ?? const <FunctionDeclaration>[]) {
+        if (!f.isSetter &&
+            (f.isGetter ||
+                (f.functionExpression.parameters?.parameters.isEmpty ??
+                    true))) {
+          out.addAll(_returnsOf(f.functionExpression.body));
         }
       }
     }
     return out;
   }
 
-  /// 类 [cls] 里字段 [name] 的初值与类内赋值（`x = …` / `this.x = …`）。
-  _VarSources fieldValues(ClassDeclaration cls, String name) {
+  /// 类型声明 [typeDecl] 的静态字段 / 静态 getter [name]：(是否声明, 初值 / return 列表)。
+  (bool, List<Expression>) staticFieldsOf(AstNode typeDecl, String name) {
+    bool declared = false;
     final List<Expression> out = <Expression>[];
-    if (cls.body is! BlockClassBody) return _VarSources.of(out, null);
-    bool isField = false;
-    for (final ClassMember c in (cls.body as BlockClassBody).members) {
-      if (c is FieldDeclaration) {
+    for (final ClassMember c in _typeDeclMembers(typeDecl)) {
+      if (c is FieldDeclaration && c.isStatic) {
         for (final VariableDeclaration v in c.fields.variables) {
           if (v.name.lexeme == name) {
-            isField = true;
+            declared = true;
             if (v.initializer != null) out.add(v.initializer!);
           }
         }
       } else if (c is MethodDeclaration &&
-          c.name.lexeme == name &&
-          c.isGetter) {
-        isField = true;
+          c.isStatic &&
+          c.isGetter &&
+          c.name.lexeme == name) {
+        declared = true;
         out.addAll(_returnsOf(c.body));
       }
     }
-    if (!isField) return _VarSources.of(out, null);
-    final _Writes w = _Writes(name, fieldsToo: true);
-    cls.accept(w);
-    // 别处经实例写（`r.name = …` / `r.name.add(…)`）、交出去、取 tear-off 也算。
-    w.absorb(
-      _memberWrites.putIfAbsent(name, () {
-        final _Writes m = _Writes(name, memberOnly: true);
-        for (final CompilationUnit u in units.values) {
-          u.accept(m);
-        }
-        return m;
-      }),
-    );
-    return _VarSources.of(out, w);
+    return (declared, out);
   }
+
+  List<_Callable> staticMethodsOf(AstNode typeDecl, String name) => <_Callable>[
+    for (final ClassMember c in _typeDeclMembers(typeDecl))
+      if (c is MethodDeclaration &&
+          c.isStatic &&
+          !c.isGetter &&
+          !c.isSetter &&
+          c.name.lexeme == name)
+        _callableOf(c),
+  ];
+
+  List<_Callable> instanceMethodsOf(AstNode typeDecl, String name) {
+    final Set<AstNode> seen = <AstNode>{};
+    final List<AstNode> queue = <AstNode>[typeDecl];
+    while (queue.isNotEmpty) {
+      final AstNode cur = queue.removeAt(0);
+      if (!seen.add(cur)) continue;
+      final List<_Callable> found = <_Callable>[
+        for (final ClassMember c in _typeDeclMembers(cur))
+          if (c is MethodDeclaration &&
+              !c.isStatic &&
+              !c.isGetter &&
+              !c.isSetter &&
+              c.name.lexeme == name)
+            _callableOf(c),
+      ];
+      if (found.isNotEmpty) return found;
+      queue.addAll(supertypesOf(cur));
+    }
+    return const <_Callable>[];
+  }
+
+  /// 实例成员体内裸调用 [name]：本类型自身的实例/静态方法优先，其次继承链上的实例方法。
+  List<_Callable> methodsInHierarchy(AstNode typeDecl, String name) {
+    final List<_Callable> own = <_Callable>[
+      for (final ClassMember c in _typeDeclMembers(typeDecl))
+        if (c is MethodDeclaration &&
+            !c.isGetter &&
+            !c.isSetter &&
+            c.name.lexeme == name)
+          _callableOf(c),
+    ];
+    if (own.isNotEmpty) return own;
+    for (final AstNode sup in supertypesOf(typeDecl)) {
+      final List<_Callable> inherited = instanceMethodsOf(sup, name);
+      if (inherited.isNotEmpty) return inherited;
+    }
+    return const <_Callable>[];
+  }
+
+  bool typeDeclHasMember(
+    AstNode typeDecl,
+    String name, {
+    required bool staticOnly,
+  }) {
+    final Set<AstNode> seen = <AstNode>{};
+    final List<AstNode> queue = <AstNode>[typeDecl];
+    while (queue.isNotEmpty) {
+      final AstNode cur = queue.removeAt(0);
+      if (!seen.add(cur)) continue;
+      final bool isSelf = identical(cur, typeDecl);
+      for (final ClassMember c in _typeDeclMembers(cur)) {
+        if (c is FieldDeclaration) {
+          if (staticOnly && !c.isStatic) continue;
+          if (!isSelf && c.isStatic) continue;
+          if (c.fields.variables.any(
+            (VariableDeclaration v) => v.name.lexeme == name,
+          )) {
+            return true;
+          }
+        } else if (c is MethodDeclaration && c.name.lexeme == name) {
+          if (staticOnly && !c.isStatic) continue;
+          if (!isSelf && c.isStatic) continue;
+          return true;
+        }
+      }
+      if (!staticOnly) queue.addAll(supertypesOf(cur));
+    }
+    return false;
+  }
+
+  bool hasConstructor(AstNode typeDecl, String ctorName) =>
+      _typeDeclMembers(typeDecl).any(
+        (ClassMember c) =>
+            c is ConstructorDeclaration && c.name?.lexeme == ctorName,
+      );
+
+  List<NamedType> _supertypeNodes(AstNode typeDecl) => switch (typeDecl) {
+    ClassDeclaration() => <NamedType>[
+      ?typeDecl.extendsClause?.superclass,
+      ...?typeDecl.withClause?.mixinTypes,
+      ...?typeDecl.implementsClause?.interfaces,
+    ],
+    MixinDeclaration() => <NamedType>[
+      ...?typeDecl.onClause?.superclassConstraints,
+      ...?typeDecl.implementsClause?.interfaces,
+    ],
+    EnumDeclaration() => <NamedType>[
+      ...?typeDecl.withClause?.mixinTypes,
+      ...?typeDecl.implementsClause?.interfaces,
+    ],
+    _ => const <NamedType>[],
+  };
+
+  List<AstNode> supertypesOf(AstNode typeDecl) =>
+      _supertypesCache.putIfAbsent(typeDecl, () {
+        final List<AstNode> out = <AstNode>[];
+        for (final NamedType nt in _supertypeNodes(typeDecl)) {
+          final AstNode? sup = resolveTypeDecl(
+            nt.name.lexeme,
+            typeDecl,
+            prefix: nt.importPrefix?.name.lexeme,
+          );
+          if (sup != null) out.add(sup);
+        }
+        return out;
+      });
+
+  bool isSubtypeOrSame(AstNode sub, AstNode sup) {
+    if (identical(sub, sup)) return true;
+    final Set<AstNode> seen = <AstNode>{sub};
+    final List<AstNode> queue = <AstNode>[...supertypesOf(sub)];
+    while (queue.isNotEmpty) {
+      final AstNode cur = queue.removeLast();
+      if (identical(cur, sup)) return true;
+      if (!seen.add(cur)) continue;
+      queue.addAll(supertypesOf(cur));
+    }
+    return false;
+  }
+
+  bool typesCompatible(AstNode a, AstNode b) =>
+      isSubtypeOrSame(a, b) || isSubtypeOrSame(b, a);
+
+  /// 类型 [typeDecl] 自己或其任一超类型链节点是否名为 [typeName]（用于外部 / SDK 类型如
+  /// `Directory` 与 `_FullDirectory implements Directory` 的兼容判定）。
+  bool typeNameCompatible(AstNode typeDecl, String typeName) {
+    final Set<AstNode> seen = <AstNode>{};
+    final List<AstNode> queue = <AstNode>[typeDecl];
+    while (queue.isNotEmpty) {
+      final AstNode cur = queue.removeLast();
+      if (!seen.add(cur)) continue;
+      if (_typeDeclName(cur) == typeName) return true;
+      for (final NamedType nt in _supertypeNodes(cur)) {
+        if (nt.name.lexeme == typeName) return true;
+      }
+      queue.addAll(supertypesOf(cur));
+    }
+    return false;
+  }
+
+  /// 私有类型 [typeDecl] 在程序里是否存在公开子类型（无公开子类型时，其方法只在同库可见）。
+  bool hasPublicSubtype(AstNode typeDecl) =>
+      _publicSubtypeCache.putIfAbsent(typeDecl, () {
+        for (final CompilationUnit u in units.values) {
+          for (final List<AstNode> decls in _UnitIndex.of(u).typeDecls.values) {
+            for (final AstNode d in decls) {
+              if (identical(d, typeDecl)) continue;
+              final String? n = _typeDeclName(d);
+              if (n != null &&
+                  !n.startsWith('_') &&
+                  isSubtypeOrSame(d, typeDecl)) {
+                return true;
+              }
+            }
+          }
+        }
+        return false;
+      });
 }
 
-/// 一个编译单元里按名字归好的声明与调用：一遍遍历建成、按单元缓存（[of]）。
+/// 一个编译单元里按种类与名字归好的顶层声明与调用：一遍遍历建成、按单元缓存（[of]）。
 ///
-/// 为什么要它：追根时每遇到一个名字都要问「程序里叫这个名字的函数 / 方法有哪些」「谁调了它」
-/// 「谁把它当 tear-off 交给集合方法」。逐名字把闭包里每个单元整棵语法树走一遍，全仓一次检查就
-/// 是几百万次整树遍历（实测本守卫九成的时间都在这里）。单元按名字建一次索引，各次查询只取桶。
-///
-/// 桶里的顺序就是语法树前序遍历的顺序（与逐名字遍历时 `found.add` 的先后一致），查询结果与
-/// 逐名字遍历逐项相同。
+/// 为什么要它：追根时每遇到一个名字都要问「哪些文件调了它」「哪些文件把它当 tear-off 交给
+/// 集合方法」。单元按种类建一次索引（顶层函数 / 顶层变量 / 类型声明与裸调用 / 接收者调用 /
+/// 构造调用分桶，局部函数与类方法不再混进顶层表），各次查询按声明作用域只扫可见桶。
 final class _UnitIndex {
   _UnitIndex._();
 
@@ -2569,53 +4302,123 @@ final class _UnitIndex {
       _cache[unit] ??= (_UnitIndexBuilder()..visitCompilationUnit(unit)).out;
   static final Expando<_UnitIndex> _cache = Expando<_UnitIndex>();
 
-  /// 名字 → 同名的函数声明 / 方法声明（含局部函数）。
-  final Map<String, List<AstNode>> _declarations = <String, List<AstNode>>{};
+  /// 顶层函数 / getter 声明（不含局部函数与类方法）：名字 → 声明列表。
+  final Map<String, List<FunctionDeclaration>> topFunctions =
+      <String, List<FunctionDeclaration>>{};
 
-  /// 名字 → 以它为方法名的调用，与以它为类型、不带命名构造的构造调用。
-  final Map<String, List<ArgumentList>> _calls = <String, List<ArgumentList>>{};
+  /// 顶层变量声明（含无初值的 `late`）：名字 → 声明列表。
+  final Map<String, List<VariableDeclaration>> topVariables =
+      <String, List<VariableDeclaration>>{};
 
-  /// `类.名字(…)`（接收者是简单标识符）与 `类.名字` 命名构造的构造调用：类 → 名字 → 实参表。
-  final Map<String, Map<String, List<ArgumentList>>> _namedCalls =
-      <String, Map<String, List<ArgumentList>>>{};
+  /// 顶层类 / mixin / enum / 具名 extension 声明：名字 → 声明列表。
+  final Map<String, List<AstNode>> typeDecls = <String, List<AstNode>>{};
 
-  /// 名字 → 把它当唯一实参 tear-off 交给 `map` / `expand` / … 的调用。
-  final Map<String, List<MethodInvocation>> _tearOffs =
+  /// 本单元所有顶层声明的名字（用于判定是否遮蔽外部导入）。
+  final Set<String> topNames = <String>{};
+
+  /// 无接收者（bare）调用（`realTarget == null`）：名字 → 调用列表。
+  final Map<String, List<MethodInvocation>> bareCalls =
       <String, List<MethodInvocation>>{};
 
-  /// 名为 [name] 的函数 / 方法（[ctorName] 为 null）的调用，或类 [name] 的命名构造 [ctorName]
-  /// 的调用（`C.x(…)` 在未解析的语法树里也可能是方法调用）。
-  List<ArgumentList> callsTo(String name, String? ctorName) =>
-      (ctorName == null ? _calls[name] : _namedCalls[name]?[ctorName]) ??
-      const <ArgumentList>[];
+  /// 带接收者调用（`realTarget != null`）：名字 → 调用列表。
+  final Map<String, List<MethodInvocation>> targetCalls =
+      <String, List<MethodInvocation>>{};
 
-  /// 名为 [name] 的可调用声明（每次新建 [_Callable]，与逐名字遍历时一样）。
-  List<_Callable> callables(String name) => <_Callable>[
-    for (final AstNode d in _declarations[name] ?? const <AstNode>[])
-      switch (d) {
-        FunctionDeclaration() => _Callable(
-          d.functionExpression.parameters,
-          _returnsOf(d.functionExpression.body),
-          d,
-        ),
-        MethodDeclaration() => _Callable(d.parameters, _returnsOf(d.body), d),
-        _ => throw StateError('unexpected declaration $d'),
-      },
-  ];
+  /// `id.method(…)`（`realTarget is SimpleIdentifier`）：目标名 → 方法名 → 调用列表。
+  final Map<String, Map<String, List<MethodInvocation>>> namedTargetCalls =
+      <String, Map<String, List<MethodInvocation>>>{};
+
+  /// `p.Cls.method(…)`（`realTarget is PrefixedIdentifier`）：前缀 → 类型名 → 方法名 → 调用列表。
+  final Map<String, Map<String, Map<String, List<MethodInvocation>>>>
+  prefixedNamedCalls =
+      <String, Map<String, Map<String, List<MethodInvocation>>>>{};
+
+  /// `const/new Cls(…)` / `const/new p.Cls(…)`：类型名 → 构造调用列表。
+  final Map<String, List<InstanceCreationExpression>> unnamedCtors =
+      <String, List<InstanceCreationExpression>>{};
+
+  /// `const/new Cls.named(…)` / `const/new p.Cls.named(…)`：类型名 → 构造名 → 构造调用列表。
+  final Map<String, Map<String, List<InstanceCreationExpression>>> namedCtors =
+      <String, Map<String, List<InstanceCreationExpression>>>{};
+
+  /// 裸 tear-off 交给集合方法（`roots.expand(_scan)`）：名字 → `(集合调用, 实参标识符)`。
+  final Map<String, List<(MethodInvocation, SimpleIdentifier)>> bareTearOffs =
+      <String, List<(MethodInvocation, SimpleIdentifier)>>{};
+
+  /// 带前缀 tear-off 交给集合方法（`roots.expand(h.scan)`）：前缀 → 名字 → `(集合调用, 实参)`。
+  final Map<String, Map<String, List<(MethodInvocation, PrefixedIdentifier)>>>
+  prefixedTearOffs =
+      <String, Map<String, List<(MethodInvocation, PrefixedIdentifier)>>>{};
 }
 
 class _UnitIndexBuilder extends RecursiveAstVisitor<void> {
   final _UnitIndex out = _UnitIndex._();
 
   @override
+  void visitCompilationUnit(CompilationUnit node) {
+    for (final CompilationUnitMember d in node.declarations) {
+      switch (d) {
+        case TopLevelVariableDeclaration():
+          for (final VariableDeclaration v in d.variables.variables) {
+            final String name = v.name.lexeme;
+            (out.topVariables[name] ??= <VariableDeclaration>[]).add(v);
+            out.topNames.add(name);
+          }
+        case FunctionDeclaration():
+          final String name = d.name.lexeme;
+          (out.topFunctions[name] ??= <FunctionDeclaration>[]).add(d);
+          out.topNames.add(name);
+        case ClassDeclaration():
+          final String name = d.namePart.typeName.lexeme;
+          (out.typeDecls[name] ??= <AstNode>[]).add(d);
+          out.topNames.add(name);
+        case MixinDeclaration():
+          final String name = d.name.lexeme;
+          (out.typeDecls[name] ??= <AstNode>[]).add(d);
+          out.topNames.add(name);
+        case EnumDeclaration():
+          final String name = d.namePart.typeName.lexeme;
+          (out.typeDecls[name] ??= <AstNode>[]).add(d);
+          out.topNames.add(name);
+        case ExtensionDeclaration():
+          final String? name = d.name?.lexeme;
+          if (name != null) {
+            (out.typeDecls[name] ??= <AstNode>[]).add(d);
+            out.topNames.add(name);
+          }
+        case GenericTypeAlias():
+          out.topNames.add(d.name.lexeme);
+        case FunctionTypeAlias():
+          out.topNames.add(d.name.lexeme);
+        default:
+          break;
+      }
+    }
+    super.visitCompilationUnit(node);
+  }
+
+  @override
   void visitMethodInvocation(MethodInvocation node) {
     final String m = node.methodName.name;
-    (out._calls[m] ??= <ArgumentList>[]).add(node.argumentList);
     final Expression? t = node.realTarget;
-    if (t is SimpleIdentifier) {
-      ((out._namedCalls[t.name] ??= <String, List<ArgumentList>>{})[m] ??=
-              <ArgumentList>[])
-          .add(node.argumentList);
+    if (t == null) {
+      (out.bareCalls[m] ??= <MethodInvocation>[]).add(node);
+    } else {
+      (out.targetCalls[m] ??= <MethodInvocation>[]).add(node);
+      if (t is SimpleIdentifier) {
+        ((out.namedTargetCalls[t.name] ??=
+                    <String, List<MethodInvocation>>{})[m] ??=
+                <MethodInvocation>[])
+            .add(node);
+      } else if (t is PrefixedIdentifier) {
+        (((out.prefixedNamedCalls[t.prefix.name] ??=
+                        <String, Map<String, List<MethodInvocation>>>{})[t
+                        .identifier
+                        .name] ??=
+                    <String, List<MethodInvocation>>{})[m] ??=
+                <MethodInvocation>[])
+            .add(node);
+      }
     }
     final List<Argument> args = node.argumentList.arguments.toList();
     if (const <String>{
@@ -2629,7 +4432,15 @@ class _UnitIndexBuilder extends RecursiveAstVisitor<void> {
         args.length == 1) {
       final Expression a = args.single.argumentExpression;
       if (a is SimpleIdentifier) {
-        (out._tearOffs[a.name] ??= <MethodInvocation>[]).add(node);
+        (out.bareTearOffs[a.name] ??= <(MethodInvocation, SimpleIdentifier)>[])
+            .add((node, a));
+      } else if (a is PrefixedIdentifier) {
+        ((out.prefixedTearOffs[a.prefix.name] ??=
+                    <String, List<(MethodInvocation, PrefixedIdentifier)>>{})[a
+                    .identifier
+                    .name] ??=
+                <(MethodInvocation, PrefixedIdentifier)>[])
+            .add((node, a));
       }
     }
     super.visitMethodInvocation(node);
@@ -2640,25 +4451,14 @@ class _UnitIndexBuilder extends RecursiveAstVisitor<void> {
     final String type = constructedNameOf(node).type;
     final String? ctor = constructedNameOf(node).constructor;
     if (ctor == null) {
-      (out._calls[type] ??= <ArgumentList>[]).add(node.argumentList);
+      (out.unnamedCtors[type] ??= <InstanceCreationExpression>[]).add(node);
     } else {
-      ((out._namedCalls[type] ??= <String, List<ArgumentList>>{})[ctor] ??=
-              <ArgumentList>[])
-          .add(node.argumentList);
+      ((out.namedCtors[type] ??=
+                  <String, List<InstanceCreationExpression>>{})[ctor] ??=
+              <InstanceCreationExpression>[])
+          .add(node);
     }
     super.visitInstanceCreationExpression(node);
-  }
-
-  @override
-  void visitFunctionDeclaration(FunctionDeclaration node) {
-    (out._declarations[node.name.lexeme] ??= <AstNode>[]).add(node);
-    super.visitFunctionDeclaration(node);
-  }
-
-  @override
-  void visitMethodDeclaration(MethodDeclaration node) {
-    (out._declarations[node.name.lexeme] ??= <AstNode>[]).add(node);
-    super.visitMethodDeclaration(node);
   }
 }
 
@@ -2809,6 +4609,7 @@ class _Writes extends RecursiveAstVisitor<void> {
     this.name, {
     this.fieldsToo = false,
     this.qualifier,
+    this.qualifierPrefix,
     this.skip,
     this.local = false,
     this.memberOnly = false,
@@ -2818,6 +4619,7 @@ class _Writes extends RecursiveAstVisitor<void> {
     : name = '',
       fieldsToo = false,
       qualifier = null,
+      qualifierPrefix = null,
       skip = null,
       local = true,
       memberOnly = false;
@@ -2838,6 +4640,7 @@ class _Writes extends RecursiveAstVisitor<void> {
   final String name;
   final bool fieldsToo;
   final String? qualifier;
+  final String? qualifierPrefix;
   final Expression? exact;
   final bool Function(SimpleIdentifier site)? skip;
   final List<Expression> values = <Expression>[];
@@ -2922,13 +4725,19 @@ class _Writes extends RecursiveAstVisitor<void> {
 
   @override
   void visitPropertyAccess(PropertyAccess node) {
-    if ((fieldsToo || memberOnly) && _isVar(node)) _use(node);
+    if ((fieldsToo || memberOnly || qualifierPrefix != null) && _isVar(node)) {
+      _use(node);
+    }
     super.visitPropertyAccess(node);
   }
 
   @override
   void visitPrefixedIdentifier(PrefixedIdentifier node) {
-    if ((qualifier != null || memberOnly) && _isVar(node)) _use(node);
+    if ((qualifier != null || memberOnly) &&
+        qualifierPrefix == null &&
+        _isVar(node)) {
+      _use(node);
+    }
     super.visitPrefixedIdentifier(node);
   }
 
@@ -2947,15 +4756,24 @@ class _Writes extends RecursiveAstVisitor<void> {
     final Expression x = e.unParenthesized;
     final SimpleIdentifier? site = switch (x) {
       SimpleIdentifier()
-          when qualifier == null && !memberOnly && x.name == name =>
+          when qualifier == null &&
+              qualifierPrefix == null &&
+              !memberOnly &&
+              x.name == name =>
         x,
       PropertyAccess(:final Expression? realTarget)
           when x.propertyName.name == name &&
               ((fieldsToo && realTarget is ThisExpression) ||
-                  (memberOnly && realTarget is! ThisExpression)) =>
+                  (memberOnly && realTarget is! ThisExpression) ||
+                  (qualifierPrefix != null &&
+                      qualifier != null &&
+                      realTarget is PrefixedIdentifier &&
+                      realTarget.prefix.name == qualifierPrefix &&
+                      realTarget.identifier.name == qualifier)) =>
         x.propertyName,
       PrefixedIdentifier()
           when x.identifier.name == name &&
+              qualifierPrefix == null &&
               (memberOnly ||
                   (qualifier != null && x.prefix.name == qualifier)) =>
         x.identifier,
@@ -3041,21 +4859,36 @@ const Set<String> _growingMethods = <String>{
   'addLast',
 };
 
-/// 函数体里调到的名字：方法 / 函数调用（不论接收者），以及作为实参的 tear-off。
-class _CallNames extends RecursiveAstVisitor<void> {
-  final List<(String, AstNode)> found = <(String, AstNode)>[];
+/// 函数体里的调用点与作为实参的 tear-off（保留完整节点，供按声明作用域解析目标）。
+class _CallSites extends RecursiveAstVisitor<void> {
+  final List<MethodInvocation> invocations = <MethodInvocation>[];
+  final List<SimpleIdentifier> bareTearOffs = <SimpleIdentifier>[];
+  final List<PrefixedIdentifier> prefixedTearOffs = <PrefixedIdentifier>[];
 
   @override
   void visitMethodInvocation(MethodInvocation node) {
-    found.add((node.methodName.name, node));
+    invocations.add(node);
     super.visitMethodInvocation(node);
   }
 
   @override
   void visitSimpleIdentifier(SimpleIdentifier node) {
     final AstNode? p = node.parent;
-    if (p is ArgumentList || p is NamedArgument) found.add((node.name, node));
+    if (p is ArgumentList ||
+        (p is NamedArgument && identical(p.argumentExpression, node))) {
+      bareTearOffs.add(node);
+    }
     super.visitSimpleIdentifier(node);
+  }
+
+  @override
+  void visitPrefixedIdentifier(PrefixedIdentifier node) {
+    final AstNode? p = node.parent;
+    if (p is ArgumentList ||
+        (p is NamedArgument && identical(p.argumentExpression, node))) {
+      prefixedTearOffs.add(node);
+    }
+    super.visitPrefixedIdentifier(node);
   }
 }
 
