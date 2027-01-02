@@ -409,7 +409,8 @@ final class YoutubeMetadataBackfill {
     token.throwIfCancelled();
     if (_stopped) return YoutubeMetadataBackfillReport.empty;
 
-    final List<VideoBookRow> rows = await VideoLibraryProjection.of(_db).rows();
+    final VideoLibraryProjection library = VideoLibraryProjection.of(_db);
+    final List<VideoBookRow> rows = await library.rows();
     token.throwIfCancelled();
 
     if (request.coversLibrary) _pruneOrphanFailures(rows);
@@ -430,8 +431,10 @@ final class YoutubeMetadataBackfill {
           continue;
         }
 
-        // 前面的条目可能花了很久：按轮到它时的行判断，不按开轮时的快照。
-        final VideoBookRow? row = await _repo.getByBookUid(listed.bookUid);
+        // 前面的条目可能花了很久：按轮到它时的行判断，不按开轮时的快照。投影只补读
+        // 变过的行，不是逐行查库。
+        final VideoBookRow? row =
+            (await library.current()).byUid[listed.bookUid];
         token.throwIfCancelled();
         if (row == null) continue;
         final String url = _urlOf(row);
