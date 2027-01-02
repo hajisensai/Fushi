@@ -1,0 +1,11 @@
+## BUG-7119 · 鼠标停在字上再按查词键没有反应；滚动 / 翻页 / 关弹窗后原地再按也没有
+- **报告**：2027-01-02（用户：GitHub #6274；修复来自 PR #6415，合并前审查补出后三条）
+- **真实性**：✅ 真 bug。
+  - 原始症状：非 macOS 平台的页内脚本只在 `mousemove` 里看修饰键，鼠标停着时按 Shift 没有任何事件会查词（`fushi/assets/reader_engine/selection.js` `__fushiInstallHoverLookup`、`fushi/lib/src/media/manga/manga_overlay_html.dart`、`fushi/lib/src/pages/implementations/srs/srs_card_lookup.dart` 三处同型）。
+  - PR 首版把「鼠标在哪」和「这一点已经查过」当成一份状态一起清：滚动 / 翻页 / VN 切屏 / 缩放后鼠标没动、浏览器也不补 `mousemove`，位置却没了，原地再按查不出（真 Chrome 复现）；macOS 宿主腿跟着倒退（`webview.part.dart` `ReaderScrolled`、`navigation.part.dart`、`manga_fushi_page.dart` `_onReaderPageChanged`）。
+  - 弹窗打开后鼠标穿过遮罩移进弹窗，宿主记着的还是弹窗边缘外那一点（遮罩只有 hover、没有离开通知），在弹窗里按查词键会拿它去换正文的词；视频页 `_lastGlobalPointerPos` 同型。
+  - 关弹窗不复位去重锚，同一个词原地再按不重查。
+  - 附带查明：Windows 的 WebView2 是 Flutter 纹理，插件离开时不发 `MOUSE_LEAVE`，页面没有 `mouseleave`；弹窗关掉、翻章换文档时各平台也都不补 `mousemove`。页内只靠 DOM 事件判断不了鼠标在不在自己上面。
+- **[x] ① 已修复** — 位置与去重锚拆成两份状态，五处同口径（小说 / 歌词、漫画、SRS 卡面与网页标签页三份页内脚本；`ReaderSelectionController`、`MangaBarrierForwarder` 两份宿主状态）：内容换了或弹窗关了只复位锚（页内并取消还没发出的查词），鼠标离开 / 失焦才清位置。`LookupDismissBarrier` 增加进入 / 离开通知，鼠标进弹窗即忘掉正文位置，弹窗开着时只认宿主的位置；遮罩上落在 WebView 盒外的点不算正文。新增 `fushi/lib/src/focus/webview_hover_presence.dart`：非宿主腿平台按 Flutter 命中测试把「鼠标在不在这块 WebView 上、在哪」报进页内，换新文档时补报。视频页离开查词面时同样忘掉位置。
+- **[x] ② 已加自动化测试** — `fushi/test/reader/reader_stationary_hover_lookup_behavior_test.js`（分页 / 滚动 / VN 三模式走真实翻页、滚动、切屏函数，弹窗一轮，迟到的 `mousemove`）、`fushi/test/media/manga/manga_stationary_hover_lookup_test.dart`（漫画三模式 + SRS 脚本）、`fushi/test/media/manga/reader/manga_barrier_forwarder_test.dart`、`fushi/test/reader/reader_selection_controller_test.dart`、`fushi/test/reader/reader_host_hover_lookup_test.dart`（接线守卫）、`fushi/test/pages/base_source_page_barrier_swipe_close_test.dart`（真弹窗栈 + 真鼠标命中）、`fushi/test/focus/webview_hover_presence_test.dart`。
+- **备注**：真 Chrome（headless，真实鼠标 / 滚轮 / 键盘，完整生产引擎）`node tool/reader_pitch_headless/stationary_hover_lookup_probe.mjs`：paginated / continuous / vn 三种模式换内容后鼠标不动按 Shift 都查到新字，换回 PR 首版脚本时在 paginated 第一步就失败。未在 Windows / macOS / Linux 真机上跑过。
