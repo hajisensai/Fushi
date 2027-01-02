@@ -5240,7 +5240,17 @@ JSON.stringify((function(){
                   'window.__fushiDecorateBrowseBridges();',
             );
           }
-          widget.host.layout?.onRendered?.call();
+          // 只有当前这次 popupRendered 对应的是本层当前真实结果（非空闲 / 搜索期占位，且
+          // widget.result / lookupSession 没在帧间隙换成更新的一次查词），才发 onRendered
+          // 驱动宿主翻可见。否则复用热槽换词时，占位渲染（或上一轮旧结果）的 popupRendered
+          // 若抢在新结果 push 前抵达，会把尚未推入新结果的旧 DOM 提前翻出来。
+          final bool renderedCurrentResult =
+              !_pushedPlaceholder &&
+              identical(_lastPushedResult, widget.result) &&
+              _lastPushedSession == widget.lookupSession;
+          if (renderedCurrentResult) {
+            widget.host.layout?.onRendered?.call();
+          }
           // TODO-1152：全高填充宿主（in-app 查词结果区）渲染完成后补一次表面
           // 重绘 nudge，逼 Windows WebView2/WGC 捕获完整视口，消除下半屏黑。
           if (widget.nudgeSurfaceOnRender) _nudgeSurfaceRepaint();

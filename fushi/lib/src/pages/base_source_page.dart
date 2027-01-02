@@ -59,7 +59,6 @@ import 'package:fushi/src/utils/misc/lookup_auto_read_coordinator.dart';
 import 'package:fushi/src/utils/misc/lookup_dismiss_barrier.dart';
 import 'package:fushi/src/lookup/swipe_dismiss_wrapper.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -236,8 +235,6 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
   );
 
   final ValueNotifier<bool> _isSearchingNotifier = ValueNotifier<bool>(false);
-
-  Rect? _pendingSelectionRect;
 
   int _searchGeneration = 0;
 
@@ -498,7 +495,6 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
     overrideMaximumTerms ??= appModel.maximumTerms;
 
     final gen = _bumpSearchGeneration();
-    _pendingSelectionRect = selectionRect;
     _deferredPopupItem = null;
 
     // 诊断：阅读器 / 有声书家族此前不开查词流水，`searchDictionary` 与弹窗各段在
@@ -512,9 +508,34 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
             host: 'reader',
             lowMemory: _popup.lowMemory,
           );
+    // 复用条件与旧 _reusableHiddenTopPopup 等价：栈恰为 [单个隐藏热槽] 时原地复用，
+    // 否则（嵌套等）追加新层。reuse=false 时 beginTop 直接 append。
+    // 在 await lookup 前即创建/认领条目并进入搜索占位态（与 DictionaryPageMixin 同构）：
+    // 占位卡通过 [_popup.beginSearchUi] 统一管理显示门控与淡入计时，等正式弹窗翻出时
+    // 精确继承占位卡当前淡入进度（[DictionaryPopupEntry.searchPlaceholderShownFor]），
+    // 且搜索未完成时条目保持 isSearching=true + 占位单例，绝不绘制「未找到」。
+    final bool reuse =
+        _popup.entries.length == 1 &&
+        _popup.entries.first.isWarmSlot &&
+        !_popup.entries.first.visible;
+    final DictionaryPopupEntry item = _popup.beginTop(
+      term: searchTerm,
+      rect: selectionRect,
+      reuseWarmSlot: reuse,
+      replaceStack: false,
+      visible: false,
+      initialResult: kPopupSearchingPlaceholderResult,
+      rubySpans: rubySpans,
+      verticalWriting: verticalWriting,
+    );
+    final int lookupGeneration = item.lookupGeneration;
+    bool isCurrent() =>
+        mounted &&
+        _searchGeneration == gen &&
+        _popup.isCurrentLookup(item, lookupGeneration);
     try {
-      if (!deferDisplay) {
-        _isSearchingNotifier.value = true;
+      if (!deferDisplay && !_popup.hasVisiblePopup) {
+        _popup.beginSearchUi(selectionRect, item);
       }
 
       // 原文自带振假名（取词处的 ruby）时让读音吻合的同长度候选排前；没有就走原入口。
@@ -534,38 +555,31 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
             'kanji=${dictionaryResult.kanjiResults.length}',
       );
 
-      if (_searchGeneration != gen) {
+      if (!isCurrent()) {
         trace?.finish('superseded');
         return 0;
       }
 
       appModel.addToDictionaryHistory(result: dictionaryResult);
 
-      // 复用条件与旧 _reusableHiddenTopPopup 等价：栈恰为 [单个隐藏热槽] 时原地复用，
-      // 否则（嵌套等）追加新层。reuse=false 时 beginTop 直接 append。
-      final bool reuse =
-          _popup.entries.length == 1 &&
-          _popup.entries.first.isWarmSlot &&
-          !_popup.entries.first.visible;
-      final DictionaryPopupEntry item = _popup.beginTop(
-        term: searchTerm,
-        rect: selectionRect,
-        reuseWarmSlot: reuse,
-        replaceStack: false,
-        visible: false,
-        rubySpans: rubySpans,
-        verticalWriting: verticalWriting,
-      );
+      final bool needsWebViewRender =
+          dictionaryResult.entries.isNotEmpty ||
+          dictionaryResult.kanjiResults.isNotEmpty;
+      final bool revealImmediately = reuse || dictionaryResult.entries.isEmpty;
       // TODO-962：阅读器/有声书弹窗此前硬编码 allLoaded:true，关掉了「加载更多」分页
       // （[_buildPopupLayer] 的 onScrolledToBottom 恒 null），使弹窗永远停在第一页。
       // maximumTerms 按 glossary 注释**行**计预算（language.dart），一个高频词头的注释
       // 行就能吃满整个上限 → 只剩 1 个词头（首页/视频弹窗均正常，唯一差异就在此标志 +
       // load-more 接线）。按真实截断计算：结果数 < 本次查询上限 ⇒ 已全部加载，否则可能
       // 被截断，开放下滑加载（[loadMoreForLayer]，与 mixin/home 同构）。
+      // pendingReveal：非延迟且需 WebView 渲染的结果在同一次通知里把 revealOnRender
+      // 置真，防止 isSearching 清零与 markPendingReveal 之间 isSearchingUi 瞬跌回
+      // false 导致占位卡闪失。
       _popup.fillResult(
         item,
         result: dictionaryResult,
         allLoaded: !dictionaryResult.truncated,
+        pendingReveal: !deferDisplay && needsWebViewRender,
       );
       trace?.mark('fill', detail: 'warm-reuse=$reuse defer=$deferDisplay');
       // TODO-058 / BUG-480：嵌套冷层继续挂起到 popupRendered；复用热槽也不能裸奔
@@ -573,8 +587,6 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
       // 白色空 WebView。P1-C：需要 WebView 渲染的结果一律挂起到首条渲染信号再翻出
       // （[_revealPopupAfterRender]，含 macOS 补推与超时后带盖板的兜底）；空结果走
       // Flutter 占位，不靠 WebView。
-      final bool needsWebViewRender = _itemNeedsWebViewRender(item);
-      final bool revealImmediately = reuse || dictionaryResult.entries.isEmpty;
       if (deferDisplay) {
         _deferredPopupItem = item;
         _deferredGeneration = gen;
@@ -582,8 +594,12 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
         _revealPopupAfterRender(item, gen);
       } else if (revealImmediately) {
         _popup.show(item);
+        _popup.endSearchUi();
       } else {
-        _popup.markPendingReveal(item);
+        _popup.markPendingReveal(
+          item,
+          onForcedReveal: () => _popup.endSearchUi(),
+        );
       }
 
       final int highlightCount = lookupHighlightCharCount(
@@ -602,11 +618,16 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
 
       return highlightCount;
     } finally {
-      if (_searchGeneration == gen &&
-          (!deferDisplay || _deferredPopupItem == null) &&
-          _visibleRenderPendingItem == null) {
-        _isSearchingNotifier.value = false;
-        _pendingSelectionRect = null;
+      // lookup 抛错提前离开时复位仍在途的当前条目与占位态；正常挂起等渲染路径
+      // （isSearching 已被 fillResult 清零、revealOnRender=true）保持占位卡直到翻出。
+      if (isCurrent() && item.isSearching) {
+        if (item.isWarmSlot) {
+          _popup.setEntrySearching(item, false);
+        } else {
+          final int idx = _popup.entries.indexOf(item);
+          if (idx >= 0) _popup.dismissAt(idx);
+        }
+        _popup.endSearchUi();
       }
     }
   }
@@ -634,7 +655,7 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
     // 续查是同一个查询扩大上限：带着首查那组来源振假名（与 [searchDictionaryResult]
     // 同一分叉），读音排序才不会在 fillResult 整份替换时丢掉。
     final List<FushiRubySpan> rubySpans = entry.rubySpans;
-    entry.isSearching = true;
+    _popup.setEntrySearching(entry, true);
     try {
       final DictionarySearchResult result = await ref
           .read(dictionaryLookupProvider)
@@ -653,7 +674,7 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
     } finally {
       // fillResult 成功路径已把 isSearching 清 false；失败/提前 return 在此兜底复位。
       if (_popup.entries.contains(entry) && entry.isSearching) {
-        entry.isSearching = false;
+        _popup.setEntrySearching(entry, false);
       }
     }
   }
@@ -685,7 +706,7 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
         await item.webViewKey.webViewState?.currentScrollTop() ?? 0;
     if (!mounted || !_popup.entries.contains(item)) return;
     final String termAtStart = item.searchTerm;
-    item.isSearching = true;
+    _popup.setEntrySearching(item, true);
     try {
       final DictionarySearchResult result = await ref
           .read(dictionaryLookupProvider)
@@ -719,7 +740,7 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
     } finally {
       // navigateInPlace 成功路径已清 isSearching；失败 / 提前 return 在此兜底复位。
       if (_popup.entries.contains(item) && item.isSearching) {
-        item.isSearching = false;
+        _popup.setEntrySearching(item, false);
       }
     }
   }
@@ -759,13 +780,13 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
         _revealPopupAfterRender(item, gen);
       } else {
         _popup.show(item);
+        _popup.endSearchUi();
         // 空结果走 Flutter 占位、不经 WebView，没有 rendered / reveal 两段。
         LookupPerfTrace.current?.finish('empty');
       }
     }
     if (_searchGeneration == gen && _visibleRenderPendingItem == null) {
       _isSearchingNotifier.value = false;
-      _pendingSelectionRect = null;
     }
   }
 
@@ -849,7 +870,10 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
     _visibleRenderPendingItem = item;
     _visibleRenderPendingGeneration = generation;
     _isSearchingNotifier.value = true;
-    _popup.show(item);
+    if (!item.visible) {
+      _popup.show(item);
+    }
+    _popup.endSearchUi();
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted ||
@@ -890,7 +914,6 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
     _visibleRenderPendingItem = null;
     _visibleRenderPendingGeneration = 0;
     _isSearchingNotifier.value = false;
-    _pendingSelectionRect = null;
   }
 
   /// 查词自动发音：解析启用的音频源（[autoReadWordUnified]），优先交给**本次查词
@@ -1044,13 +1067,16 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
         animation: _popupListenable,
         builder: (context, _) {
           final stack = _popup.entries;
-          final searching = _isSearchingNotifier.value;
+          final searching = _popup.isSearchingUi || _isSearchingNotifier.value;
           if (stack.isEmpty && !searching) return const SizedBox.shrink();
           final hasVisiblePopup = _hasVisiblePopup(stack);
           final visibleTopIndex = _lastVisiblePopupIndex(stack);
 
+          final Rect? placeholderRect = _popup.pendingRect;
           final showLoadingPlaceholder =
-              searching && !hasVisiblePopup && _pendingSelectionRect != null;
+              _popup.isSearchingUi &&
+              !hasVisiblePopup &&
+              placeholderRect != null;
 
           return LayoutBuilder(
             builder: (context, constraints) {
@@ -1095,7 +1121,11 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
                       ),
                     ),
                   if (showLoadingPlaceholder)
-                    _buildLoadingPlaceholder(screen, popupTheme),
+                    _buildLoadingPlaceholder(
+                      placeholderRect,
+                      screen,
+                      popupTheme,
+                    ),
                   for (int i = 0; i < stack.length; i++)
                     _buildPopupLayer(
                       stack,
@@ -1122,30 +1152,33 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
     );
   }
 
-  Widget _buildLoadingPlaceholder(Size screen, ThemeData popupTheme) {
+  Widget _buildLoadingPlaceholder(
+    Rect selectionRect,
+    Size screen,
+    ThemeData popupTheme,
+  ) {
     // 加载占位只在「顶层」搜索期出现（嵌套搜索时父弹窗仍 visible，hasVisiblePopup
     // 为真，不显示占位），故按 index 0 取竖排避让。
     final pos = _calculatePopupPosition(
-      _pendingSelectionRect!,
+      selectionRect,
       screen,
       verticalWriting: _layerVerticalWriting(0),
     );
     final ColorScheme effectiveCs = popupTheme.colorScheme;
     final fillColor = appModel.overrideDictionaryColor ?? effectiveCs.surface;
 
-    // 与弹窗层同一落位原语：软键盘弹起时占位卡与弹窗卡一起避让（[KeyboardAvoidingPositioned]）。
-    return KeyboardAvoidingPositioned(
+    // 占位卡实现与 mixin 车道共用 [buildLookupSearchPlaceholder]（单一真相源）：
+    // 统一软键盘避让、对话框让位、入场淡入与实时进度回报（供正式弹窗接续淡入）。
+    return buildLookupSearchPlaceholder(
       // 占位层也要有稳定 key（与弹窗层的 ObjectKey(item) 配套）：barrier 插拔时
       // Stack 里 keyed 子项按 key 匹配，占位/弹窗层不会被按位置错配成对方。
       key: const ValueKey<String>('base-source-popup-loading-placeholder'),
       rect: pos,
       screen: screen,
-      // 查询中：卡壳先铺上，加载指示器（MD3 Expressive 变形 / Apple 菊花 / 墨水屏
-      // 沙漏）150ms 后才露出——快查询只看到卡壳一闪而过、不闪转圈；绝不画「未找到」。
-      child: FushiPopupSurface(
-        color: fillColor,
-        child: FushiDeferredLoading(active: true, color: effectiveCs.primary),
-      ),
+      fillColor: fillColor,
+      indicatorColor: effectiveCs.primary,
+      hiddenByDialog: _popupHidingDialogDepth > 0,
+      controller: _popup,
     );
   }
 
@@ -1157,6 +1190,7 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
     required bool isTop,
   }) {
     final item = stack[index];
+    final int builtSession = item.lookupSession;
     // 真实空结果收成「未找到」空态的高度，否则按内容测量（见 layoutAutoFitHeight）。
     final double emptyHeight =
         kLookupPopupEmptyHeight * appModel.themeNotifier.appUiScale;
@@ -1232,6 +1266,10 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
       // 已制卡动作 / 打开卡片选择）期间把弹窗停靠屏外，否则原生平台视图
       // （WebView2 / Android platform view）盖住 showAppDialog 弹的对话框（层级不对）。
       visible: item.visible && _popupHidingDialogDepth == 0,
+      // 接替已画出的搜索占位卡时，接着占位卡的淡入进度淡完（不从 0 重来、也不跳满）。
+      entranceStartProgress: popupEntranceProgressAfter(
+        item.searchPlaceholderShownFor,
+      ),
       onEntranceSettled: (bool settled) {
         if (!mounted || item.entranceSettled == settled) return;
         setState(() => item.entranceSettled = settled);
@@ -1258,6 +1296,7 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
           result: item.result,
           restoreScrollTop: item.restoreScrollTop,
           lookupSession: item.lookupSession,
+          isSearching: item.isSearching,
           webViewKey: item.webViewKey,
           keepWebViewWarm: item.isWarmSlot,
           // TODO-869：本层有后代弹窗时注入 __hasChildPopup，点卡片本体留白才能关子窗。
@@ -1287,7 +1326,10 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
           // TODO-834：点**某层弹窗本体的空白区**（非内容区）只关该层衍生的后代层，
           // 保留本层 + 祖先（不关母代）。点顶层（无后代）= no-op 栈不变。
           onTapOutside: () => dismissDescendantsOf(index),
-          onRendered: () => _onPopupLayerRendered(index, item),
+          onRendered: () {
+            if (item.lookupSession != builtSession) return;
+            _onPopupLayerRendered(index, item);
+          },
           webViewOverflowHeight: webViewOverflowHeight,
           // 阅读器弹窗此前从不收缩：永远按「最大宽高」偏好铺满（默认约 1000×700），
           // 一个词条 / 空结果也是一大块面板。按 WebView 上报的内容高度收外壳（mixin
@@ -1295,6 +1337,7 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
           onContentMetrics: (double contentHeight, double viewportHeight) {
             if (!mounted ||
                 !_popup.entries.contains(item) ||
+                item.lookupSession != builtSession ||
                 popupBottomDocked ||
                 _popupResizePreview != null) {
               return;
@@ -1689,7 +1732,9 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
   /// 顺序要紧：先 reveal 再回调，使回调里读到的 [topVisiblePopupIndex] 已是新层。
   void _onPopupLayerRendered(int index, DictionaryPopupEntry item) {
     if (!mounted) return;
-    _popup.revealRendered(item);
+    if (_popup.revealRendered(item)) {
+      _popup.endSearchUi();
+    }
     // 阅读器路径先带盖板翻可见（[showDeferredPopup]），revealRendered 不再收尾；
     // 渲染完成即这次查词的终点，在这里收（已收尾时幂等）。
     LookupPerfTrace.current?.finish('revealed');
@@ -1699,7 +1744,6 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
 
   void _dismissPopupAt(int index) {
     _bumpSearchGeneration();
-    _pendingSelectionRect = null;
     _isSearchingNotifier.value = false;
     _deferredPopupItem = null;
     _clearVisibleRenderPending();
@@ -1714,6 +1758,7 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
         _popup.entries.first.webViewKey.webViewState?.clearSelection();
       }
       _popup.dismissAt(0);
+      _popup.endSearchUi();
       appModel.currentMediaSource?.clearCurrentSentence();
       appModel.currentMediaSource?.clearExtraData();
       onAllPopupsDismissed();
@@ -2329,6 +2374,7 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
     }
     _clearVisibleRenderPending();
     _popup.pruneToWarmSlot();
+    _popup.endSearchUi();
   }
 
   bool _hasVisiblePopup(List<DictionaryPopupEntry> stack) {

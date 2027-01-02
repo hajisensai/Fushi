@@ -26,6 +26,25 @@ import 'package:fushi/src/srs/lookup_event_recorder.dart';
 final DictionarySearchResult kPopupSearchingPlaceholderResult =
     DictionarySearchResult(searchTerm: '');
 
+/// 本层是否已结束查询且确认为空结果——唯一允许渲染「未找到」空态的门控。
+///
+/// 以下任意一种情况都绝不能显示「未找到」：
+/// - 查询仍在途（[isSearching] == true）；
+/// - 尚未拿到结果（[result] == null）；
+/// - 结果是空闲 / 搜索期占位单例（[kPopupSearchingPlaceholderResult]）；
+/// - 已有可渲染词条或汉字卡。
+bool isPopupRealEmptyResult({
+  required bool isSearching,
+  required DictionarySearchResult? result,
+}) {
+  if (isSearching ||
+      result == null ||
+      identical(result, kPopupSearchingPlaceholderResult)) {
+    return false;
+  }
+  return result.entries.isEmpty && result.kanjiResults.isEmpty;
+}
+
 /// 宿主注入弹窗页 `window.lookupPending` 的**唯一派生点**（popup.js 只在它为 true 且
 /// 文档可见时，150ms 后插入循环加载动画）。
 ///
@@ -213,15 +232,9 @@ class DictionaryPopupEntry {
   static int _lookupSessionSeq = 0;
 
   /// 查询已结束、且没有任何可渲染结果（无词条也无汉字卡）。与
-  /// `DictionaryPopupLayer` 画「未找到」的判据同口径：搜索期占位单例不算空。
-  bool get isRealEmptyResult {
-    final DictionarySearchResult? r = result;
-    return !isSearching &&
-        r != null &&
-        !identical(r, kPopupSearchingPlaceholderResult) &&
-        r.entries.isEmpty &&
-        r.kanjiResults.isEmpty;
-  }
+  /// `DictionaryPopupLayer` 画「未找到」的判据走同一个 [isPopupRealEmptyResult]。
+  bool get isRealEmptyResult =>
+      isPopupRealEmptyResult(isSearching: isSearching, result: result);
 
   /// 宿主排版用的外壳高度：真实空结果收成 [emptyHeight]（「未找到」占位不需要
   /// 一整块最大高度的面板，且这条路径没有 WebView 内容测量可依），否则按
@@ -656,17 +669,32 @@ class DictionaryPopupController extends ChangeNotifier {
   /// 判定，见 [DictionaryPopupEntry.searchPlaceholderShownFor]）。读原始字段而非派生的
   /// [pendingRect]：空结果路径先 [fillResult] 清掉 `isSearching` 再 [show]，那一刻
   /// 派生值已落 false，可占位卡要到这次重建才撤。
+  ///
+  /// 优先采用占位卡 [_PopupEntranceFade] 经 [noteSearchPlaceholderElapsed] 实时回报的
+  /// 动画时钟进度（与 Flutter Ticker 严格同源，既消除根 Overlay 晚一帧 / 掉帧引起的墙钟
+  /// 漂移，也让组件测试在假时钟下精确接续淡入）；无挂载占位卡（纯逻辑单测）时回落
+  /// 墙钟 [_searchUiClock]。
   Duration? _searchPlaceholderElapsedFor(DictionaryPopupEntry e) =>
       identical(_searchTarget, e) && _pendingRectRaw != null
-      ? _searchUiClock.elapsed
+      ? (_searchPlaceholderLiveElapsed ?? _searchUiClock.elapsed)
       : null;
 
   /// [beginSearchUi] 起表：占位卡（及其入场淡入）从那一刻开始画。
   final Stopwatch _searchUiClock = Stopwatch();
 
+  /// 占位卡当前入场淡入的实际已走时长（由 `buildLookupSearchPlaceholder` 实时写入）。
+  Duration? _searchPlaceholderLiveElapsed;
+
+  /// 由共享搜索占位卡的淡入动画每帧回报当前已走时长；不触发 [notifyListeners]。
+  void noteSearchPlaceholderElapsed(Duration elapsed) {
+    if (_searchTarget == null || _pendingRectRaw == null) return;
+    _searchPlaceholderLiveElapsed = elapsed;
+  }
+
   void beginSearchUi(Rect rect, DictionaryPopupEntry target) {
     _searchTarget = target;
     _pendingRectRaw = rect;
+    _searchPlaceholderLiveElapsed = null;
     _searchUiClock
       ..reset()
       ..start();
@@ -677,6 +705,7 @@ class DictionaryPopupController extends ChangeNotifier {
     if (_searchTarget == null && _pendingRectRaw == null) return;
     _searchTarget = null;
     _pendingRectRaw = null;
+    _searchPlaceholderLiveElapsed = null;
     notifyListeners();
   }
 
@@ -910,11 +939,24 @@ class DictionaryPopupController extends ChangeNotifier {
     _notifyLookupStackDepth();
   }
 
+  /// 更新 [e] 的在途搜索标记并通知监听者（原地跳转 / 词块换词等不经 [beginTop] 的
+  /// 查询路径走此入口，保证搜索未完成时 UI 立即离开旧空态，绝不在搜索期继续显示「未找到」）。
+  void setEntrySearching(DictionaryPopupEntry e, bool searching) {
+    if (!_entries.contains(e) || e.isSearching == searching) return;
+    e.isSearching = searching;
+    notifyListeners();
+  }
+
   /// 把结果填进 [e]（不改 visible），供「就绪才显示」与「延迟显示」两条路径。
+  ///
+  /// [pendingReveal] 为 true 时在同一次通知里把 [DictionaryPopupEntry.revealOnRender]
+  /// 置真并保持隐藏：防止 [fillResult] 先把 `isSearching` 置假、`markPendingReveal`
+  /// 尚未执行之间 [isSearchingUi] 短暂跌回 false 导致占位卡闪烁。
   void fillResult(
     DictionaryPopupEntry e, {
     required DictionarySearchResult? result,
     required bool allLoaded,
+    bool pendingReveal = false,
   }) {
     e
       ..result = result
@@ -923,6 +965,10 @@ class DictionaryPopupController extends ChangeNotifier {
       // 新结果 / load-more 都从当前滚动位出发；只有历史页回退才带恢复位
       //（[goBack] / [goForward] 自己设）。
       ..restoreScrollTop = null;
+    if (pendingReveal) {
+      e.visible = false;
+      e.revealOnRender = true;
+    }
     notifyListeners();
   }
 

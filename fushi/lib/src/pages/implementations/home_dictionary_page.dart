@@ -2886,6 +2886,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
           rect: _popup.pendingRect!,
           screen: screen,
           verticalWriting: _popup.pendingVerticalWriting,
+          controller: _popup,
         ),
       for (int i = 0; i < _popup.entries.length; i++)
         _buildNestedPopupLayer(i, screen),
