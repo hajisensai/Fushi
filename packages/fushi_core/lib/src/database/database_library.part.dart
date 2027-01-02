@@ -1055,11 +1055,13 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
 
   /// 全部合集，按 sortOrder 升序、id 升序（卡片列表稳定排序，同 [getAllSeries] 范式）。
   Future<List<MediaCollectionRow>> getAllMediaCollections() =>
-      (select(mediaCollections)..orderBy([
-            (t) => OrderingTerm(expression: t.sortOrder),
-            (t) => OrderingTerm(expression: t.id),
-          ]))
-          .get();
+      (this as FushiDatabase)._runReadOnlySelect(
+        select(mediaCollections)..orderBy([
+          (t) => OrderingTerm(expression: t.sortOrder),
+          (t) => OrderingTerm(expression: t.id),
+        ]),
+        mediaCollections,
+      );
 
   /// 「加入合集」候选：只列与条目 ([kind], [entryKey]) **同一库页域**的合集
   /// （[CollectionShelfDomain]：书架 / 漫画库 / 视频库 / 游戏库），排序同
@@ -1894,13 +1896,15 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
   /// collectionId 的行连续且组内有序，调用方按
   /// [MediaCollectionItemRow.collectionId] 分组即等价于逐合集查。
   Future<List<MediaCollectionItemRow>> getAllCollectionItems() =>
-      (select(mediaCollectionItems)..orderBy([
-            (t) => OrderingTerm(expression: t.collectionId),
-            (t) => OrderingTerm(expression: t.sortIndex),
-            (t) => OrderingTerm(expression: t.entryKey),
-            (t) => OrderingTerm(expression: t.mediaType),
-          ]))
-          .get();
+      (this as FushiDatabase)._runReadOnlySelect(
+        select(mediaCollectionItems)..orderBy([
+          (t) => OrderingTerm(expression: t.collectionId),
+          (t) => OrderingTerm(expression: t.sortIndex),
+          (t) => OrderingTerm(expression: t.entryKey),
+          (t) => OrderingTerm(expression: t.mediaType),
+        ]),
+        mediaCollectionItems,
+      );
 
   /// 只取 [kinds] 这几种条目的合集成员行，排序同 [getAllCollectionItems]。书架 /
   /// 游戏页按自己的条目种类分组用，不读别的种类（媒体服务器镜像的播放列表成员
