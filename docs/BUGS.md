@@ -46,10 +46,13 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 6060 条。点号进各自文件。
+> 共 6063 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-7095](bugs/BUG-7095-ci-red-watch-wakes-for-develop-red.md) | ✅ | ✅ | develop 自己的红也会叫醒 PR 会话 |
+| [BUG-7094](bugs/BUG-7094-rerun-waits-for-paused-node.md) | ✅ | ✅ | 复验红测试时等一台已暂停的机器，白等 10 分钟 |
+| [BUG-7093](bugs/BUG-7093-sched-generation-collision.md) | ✅ | ✅ | 两条改调度器的 PR 总会取到同一个代数 |
 | [BUG-7092](bugs/BUG-7092-manga-ai-ocr-text-loses-glyph-anchors.md) | ✅ | ✅ | manga-ai-ocr-text-loses-glyph-anchors |
 | [BUG-7091](bugs/BUG-7091-popup-head-meta-inline-flip.md) | ✅ | ✅ | 查词弹窗在某些宽度下一直抖：词条头第二行在第一行里外来回翻 |
 | [BUG-7090](bugs/BUG-7090-windows-hdr-off-screen-stale.md) | ✅ | ✅ | Windows：关掉 HDR 输出（退出播放页）后画面停住，程序仍在正常运行 |
