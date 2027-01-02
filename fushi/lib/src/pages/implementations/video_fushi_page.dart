@@ -561,6 +561,7 @@ import 'package:fushi/src/prefs/app_pref_keys.dart'
 import 'package:fushi/src/media/video/video_thumbnail_preview_controller.dart';
 import 'package:fushi/src/media/video/video_thumbnail_preview_overlay.dart';
 import 'package:fushi/src/media/video/video_episode_axis_source.dart';
+import 'package:fushi/src/media/video/video_unattended_open_gate.dart';
 import 'package:fushi/src/media/video/video_watch_tracker.dart';
 import 'package:fushi/src/media/video/remote_video_resume.dart';
 import 'package:fushi/src/media/video/subtitle/remote_online_subtitle_search.dart';
@@ -1172,6 +1173,7 @@ class VideoFushiPage extends ConsumerStatefulWidget {
   const VideoFushiPage({
     required this.bookUid,
     required this.repo,
+    this.unattended = false,
     this.playlistCollectionId,
     this.youtubePlaylistId,
     this.initialEpisodeIntent = EpisodeStartIntent.initialOpen,
@@ -1227,6 +1229,7 @@ class VideoFushiPage extends ConsumerStatefulWidget {
        webHosting = null,
        remoteDisc = null,
        subtitleGenerateLaunch = null,
+       unattended = false,
        playlistCollectionId = null,
        youtubePlaylistId = null,
        initialEpisodeIntent = EpisodeStartIntent.initialOpen;
@@ -1325,6 +1328,10 @@ class VideoFushiPage extends ConsumerStatefulWidget {
   /// 的首选语言。null = 普通打开。只给这一页，换集换出去的新页不带。
   final VideoSubtitleGenerateLaunch? subtitleGenerateLaunch;
 
+  /// 由程序（`fushi_cli library open` / AI 助手）打开，不是用户点开的：播起来之前不算观看，
+  /// 不写断点、最近播放与观看时长（[VideoUnattendedOpenGate]）。
+  final bool unattended;
+
   /// 打开视频播放页的**唯一入口**：在路由层用 [FushiAppUiScaleNeutralizer] 把整页中和
   /// （与阅读器 [ReaderFushiSource.buildLaunchPage] 同范式）。
   ///
@@ -1355,6 +1362,7 @@ class VideoFushiPage extends ConsumerStatefulWidget {
     WebMineReturnState? webReturnState,
     WebVideoHosting? webHosting,
     VideoSubtitleGenerateLaunch? subtitleGenerateLaunch,
+    bool unattended = false,
   }) => FushiAppUiScaleNeutralizer(
     child: VideoFushiPage(
       bookUid: bookUid,
@@ -1378,6 +1386,7 @@ class VideoFushiPage extends ConsumerStatefulWidget {
       webReturnState: webReturnState,
       webHosting: webHosting,
       subtitleGenerateLaunch: subtitleGenerateLaunch,
+      unattended: unattended,
     ),
   );
 
@@ -3653,6 +3662,21 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       _controller?.isBlurayNavigationSession == true &&
       (_controller!.discMenuActive || !_controller!.discTitleReady);
   SourceReviewSession? _sourceReviewSession;
+
+  /// 程序（CLI / AI 助手）打开的页：真正播起来之前不记观看（[VideoUnattendedOpenGate]）。
+  late final VideoUnattendedOpenGate _unattendedOpen = VideoUnattendedOpenGate(
+    unattended: widget.unattended,
+  );
+
+  /// 位置走到 [posMs] 的这一拍该不该拦下；就在这一拍转正时把观看采集器补建起来。
+  bool _unattendedOpenBlocks(int posMs) {
+    final VideoPlayerController? controller = _controller;
+    if (_unattendedOpen.observe(posMs) && mounted && controller != null) {
+      _ensureWatchTracker(controller, _title ?? '');
+    }
+    return _unattendedOpen.pending;
+  }
+
   bool _reviewContinued = false;
   bool _sourceReviewPlayPending = false;
   bool _disposedDuringSourceReview = false;
@@ -8885,7 +8909,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// the watch coverage ledger, completion callbacks, or study clock.
   void _ensureWatchTracker(VideoPlayerController controller, String title) {
     if (_sourceReviewActive || _discLearningBlocked) return;
-    // 动态与观看统计同一个身份点；回看与原盘菜单在上一行就拒了（两者都不报动态：回看态
+    if (_unattendedOpen.pending) return;
+    // 动态与观看统计同一个身份点；回看与原盘菜单在上面就拒了（两者都不报动态：回看态
     // 只会从开页起、到「继续观看」止，进原盘菜单时 [_presence] 已随采集器一起清掉）。
     _syncVideoPresence(controller, title);
     // 每次 load 按当前身份建 / 复用观看统计采集器（换片复用同一 controller 实例）。
@@ -9301,6 +9326,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     int? durationMs,
   }) {
     if (_sourceReviewActive) return Future<int?>.value();
+    if (_unattendedOpenBlocks(posMs)) return Future<int?>.value();
     return VideoProgressStore.of(appModel.database).record(
       key,
       posMs,

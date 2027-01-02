@@ -397,6 +397,8 @@ extension _VideoEpisode on _VideoFushiPageState {
           // cehHSgF04K：沉浸锁定随集常驻（手动换集与自动连播同一条路径）。
           initialImmersiveLocked: _immersiveLocked.value,
           sourceReviewSession: _sourceReviewSession,
+          // 程序打开后没看就换集 / 被连播带走：新的一集同样还不算观看。
+          unattended: _unattendedOpen.pending,
         ),
       );
       if (plan.mode == EpisodeSwitchMode.replace) {

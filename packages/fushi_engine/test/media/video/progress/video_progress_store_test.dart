@@ -177,6 +177,40 @@ void main() {
       );
     });
 
+    test('播放头没动过的 flush 不算又看了一次：戳与播放时刻不动', () async {
+      await store.record(key, 4000, source: VideoProgressSource.localPlayback);
+      now = 9000000;
+      expect(
+        await store.record(
+          key,
+          4000,
+          source: VideoProgressSource.localPlayback,
+          durationMs: 60000,
+        ),
+        1000000,
+        reason: '返回库里这条断点的戳，上报给对端的与本机一致',
+      );
+      final VideoProgress p = await store.read(key);
+      expect(p.position, (positionMs: 4000, updatedAtMs: 1000000));
+      expect(p.playedAt, 1000000);
+      expect(p.durationMs, 60000, reason: '片长是文件事实，照补');
+
+      expect(
+        await store.record(
+          key,
+          4001,
+          source: VideoProgressSource.localPlayback,
+        ),
+        9000000,
+      );
+      expect((await store.read(key)).playedAt, 9000000);
+    });
+
+    test('停在片头、从没播过的条目第一次写照记', () async {
+      await store.record(key, 0, source: VideoProgressSource.localPlayback);
+      expect((await store.read(key)).playedAt, now);
+    });
+
     test('第一次看完记时刻，重看不覆盖', () async {
       await store.markCompleted('v1', at: 500);
       await store.markCompleted('v1', at: 900);

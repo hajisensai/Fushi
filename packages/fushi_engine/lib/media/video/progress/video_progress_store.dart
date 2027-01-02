@@ -274,6 +274,10 @@ class VideoProgressStore {
   /// 表级通知一次。返回这一拍落库的戳：调用方把同一拍上报给对端时用它，本机断点与上报
   /// 的戳一致。没落库的一拍返回 null——被门槛挡下，或在途期间被后一拍顶替（顶替它的那
   /// 一拍自己落库、自己返回戳并上报，不会把从没落库的 (位置, 戳) 报给对端）。
+  ///
+  /// 播放头没动过的一拍（暂停着的页面切后台 / 退出时的 flush）不是一次观看：断点与
+  /// 播放时刻保持原样，返回库里已有的戳。否则退出 app 会把每个停着的播放页都盖成
+  /// 「刚刚看过」，合集续播锚点随之跳走。
   Future<int?> record(
     VideoProgressKey key,
     int positionMs, {
@@ -291,7 +295,7 @@ class VideoProgressStore {
     );
     _pending[key]?.superseded = true;
     _pending[key] = write;
-    return _drain(key).then((_) => write.superseded ? null : write.at);
+    return _drain(key).then((_) => write.superseded ? null : write.landedAt);
   }
 
   /// 等 [key]（不给则全部条目）在途与待写的播放写入落库。
@@ -324,15 +328,30 @@ class VideoProgressStore {
   Future<void> _writePlayback(VideoProgressKey key, _PendingWrite w) =>
       _db.transaction(() async {
         final VideoProgressRow? held = await _row(key);
+        final Value<int?> duration =
+            w.durationMs == null || held?.durationMs == w.durationMs
+            ? const Value<int?>.absent()
+            : Value<int?>(w.durationMs);
+        if (held != null &&
+            held.playedAt != null &&
+            held.positionAt > 0 &&
+            held.positionMs == w.positionMs) {
+          w.landedAt = held.positionAt;
+          if (duration.present) {
+            await _upsert(
+              key,
+              VideoProgressRecordsCompanion(durationMs: duration),
+            );
+          }
+          return;
+        }
         await _upsert(
           key,
           VideoProgressRecordsCompanion(
             positionMs: Value<int>(w.positionMs),
             positionAt: Value<int>(w.at),
             playedAt: Value<int?>(w.at),
-            durationMs: w.durationMs == null || held?.durationMs == w.durationMs
-                ? const Value<int?>.absent()
-                : Value<int?>(w.durationMs),
+            durationMs: duration,
           ),
         );
       });
@@ -692,4 +711,7 @@ final class _PendingWrite {
 
   /// 还在待写时被同一条目的后一拍顶替：这一拍不会落库。
   bool superseded = false;
+
+  /// 落库后库里这条断点的戳：真写了 = [at]；播放头没动、沿用原记录 = 原来那个戳。
+  late int landedAt = at;
 }
