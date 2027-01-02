@@ -2,8 +2,8 @@
 // 弹窗只有一排按钮：词条头第一行 = [后退] 词头 读音 发音 … 常驻按钮 制卡 ⋯ 关闭。它自己就是顶栏，
 // 吸在滚动区顶上（popup.css position:sticky），宿主不再另画一条。
 //   · 每个词条的头都露出自己的整排按钮，按钮留在自己的 .entry 里，作用于哪个词条是结构保证的。
-//     后退 / 关闭管的是整个弹窗，只画在正在看的那个词条（.is-active）上；别的词条给关闭留着空位，
-//     各词条的按钮上下对齐，换到哪个词条都不挪。
+//     后退 / 关闭管的是整个弹窗，只画在正在看的那个词条（.is-active）上；别的词条不给关闭留空位，
+//     按钮贴着右缘，滚到它时让出一格（.is-taking-over）。放得下什么仍按「有关闭」算，交接不改排布。
 //   · 吸住时挂 .is-stuck：词头变小、读音跟在后面。第一行高度恒定（--fushi-head-height），第二行
 //     （.entry-header-meta）是它下面的普通内容、随正文滚走，所以收缩不改布局高度、不会跳动。
 //   · 按钮三档（常驻 / 更多 / 隐藏）由宿主注入的 window.__fushiHeaderButtons 定；「更多」与放不下的
@@ -16,6 +16,10 @@
 const FUSHI_HEAD_DEFAULT_PINNED = ['favorite'];
 // 固定显示、不分档的槽位。
 const FUSHI_HEAD_FIXED_SLOTS = ['audio', 'mine'];
+// 一行挤时词头先缩到这个字号（与吸住后同大），还放不下才把常驻按钮收走。
+const FUSHI_HEADWORD_COMPACT_PX = 20;
+// 吸住后词头旁边至少剩这么宽才露出读音（间距 + 两个 13px 假名）。
+const FUSHI_HEAD_READING_MIN_PX = 34;
 // 宿主没注入文案时的兜底（浏览器扩展由 i18n.js 装同名表）。
 const FUSHI_HEAD_LABELS = {
     favorite: 'Favorite', srs: 'Review status', openAnki: 'Open in Anki', copySentence: 'Copy sentence',
@@ -115,7 +119,7 @@ function fushiAssembleEntryHead(header, parts) {
     const group = el('div', { className: 'header-buttons' });
     const head = {
         audio: parts.audio || null, slots: parts.slots, group, hostNodes: new Map(), signature: null,
-        back: null, close: null, overflow: null, meta: null, metaInline: false, restWidth: 0,
+        back: null, close: null, overflow: null, meta: null, metaInline: false, restWidth: 0, compact: 1,
         more: __fushiHeadControl('more', 'navMore', () => __fushiToggleMoreMenu(header)),
     };
     head.more.setAttribute('aria-haspopup', 'dialog');
@@ -276,6 +280,7 @@ function __fushiMeasureEntryHead(header) {
         // 折回没缩过字号时的宽；缩过之后取整有零点几 px 的出入，差得不多就沿用旧值，免得来回重排。
         const rest = headword.scrollWidth / __fushiHeadwordScale(headword);
         if (!head.restWidth || Math.abs(rest - head.restWidth) > head.restWidth * 0.03) head.restWidth = rest;
+        head.compact = Math.min(1, FUSHI_HEADWORD_COMPACT_PX / (__fushiHeadwordBaseSize(headword) || FUSHI_HEADWORD_COMPACT_PX));
     }
     const natural = headword ? head.restWidth : 0;
     const w = (node, g) => (node && node.parentNode && !node.classList.contains('fushi-user-hidden')
@@ -292,7 +297,7 @@ function __fushiMeasureEntryHead(header) {
     const mainMargin = mainStyle ? px(mainStyle.marginLeft) + px(mainStyle.marginRight) : 0;
     const fixed = gap + mainMargin - groupGap + w(head.back, gap) + w(head.audio, gap) + w(mine, groupGap) + w(head.close, groupGap);
     const moreWidth = w(head.more, groupGap);
-    const reserve = Math.min(natural, Math.max(96, row * 0.42));
+    const reserve = Math.min(natural * head.compact, Math.max(96, row * 0.42));
     const fits = (budget) => {
         const parked = [];
         let left = budget;
@@ -316,7 +321,9 @@ function __fushiMeasureEntryHead(header) {
     // 词头放不下就缩字号（下限在 .expression 的样式里），到下限还放不下才横滚。
     const room = Math.max(0, plan.left + reserve);
     const fit = natural > room ? Math.floor((room / natural) * 50) / 50 : 1;
-    return { header, head, headword, parked: new Set(plan.parked), pinned: optional, wrap, more, inline, fit };
+    return { header, head, headword, parked: new Set(plan.parked), pinned: optional, wrap, more, inline, fit,
+        stuckFit: Math.min(1, fit / head.compact),
+        tight: room - natural * Math.min(head.compact, fit) < FUSHI_HEAD_READING_MIN_PX };
 }
 
 // 放不下的常驻按钮挪进第二排 / 挪回第一行；第二排空了就摘掉。只搬位置变了的，焦点不丢。
@@ -334,13 +341,16 @@ function __fushiSyncHeadOverflow(header, head, wrapped) {
     else if (header.nextSibling !== row) header.parentNode.insertBefore(row, header.nextSibling);
 }
 
+function __fushiHeadwordBaseSize(headword) {
+    return parseFloat(getComputedStyle(headword).getPropertyValue('--fushi-headword-size')) || 0;
+}
+
 // 词头此刻的字号相对它本来字号（--fushi-headword-size）的倍数。
 function __fushiHeadwordScale(headword) {
     const expression = headword.querySelector('.expression');
     if (!expression) return 1;
-    const cs = getComputedStyle(expression);
-    const base = parseFloat(cs.getPropertyValue('--fushi-headword-size'));
-    const now = parseFloat(cs.fontSize);
+    const base = __fushiHeadwordBaseSize(headword);
+    const now = parseFloat(getComputedStyle(expression).fontSize);
     return base > 0 && now > 0 ? now / base : 1;
 }
 
@@ -368,10 +378,15 @@ function __fushiHeadMetaWidth(meta) {
 function __fushiLayoutEntryHeads(headers) {
     const plans = [];
     headers.forEach((header) => { const p = __fushiMeasureEntryHead(header); if (p) plans.push(p); });
-    for (const { header, head, headword, parked, pinned, wrap, more, inline, fit } of plans) {
+    for (const { header, head, headword, parked, pinned, wrap, more, inline, fit, stuckFit, tight } of plans) {
+        header.classList.toggle('is-tight', tight);
         if (headword && fit !== (head.fit || 1)) {
             head.fit = fit;
             headword.style.setProperty('--fushi-headword-fit', String(fit));
+        }
+        if (headword && stuckFit !== head.stuckFit) {
+            head.stuckFit = stuckFit;
+            headword.style.setProperty('--fushi-headword-stuck-fit', String(stuckFit));
         }
         for (const node of pinned) node.classList.toggle('is-parked', !wrap && parked.has(node));
         head.more.classList.toggle('is-unavailable', !more);
@@ -469,6 +484,7 @@ function __fushiUpdateEntryHeads() {
         const on = i === active;
         if (header.classList.contains('is-active') !== on) {
             header.classList.toggle('is-active', on);
+            header.classList.toggle('is-taking-over', on && !!header.__fushiHead.close);
             if (!on && __fushiMoreMenu && __fushiMoreMenu.header === header) __fushiCloseMoreMenu();
         }
         if (wasStuck !== (stuck[i] === true)) {
