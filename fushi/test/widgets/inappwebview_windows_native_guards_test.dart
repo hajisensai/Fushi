@@ -795,6 +795,10 @@ void main() {
   });
 
   group('forwarded mouse events carry keyboard modifiers (#6277)', () {
+    String readPkg(String relative) => File(
+      '../packages/flutter_inappwebview_windows/windows/$relative',
+    ).readAsStringSync();
+
     test('every SendMouseInput ORs the per-event modifiers', () {
       final String src = readPkg('in_app_webview/in_app_webview.cpp');
       for (final String fn in <String>[
