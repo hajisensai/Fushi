@@ -4747,12 +4747,15 @@ window.__fushiInstallHoverLookup = function() {
     // 选区脚本未就绪：退回宿主转发链，行为与旧实现一致。
     window.fushiBridge.emit('onShiftHover', x, y);
   }
+  // 内容变了只复位去重锚，**不**取消排在下一帧的查词：它记的是视口坐标，鼠标还在那里，
+  // 到时查到的就是新内容。同一帧里 scroll 先于 rAF 派发，在这里取消就等于「只要还在滚，
+  // 按什么都不查」。取消只属于鼠标离开 / 失焦。
   function _fushiResetHoverAnchor() {
     _shiftHoverLastX = -1; _shiftHoverLastY = -1;
-    _fushiHoverLookupPending = false;
   }
   function _fushiForgetHoverPointer() {
     _hoverPointerX = -1; _hoverPointerY = -1;
+    _fushiHoverLookupPending = false;
     _fushiResetHoverAnchor();
   }
   function _fushiTriggerHoverLookup() {

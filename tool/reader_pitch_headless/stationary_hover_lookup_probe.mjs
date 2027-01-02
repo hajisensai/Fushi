@@ -138,6 +138,15 @@ try {
     await shift();
     assert.deepEqual(await lookups(), b, `${mode}: same word again after the popup closed`);
 
+    // 滚轮刚拨、页面还在滚就按：不等停稳也要查到。
+    if (mode === 'continuous') {
+      await driver.send('Input.dispatchMouseEvent', {
+        type: 'mouseWheel', ...AT, deltaX: 0, deltaY: 330,
+      });
+      await shift();
+      assert.ok((await lookups()).length >= 1, `${mode}: Shift while still scrolling`);
+    }
+
     console.log(`PASS ${mode}: ${first} -> ${second}` +
       ` (mousemove after content change: ${silent ? 'none' : 'synthesized by Chrome'})`);
   }

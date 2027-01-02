@@ -366,6 +366,21 @@ async function testContinuousMode() {
   h.flushFrames();
   assert.equal(h.calls.select.length, 3, 'DOM scroll event resets only the dedup anchor');
   await h.ack();
+
+  // 还在滚：查词已入队，同一帧里 scroll 先于 rAF 到。照样查一次，不许丢。
+  h.fireDoc('scroll', {});
+  h.keydown('Shift');
+  h.fireDoc('scroll', {});
+  h.flushFrames();
+  assert.equal(h.calls.select.length, 4, 'a lookup queued while scrolling survives the scroll');
+  await h.ack();
+
+  // 鼠标离开才取消已入队的查词。
+  h.fireDoc('scroll', {});
+  h.keydown('Shift');
+  h.fireDoc('mouseleave', {});
+  h.flushFrames();
+  assert.equal(h.calls.select.length, 4, 'leaving the page cancels the queued lookup');
 }
 
 async function testVisualNovelMode() {
@@ -422,16 +437,14 @@ async function testVisualNovelMode() {
   await h.ack();
 }
 
-async function testViewportChangeCancelsQueuedLookup() {
-  // 10) 翻页 / 滚动取消还没发出的那次悬停查词（它是冲着旧内容去的），位置照留。
+async function testViewportChangeKeepsQueuedLookup() {
+  // 10) 翻页 / 滚动时那次悬停查词还没发出：它记的是视口坐标，鼠标还在那里，照常查新内容。
   const h = createDocAndWindow();
   h.move(110, 90, { shiftKey: true });
   h.win.__fushiResetHoverAnchor();
   h.flushFrames();
-  assert.equal(h.calls.select.length, 0, 'queued lookup is dropped with the old content');
-  h.keydown('Shift');
-  h.flushFrames();
-  assert.equal(h.calls.select.length, 1);
+  assert.deepEqual(h.calls.select, [[110, 90, 400, true]],
+    'a queued lookup survives the content change');
 }
 
 async function testPopupSession() {
@@ -475,7 +488,7 @@ async function testPopupSession() {
   await testPaginatedMode();
   await testContinuousMode();
   await testVisualNovelMode();
-  await testViewportChangeCancelsQueuedLookup();
+  await testViewportChangeKeepsQueuedLookup();
   await testPopupSession();
   console.log('OK 11 reader stationary hover scenarios (paginated/continuous/vn)');
 })().catch((err) => {
