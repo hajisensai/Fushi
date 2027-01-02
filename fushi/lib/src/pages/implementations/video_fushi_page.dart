@@ -3144,7 +3144,11 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
 
   /// 全局发出的提示（制卡链的自动重排失败、后台制卡结果……，它们不知道视频页在前台）由本页
   /// 接管、落左上角 OSD（BUG-931）。前台判据（本页是当前最顶层路由；查词弹窗在本页自己的
-  /// 嵌套 navigator 里，不算盖住）在 [MineNoticeHostState] 里。
+  /// 嵌套 navigator 里，不算盖住）在 [MineNoticeHostState] 里；全屏期间 OSD 画在全屏路由里，
+  /// 前台与否看那条路由。
+  @override
+  ModalRoute<Object?>? get mineNoticeSurfaceRoute => _videoFullscreenRoute;
+
   @override
   void showHostedMineNotice(MineNotice notice) => _showMineOsd(
     notice.message,

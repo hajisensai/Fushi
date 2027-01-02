@@ -177,7 +177,7 @@ abstract final class FushiToast {
 
   /// 收起 [term] 还挂着的「制卡中」；没有就什么都不做。
   static void dismissPendingMine(String term) {
-    MineNoticeHost.foreground?.dismissPending(term);
+    MineNoticeHost.dismissPendingEverywhere(term);
     _mineNotices.dismissPending(term);
   }
 
