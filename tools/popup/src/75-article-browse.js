@@ -313,7 +313,7 @@ function __fushiArticleRevealRight(rightX) {
     const scroller = __fushiArticleScroller();
     if (!scroller || !Number.isFinite(rightX)) return;
     scroller.scrollBy({
-        left: (rightX - scroller.getBoundingClientRect().right) / __fushiElementScale(scroller),
+        left: (rightX - __fushiClientRect(scroller).right) / __fushiElementScale(scroller),
         behavior: 'auto',
     });
 }
@@ -322,7 +322,7 @@ function __fushiArticleRevealRight(rightX) {
 function __fushiArticleRevealElement(element) {
     const state = __fushiArticleState();
     if (!state || !state.vertical || !element) return false;
-    __fushiArticleRevealRight(element.getBoundingClientRect().right);
+    __fushiArticleRevealRight(__fushiClientRect(element).right);
     return true;
 }
 

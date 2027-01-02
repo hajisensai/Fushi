@@ -1080,17 +1080,17 @@ Future<GateVerdict> runBrowserExtensionGate({
       return GateVerdict.fail('mirror check exit ${mirror.exitCode}');
     }
     final String extension = '$workdir/tools/browser-extension';
-    final List<String> suites =
-        Directory(extension)
+    List<String> suitesIn(String dir, String suffix) =>
+        Directory(dir)
             .listSync()
             .whereType<File>()
             .map((File f) => f.uri.pathSegments.last)
-            .where((String n) => n.endsWith('.test.js'))
+            .where((String n) => n.endsWith(suffix))
             .toList()
           ..sort();
     final _Ran tests = await run(
       'node',
-      <String>['--test', ...suites],
+      <String>['--test', ...suitesIn(extension, '.test.js')],
       extension,
       env,
     );
@@ -1098,7 +1098,11 @@ Future<GateVerdict> runBrowserExtensionGate({
     if (!v.ok) return v;
     final _Ran popup = await run(
       'node',
-      <String>['--test', 'tools/popup/build-popup.test.mjs'],
+      <String>[
+        '--test',
+        for (final String name in suitesIn('$workdir/tools/popup', '.test.mjs'))
+          'tools/popup/$name',
+      ],
       workdir,
       env,
     );

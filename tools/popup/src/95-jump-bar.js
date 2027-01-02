@@ -668,8 +668,8 @@ function __fushiRailTip(rail, button) {
     }
     if (rail.tip.parentNode !== parent) parent.appendChild(rail.tip);
     rail.tip.textContent = text;
-    const at = button.getBoundingClientRect();
-    const own = rail.host.getBoundingClientRect();
+    const at = __fushiClientRect(button);
+    const own = __fushiClientRect(rail.host);
     const s = rail.tip.style;
     s.left = s.right = s.top = s.bottom = 'auto';
     const side = rail.box ? rail.box.side : 'right';
@@ -698,9 +698,9 @@ function __fushiRailTip(rail, button) {
 function __fushiRailAnchor(rail, button, tall) {
     if (rail !== __fushiNavOuter) return button;
     const rect = () => {
-        const at = button.getBoundingClientRect();
+        const at = __fushiClientRect(button);
         const card = __fushiNavCtx.card;
-        const own = rail.host.getBoundingClientRect();
+        const own = __fushiClientRect(rail.host);
         // 弹窗在 iframe 里时，坐标从外层文档换算到弹窗里。
         const foreign = rail.host.ownerDocument !== document;
         const dx = foreign ? rail.box.left - card.left - own.left : 0;

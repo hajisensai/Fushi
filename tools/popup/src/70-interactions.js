@@ -613,14 +613,15 @@ if (typeof document !== 'undefined' && typeof document.addEventListener === 'fun
 }
 
 // 把 element 内纵坐标 offsetY 处滚到它所在滚动容器的可视区顶端。弹窗的滚动容器因宿主而异
-// （app 内是文档本身，扩展里是 shadow root 下的内层容器），所以沿祖先找第一个真能滚的。
+// （app 内是文档本身，扩展里是 shadow 宿主元素自己），所以沿祖先（跨过 shadow 边界）找第一个真能滚的。
 function scrollPopupToElementOffset(element, offsetY) {
-    let container = element.parentElement;
+    const parentOf = (node) => node.parentElement || (node.parentNode && node.parentNode.host) || null;
+    let container = parentOf(element);
     while (container && container !== document.body && container !== document.documentElement) {
         const overflowY = getComputedStyle(container).overflowY;
         if ((overflowY === 'auto' || overflowY === 'scroll') &&
             container.scrollHeight > container.clientHeight) break;
-        container = container.parentElement;
+        container = parentOf(container);
     }
     const scroller = container && container !== document.body && container !== document.documentElement
         ? container : (document.scrollingElement || document.documentElement);
@@ -628,11 +629,11 @@ function scrollPopupToElementOffset(element, offsetY) {
     const viewportTop = scroller === __fushiPopupScroller()
         ? __fushiStickyLine()
         : (scroller === (document.scrollingElement || document.documentElement)
-            ? 0 : scroller.getBoundingClientRect().top);
+            ? 0 : __fushiClientRect(scroller).top);
     __fushiBeginReadingJump();
     // offsetY 是 element 自己的 px，滚动量是滚动容器自己的 px；两边都可能带缩放。
     const onDocument = scroller === (document.scrollingElement || document.documentElement);
-    const delta = element.getBoundingClientRect().top + offsetY * __fushiElementScale(element) - viewportTop;
+    const delta = __fushiClientRect(element).top + offsetY * __fushiElementScale(element) - viewportTop;
     scroller.scrollTop += onDocument ? delta : delta / __fushiElementScale(scroller);
     __fushiAnchorJumpTarget(element);
 }

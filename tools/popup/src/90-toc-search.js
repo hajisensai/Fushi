@@ -1447,7 +1447,7 @@ function __fushiTocFlash(target) {
     let box = target;
     // 空锚点没有盒子：闪它所在的块。
     while (box && box.parentElement && typeof box.getBoundingClientRect === 'function') {
-        const r = box.getBoundingClientRect();
+        const r = __fushiClientRect(box);
         if (r.height > 0 && r.width > 0) break;
         box = box.parentElement;
     }
@@ -1644,10 +1644,10 @@ function __fushiTocPositionMenu(menu, anchor, maxWidth = 400) {
     s.bottom = 'auto';
     s.left = '0px';
     s.top = '0px';
-    const origin = menu.getBoundingClientRect();
+    const origin = __fushiClientRect(menu);
     s.left = '100px';
     s.top = '100px';
-    const probe = menu.getBoundingClientRect();
+    const probe = __fushiClientRect(menu);
     const sx = (probe.left - origin.left) / 100 || 1;
     const sy = (probe.top - origin.top) / 100 || 1;
     s.left = '0px';
@@ -1655,14 +1655,14 @@ function __fushiTocPositionMenu(menu, anchor, maxWidth = 400) {
     const bounds = audioMenuBounds(menu, origin);
     const margin = 8;
     s.maxWidth = Math.max(200, Math.min(maxWidth * sx, bounds.right - bounds.left - margin * 2) / sx) + 'px';
-    const size = menu.getBoundingClientRect();
+    const size = __fushiClientRect(menu);
     const a = anchor && typeof anchor.getBoundingClientRect === 'function'
-        ? anchor.getBoundingClientRect()
+        ? __fushiClientRect(anchor)
         : { left: bounds.left + margin, right: bounds.right - margin, top: bounds.top, bottom: bounds.top + 4 };
     const place = computeAudioMenuPlacement(a, size.width, size.height, bounds, 6, margin);
     const container = __fushiContainer();
     if (size.height > place.maxHeight + 0.5 && container) {
-        __fushiReserveMenuRoom((a.bottom + 6 + size.height + margin - container.getBoundingClientRect().top) / sy);
+        __fushiReserveMenuRoom((a.bottom + 6 + size.height + margin - __fushiClientRect(container).top) / sy);
     }
     s.maxHeight = (place.maxHeight / sy) + 'px';
     s.left = ((place.left - origin.left) / sx) + 'px';
@@ -1906,7 +1906,7 @@ window.fushiPopupToggleToc = function (anchor) {
             ? container.querySelector('.entry-header.is-active .toc-button') : null;
         a = button ? __fushiHeadAnchorOf(button) : null;
         if (a && typeof a.getBoundingClientRect === 'function') {
-            const r = a.getBoundingClientRect();
+            const r = __fushiClientRect(a);
             if (!(r.width > 0)) a = null;
         }
     }
@@ -2225,7 +2225,7 @@ function __fushiFindLiveRange(hit, reuse) {
 function __fushiFindHitRect(hit) {
     if (!hit) return null;
     if (hit.marks && hit.marks.length) {
-        const r = hit.marks[0].getBoundingClientRect();
+        const r = __fushiClientRect(hit.marks[0]);
         return r && (r.width || r.height) ? r : null;
     }
     // 量几何只用一个活 Range 反复挪。
@@ -2233,7 +2233,7 @@ function __fushiFindHitRect(hit) {
     const range = __fushiFindLiveRange(hit, find && find.measure);
     if (find) find.measure = range;
     if (!range || typeof range.getBoundingClientRect !== 'function') return null;
-    const r = range.getBoundingClientRect();
+    const r = __fushiClientRangeRect(range);
     return r && (r.width || r.height) ? r : null;
 }
 

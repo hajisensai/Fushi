@@ -90,15 +90,18 @@ void main() {
             expect(scripts, isNot(contains('pretest')));
             expect(scripts, isNot(contains('posttest')));
             command = scripts['test'] as String;
-          } else if (command == 'node --test *.test.js') {
+          } else if (RegExp(
+                r'^node --test (\S*/)?\*(\.test\.m?js)$',
+              ).firstMatch(command)
+              case final RegExpMatch glob?) {
             // The local gate also has to work without a glob-expanding shell.
-            expect(dir, 'tools/browser-extension');
+            final String prefix = glob.group(1) ?? '';
             final List<String> tests =
-                Directory('../tools/browser-extension')
+                Directory('$root/$dir/$prefix')
                     .listSync()
                     .whereType<File>()
-                    .where((File f) => f.path.endsWith('.test.js'))
-                    .map((File f) => f.uri.pathSegments.last)
+                    .where((File f) => f.path.endsWith(glob.group(2)!))
+                    .map((File f) => '$prefix${f.uri.pathSegments.last}')
                     .toList()
                   ..sort();
             expect(tests, isNotEmpty);
