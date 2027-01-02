@@ -115,7 +115,7 @@ void main() {
     });
 
     test(
-      'galCard waits for versioned geometry before the bounded fallback',
+      'galCard waits for versioned geometry; desktop fails closed without overlaySize',
       () {
         expect(
           c.contains('final bool awaitingGalGeometry ='),
@@ -125,14 +125,16 @@ void main() {
         );
         expect(c.contains("currentRoute.source == 'galCard'"), isTrue);
         expect(
-          c.contains('(!awaitingGalGeometry && ready)'),
-          isTrue,
-          reason: 'WebView readiness must retain the desktop-only fast path',
-        );
-        expect(
           c.contains('attempt >= _kReadySafetyMaxAttempts'),
           isTrue,
-          reason: 'galCard must retain a bounded epoch-0 last resort',
+          reason: 'both routes must wait up to the bounded retry limit',
+        );
+        expect(
+          c.contains('no overlaySize arrived, keeping window hidden'),
+          isTrue,
+          reason:
+              'Issue #6309: desktop must never reveal a blank click-blocking '
+              'window when no host geometry arrives',
         );
       },
     );

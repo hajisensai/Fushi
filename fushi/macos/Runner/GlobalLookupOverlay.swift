@@ -251,6 +251,8 @@ final class GlobalLookupOverlayController: NSObject, WKScriptMessageHandler, WKN
 
   private var route = GlobalLookupRouteContext()
   private var routeBound = false
+  private var routeDismissed = false
+  private var showArmed = false
 
   // Anchor for the next reveal: PHYSICAL px in the top-left screen domain, in
   // the anchor screen's scale (see file header).
@@ -329,7 +331,28 @@ final class GlobalLookupOverlayController: NSObject, WKScriptMessageHandler, WKN
         details: nil))
       return
     }
-    bindRouteContext(args)
+    let routeAccepted = bindRouteContext(args)
+    let routeExempt =
+      call.method == "prepare" || call.method == "prewarmWebView"
+      || call.method == "setBlockCapture" || call.method == "setGlobalMouseTrigger"
+      || call.method == "isShowing" || call.method == "isWebViewReady"
+      || call.method == "lookupOverlaySelection" || call.method == "resolveBridge"
+      || call.method == "settleQueuedMine"
+    if !routeAccepted && !routeExempt {
+      if call.method == "showAt" {
+        result([
+          "ok": false, "workW": 0.0, "workH": 0.0,
+          "cursorWorkX": 0.0, "cursorWorkY": 0.0, "monitorDpr": 0.0,
+        ])
+      } else if call.method == "setCardTextInput" || call.method == "suspendForCapture"
+        || call.method == "restoreAfterCapture"
+      {
+        result(false)
+      } else {
+        result(nil)
+      }
+      return
+    }
 
     switch call.method {
     case "prepare":
@@ -390,8 +413,8 @@ final class GlobalLookupOverlayController: NSObject, WKScriptMessageHandler, WKN
       blockCapture = (args["block"] as? Bool) ?? false
       applyBlockCapture()
       result(nil)
-    case "setOutsideClickOwner":
-      // attached galgame glyph surface only (Windows); accepted as a no-op.
+    case "setOutsideClickOwner", "armPendingDismiss":
+      // attached galgame glyph surface / Windows pre-reveal hook; accepted as a no-op.
       result(nil)
     case "setGlobalMouseTrigger":
       result(setGlobalMouseTrigger(intArg(args, "button", 0)))
@@ -406,13 +429,26 @@ final class GlobalLookupOverlayController: NSObject, WKScriptMessageHandler, WKN
     }
   }
 
-  private func bindRouteContext(_ args: [String: Any]) {
+  private func bindRouteContext(_ args: [String: Any]) -> Bool {
     var next = GlobalLookupRouteContext()
     next.source = (args["source"] as? String) == "galCard" ? "galCard" : "desktop"
-    next.routeEpoch = int64Arg(args, "routeEpoch", 0)
-    next.lookupEpoch = int64Arg(args, "lookupEpoch", 0)
+    next.routeEpoch = max(0, int64Arg(args, "routeEpoch", 0))
+    next.lookupEpoch = max(0, int64Arg(args, "lookupEpoch", 0))
+    if routeBound {
+      if next.routeEpoch < route.routeEpoch
+        || (next.routeEpoch == route.routeEpoch && next.lookupEpoch < route.lookupEpoch)
+      {
+        return false
+      }
+      if next.routeEpoch == route.routeEpoch && next.lookupEpoch == route.lookupEpoch {
+        return next.source == route.source
+      }
+    }
     route = next
     routeBound = true
+    routeDismissed = false
+    showArmed = false
+    return true
   }
 
   private func intArg(_ args: [String: Any], _ key: String, _ fallback: Int) -> Int {
@@ -587,6 +623,13 @@ final class GlobalLookupOverlayController: NSObject, WKScriptMessageHandler, WKN
   // MARK: showAt / reveal / resize / hide
 
   private func showAt(_ args: [String: Any]) -> [String: Any] {
+    if routeDismissed {
+      return [
+        "ok": false, "workW": 0.0, "workH": 0.0,
+        "cursorWorkX": 0.0, "cursorWorkY": 0.0, "monitorDpr": 0.0,
+      ]
+    }
+    showArmed = true
     let widthPx = intArg(args, "width", 420)
     let heightPx = intArg(args, "height", 600)
     let atCursor = (args["atCursor"] as? Bool) ?? false
@@ -674,7 +717,7 @@ final class GlobalLookupOverlayController: NSObject, WKScriptMessageHandler, WKN
   }
 
   private func reveal(width: Int, height: Int) {
-    guard !captureSuppressed, let panel = panel else { return }
+    guard !captureSuppressed, !routeDismissed, showArmed, let panel = panel else { return }
     var size = panel.frame.size
     if width > 0 { size.width = CGFloat(width) / anchorScale }
     if height > 0 { size.height = CGFloat(height) / anchorScale }
@@ -703,8 +746,8 @@ final class GlobalLookupOverlayController: NSObject, WKScriptMessageHandler, WKN
     dx: Int, dy: Int, width: Int, height: Int, bboxLeft: Double, bboxTop: Double,
     geometryEpoch: Int64
   ) {
-    guard !captureSuppressed, beginGeometryRequest(geometryEpoch), let panel = panel,
-          width > 0, height > 0
+    guard !captureSuppressed, !routeDismissed, showArmed, beginGeometryRequest(geometryEpoch),
+          let panel = panel, width > 0, height > 0
     else { return }
     let intended = NSPoint(
       x: (pendingX + CGFloat(dx)) / anchorScale, y: (pendingY + CGFloat(dy)) / anchorScale)
@@ -749,6 +792,10 @@ final class GlobalLookupOverlayController: NSObject, WKScriptMessageHandler, WKN
     visible = false
     revealed = false
     measuring = false
+    showArmed = false
+    if notify {
+      routeDismissed = true
+    }
     disarmDismissMonitors()
     endResizeTracking(report: false)
     if let panel = panel {
@@ -1013,6 +1060,9 @@ final class GlobalLookupOverlayController: NSObject, WKScriptMessageHandler, WKN
   /// lookupEntries + renderPopup). Cached until the host document finished
   /// loading (renderPopup must exist) — last-wins, like pending_json_.
   private func render(_ script: String) {
+    if routeDismissed {
+      return
+    }
     if recovering || !webViewReady || webView == nil {
       pendingScript = script
       return

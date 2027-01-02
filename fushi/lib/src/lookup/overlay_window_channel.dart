@@ -315,6 +315,16 @@ class OverlayWindowChannel {
     'rootHeight': rootHeight,
   });
 
+  /// Arms pass-through outside-click / foreground cancellation for an ordinary
+  /// desktop lookup before [showAt] (covers the 0..150ms capture / search gap).
+  Future<void> armPendingDismiss() async {
+    try {
+      await _invoke<void>('armPendingDismiss');
+    } on MissingPluginException {
+      // Older native hosts omit this optional pre-reveal hook.
+    }
+  }
+
   /// Hides the overlay. [notify] true (default) = a genuine dismissal that
   /// fires the native `overlayHidden` callback; false = the programmatic reset
   /// before a fresh lookup (must not look like a user dismissal, TODO-1233).

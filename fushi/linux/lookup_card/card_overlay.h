@@ -116,7 +116,7 @@ class CardOverlay {
   static GdkFilterReturn OnXEvent(GdkXEvent* xevent, GdkEvent* event,
                                   gpointer data);
 
-  void BindRouteContext(JsonObject* args);
+  bool BindRouteContext(JsonObject* args);
   JsonNode* Envelope(const RouteContext& route) const;
   JsonNode* RoutedPayload(const std::string& json,
                           const RouteContext& route) const;
@@ -205,6 +205,8 @@ class CardOverlay {
 
   RouteContext route_;
   bool route_bound_ = false;
+  bool route_dismissed_ = false;
+  bool show_armed_ = false;
 
   // Anchor for the next reveal: PHYSICAL px, top-left origin, in the anchor
   // monitor's scale.

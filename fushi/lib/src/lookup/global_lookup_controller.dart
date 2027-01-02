@@ -289,7 +289,7 @@ class GlobalLookupController {
   void dismissDesktopLookup() {
     final GlobalLookupRoute? route = _activeRoute;
     if (route == null || route.source != 'desktop') return;
-    _nestedLookupGeneration++;
+    _beginClosingRoute(route);
     // 在这次查词的 route zone 里发：hide 带上它的 epoch，原生侧回报的 overlayHidden
     // 才对得上这张卡（与卡内消息在 route zone 里派发同口径）。
     unawaited(
@@ -327,6 +327,15 @@ class GlobalLookupController {
   /// owner coalesces these notifications into bitmap recaptures.
   void Function(GlobalLookupRoute route)? onRoutedDirty;
   GlobalLookupRoute? _activeRoute;
+  // Issue #6309 — route for which Dart has already sent a genuine close
+  // (`hide()`), awaiting the native `overlayHidden` callback. Keeping
+  // `_activeRoute` alive until `overlayHidden` arrives lets `onHidden` /
+  // `_hiddenListeners` still fire once, while `_isCurrentRoute` immediately
+  // rejects any late `overlaySize` / `reveal` / `revealStack` / render reply.
+  GlobalLookupRoute? _closingRoute;
+  // Desktop route whose pre-reveal click-outside / foreground cancel hooks were
+  // armed (`armPendingDismiss`). Cleared on reveal, genuine hide, or abort.
+  GlobalLookupRoute? _pendingDismissArmedRoute;
   // BUG-1833 — static popup settings already installed in each physical host
   // (desktop and galCard are different WebView2 realms). A configured custom
   // font can make this payload ~13 MB, so only revisions not yet acknowledged
@@ -1318,6 +1327,8 @@ class GlobalLookupController {
       final bool overlay = isSupported;
       if (overlay) {
         await GlobalLookupChannel.hide(notify: false);
+        if (!_isCurrentRoute) return;
+        await _armPendingDismissForRoute(route);
       } else {
         await DesktopLookupService.instance.bringMainWindowToFront();
       }
@@ -1869,7 +1880,29 @@ class GlobalLookupController {
     if (previous != null) {
       GlobalLookupChannel.invalidateRoute(previous);
     }
+    _closingRoute = null;
+    _pendingDismissArmedRoute = null;
     _activeRoute = route;
+  }
+
+  /// Marks [route] as closing immediately upon a Dart-initiated genuine close
+  /// (`hide(notify: true)`), canceling the safety timer and blocking late
+  /// display callbacks while still letting native `overlayHidden` deliver
+  /// `onHidden` / `_hiddenListeners`.
+  void _beginClosingRoute(GlobalLookupRoute route) {
+    if (_activeRoute != route) return;
+    _closingRoute = route;
+    _pendingDismissArmedRoute = null;
+    _revealSafety?.cancel();
+    _nestedLookupGeneration++;
+  }
+
+  Future<void> _armPendingDismissForRoute(GlobalLookupRoute route) async {
+    if (route.source != 'desktop' || !_isCurrentRoute) return;
+    await GlobalLookupChannel.armPendingDismiss();
+    if (_isCurrentRoute && _activeRoute == route) {
+      _pendingDismissArmedRoute = route;
+    }
   }
 
   /// 桌面查词在半路中止（空选区 / 无权限 / showAt 被拒 / 异常）时结束它的路由：窗没显示，
@@ -1877,6 +1910,19 @@ class GlobalLookupController {
   /// 取代的不用管（[_activateRoute] 已作废），游戏卡片路由归 galCard 控制器管理。
   void _endAbortedRoute(GlobalLookupRoute route) {
     if (route.source != 'desktop' || _activeRoute != route) return;
+    _revealSafety?.cancel();
+    if (_pendingDismissArmedRoute == route) {
+      _pendingDismissArmedRoute = null;
+      unawaited(
+        GlobalLookupChannel.runWithRoute(
+          route,
+          () => GlobalLookupChannel.hide(notify: false),
+        ),
+      );
+    }
+    if (_closingRoute == route) {
+      _closingRoute = null;
+    }
     GlobalLookupChannel.invalidateRoute(route);
     _activeRoute = null;
     _syncLookupEvents();
@@ -1892,12 +1938,15 @@ class GlobalLookupController {
     final GlobalLookupRoute? active = _activeRoute;
     return active != null &&
         active.source == 'desktop' &&
+        active != _closingRoute &&
         GlobalLookupChannel.isRouteValid(active);
   }
 
   bool get _isCurrentRoute {
     final GlobalLookupRoute route = GlobalLookupChannel.currentRoute;
-    return route == _activeRoute && GlobalLookupChannel.isRouteValid(route);
+    return route == _activeRoute &&
+        route != _closingRoute &&
+        GlobalLookupChannel.isRouteValid(route);
   }
 
   /// 「制卡后行为」（拍板台 8ldy3d8XFA）在顶层查词窗口上的出口：[origin] 那张卡收下后，
@@ -1918,7 +1967,15 @@ class GlobalLookupController {
       ),
       dropPauseMark:
           FloatingLyricLookupNotifier.instance.notifyLookupPauseDropped,
-      closeAll: () => unawaited(GlobalLookupChannel.hide()),
+      closeAll: () {
+        _beginClosingRoute(origin);
+        unawaited(
+          GlobalLookupChannel.runWithRoute(
+            origin,
+            () => GlobalLookupChannel.hide(),
+          ),
+        );
+      },
     );
   };
 
@@ -2111,6 +2168,11 @@ class GlobalLookupController {
         await GlobalLookupChannel.setOutsideClickOwner(
           consumeOutsideClicksOwnerHwnd,
         );
+        if (!_isCurrentRoute) return false;
+      } else if (GlobalLookupChannel.currentRoute.source == 'desktop') {
+        // Cover the 0..150ms search / showAt / render gap on ordinary desktop
+        // lookups so an outside click cancels the lookup before it ever shows.
+        await _armPendingDismissForRoute(GlobalLookupChannel.currentRoute);
         if (!_isCurrentRoute) return false;
       }
       _currentSentence = sentence;
@@ -2342,8 +2404,14 @@ class GlobalLookupController {
             );
       _originFloorLeft = floor.left;
       _originFloorTop = floor.top;
-      await _renderStack(beginRoute: route);
+      final bool rendered = await _renderStack(beginRoute: route);
       if (!_isCurrentRoute) return false;
+      if (!rendered) {
+        glog('lookup: renderStack produced no payload — hiding');
+        _pendingDismissArmedRoute = null;
+        await GlobalLookupChannel.hide(notify: false);
+        return false;
+      }
       _traceLookup(GalLookupLatencyStage.renderSent);
       glog(
         'lookup: showAt(atCursor)=${shown.ok} off-screen w0=$w0 h0=$h0 '
@@ -2382,7 +2450,9 @@ class GlobalLookupController {
   /// 查词中途失败：留痕并收起还挂着的卡片。
   Future<void> _abandonFailedLookup(Object e, StackTrace st) async {
     glog('lookup: EXCEPTION $e\n$st');
+    _revealSafety?.cancel();
     if (!_isCurrentRoute) return;
+    _pendingDismissArmedRoute = null;
     try {
       await GlobalLookupChannel.hide(notify: false);
     } on Exception {
@@ -2427,14 +2497,13 @@ class GlobalLookupController {
       // the legacy epoch-0 fallback only after the existing bounded retries.
       final bool awaitingGalGeometry =
           GlobalLookupChannel.currentRoute.source == 'galCard';
-      if ((!awaitingGalGeometry && ready) ||
-          attempt >= _kReadySafetyMaxAttempts) {
-        _revealed = true;
-        glog(
-          'reveal: READY-SAFETY (ready=$ready attempt=$attempt) '
-          'w=$width h=$height',
-        );
-        if (GlobalLookupChannel.currentRoute.source == 'galCard') {
+      if (attempt >= _kReadySafetyMaxAttempts) {
+        if (awaitingGalGeometry) {
+          _revealed = true;
+          glog(
+            'reveal: READY-SAFETY (ready=$ready attempt=$attempt) '
+            'w=$width h=$height',
+          );
           final int geometryEpoch = _fallbackGeometryEpochForCurrentRoute();
           unawaited(
             GlobalLookupChannel.revealStack(
@@ -2447,20 +2516,31 @@ class GlobalLookupController {
           );
           _notifyAfterResizeReady(width, height, geometryEpoch: geometryEpoch);
         } else {
-          unawaited(GlobalLookupChannel.reveal(width: width, height: height));
-          _notifyRevealed(width, height);
-          // 兜底显示的是**还没渲染好**的窗口：记成单独的结局，别混进正常耗时。
+          // Issue #6309: on desktop, never reveal a blank transparent HWND
+          // without host geometry (it silently swallows clicks underneath).
+          final GlobalLookupRoute route = GlobalLookupChannel.currentRoute;
+          glog(
+            'reveal: READY-SAFETY aborted (ready=$ready attempt=$attempt) '
+            '— no overlaySize arrived, keeping window hidden',
+          );
           if (GalLookupLatencyTrace.active?.source == 'desktop') {
-            _traceLookup(GalLookupLatencyStage.presented);
-            GalLookupLatencyTrace.finish('ready-safety');
+            GalLookupLatencyTrace.finish('render-timeout');
           }
+          _pendingDismissArmedRoute = null;
+          await GlobalLookupChannel.hide(notify: false);
+          _endAbortedRoute(route);
         }
         return;
       }
-      // Surface still loading — defer instead of revealing blank.
+      // Surface still loading or awaiting host geometry — defer instead of
+      // revealing a blank click-blocking window.
       glog(
         'reveal: READY-SAFETY defer '
-        '(${awaitingGalGeometry && ready ? "galCard awaits geometry" : "not ready"}, '
+        '(${awaitingGalGeometry && ready
+            ? "galCard awaits geometry"
+            : ready
+            ? "desktop awaits geometry"
+            : "not ready"}, '
         'attempt=$attempt)',
       );
       _scheduleReadyDrivenSafety(width, height, attempt: attempt + 1);
@@ -2615,6 +2695,10 @@ class GlobalLookupController {
       // every already-queued Future/Timer/JS callback inert immediately instead
       // of leaving a hidden surface eligible to reveal itself again.
       if (_activeRoute == route) {
+        if (_closingRoute == route) _closingRoute = null;
+        if (_pendingDismissArmedRoute == route) {
+          _pendingDismissArmedRoute = null;
+        }
         GlobalLookupChannel.invalidateRoute(route);
         _activeRoute = null;
       }
@@ -2836,6 +2920,7 @@ class GlobalLookupController {
           _stack = closeChildPopupsAndClearSelection(_stack, layerIndex);
           _pruneFrameResults();
           if (_stack.isEmpty) {
+            _beginClosingRoute(GlobalLookupChannel.currentRoute);
             GlobalLookupChannel.hide();
           } else {
             unawaited(_retainRenderedStack());
@@ -2843,7 +2928,7 @@ class GlobalLookupController {
           return;
         }
       }
-      _nestedLookupGeneration++;
+      _beginClosingRoute(GlobalLookupChannel.currentRoute);
       GlobalLookupChannel.hide();
       return;
     }
@@ -2860,6 +2945,7 @@ class GlobalLookupController {
         _stack = dismissPopupAt(_stack, index);
         _pruneFrameResults();
         if (_stack.isEmpty) {
+          _beginClosingRoute(GlobalLookupChannel.currentRoute);
           GlobalLookupChannel.hide();
         } else {
           unawaited(_retainRenderedStack());
@@ -2909,6 +2995,7 @@ class GlobalLookupController {
         mouseSwipeEnabled: ReaderFushiSource.instance.enableSwipeToClose,
         touchSwipeEnabled: ReaderFushiSource.instance.enableTouchSwipeToClose,
       )) {
+        _beginClosingRoute(GlobalLookupChannel.currentRoute);
         GlobalLookupChannel.hide();
       }
       return;
@@ -2925,6 +3012,7 @@ class GlobalLookupController {
         mouseSwipeEnabled: source.enableSwipeToClose,
         touchSwipeEnabled: source.enableTouchSwipeToClose,
       )) {
+        _beginClosingRoute(GlobalLookupChannel.currentRoute);
         GlobalLookupChannel.hide();
       }
       return;
@@ -2994,7 +3082,55 @@ class GlobalLookupController {
     // cursor + box.top) ×dpr and grows to box.width/height ×dpr, while the host
     // shifts its layer by (-box.left, -box.top) so the ROOT card stays pinned at
     // the cursor and the whole cascade fits inside the window (E1).
+    if (handler == 'overlayRenderFailed') {
+      if (!_isCurrentRoute) {
+        return;
+      }
+      final Object? args = message['args'];
+      final String failedId = args is List && args.isNotEmpty
+          ? args[0]?.toString() ?? ''
+          : '';
+      final bool isRoot = args is List && args.length > 1
+          ? args[1] == true
+          : failedId == kGlobalLookupRootFrameId;
+      final String detail = args is List && args.length > 2
+          ? args[2]?.toString() ?? ''
+          : '';
+      ErrorLogService.instance.log(
+        'GlobalLookupController.overlayRenderFailed',
+        StateError('frame=$failedId isRoot=$isRoot $detail'),
+      );
+      if (isRoot || failedId == kGlobalLookupRootFrameId) {
+        final GlobalLookupRoute route = GlobalLookupChannel.currentRoute;
+        _revealSafety?.cancel();
+        _pendingDismissArmedRoute = null;
+        if (route.source == 'desktop') {
+          unawaited(GlobalLookupChannel.hide(notify: false));
+          _endAbortedRoute(route);
+        }
+        return;
+      }
+      final int layerIndex = _layerIndexForFrameId(failedId);
+      if (layerIndex > 0) {
+        _nestedLookupGeneration++;
+        _stack = dismissPopupAt(_stack, layerIndex);
+        _pruneFrameResults();
+        if (_stack.isEmpty) {
+          final GlobalLookupRoute route = GlobalLookupChannel.currentRoute;
+          _revealSafety?.cancel();
+          _pendingDismissArmedRoute = null;
+          unawaited(GlobalLookupChannel.hide(notify: false));
+          _endAbortedRoute(route);
+        } else {
+          unawaited(_retainRenderedStack());
+        }
+      }
+      return;
+    }
     if (handler == 'overlaySize') {
+      if (!_isCurrentRoute) {
+        return;
+      }
       final AppModel? model = _appModel;
       final Object? args = message['args'];
       if (model != null && args is List && args.length >= 2) {
@@ -3557,11 +3693,11 @@ class GlobalLookupController {
   /// injects global_lookup_host.js (the script is guarded by
   /// `window.__globalLookupHost &&`), so the live single-frame overlay is
   /// unaffected today. Frames whose result was pruned are skipped.
-  Future<void> _renderStack({GlobalLookupRoute? beginRoute}) async {
+  Future<bool> _renderStack({GlobalLookupRoute? beginRoute}) async {
     final BuildContext? ctx = _appModel?.navigatorKey.currentContext;
     final AppModel? model = _appModel;
     if (ctx == null || model == null || _stack.isEmpty) {
-      return;
+      return false;
     }
     final List<GlobalLookupFramePayload> payloads =
         <GlobalLookupFramePayload>[];
@@ -3594,7 +3730,7 @@ class GlobalLookupController {
       );
     }
     if (payloads.isEmpty) {
-      return;
+      return false;
     }
     // maxWidth/maxHeight are the single card size; children cascade and D2 bbox
     // trims the window down to the real extent.
@@ -3677,8 +3813,9 @@ class GlobalLookupController {
     // 标成「已装载」而它其实什么都没收到——下一次渲染不再下发静态段，卡片停在
     // 没主题/没字体/没词典样式的状态，正是这套去重最怕的那个方向。
     // 所以记账前再确认一次路由：宁可漏记（下次重发，只多一次带宽），不可误记。
-    if (!_isCurrentRoute) return;
+    if (!_isCurrentRoute) return false;
     _hostStaticRevisions.commit(hostKey, stackRender.pendingRevisions);
+    return true;
   }
 
   /// TODO-867 P3c C2 — parses the onLinkClick anchor arg ({x,y,width,height} in
@@ -3772,6 +3909,7 @@ class GlobalLookupController {
     );
     // 先收起卡片：主窗一到前台覆盖窗本来也会因失焦自关，这里显式关掉，状态在
     // overlayHidden 里按正常关窗复位。
+    _beginClosingRoute(GlobalLookupChannel.currentRoute);
     GlobalLookupChannel.hide();
     model.queueExternalLookup(
       source.text,
@@ -3802,6 +3940,9 @@ class GlobalLookupController {
     Map<Object?, Object?> box, {
     required int geometryEpoch,
   }) {
+    if (!_isCurrentRoute) {
+      return;
+    }
     double? num2(Object? v) => (v is num) ? v.toDouble() : null;
     final double left = num2(box['left']) ?? 0;
     final double top = num2(box['top']) ?? 0;
@@ -3837,6 +3978,7 @@ class GlobalLookupController {
     final int h = (ratcheted.height * dpr).round();
     if (!_revealed) {
       _revealed = true;
+      _pendingDismissArmedRoute = null;
       _revealSafety?.cancel();
       _lastSentWidth = w;
       _lastSentHeight = h;
@@ -4061,6 +4203,9 @@ class GlobalLookupController {
   /// scrollHeight, exactly as before D2. Kept as a fallback so a frame that
   /// somehow reports the scalar form still sizes correctly.
   void _applyOverlayScalar(AppModel model, double dpr, double physH) {
+    if (!_isCurrentRoute) {
+      return;
+    }
     final LookupSize overlaySize = _effectiveLookupSizeForCurrentRoute(model);
     final int width = (overlaySize.width * model.themeNotifier.appUiScale * dpr)
         .round();
@@ -4070,6 +4215,7 @@ class GlobalLookupController {
     final int geometryEpoch = _fallbackGeometryEpochForCurrentRoute();
     if (!_revealed) {
       _revealed = true;
+      _pendingDismissArmedRoute = null;
       _revealSafety?.cancel();
       _lastSentWidth = width;
       _lastSentHeight = height;

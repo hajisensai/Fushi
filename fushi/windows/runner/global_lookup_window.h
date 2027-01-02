@@ -43,6 +43,8 @@
 // 2026-08-23 弹窗观感 — layered 伴随投影窗（region 窗口拿不到 DWM 系统投影，
 // 见 global_lookup_shadow.h 头注释）。
 #include "global_lookup_shadow.h"
+// Issue #6309 — route-scoped dismissal / pending-reveal / fail-closed policy.
+#include "global_lookup_reveal_policy.h"
 
 class GlobalLookupWindow {
  public:
@@ -110,8 +112,14 @@ class GlobalLookupWindow {
   // Binds a MethodChannel call to the immutable lookup that issued it. Epochs
   // are monotonic per window; a late bridge reply from an older lookup must not
   // take ownership away from the newer render before an OS-driven dismissal.
-  void SetRouteContext(std::string source, int64_t route_epoch,
+  // Returns false when the incoming route is stale or mismatches the source.
+  bool SetRouteContext(std::string source, int64_t route_epoch,
                        int64_t lookup_epoch);
+
+  // Arms pass-through outside-click / foreground cancellation for an ordinary
+  // desktop lookup before ShowAt (covers the 0..150ms capture / search gap).
+  // Never steals the hook for galCard or attached outside-click owners.
+  void ArmPendingDismiss();
 
   // Shows the overlay at screen coordinates (physical pixels) without stealing
   // focus. Creates the window + WebView2 lazily on first call. Returns false if
@@ -430,6 +438,9 @@ class GlobalLookupWindow {
   // liveness re-arm timer, so that leak does not decay: it keeps a pure
   // pass-through hook alive on the chain forever. One funnel, two callers.
   void ReleaseDismissHooks();
+  // Arms pass-through foreground + mouse hooks for pending desktop lookups
+  // (idempotent; never registers overlay click-shield or consume owner).
+  void ArmPendingDismissHooks();
   // BUG-1471 / BUG-2746 — the single rollback for a hook armed synchronously
   // before reveal when that reveal then fails (arm / wheel source not
   // acknowledged, SetWindowPos failed). Reveal and RevealStack share it.
@@ -598,6 +609,7 @@ class GlobalLookupWindow {
   std::string pending_json_;
   RouteContext route_context_;
   bool route_context_bound_ = false;
+  fushi::global_lookup::RevealState reveal_state_;
   int64_t latest_geometry_epoch_ = 0;
   // BUG-749 — host-reported shell rects (window-relative CSS px, one
   // {l,t,w,h} per card). Non-empty only on the transient cascade instance
