@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:path/path.dart' as p;
 
 import 'package:fushi_core/fushi_core.dart';
@@ -94,7 +95,17 @@ List<File> mangaMokuroFilesIn(Directory dir) => <File>[
 /// 只拿**直接子层**的整卷文件（[mangaCarrierFilesIn]）去认领：批量展开也只导直接
 /// 子层，更深处的包认领不了上面的图——否则 `ch01/*.jpg` 旁边多一层 `extra/x.cbz`
 /// 就会让真页图被判没了、批量又展不出任何一卷。
-bool mangaDirectoryHasPageImages(String path) {
+/// 仅测试用：记录当前 isolate 上执行 [mangaDirectoryHasPageImagesSync] 的次数。
+@visibleForTesting
+int debugMangaDirHasPageImagesSyncCallsInCurrentIsolate = 0;
+
+/// [mangaDirectoryHasPageImages] 的同步实现本体。
+@visibleForTesting
+bool mangaDirectoryHasPageImagesSync(String path) {
+  assert(() {
+    debugMangaDirHasPageImagesSyncCallsInCurrentIsolate++;
+    return true;
+  }());
   final Directory dir = Directory(path);
   if (!dir.existsSync()) return false;
   final List<MangaOcrPageFile> pages = enumerateMangaPages(dir);
@@ -108,6 +119,14 @@ bool mangaDirectoryHasPageImages(String path) {
     carrierPaths: <String>[for (final File file in carriers) file.path],
   );
 }
+
+/// [mangaDirectoryHasPageImagesSync] 的后台版：经 [runIsolateWithRoots] 在后台
+/// isolate 递归枚举目录页图，避免大目录在主线程同步扫描导致无响应（Issue #6307）。
+Future<bool> mangaDirectoryHasPageImages(String path) =>
+    runIsolateWithRoots<bool>(
+      () => mangaDirectoryHasPageImagesSync(path),
+      debugName: 'manga-dir-has-pages',
+    );
 
 /// 一卷的导入结局。
 enum MangaBatchVolumeStatus {
@@ -367,15 +386,21 @@ Future<ImportCarrier> _resolveBatchCarrier(
       !isDirectory &&
       extension == '.zip' &&
       await looksLikeImageArchiveInBackground(path, db: db);
+  final int mokuroCount = isDirectory
+      ? mangaMokuroFilesIn(Directory(path)).length
+      : 0;
+  final bool hasPageImages =
+      isDirectory &&
+      mokuroCount == 0 &&
+      await mangaDirectoryHasPageImages(path);
   return classifyImportCarrier(
     path,
     isDirectory: (String _) => isDirectory,
     isImageArchive: (String pth) =>
         isEpubContainerPath(pth) || zipIsImageArchive,
-    directoryHasPageImages: mangaDirectoryHasPageImages,
+    directoryHasPageImages: (String _) => hasPageImages,
     directoryCarrierFileCount: (String pth) =>
         mangaCarrierFilesIn(Directory(pth)).length,
-    directoryMokuroFileCount: (String pth) =>
-        mangaMokuroFilesIn(Directory(pth)).length,
+    directoryMokuroFileCount: (String _) => mokuroCount,
   );
 }
