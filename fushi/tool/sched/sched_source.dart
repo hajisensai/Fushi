@@ -1,3 +1,4 @@
+// tests-for-changes: fushi/tool/sched/**
 // Which files the scheduler is made of, and its behaviour as one hash. Apart
 // from sched_launch.dart, and with next to nothing to compile: a workflow
 // gives develop's scheduler its number with a bare Dart SDK, no packages

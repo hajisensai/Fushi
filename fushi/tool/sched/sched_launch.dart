@@ -1,3 +1,4 @@
+// tests-for-changes: fushi/tool/sched/**
 // Finding and starting the scheduler daemon (sched_daemon.dart).
 //
 // State lives in <heavyStateDir>/sched (FUSHI_HEAVY_DIR is honoured):

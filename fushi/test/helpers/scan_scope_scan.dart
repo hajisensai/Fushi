@@ -451,8 +451,20 @@ const int _kElementsDepth = 14;
 /// 形参绑定：进函数体时形参声明节点 → 本调用点的实参（连同实参自己的绑定）。
 /// 按 AST 节点身份而不是按名字索引，内层同名局部变量 / 嵌套闭包形参不会误吃外层实参。
 class _Env {
-  _Env(this.bindings);
+  _Env(
+    this.bindings, {
+    this.receiver,
+    this.narrowed = const <AstNode, List<_Val>>{},
+  });
   final Map<FormalParameter, List<_Src>> bindings;
+
+  /// 通过外部接收者（非 `this` / `super`）进入实例方法或 getter 时绑定的 `this` 接收者：
+  /// 方法体里的裸实例字段与 `this` 都按该接收者求值，不串进类的全部构造调用点，也不在
+  /// 摘要模式下给接收者所属类凭空捏造 `c:<类>#<字段>` 摘要。
+  final _Src? receiver;
+
+  /// 条件表达式分支内按路径守卫收窄后的局部 / 形参取值。
+  final Map<AstNode, List<_Val>> narrowed;
 }
 
 class _Resolver {
@@ -754,6 +766,7 @@ class _Resolver {
         continue;
       }
       if (local != null) continue;
+      if (env?.receiver != null) continue;
       final ClassDeclaration? cls = id.thisOrAncestorOfType<ClassDeclaration>();
       final ClassBody? body = cls?.body;
       if (cls == null || body is! BlockClassBody) continue;
@@ -841,7 +854,8 @@ class _Resolver {
               glob = full;
             }
           }
-          if (!seen.add('$root|$glob|$rec')) continue;
+          final String origin = v.origin ?? file;
+          if (!seen.add('$root|$glob|$rec|$origin')) continue;
           yield (
             file: file,
             line: line,
@@ -849,7 +863,7 @@ class _Resolver {
             recursive: rec,
             pattern: glob,
             pathspec: pathspec,
-            origin: v.origin ?? file,
+            origin: origin,
             filesOnly: filesOnly,
           );
       }
@@ -1119,7 +1133,10 @@ class _Resolver {
     final Object key = (e, env);
     if (!_active.add(key)) return;
     try {
-      yield* _evalInner(e.unParenthesized, env, depth + 1);
+      // 纯语法外层节点（括号 / await / as / ! / 级联 / `.path` / `Directory(x)` 等）
+      // 严格下钻到同一有限表达式的更小子节点，不消耗数据流跳转深度预算；真正跨声明 /
+      // 跨调用的跳转（标识符、函数返回、对象字段、静态/顶层值、集合元素）再递增 depth。
+      yield* _evalInner(e.unParenthesized, env, depth);
     } finally {
       _active.remove(key);
     }
@@ -1139,8 +1156,7 @@ class _Resolver {
         yield* _eval(x.leftOperand, env, depth);
         yield* _eval(x.rightOperand, env, depth);
       case ConditionalExpression():
-        yield* _eval(x.thenExpression, env, depth);
-        yield* _eval(x.elseExpression, env, depth);
+        yield* _conditional(x, env, depth);
       case AwaitExpression():
         yield* _eval(x.expression, env, depth);
       case AsExpression():
@@ -1149,6 +1165,13 @@ class _Resolver {
         yield* _eval(x.operand, env, depth);
       case CascadeExpression():
         yield* _eval(receiverOf(x)!, env, depth);
+      case ThisExpression():
+        final _Src? recv = env?.receiver;
+        if (recv != null) {
+          yield* _srcVals(<_Src>[recv], depth + 1);
+        } else {
+          yield _unknown;
+        }
       case InstanceCreationExpression():
         yield* _creation(
           constructedNameOf(x).type,
@@ -1173,11 +1196,321 @@ class _Resolver {
         if (els == null || els.isEmpty) {
           yield _unknown;
         } else {
-          yield* _srcVals(els, depth);
+          yield* _srcVals(els, depth + 1);
         }
       default:
         yield _unknown;
     }
+  }
+
+  /// 条件表达式：若条件是针对单个局部 / 形参的纯路径谓词（如 `p.isAbsolute(x)`、
+  /// `x.startsWith('/') || ...` 或等价单参谓词函数），对已知具体路径按真假值分别收窄进
+  /// 两支；追不到或 `prefixUnknown` 的取值仍同时进入两支（fail-closed）。
+  Iterable<_Val> _conditional(
+    ConditionalExpression x,
+    _Env? env,
+    int depth,
+  ) sync* {
+    final ({AstNode decl, SimpleIdentifier ref})? target =
+        _conditionNarrowTarget(x.condition);
+    if (target != null) {
+      final List<_Val> vals = _eval(target.ref, env, depth).toList();
+      if (vals.isNotEmpty) {
+        final List<_Val> whenTrue = <_Val>[];
+        final List<_Val> whenFalse = <_Val>[];
+        bool narrowedAny = false;
+        for (final _Val v in vals) {
+          final bool? verdict = v is _Path && !v.prefixUnknown
+              ? _evalPathPredicate(x.condition, target.decl, v)
+              : null;
+          if (verdict == true) {
+            whenTrue.add(v);
+            narrowedAny = true;
+          } else if (verdict == false) {
+            whenFalse.add(v);
+            narrowedAny = true;
+          } else {
+            whenTrue.add(v);
+            whenFalse.add(v);
+          }
+        }
+        if (narrowedAny) {
+          if (whenTrue.isNotEmpty) {
+            yield* _eval(
+              x.thenExpression,
+              _withNarrowed(env, target.decl, whenTrue),
+              depth,
+            );
+          }
+          if (whenFalse.isNotEmpty) {
+            yield* _eval(
+              x.elseExpression,
+              _withNarrowed(env, target.decl, whenFalse),
+              depth,
+            );
+          }
+          return;
+        }
+      }
+    }
+    yield* _eval(x.thenExpression, env, depth);
+    yield* _eval(x.elseExpression, env, depth);
+  }
+
+  static _Env _withNarrowed(_Env? env, AstNode decl, List<_Val> vals) => _Env(
+    env?.bindings ?? const <FormalParameter, List<_Src>>{},
+    receiver: env?.receiver,
+    narrowed: <AstNode, List<_Val>>{...?env?.narrowed, decl: vals},
+  );
+
+  static bool _isAbsPath(String text) =>
+      text.startsWith('/') ||
+      text.startsWith(r'\') ||
+      RegExp(r'^[A-Za-z]:[\\/]').hasMatch(text);
+
+  bool _isPathIsAbsoluteCall(MethodInvocation call) {
+    if (call.methodName.name != 'isAbsolute' ||
+        call.argumentList.arguments.length != 1) {
+      return false;
+    }
+    final Expression? t = call.realTarget;
+    final String? fromLib = _index.libOf(call);
+    return (t is SimpleIdentifier &&
+            !_isShadowedLocally(call, t.name) &&
+            _index.isPathPrefix(call, t.name)) ||
+        (t == null &&
+            !_isShadowedLocally(call, 'isAbsolute') &&
+            fromLib != null &&
+            !_index.libDeclaresTopLevel(fromLib, 'isAbsolute') &&
+            _index.importsPathUnprefixed(call, 'isAbsolute'));
+  }
+
+  static String? _simpleRegExpPattern(Expression e) {
+    final Expression x = e.unParenthesized;
+    final (String type, ArgumentList args)? call = switch (x) {
+      InstanceCreationExpression() => (
+        constructedNameOf(x).type,
+        x.argumentList,
+      ),
+      MethodInvocation() => (x.methodName.name, x.argumentList),
+      _ => null,
+    };
+    if (call == null) return null;
+    final (String type, ArgumentList args) = call;
+    if (type != 'RegExp' || args.arguments.length != 1) return null;
+    final Argument only = args.arguments.single;
+    if (only is NamedArgument) return null;
+    final Expression a = only.argumentExpression.unParenthesized;
+    return a is SimpleStringLiteral ? a.value : null;
+  }
+
+  ({AstNode decl, SimpleIdentifier ref})? _localNarrowTarget(Expression? e) {
+    final Expression? x = e?.unParenthesized;
+    if (x is! SimpleIdentifier) return null;
+    final AstNode? decl = _resolveLocalDecl(x, x.name);
+    return switch (decl) {
+      FormalParameter() => (decl: decl, ref: x),
+      VariableDeclaration() => (decl: decl, ref: x),
+      _ => null,
+    };
+  }
+
+  ({AstNode decl, SimpleIdentifier ref})? _conditionNarrowTarget(
+    Expression cond, {
+    int depth = 0,
+  }) {
+    if (depth > 4) return null;
+    final Expression c = cond.unParenthesized;
+    if (c is PrefixExpression && c.operator.lexeme == '!') {
+      return _conditionNarrowTarget(c.operand, depth: depth + 1);
+    }
+    if (c is BinaryExpression &&
+        (c.operator.lexeme == '||' || c.operator.lexeme == '&&')) {
+      final ({AstNode decl, SimpleIdentifier ref})? l = _conditionNarrowTarget(
+        c.leftOperand,
+        depth: depth + 1,
+      );
+      if (l == null) return null;
+      final ({AstNode decl, SimpleIdentifier ref})? r = _conditionNarrowTarget(
+        c.rightOperand,
+        depth: depth + 1,
+      );
+      return r != null && identical(l.decl, r.decl) ? l : null;
+    }
+    if (c is PropertyAccess && c.propertyName.name == 'isAbsolute') {
+      final Expression recv = c.realTarget.unParenthesized;
+      if (recv is MethodInvocation &&
+          recv.realTarget == null &&
+          const <String>{'Directory', 'File'}.contains(recv.methodName.name) &&
+          recv.argumentList.arguments.length == 1 &&
+          recv.argumentList.arguments.single is! NamedArgument) {
+        return _localNarrowTarget(
+          recv.argumentList.arguments.single.argumentExpression,
+        );
+      }
+    }
+    if (c is MethodInvocation) {
+      final String m = c.methodName.name;
+      final NodeList<Argument> args = c.argumentList.arguments;
+      if (args.length == 1 && args.single is! NamedArgument) {
+        final Expression arg = args.single.argumentExpression;
+        if ((m == 'startsWith' || m == 'endsWith') &&
+            c.realTarget != null &&
+            arg.unParenthesized is SimpleStringLiteral) {
+          return _localNarrowTarget(c.realTarget);
+        }
+        if (m == 'hasMatch' &&
+            c.realTarget != null &&
+            _simpleRegExpPattern(c.realTarget!) != null) {
+          return _localNarrowTarget(arg);
+        }
+        if (_isPathIsAbsoluteCall(c)) {
+          return _localNarrowTarget(arg);
+        }
+        final List<_Callable> decls = _resolveCallTargets(c);
+        if (decls.length == 1) {
+          final _Callable fn = decls.single;
+          final List<FormalParameter> ps =
+              fn.params?.parameters.toList() ?? const <FormalParameter>[];
+          if (ps.length == 1 && !ps.single.isNamed && fn.returns.length == 1) {
+            final ({AstNode decl, SimpleIdentifier ref})? body =
+                _conditionNarrowTarget(fn.returns.single, depth: depth + 1);
+            if (body != null && identical(body.decl, ps.single)) {
+              return _localNarrowTarget(arg);
+            }
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  bool? _evalPathPredicate(
+    Expression cond,
+    AstNode decl,
+    _Path v, {
+    int depth = 0,
+  }) {
+    if (depth > 4) return null;
+    final Expression c = cond.unParenthesized;
+    if (c is PrefixExpression && c.operator.lexeme == '!') {
+      final bool? inner = _evalPathPredicate(
+        c.operand,
+        decl,
+        v,
+        depth: depth + 1,
+      );
+      return inner == null ? null : !inner;
+    }
+    if (c is BinaryExpression && c.operator.lexeme == '||') {
+      final bool? l = _evalPathPredicate(
+        c.leftOperand,
+        decl,
+        v,
+        depth: depth + 1,
+      );
+      if (l == true) return true;
+      final bool? r = _evalPathPredicate(
+        c.rightOperand,
+        decl,
+        v,
+        depth: depth + 1,
+      );
+      if (r == true) return true;
+      return l == false && r == false ? false : null;
+    }
+    if (c is BinaryExpression && c.operator.lexeme == '&&') {
+      final bool? l = _evalPathPredicate(
+        c.leftOperand,
+        decl,
+        v,
+        depth: depth + 1,
+      );
+      if (l == false) return false;
+      final bool? r = _evalPathPredicate(
+        c.rightOperand,
+        decl,
+        v,
+        depth: depth + 1,
+      );
+      if (r == false) return false;
+      return l == true && r == true ? true : null;
+    }
+    if (c is PropertyAccess && c.propertyName.name == 'isAbsolute') {
+      final Expression recv = c.realTarget.unParenthesized;
+      if (recv is MethodInvocation &&
+          recv.realTarget == null &&
+          const <String>{'Directory', 'File'}.contains(recv.methodName.name) &&
+          recv.argumentList.arguments.length == 1 &&
+          recv.argumentList.arguments.single is! NamedArgument) {
+        final ({AstNode decl, SimpleIdentifier ref})? target =
+            _localNarrowTarget(
+              recv.argumentList.arguments.single.argumentExpression,
+            );
+        if (target != null && identical(target.decl, decl)) {
+          return _isAbsPath(v.text);
+        }
+      }
+    }
+    if (c is MethodInvocation) {
+      final String m = c.methodName.name;
+      final NodeList<Argument> args = c.argumentList.arguments;
+      if (args.length == 1 && args.single is! NamedArgument) {
+        final Expression arg = args.single.argumentExpression;
+        if ((m == 'startsWith' || m == 'endsWith') && c.realTarget != null) {
+          final ({AstNode decl, SimpleIdentifier ref})? target =
+              _localNarrowTarget(c.realTarget);
+          final Expression lit = arg.unParenthesized;
+          if (target != null &&
+              identical(target.decl, decl) &&
+              lit is SimpleStringLiteral) {
+            return m == 'startsWith'
+                ? v.text.startsWith(lit.value)
+                : v.text.endsWith(lit.value);
+          }
+        }
+        if (m == 'hasMatch' && c.realTarget != null) {
+          final String? pat = _simpleRegExpPattern(c.realTarget!);
+          final ({AstNode decl, SimpleIdentifier ref})? target =
+              _localNarrowTarget(arg);
+          if (pat != null && target != null && identical(target.decl, decl)) {
+            try {
+              return RegExp(pat).hasMatch(v.text);
+            } on FormatException {
+              return null;
+            }
+          }
+        }
+        if (_isPathIsAbsoluteCall(c)) {
+          final ({AstNode decl, SimpleIdentifier ref})? target =
+              _localNarrowTarget(arg);
+          if (target != null && identical(target.decl, decl)) {
+            return _isAbsPath(v.text);
+          }
+        }
+        final List<_Callable> decls = _resolveCallTargets(c);
+        if (decls.length == 1) {
+          final _Callable fn = decls.single;
+          final List<FormalParameter> ps =
+              fn.params?.parameters.toList() ?? const <FormalParameter>[];
+          final ({AstNode decl, SimpleIdentifier ref})? target =
+              _localNarrowTarget(arg);
+          if (ps.length == 1 &&
+              !ps.single.isNamed &&
+              fn.returns.length == 1 &&
+              target != null &&
+              identical(target.decl, decl)) {
+            return _evalPathPredicate(
+              fn.returns.single,
+              ps.single,
+              v,
+              depth: depth + 1,
+            );
+          }
+        }
+      }
+    }
+    return null;
   }
 
   /// 只改写字符串形态的透传（`.toString()` / `.trim()` / `.toFilePath()` …）：路径照传；
@@ -1361,14 +1694,22 @@ class _Resolver {
       return;
     }
     for (final _Callable c in decls) {
-      final _Env bound = _bind(c.params, args, env);
+      final AstNode node = c.node;
+      final _Src? callReceiver = node is MethodDeclaration && !node.isStatic
+          ? (target == null ||
+                    target is ThisExpression ||
+                    target is SuperExpression
+                ? env?.receiver
+                : _ExprSrc(target, env))
+          : null;
+      final _Env bound = _bind(c.params, args, env, receiver: callReceiver);
       final List<Expression> returns = c.returns;
       if (returns.isEmpty) {
         yield _unknown;
         continue;
       }
       for (final Expression r in returns) {
-        yield* _eval(r, bound, depth);
+        yield* _eval(r, bound, depth + 1);
       }
     }
   }
@@ -1412,7 +1753,12 @@ class _Resolver {
     }
   }
 
-  _Env _bind(FormalParameterList? params, ArgumentList args, _Env? env) {
+  _Env _bind(
+    FormalParameterList? params,
+    ArgumentList args,
+    _Env? env, {
+    _Src? receiver,
+  }) {
     final Map<FormalParameter, List<_Src>> b = <FormalParameter, List<_Src>>{};
     final List<Expression> positional = <Expression>[
       for (final Argument a in args.arguments)
@@ -1442,7 +1788,7 @@ class _Resolver {
         i++;
       }
     }
-    return _Env(b);
+    return _Env(b, receiver: receiver);
   }
 
   Expression? _defaultValue(FormalParameter p) => p.defaultClause?.value;
@@ -1506,7 +1852,7 @@ class _Resolver {
           yield _unknown;
         } else {
           for (final Expression f in vs.values) {
-            yield* _eval(f, null, depth);
+            yield* _eval(f, null, depth + 1);
           }
         }
         return;
@@ -1525,7 +1871,7 @@ class _Resolver {
             return;
           }
           for (final Expression f in vs.values) {
-            yield* _eval(f, null, depth);
+            yield* _eval(f, null, depth + 1);
           }
           return;
         }
@@ -1567,7 +1913,7 @@ class _Resolver {
             return;
           }
           for (final Expression f in vs.values) {
-            yield* _eval(f, null, depth);
+            yield* _eval(f, null, depth + 1);
           }
           return;
         }
@@ -1576,7 +1922,7 @@ class _Resolver {
     for (final _Val v in _eval(target, env, depth)) {
       if (v is _Other) {
         // 别的类的实例：字段按构造调用的 `this.字段` 实参追，追不到就是追不到。
-        yield* _objectField(v, name, depth);
+        yield* _objectField(v, name, depth + 1);
       } else if (name == 'path' || name == 'absolute' || name == 'uri') {
         yield v;
       } else if (name == 'parent') {
@@ -1622,8 +1968,70 @@ class _Resolver {
       yield _unknown;
       return;
     }
+    final _Env fieldEnv = _Env(
+      const <FormalParameter, List<_Src>>{},
+      receiver: _ValSrc(obj),
+    );
     for (final Expression e in init.values) {
-      yield* _eval(e, null, depth);
+      final _Env? eEnv =
+          identical(e.thisOrAncestorOfType<ClassDeclaration>(), cls)
+          ? fieldEnv
+          : null;
+      yield* _eval(e, eEnv, depth);
+    }
+  }
+
+  bool _hasInstanceFieldOrGetter(ClassDeclaration cls, String name) {
+    final Set<AstNode> seen = <AstNode>{};
+    final List<AstNode> queue = <AstNode>[cls];
+    while (queue.isNotEmpty) {
+      final AstNode cur = queue.removeAt(0);
+      if (!seen.add(cur)) continue;
+      for (final ClassMember m in _typeDeclMembers(cur)) {
+        if (m is FieldDeclaration &&
+            !m.isStatic &&
+            m.fields.variables.any(
+              (VariableDeclaration v) => v.name.lexeme == name,
+            )) {
+          return true;
+        }
+        if (m is MethodDeclaration &&
+            !m.isStatic &&
+            m.isGetter &&
+            m.name.lexeme == name) {
+          return true;
+        }
+      }
+      queue.addAll(_index.supertypesOf(cur));
+    }
+    return false;
+  }
+
+  Iterable<_Val> _receiverField(_Src receiver, String name, int depth) sync* {
+    if (depth > _kEvalDepth) {
+      yield _unknown;
+      return;
+    }
+    final Object key = switch (receiver) {
+      _ExprSrc(:final Expression expr, :final _Env? env) => (
+        'recvField',
+        expr,
+        env,
+        name,
+      ),
+      _ValSrc(:final _Val val) => ('recvFieldVal', val, name),
+    };
+    if (!_active.add(key)) return;
+    try {
+      for (final _Val v in _srcVals(<_Src>[receiver], depth)) {
+        if (v is _Other) {
+          yield* _objectField(v, name, depth + 1);
+        } else {
+          yield _unknown;
+        }
+      }
+    } finally {
+      _active.remove(key);
     }
   }
 
@@ -1672,6 +2080,7 @@ class _Resolver {
         acc,
         _eval(part, env, depth).toList(),
         (String a, String b) => a.isEmpty ? b : (b.isEmpty ? a : '$a/$b'),
+        resetOnAbs: true,
       );
     }
     yield* acc;
@@ -1681,14 +2090,20 @@ class _Resolver {
   List<_Val> _combine(
     List<_Val> acc,
     List<_Val> vals,
-    String Function(String, String) cat,
-  ) {
+    String Function(String, String) cat, {
+    bool resetOnAbs = false,
+  }) {
     if (vals.isEmpty) vals = <_Val>[_unknown];
     final List<_Val> out = <_Val>[];
     for (final _Val a in acc) {
       for (final _Val v in vals) {
         if (a is _Temp || v is _Temp) {
           out.add(_temp);
+        } else if (resetOnAbs &&
+            v is _Path &&
+            !v.prefixUnknown &&
+            _isAbsPath(v.text)) {
+          out.add(v);
         } else if (a is _Other || v is _Other) {
           out.add(_unknown);
         } else if (a is _Path && v is _Path) {
@@ -1730,23 +2145,30 @@ class _Resolver {
   Iterable<_Val> _identifier(SimpleIdentifier id, _Env? env, int depth) sync* {
     final String name = id.name;
     final AstNode? localDecl = _resolveLocalDecl(id, name);
+    final List<_Val>? narrowed = localDecl == null
+        ? null
+        : env?.narrowed[localDecl];
+    if (narrowed != null) {
+      yield* narrowed;
+      return;
+    }
     switch (localDecl) {
       case FormalParameter():
         final List<_Src>? bound = env?.bindings[localDecl];
         if (bound != null) {
-          yield* _srcVals(bound, depth);
+          yield* _srcVals(bound, depth + 1);
           return;
         }
         // 集合方法回调形参：被迭代集合的元素。
         final Expression? over = _closureIterableFor(localDecl);
         if (over != null) {
-          yield* _elementsVals(over, env, depth);
+          yield* _elementsVals(over, env, depth + 1);
           return;
         }
         // 函数 / 方法 / 构造形参：按声明作用域取全部调用点的实参。
         final _ParamSite? param = _paramSiteFor(localDecl);
         if (param != null) {
-          yield* _paramValues(param, depth);
+          yield* _paramValues(param, depth + 1);
           return;
         }
         yield _unknown;
@@ -1754,7 +2176,7 @@ class _Resolver {
       case DeclaredIdentifier():
         final AstNode? parent = localDecl.parent;
         if (parent is ForEachPartsWithDeclaration) {
-          yield* _elementsVals(parent.iterable, env, depth);
+          yield* _elementsVals(parent.iterable, env, depth + 1);
         } else {
           yield _unknown;
         }
@@ -1765,8 +2187,16 @@ class _Resolver {
           yield _unknown;
           return;
         }
+        // 单一初值且无写回的局部别名分支因子为 1，且受同一函数体有限声明数与 `_active` 约束，
+        // 不消耗跨过程递归预算，避免长链临时目录包装被提前截断成 `_unknown`。
+        final int nextDepth =
+            local.values.length == 1 &&
+                (local.writes == null || local.writes!.values.isEmpty) &&
+                !local.mutated
+            ? depth
+            : depth + 1;
         for (final Expression l in local.values) {
-          yield* _eval(l, env, depth);
+          yield* _eval(l, env, nextDepth);
         }
         return;
       case CatchClauseParameter() || FunctionDeclaration():
@@ -1783,6 +2213,11 @@ class _Resolver {
     if (enc != null) {
       final bool staticOnly = _inStaticMember(id);
       if (enc is ClassDeclaration && !staticOnly) {
+        final _Src? boundReceiver = env?.receiver;
+        if (boundReceiver != null && _hasInstanceFieldOrGetter(enc, name)) {
+          yield* _receiverField(boundReceiver, name, depth + 1);
+          return;
+        }
         final _VarSources fields = _fieldValues(enc, name);
         final List<_Src> ctor = _fieldFormalSources(enc, name);
         if (!fields.isEmpty || ctor.isNotEmpty) {
@@ -1791,9 +2226,9 @@ class _Resolver {
             return;
           }
           for (final Expression f in fields.values) {
-            yield* _eval(f, null, depth);
+            yield* _eval(f, null, depth + 1);
           }
-          yield* _srcVals(ctor, depth);
+          yield* _srcVals(ctor, depth + 1);
           return;
         }
       }
@@ -1804,7 +2239,7 @@ class _Resolver {
           return;
         }
         for (final Expression f in statics.values) {
-          yield* _eval(f, null, depth);
+          yield* _eval(f, null, depth + 1);
         }
         return;
       }
@@ -1820,7 +2255,7 @@ class _Resolver {
       return;
     }
     for (final Expression t in top.values) {
-      yield* _eval(t, null, depth);
+      yield* _eval(t, null, depth + 1);
     }
   }
 
@@ -2507,8 +2942,9 @@ class _Resolver {
         break;
       }
     }
-    if (scope == null)
+    if (scope == null) {
       return _VarSources.of(<Expression>[?decl.initializer], null);
+    }
     final _Writes w = _Writes(
       name,
       local: true,

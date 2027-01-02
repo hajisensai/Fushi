@@ -1309,6 +1309,162 @@ void gcStore() {
         expect(scans.single.root, 'fushi/lib');
         expect(scans.single.recursive, isFalse);
       });
+
+      test('外部接收者调实例克隆方法不给纯数据类捏造摘要，也不跨实例串字段', () {
+        const String followerLib = 'packages/x/lib/follower.dart';
+        const String specLib = 'packages/x/lib/spec.dart';
+        final Map<String, String> files = <String, String>{
+          followerLib: '''
+import 'dart:io';
+class Follower {
+  Follower({required this.dir});
+  final String dir;
+  void run() => Directory(dir).listSync(recursive: true);
+}
+''',
+          specLib: '''
+import 'package:x/follower.dart';
+class Spec {
+  const Spec({required this.dir, this.title});
+  final String dir;
+  final String? title;
+  Spec resumed() => Spec(dir: dir, title: title);
+}
+Follower makeFollower(Spec spec) => Follower(dir: spec.dir);
+Object makeJob({required Spec spec}) {
+  makeFollower(spec);
+  return () => makeJob(spec: spec.resumed());
+}
+''',
+          _t: '''
+import 'package:x/spec.dart';
+void main() {
+  final Spec s = Spec(dir: '.', title: 'lib');
+  makeFollower(s);
+}
+''',
+        };
+        final ListingSummaries sums = listingSummaries(
+          <String>[followerLib, specLib],
+          read: (String p) => files[p],
+          isDir: _dirs.contains,
+        );
+        expect(
+          sums['c:Spec'],
+          isNull,
+          reason: '纯数据类 Spec 的 resumed() 经外部接收者调用，不该给 Spec 捏造列目录摘要',
+        );
+        expect(
+          repoDirectoryScans(
+            _t,
+            read: (String p) => files[p],
+            isDir: _dirs.contains,
+            summaries: sums,
+          ),
+          isEmpty,
+        );
+
+        // 同文件里两个实例：a.copy().dir 只追到 a 的构造实参，不串进 b。
+        expect(
+          _roots(<String, String>{
+            _t: '''
+import 'dart:io';
+class Box {
+  const Box(this.dir);
+  final String dir;
+  Box copy() => Box(dir);
+}
+void main() {
+  final Box a = Box('lib');
+  final Box b = Box('../native/x');
+  print(b.dir);
+  Directory(a.copy().dir).listSync();
+}
+''',
+          }),
+          <String>['fushi/lib@$_t'],
+        );
+      });
+
+      test('纯语法包装链不吃光深度预算，临时目录不误退化成仓库根且双源同根不互相吞 origin', () {
+        final Map<String, String> files = <String, String>{
+          _t: '''
+import 'dart:io';
+import 'helpers/h.dart';
+void main() {
+  late Directory tmp;
+  tmp = Directory.systemTemp.createTempSync('deep_');
+  String checkout(String name) {
+    final Directory repo = Directory('\${tmp.path}/\$name')..createSync(recursive: true);
+    final String from = Directory('lib').absolute.path.replaceAll(r'\\', '/');
+    final String to = '\${repo.path}/fushi/lib';
+    scanFrom(from);
+    hashFrom(to);
+    return to;
+  }
+  checkout('a');
+}
+''',
+          _h: '''
+import 'dart:io';
+void scanFrom(String dir) {
+  final String root = Directory(dir).absolute.path.replaceAll(r'\\', '/');
+  Directory('\$root/src').listSync(recursive: true);
+}
+void hashFrom(String dir) => scanFrom(dir);
+''',
+        };
+        expect(_roots(files), <String>['fushi/lib/src@$_t']);
+
+        // 两个文件传入同一仓库根给同一 helper 时，两个 origin 都保留。
+        expect(
+          _roots(<String, String>{
+            _t: '''
+import 'helpers/h.dart';
+import 'helpers/other.dart';
+void main() {
+  scan('lib');
+  runOther();
+}
+''',
+            other: '''
+import 'h.dart';
+void runOther() { scan('lib'); }
+''',
+            _h: '''
+import 'dart:io';
+void scan(String d) { Directory(d).listSync(); }
+''',
+          }),
+          <String>['fushi/lib@$_t', 'fushi/lib@$other'],
+        );
+      });
+
+      test('绝对路径守卫（_isAbsolutePath / p.isAbsolute）不把已知绝对路径拼到未知前缀下', () {
+        final Map<String, String> files = <String, String>{
+          _t: '''
+import 'helpers/h.dart' as h;
+void main() {
+  h.repoRoot = '/tmp/x';
+  h.scanWorktrees();
+}
+''',
+          _h: '''
+import 'dart:io';
+String? repoRoot;
+bool _isAbs(String p) => p.startsWith('/') || p.startsWith(r'\\') || RegExp(r'^[A-Za-z]:[\\\\/]').hasMatch(p);
+String rootPath() => Directory(repoRoot ?? Platform.environment['R']!).absolute.path;
+String repoPath(String path) => _isAbs(path) ? path : '\${rootPath()}/\$path';
+void scanWorktrees() {
+  final List<String> wts = <String>[rootPath(), Platform.environment['W']!];
+  for (final String w in wts) {
+    Directory(repoPath('\$w/fushi/lib')).listSync();
+  }
+}
+''',
+        };
+        expect(_roots(files), <String>['fushi/lib@$_h']);
+      });
     });
   });
 

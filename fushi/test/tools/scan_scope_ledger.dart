@@ -190,10 +190,6 @@ kUnscopedListings = <String, UnscopedListing>{
     sites: 1,
     reason: _fixture,
   ),
-  'fushi/test/media/video/download/video_download_pipeline_service_test.dart': (
-    sites: 3,
-    reason: _fixture,
-  ),
   'fushi/test/media/video/media_server/media_server_metadata_test.dart': (
     sites: 2,
     reason: _fixture,
@@ -239,7 +235,7 @@ kUnscopedListings = <String, UnscopedListing>{
   'fushi/test/srs/srs_card_media_test.dart': (sites: 2, reason: _fixture),
   'fushi/test/srs/srs_media_store_test.dart': (sites: 3, reason: _fixture),
   'fushi/test/srs/srs_style_dedup_app_test.dart': (sites: 1, reason: _fixture),
-  'fushi/test/srs/srs_sync_scheduler_test.dart': (sites: 3, reason: _fixture),
+  'fushi/test/srs/srs_sync_scheduler_test.dart': (sites: 2, reason: _fixture),
   'fushi/test/srs/kanji_stroke_library_test.dart': (
     sites: 1,
     reason:
@@ -255,6 +251,12 @@ kUnscopedListings = <String, UnscopedListing>{
     reason:
         '第三方依赖包的 lib/（位置从 .dart_tool/package_config.json 读出，在 pub 缓存里），不是'
         '仓库树；依赖变动由本文件声明的 pubspec.yaml、pubspec.lock 触发',
+  ),
+  'fushi/test/storage/storage_usage_main_isolate_io_test.dart': (
+    sites: 1,
+    reason:
+        '_GuardDirectory 经 IOOverrides 包装 super.createDirectory(path) 并转交 list()，'
+        '列的是用例自建的系统临时目录（tempRoot 下的 docs / support / cache），不是仓库树',
   ),
   'fushi/test/sync/backup_folder_mirror_test.dart': (
     sites: 1,
@@ -293,20 +295,10 @@ kUnscopedListings = <String, UnscopedListing>{
     reason: '假目录 _FullDirectory 原样转交 listSync，列的是测试自己建的临时仓库，不是仓库树',
   ),
   'fushi/test/tools/dist_shim_test.dart': (sites: 3, reason: _fixture),
-  'fushi/test/tools/dist_worker_watch_test.dart': (sites: 1, reason: _fixture),
-  'fushi/test/tools/heavy_entry_test.dart': (sites: 2, reason: _fixture),
-  'fushi/test/tools/heavy_dart_spelling_entry_test.dart': (
-    sites: 1,
-    reason: _fixture,
-  ),
   'fushi/test/tools/sched_batch_logs_test.dart': (sites: 2, reason: _fixture),
   'fushi/test/tools/dist_snapshot_test.dart': (
     sites: 1,
     reason: '在临时目录里建的 git 仓库上跑 ls-files（fixture），不是本仓库',
-  ),
-  'fushi/test/tools/flutter_test_shared_kernel_test.dart': (
-    sites: 1,
-    reason: _fixture,
   ),
   'fushi/test/tools/git_hooks_install_atomic_test.dart': (
     sites: 1,
@@ -427,8 +419,9 @@ kUnscopedListings = <String, UnscopedListing>{
   'fushi/tool/sched/sched_source.dart': (
     sites: 1,
     reason:
-        'schedSourceFiles 递归列 `<toolDir>/sched` 算 daemon 的行为哈希：toolDir 是运行时求出的 '
-        'fushi/tool，追不到（列的就是 fushi/tool/sched，用它的测试经 import 闭包已随它变）',
+        'schedSourceFiles 递归列 `<toolDir>/sched` 算 daemon 的行为哈希：部分调用点的 toolDir '
+        '运行时给出、追不到（列的就是 fushi/tool/sched，由本文件与 sched_launch.dart 头的 '
+        'fushi/tool/sched/** 覆盖）',
   ),
   'fushi/tool/test_flow/dist_snapshot.dart': (sites: 2, reason: _toolRuntime),
   'fushi/tool/test_flow/git_changed_paths.dart': (
