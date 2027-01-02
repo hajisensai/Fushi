@@ -2997,6 +2997,7 @@ class EngineHookGalAudioSource implements GalAudioSource {
       }
       return null;
     }
+    _voiceDumpIndex.noteWritten(target);
     _voiceDumpIndex.requestFreshness();
     return _voiceFileForResourceId(fileName) == null ? null : fileName;
   }

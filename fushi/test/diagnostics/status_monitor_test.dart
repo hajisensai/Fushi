@@ -437,13 +437,24 @@ void main() {
         return;
       }
       expect(before, isNotEmpty);
+      // 忙等到主线程名下真涨了 200 ms CPU 为止，不按墙钟收工：满载的机器上 300 ms 墙钟里
+      // 本线程可能只分到一个 15.6 ms 的时间片，那是机器忙，不是归因错。归因错了就一直不涨，
+      // 到上限由下面的断言红。
+      int mainCpu(List<ThreadCpuTime> threads) => threads
+          .where((ThreadCpuTime t) => t.name == kMainIsolateThreadName)
+          .fold(0, (int sum, ThreadCpuTime t) => sum + t.cpuMicros);
+      final int startCpu = mainCpu(before);
       final Stopwatch sw = Stopwatch()..start();
+      List<ThreadCpuTime> after = before;
       int x = 0;
-      while (sw.elapsedMilliseconds < 300) {
-        x = (x * 31 + 7) & 0xFFFFFF;
+      while (mainCpu(after) - startCpu < 200000 && sw.elapsed.inSeconds < 20) {
+        final int until = sw.elapsedMilliseconds + 50;
+        while (sw.elapsedMilliseconds < until) {
+          x = (x * 31 + 7) & 0xFFFFFF;
+        }
+        after = readThreadCpuTimes(uiThreadId: ui);
       }
       expect(x, isNonNegative);
-      final List<ThreadCpuTime> after = readThreadCpuTimes(uiThreadId: ui);
       final List<ThreadGroupUsage> usage = summarizeThreadCpu(
         before,
         after,
