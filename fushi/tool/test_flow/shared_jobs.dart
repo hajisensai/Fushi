@@ -276,6 +276,7 @@ String extensionFiles(String root, String mainWorkflow, Directory scratch) {
     ],
     workingDirectory: root,
     stdoutEncoding: utf8,
+    stderrEncoding: utf8,
   );
   if (r.exitCode != 0) throw StateError('git ls-files: ${r.stderr}');
   return '${r.stdout}';

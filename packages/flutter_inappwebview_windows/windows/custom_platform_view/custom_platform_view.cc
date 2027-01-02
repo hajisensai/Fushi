@@ -88,20 +88,31 @@ namespace flutter_inappwebview_plugin
     }
   }  // namespace
 
-  static const std::optional<std::pair<double, double>> GetPointFromArgs(
-    const flutter::EncodableValue* args)
+  static COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS KeyboardModifiersFromMask(int32_t mask)
+  {
+    return static_cast<COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS>(mask &
+      (COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_SHIFT |
+        COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_CONTROL));
+  }
+
+  // [double x, double y, int modifiers]；modifiers 是 Dart 侧
+  // webView2KeyboardModifiersOf 的掩码，只认键盘位，鼠标键位仍归 VirtualKeyState。
+  static const std::optional<
+    std::tuple<double, double, COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS>>
+    GetPointAndModifiersFromArgs(const flutter::EncodableValue* args)
   {
     const flutter::EncodableList* list =
       std::get_if<flutter::EncodableList>(args);
-    if (!list || list->size() != 2) {
+    if (!list || list->size() != 3) {
       return std::nullopt;
     }
     const auto x = std::get_if<double>(&(*list)[0]);
     const auto y = std::get_if<double>(&(*list)[1]);
-    if (!x || !y) {
+    const auto modifiers = std::get_if<int32_t>(&(*list)[2]);
+    if (!x || !y || !modifiers) {
       return std::nullopt;
     }
-    return std::make_pair(*x, *y);
+    return std::make_tuple(*x, *y, KeyboardModifiersFromMask(*modifiers));
   }
 
   static const std::optional<std::tuple<double, double, double>>
@@ -412,11 +423,12 @@ namespace flutter_inappwebview_plugin
   {
     const auto& method_name = method_call.method_name();
 
-    // setCursorPos: [double x, double y]
+    // setCursorPos: [double x, double y, int modifiers]
     if (method_name.compare(kMethodSetCursorPos) == 0) {
-      const auto point = GetPointFromArgs(method_call.arguments());
+      const auto point = GetPointAndModifiersFromArgs(method_call.arguments());
       if (point && view) {
-        view->setCursorPos(point->first, point->second);
+        const auto [x, y, modifiers] = point.value();
+        view->setCursorPos(x, y, modifiers);
         return result->Success();
       }
       return result->Error(kErrorInvalidArgs);
@@ -447,11 +459,12 @@ namespace flutter_inappwebview_plugin
       return result->Error(kErrorInvalidArgs);
     }
 
-    // setScrollDelta: [double dx, double dy]
+    // setScrollDelta: [double dx, double dy, int modifiers]
     if (method_name.compare(kMethodSetScrollDelta) == 0) {
-      const auto delta = GetPointFromArgs(method_call.arguments());
+      const auto delta = GetPointAndModifiersFromArgs(method_call.arguments());
       if (delta && view) {
-        view->setScrollDelta(delta->first, delta->second);
+        const auto [dx, dy, modifiers] = delta.value();
+        view->setScrollDelta(dx, dy, modifiers);
         return result->Success();
       }
       return result->Error(kErrorInvalidArgs);
@@ -467,18 +480,21 @@ namespace flutter_inappwebview_plugin
       return result->Error(kErrorInvalidArgs);
     }
 
-    // setPointerButton: {"button": int, "isDown": bool}
+    // setPointerButton: {"button": int, "isDown": bool, "modifiers": int}
     if (method_name.compare(kMethodSetPointerButton) == 0) {
       const auto& map = std::get<flutter::EncodableMap>(*method_call.arguments());
 
       const auto button = map.find(flutter::EncodableValue("button"));
       const auto isDown = map.find(flutter::EncodableValue("isDown"));
-      if (button != map.end() && isDown != map.end()) {
+      const auto modifiers = map.find(flutter::EncodableValue("modifiers"));
+      if (button != map.end() && isDown != map.end() && modifiers != map.end()) {
         const auto buttonValue = std::get_if<int32_t>(&button->second);
         const auto isDownValue = std::get_if<bool>(&isDown->second);
-        if (buttonValue && isDownValue && view) {
+        const auto modifiersValue = std::get_if<int32_t>(&modifiers->second);
+        if (buttonValue && isDownValue && modifiersValue && view) {
           view->setPointerButtonState(
-            static_cast<flutter_inappwebview_plugin::InAppWebViewPointerButton>(*buttonValue), *isDownValue);
+            static_cast<flutter_inappwebview_plugin::InAppWebViewPointerButton>(*buttonValue), *isDownValue,
+            KeyboardModifiersFromMask(*modifiersValue));
           return result->Success();
         }
       }

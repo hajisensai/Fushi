@@ -10165,6 +10165,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   void _handlePointerLeftLookupSurface() {
     _pointerOverLookupPopup = false;
     _hoverLeaveLastPos = Offset.zero;
+    // 鼠标已不在画面上（进了浮层 / 出了窗口）：忘掉位置，否则在浮层里按 Shift 会拿浮层边缘外
+    // 的旧点去换字幕的词；鼠标回到遮罩 / 画面上一动就重新记下。
+    _lastGlobalPointerPos = Offset.zero;
     _armHoverLeaveResume();
   }
 
@@ -10183,8 +10186,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       // 到期这一刻按最后已知指针位置复核：起表后指针可能已挪回字幕上，而中途的
       // hover 事件若都落在节流阈值内不会撤表。
       overSubtitle:
-          _pictureSubtitleHitAt(_lastGlobalPointerPos) != null ||
-          _sideListHitAt(_lastGlobalPointerPos) != null,
+          _lastGlobalPointerPos != Offset.zero &&
+          (_pictureSubtitleHitAt(_lastGlobalPointerPos) != null ||
+              _sideListHitAt(_lastGlobalPointerPos) != null),
       caretHoldsPause: _videoCaretActive,
       hiddenByDialog: lookupPopupHiddenByDialog,
       pointerOverFloatingBall: appFloatingBallPointerInside.value,
@@ -10835,6 +10839,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
                     buildPopupLoadingPlaceholder(
                       rect: _popup.pendingRect!,
                       screen: screen,
+                      controller: _popup,
                     ),
                   for (int i = 0; i < _popup.entries.length; i++)
                     _buildNestedPopupLayer(i, screen),

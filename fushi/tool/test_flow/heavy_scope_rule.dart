@@ -5,6 +5,7 @@
 // tests-for-changes: fushi/test/tools/heavy_scope_test.dart
 library;
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'git_changed_paths.dart';
@@ -79,6 +80,8 @@ Future<Set<String>?> heavyChangedPaths(String dir) async {
       'git',
       args,
       workingDirectory: dir,
+      stdoutEncoding: utf8,
+      stderrEncoding: utf8,
     );
     return r.exitCode == 0 ? '${r.stdout}'.trim() : null;
   }

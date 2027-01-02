@@ -17,6 +17,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -116,6 +117,16 @@ void main() {
     // 映射成多少 deltaY」的对照（新换算下是 24 单位，按线性换算回去比）。
     await scroll(notchPhysical / 5 / dpr);
     final List<Map<String, dynamic>> fifth = await drain();
+
+    // #6277：键盘在 Flutter 手里时按住 Ctrl / Shift，DOM 也要看得见。
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await scroll(notchPhysical / dpr);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    final List<Map<String, dynamic>> ctrlNotch = await drain();
+    debugPrint('[wheel-units] ctrlNotch=$ctrlNotch');
+    expect(ctrlNotch, hasLength(1));
+    expect(ctrlNotch.single['ctrl'], isTrue, reason: 'Ctrl 必须随滚轮到达 DOM');
+    expect(notch.single['ctrl'], isFalse);
 
     final Object? moves = await controller!.evaluateJavascript(
       source: 'window.__moves',

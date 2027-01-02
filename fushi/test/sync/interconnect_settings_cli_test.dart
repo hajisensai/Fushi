@@ -20,11 +20,15 @@ import 'package:fushi_engine/sync/pairing/fushi_ping_client.dart';
 
 /// 互联页几行自绘设置的控制通道入口（BUG-6161）：与设置页共用的变换 / 执行函数。
 class _FakeRemote implements HostUpdateRemote {
-  _FakeRemote(this.answers);
+  _FakeRemote(this.answers, {this.paired = true});
 
   final List<HostUpdateAnswer> answers;
+  final bool paired;
   final List<String?> statusOnlyHost = <String?>[];
   final List<(String, String)> triggered = <(String, String)>[];
+
+  @override
+  Future<bool> isPaired() async => paired;
 
   @override
   Future<HostUpdateAnswer> status({
@@ -53,6 +57,9 @@ class _FakeRemote implements HostUpdateRemote {
 }
 
 class _Rejecting implements HostUpdateRemote {
+  @override
+  Future<bool> isPaired() async => true;
+
   @override
   Future<HostUpdateAnswer> status({bool refresh = false, String? onlyHost}) =>
       throw const HostUpdateRejected(HostUpdateDenial.peerTokenRequired);
@@ -214,6 +221,25 @@ void main() {
         interconnectHostUpdateForCli(_Rejecting(), update: false),
         throwsStateError,
       );
+    });
+
+    test('未配对时直接报错提示配对，不调用 status', () async {
+      final _FakeRemote remote = _FakeRemote(
+        const <HostUpdateAnswer>[],
+        paired: false,
+      );
+      await expectLater(
+        interconnectHostUpdateForCli(remote, update: false),
+        throwsA(
+          isA<StateError>().having(
+            (StateError e) => e.message,
+            'message',
+            t.sync_err_not_paired,
+          ),
+        ),
+      );
+      expect(remote.statusOnlyHost, isEmpty);
+      expect(remote.triggered, isEmpty);
     });
   });
 

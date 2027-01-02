@@ -233,11 +233,11 @@ class _AppleLibraryLayoutState<T extends Object>
     }
 
     Widget body = widget.body;
-    final LibraryChromeSwipe<T>? swipe = spec.swipe;
+    final T? swipe = spec.swipeSelected;
     if (swipe != null) {
       body = SectionSwipeNavigator<T>(
-        sections: swipe.sections,
-        selected: spec.selected,
+        sections: spec.swipeSections(_ordered),
+        selected: swipe,
         onSelect: spec.onSelect,
         child: body,
       );

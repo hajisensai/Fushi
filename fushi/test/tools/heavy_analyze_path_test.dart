@@ -6,6 +6,124 @@ import '../../tool/test_flow/heavy_analyze_path.dart';
 import '../../tool/test_flow/heavy_budget.dart' show HeavyKind;
 import '../helpers/redirection_guard.dart';
 
+/// Classifies a [FileSystemException] from probing a test junction on Windows
+/// into a clear skip reason when the host session or temp volume cannot create
+/// or traverse directory junctions (e.g., OpenSSH RedirectionGuard errno 448,
+/// FAT32/exFAT/network temp volume, or policy blocking `mklink /J`). Returns
+/// null for unexpected failures so real regressions are never swallowed.
+String? _junctionUnsupportedReason(FileSystemException e) {
+  final int? code = e.osError?.errorCode;
+  if (code == 448) {
+    return 'this Windows session enforces RedirectionGuard and refuses '
+        'non-admin junctions (errno 448: ${e.osError})';
+  }
+  if (e.message.contains('mklink /J failed')) {
+    return 'this Windows node cannot create directory junctions in temp dir '
+        '(${e.message})';
+  }
+  if (const <int>{1, 5, 50, 4390, 4392}.contains(code)) {
+    return 'this Windows temp volume or session does not support directory '
+        'junctions (${e.message}: ${e.osError})';
+  }
+  return null;
+}
+
+/// Locates `dart.exe` for spawning the RedirectionGuard helper on Windows,
+/// whether invoked under `flutter test` (which sets `FLUTTER_ROOT`) or
+/// directly under `dart test` (where [resolvedExecutable] is `dart.exe`).
+String? _resolveWindowsDartExe({
+  String? resolvedExecutable,
+  Map<String, String>? environment,
+  bool Function(String path)? exists,
+}) {
+  final String exe = resolvedExecutable ?? Platform.resolvedExecutable;
+  final Map<String, String> env = environment ?? Platform.environment;
+  final bool Function(String) hasFile =
+      exists ?? (String path) => File(path).existsSync();
+  final String normExe = exe.replaceAll(r'\', '/');
+  if (normExe.toLowerCase().endsWith('/dart.exe') && hasFile(exe)) {
+    return exe;
+  }
+  final String? sdk = env['FLUTTER_ROOT'];
+  if (sdk != null && sdk.isNotEmpty) {
+    final String candidate =
+        '${sdk.replaceAll(r'\', '/').replaceFirst(RegExp(r'/+$'), '')}'
+        '/bin/cache/dart-sdk/bin/dart.exe';
+    if (hasFile(candidate)) return candidate;
+  }
+  // `flutter_tester.exe` lives at
+  // `<flutter>/bin/cache/artifacts/engine/<platform>/flutter_tester.exe`.
+  final List<String> parts = normExe.split(
+    RegExp(r'/bin/cache/artifacts/', caseSensitive: false),
+  );
+  if (parts.length > 1 && parts.first.isNotEmpty) {
+    final String candidate = '${parts.first}/bin/cache/dart-sdk/bin/dart.exe';
+    if (hasFile(candidate)) return candidate;
+  }
+  return null;
+}
+
+/// Probes whether this Windows session can both create and traverse a
+/// directory junction under [tmpPath]. Calls [markTestSkipped] with a clear
+/// reason and returns true only on known environment limitations; unexpected
+/// failures rethrow.
+bool _skipUnlessJunctionUsable(String tmpPath) {
+  final String probeTarget = '$tmpPath/_junction_probe_target';
+  final String probeLink = '$tmpPath/_junction_probe_link';
+  Directory(probeTarget).createSync(recursive: true);
+  File('$probeTarget/ok').writeAsStringSync('ok');
+  try {
+    pointHeavyAnalyzeLink(probeLink, probeTarget);
+    return false;
+  } on FileSystemException catch (e) {
+    final String? reason = _junctionUnsupportedReason(e);
+    if (reason == null) rethrow;
+    markTestSkipped(reason);
+    return true;
+  } finally {
+    if (FileSystemEntity.typeSync(probeLink, followLinks: false) ==
+        FileSystemEntityType.link) {
+      removeHeavyAnalyzeLink(probeLink);
+    }
+  }
+}
+
+/// Verifies [link] is a Windows directory junction (not a directory symlink),
+/// working on both English/CJK locales (`dir /AL` prints `<JUNCTION>`) and
+/// localized Windows installations (e.g. German `<VERBINDUNG>`, French
+/// `<JONCTION>`) via PowerShell `LinkType`.
+void _expectIsWindowsJunction(String link) {
+  final ProcessResult dir = Process.runSync('cmd', <String>[
+    '/d',
+    '/c',
+    'dir',
+    '/AL',
+    heavyAnalyzeWinPath(Directory(link).parent.path),
+  ]);
+  final String listing = '${dir.stdout}';
+  if (listing.contains('<JUNCTION>')) return;
+  final ProcessResult ps = Process.runSync(
+    'powershell.exe',
+    <String>[
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      r'(Get-Item -LiteralPath $env:FUSHI_LINK -Force).LinkType',
+    ],
+    environment: <String, String>{
+      ...Platform.environment,
+      'FUSHI_LINK': heavyAnalyzeWinPath(link),
+    },
+  );
+  expect(
+    '${ps.stdout}'.trim(),
+    'Junction',
+    reason:
+        'dir /AL (exit ${dir.exitCode}):\n$listing${dir.stderr}\n'
+        'LinkType (exit ${ps.exitCode}):\n${ps.stdout}${ps.stderr}',
+  );
+}
+
 /// tool/heavy.dart 在本机跑 analyze 时经轻槽的固定 junction 跑（分析缓存按绝对路径记，
 /// 新 worktree 第一次跑是冷的）。改指 junction 时只能删 junction 本身，删到目标
 /// worktree 里的内容就是丢用户代码，所以下面的文件系统用例是这条路的底线。
@@ -36,6 +154,10 @@ void main() {
       expect(v.cwd, 'C:/L/fushi-heavy/analyze-100/fushi');
       expect(
         plan(slot: 101, cwd: r'D:\WT\fushi\lib\')!.cwd,
+        'C:/L/fushi-heavy/analyze-101/fushi/lib',
+      );
+      expect(
+        plan(slot: 101, cwd: r'D:\wt\\fushi\\lib\')!.cwd,
         'C:/L/fushi-heavy/analyze-101/fushi/lib',
       );
       expect(plan(cwd: r'D:\wt')!.cwd, 'C:/L/fushi-heavy/analyze-100');
@@ -99,6 +221,211 @@ void main() {
     });
   });
 
+  group('Windows junction 路径与节点环境逻辑（跨平台单测）', () {
+    test(
+      'heavyAnalyzeWinPath 与 heavyAnalyzeMklinkArgs：禁用 AutoRun、去尾部斜杠、保盘根',
+      () {
+        expect(
+          heavyAnalyzeWinPath(r'C:/Users/John Doe/wt/'),
+          r'C:\Users\John Doe\wt',
+        );
+        expect(
+          heavyAnalyzeWinPath(r'C:\L\\fushi-heavy\analyze-100\'),
+          r'C:\L\fushi-heavy\analyze-100',
+        );
+        expect(heavyAnalyzeWinPath(r'C:\'), r'C:\');
+        expect(heavyAnalyzeWinPath('C:/'), r'C:\');
+        expect(
+          heavyAnalyzeWinPath(r'\\server\share\wt\'),
+          r'\\server\share\wt',
+        );
+        expect(
+          heavyAnalyzeMklinkArgs(
+            r'C:/Users/John Doe/state/analyze-100/',
+            r'D:\My Worktrees\wtA\',
+          ),
+          <String>[
+            '/d',
+            '/c',
+            'mklink',
+            '/J',
+            r'C:\Users\John Doe\state\analyze-100',
+            r'D:\My Worktrees\wtA',
+          ],
+        );
+      },
+    );
+
+    test('pointHeavyAnalyzeLink 在 RedirectionGuard（errno 448）下删回链接并保留 errno，'
+        '清理自身失败也不掩盖原错误', () {
+      late List<String> seenArgs;
+      final List<String> deleted = <String>[];
+      expect(
+        () => pointHeavyAnalyzeLink(
+          r'C:\Users\John Doe\state\analyze-100\',
+          r'D:\My Worktrees\wtA\',
+          removeExisting: (_) {},
+          ensureParent: (_) {},
+          runMklink: (List<String> args) {
+            seenArgs = args;
+            return ProcessResult(1, 0, '', '');
+          },
+          verifyReadable: (String p) => throw FileSystemException(
+            'Directory listing failed',
+            p,
+            const OSError('无法遍历该路径，因为它包含不受信任的装入点。', 448),
+          ),
+          deleteLink: (String p) {
+            deleted.add(p);
+            throw const FileSystemException(
+              'cleanup refused',
+              '',
+              OSError('', 5),
+            );
+          },
+        ),
+        throwsA(
+          isA<FileSystemException>()
+              .having(
+                (FileSystemException e) => e.osError?.errorCode,
+                'errno',
+                448,
+              )
+              .having(
+                (FileSystemException e) => e.message,
+                'message',
+                contains('may not go through the junction'),
+              ),
+        ),
+      );
+      expect(seenArgs, <String>[
+        '/d',
+        '/c',
+        'mklink',
+        '/J',
+        r'C:\Users\John Doe\state\analyze-100',
+        r'D:\My Worktrees\wtA',
+      ]);
+      expect(deleted, <String>[r'C:\Users\John Doe\state\analyze-100']);
+    });
+
+    test('openHeavyAnalyzeVia 在 mklink /J 失败或 errno 448 时记原错并退回真实路径', () {
+      const HeavyAnalyzeVia via = HeavyAnalyzeVia(
+        link: 'C:/state/analyze-100',
+        checkout: 'D:/wt',
+        cwd: 'C:/state/analyze-100/fushi',
+      );
+      final List<String> logs = <String>[];
+      final HeavyAnalyzeVia? failedMklink = openHeavyAnalyzeVia(
+        via,
+        log: logs.add,
+        pointLink: (String link, String target) => pointHeavyAnalyzeLink(
+          link,
+          target,
+          removeExisting: (_) {},
+          ensureParent: (_) {},
+          runMklink: (_) =>
+              ProcessResult(1, 1, '', 'Local NTFS volumes are required'),
+        ),
+      );
+      expect(failedMklink, isNull);
+      expect(
+        logs.single,
+        allOf(
+          contains('mklink /J failed (exit 1)'),
+          contains('Local NTFS volumes are required'),
+          contains('analyzing from the real path'),
+        ),
+      );
+    });
+
+    test('环境不支持判据只跳过已知节点限制，不吞掉未知异常', () {
+      expect(
+        _junctionUnsupportedReason(
+          const FileSystemException(
+            'this process may not go through the junction it made',
+            'x',
+            OSError('untrusted mount point', 448),
+          ),
+        ),
+        contains('errno 448'),
+      );
+      expect(
+        _junctionUnsupportedReason(
+          const FileSystemException('mklink /J failed (exit 1): denied', 'x'),
+        ),
+        contains('mklink /J failed'),
+      );
+      expect(
+        _junctionUnsupportedReason(
+          const FileSystemException(
+            'list failed',
+            'x',
+            OSError('unsupported', 1),
+          ),
+        ),
+        contains('does not support directory junctions'),
+      );
+      expect(
+        _junctionUnsupportedReason(
+          const FileSystemException(
+            'exists and is not a junction; heavy does not touch it',
+            'x',
+          ),
+        ),
+        isNull,
+      );
+      expect(
+        _junctionUnsupportedReason(
+          const FileSystemException('unexpected', 'x', OSError('boom', 999)),
+        ),
+        isNull,
+      );
+    });
+
+    test('_resolveWindowsDartExe 兼容 dart test（无 FLUTTER_ROOT）与 flutter test', () {
+      const String dartBin = r'C:\flutter\bin\cache\dart-sdk\bin\dart.exe';
+      const String testerBin =
+          r'C:\flutter\bin\cache\artifacts\engine\windows-x64\flutter_tester.exe';
+      bool has(String p) =>
+          p.replaceAll(r'\', '/').toLowerCase() ==
+          dartBin.replaceAll(r'\', '/').toLowerCase();
+
+      expect(
+        _resolveWindowsDartExe(
+          resolvedExecutable: dartBin,
+          environment: const <String, String>{},
+          exists: has,
+        ),
+        dartBin,
+      );
+      expect(
+        _resolveWindowsDartExe(
+          resolvedExecutable: testerBin,
+          environment: const <String, String>{'FLUTTER_ROOT': r'C:\flutter'},
+          exists: has,
+        ),
+        'C:/flutter/bin/cache/dart-sdk/bin/dart.exe',
+      );
+      expect(
+        _resolveWindowsDartExe(
+          resolvedExecutable: testerBin,
+          environment: const <String, String>{},
+          exists: has,
+        ),
+        'C:/flutter/bin/cache/dart-sdk/bin/dart.exe',
+      );
+      expect(
+        _resolveWindowsDartExe(
+          resolvedExecutable: testerBin,
+          environment: const <String, String>{},
+          exists: (_) => false,
+        ),
+        isNull,
+      );
+    });
+  });
+
   group('junction 的建 / 改指 / 删（Windows）', () {
     late Directory tmp;
     late String a;
@@ -120,27 +447,26 @@ void main() {
 
     tearDown(() {
       // The link first, so the recursive delete below never meets it.
-      removeHeavyAnalyzeLink(link);
+      if (FileSystemEntity.typeSync(link, followLinks: false) ==
+          FileSystemEntityType.link) {
+        removeHeavyAnalyzeLink(link);
+      }
       tmp.deleteSync(recursive: true);
     });
 
     test('建出来的是 junction，经它读到的是目标 worktree', () {
+      if (_skipUnlessJunctionUsable(tmp.path)) return;
       pointHeavyAnalyzeLink(link, a);
       expect(
         FileSystemEntity.typeSync(link, followLinks: false),
         FileSystemEntityType.link,
       );
       expect(File('$link/fushi/lib/keep.dart').readAsStringSync(), 'A');
-      final ProcessResult dir = Process.runSync('cmd', <String>[
-        '/c',
-        'dir',
-        '/AL',
-        Directory(link).parent.path.replaceAll('/', r'\'),
-      ]);
-      expect('${dir.stdout}', contains('<JUNCTION>'));
+      _expectIsWindowsJunction(link);
     });
 
     test('改指只删 junction 本身，旧目标的文件一个不少', () {
+      if (_skipUnlessJunctionUsable(tmp.path)) return;
       pointHeavyAnalyzeLink(link, a);
       pointHeavyAnalyzeLink(link, b);
       expect(File('$link/fushi/lib/keep.dart').readAsStringSync(), 'B');
@@ -155,6 +481,7 @@ void main() {
     });
 
     test('目标已被删掉的悬空 junction 也能改指', () {
+      if (_skipUnlessJunctionUsable(tmp.path)) return;
       pointHeavyAnalyzeLink(link, a);
       Directory(a).deleteSync(recursive: true);
       pointHeavyAnalyzeLink(link, b);
@@ -183,9 +510,13 @@ void main() {
 
     test('RedirectionGuard 下（errno 448，BUG-5805）建出的 junction 自己走不通：'
         '删掉它，open 退回真实路径', () async {
-      final String? sdk = Platform.environment['FLUTTER_ROOT'];
-      expect(sdk, isNotNull, reason: 'flutter test 会把 FLUTTER_ROOT 传给测试进程');
-      final String dart = '$sdk/bin/cache/dart-sdk/bin/dart.exe';
+      final String? dart = _resolveWindowsDartExe();
+      if (dart == null) {
+        markTestSkipped(
+          'cannot locate dart.exe (neither Platform.resolvedExecutable nor FLUTTER_ROOT)',
+        );
+        return;
+      }
       final File child = File('${tmp.path}/open_via.dart')
         ..writeAsStringSync('''
 import '${File('tool/test_flow/heavy_analyze_path.dart').absolute.uri}';
@@ -210,17 +541,24 @@ void main(List<String> a) {
         return;
       }
       expect(r.exitCode, 0, reason: '${r.stdout}${r.stderr}');
-      if ('${r.stdout}'.contains('via: none')) {
-        // The system's own words stay: what tells a node that lacks it.
-        expect('${r.stdout}', contains('errno = 448'));
+      final String out = '${r.stdout}';
+      if (out.contains('mklink /J failed')) {
+        markTestSkipped(
+          'this Windows node cannot create directory junctions in temp dir: $out',
+        );
+        return;
       }
-      if ('${r.stdout}'.contains('via: junction')) {
+      if (out.contains('via: none')) {
+        // The system's own words stay: what tells a node that lacks it.
+        expect(out, contains('errno = 448'));
+      }
+      if (out.contains('via: junction')) {
         // An elevated token makes trusted junctions: nothing to refuse.
         markTestSkipped('junctions made by this (admin) token are trusted');
         return;
       }
-      expect('${r.stdout}', contains('via: none'));
-      expect('${r.stdout}', contains('analyzing from the real path'));
+      expect(out, contains('via: none'));
+      expect(out, contains('analyzing from the real path'));
       expect(
         FileSystemEntity.typeSync(link, followLinks: false),
         FileSystemEntityType.notFound,
@@ -230,6 +568,7 @@ void main(List<String> a) {
     });
 
     test('closeHeavyAnalyzeVia 跑完删掉 junction，目标不动', () {
+      if (_skipUnlessJunctionUsable(tmp.path)) return;
       final HeavyAnalyzeVia? v = openHeavyAnalyzeVia(
         HeavyAnalyzeVia(link: link, checkout: a, cwd: '$link/fushi'),
         log: (String l) => fail(l),

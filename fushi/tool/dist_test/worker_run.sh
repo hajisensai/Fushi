@@ -191,6 +191,7 @@ if [ -n "${DIST_SCRATCH_DIR:-}" ]; then
   scratch_from=DIST_SCRATCH_DIR
 elif [ -s "$HOME/.fushi-dist/scratch-dir" ]; then
   sys_tmp=$(sed -n 1p "$HOME/.fushi-dist/scratch-dir")
+  sys_tmp=${sys_tmp%$'\r'}
   scratch_from="$HOME/.fushi-dist/scratch-dir"
 elif [ -n "$windows" ]; then
   sys_tmp=${TMPDIR:-/tmp}

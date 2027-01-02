@@ -258,6 +258,17 @@ final class GalVoiceDumpIndex {
     _scheduleSynchronize(_sessionEpoch);
   }
 
+  /// Queues one file the app itself has just written. The watcher reports it
+  /// too, but late (macOS FSEvents batches), and [synchronize] must not answer
+  /// from a snapshot that lacks a file its caller already holds.
+  void noteWritten(String path) {
+    if (!_started) return;
+    _queueMutation(path, _GalVoiceDumpMutation.upsert);
+    _changeGeneration++;
+    _dirty = true;
+    _scheduleSynchronize(_sessionEpoch);
+  }
+
   Future<void> stopSession() async {
     _started = false;
     _sessionEpoch++;

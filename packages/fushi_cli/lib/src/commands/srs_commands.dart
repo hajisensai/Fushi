@@ -14,6 +14,7 @@ import 'package:fushi_cli/src/ops/specs/srs_model_ops.dart';
 import 'package:fushi_cli/src/ops/specs/srs_pending_ops.dart';
 import 'package:fushi_cli/src/ops/specs/srs_trash_ops.dart';
 import 'package:fushi_cli/src/ops/specs/srs_rebuild_ops.dart';
+import 'package:fushi_cli/src/srs_mined_import_filter.dart';
 
 /// app 与 server admin 共用 engine 的 SRS 路由和同一份命令声明。
 /// server 另外还有配置面命令（在服务端登记）；桌面端单独提供制卡历史导入，
@@ -54,8 +55,11 @@ const List<CtlCommandGroup> srsCommandGroups = <CtlCommandGroup>[
       ),
       CtlCommandSpec(
         name: 'import-mined',
-        summary: '把制卡历史导入当前 profile 的默认牌组（已导入过的跳过；需 --yes）',
-        configure: _configureYes,
+        summary:
+            '把制卡历史导入当前 profile 的默认牌组（可按语言 / 起止时间 / 来源筛选；不带 --yes 先预览条数，加 --yes 确认导入）',
+        usage:
+            '[--language <语言>...] [--since <时间>] [--until <时间>] [--source <来源>...] [--dry-run | --yes]',
+        configure: _configureImportMined,
         build: _buildImportMined,
         render: _renderImportMined,
       ),
@@ -984,17 +988,96 @@ CtlOpCall _callDismiss(CtlCommandContext c) {
   );
 }
 
+void _configureImportMined(ArgParser parser) {
+  _configureYes(parser);
+  parser
+    ..addFlag(
+      'dry-run',
+      negatable: false,
+      help: '只统计将导入与跳过的条数，不写入复习库（不带 --yes 时默认即为预览）',
+    )
+    ..addMultiOption(
+      'language',
+      valueHelp: 'ja',
+      help: '只导入该语言的制卡历史（BCP-47，如 ja / en / zh / zh-Hans；可重复指定）',
+    )
+    ..addOption(
+      'since',
+      valueHelp: 'YYYY-MM-DD',
+      help: '起始时间（含）：YYYY-MM-DD 或 ISO-8601 时间戳',
+    )
+    ..addOption(
+      'until',
+      valueHelp: 'YYYY-MM-DD',
+      help: '截止时间（含）：YYYY-MM-DD（含当日全天）或 ISO-8601 时间戳',
+    )
+    ..addMultiOption(
+      'source',
+      allowed: kSrsMinedImportSources,
+      help: '只导入指定来源的制卡历史（可重复指定）',
+    );
+}
+
 CtlRequestSpec _buildImportMined(CtlCommandContext c) {
-  if (!c.flag('yes')) throw const CtlUsageError('导入整份制卡历史请加 --yes');
-  return const CtlRequestSpec.post(
+  final bool yes = c.flag('yes');
+  final bool dryRun = c.flag('dry-run');
+  if (yes && dryRun) {
+    throw const CtlUsageError('不能同时使用 --dry-run 和 --yes');
+  }
+  final List<String> languages;
+  final List<String> sources;
+  final String? since = c.args.wasParsed('since')
+      ? ((c.args['since'] as String?) ?? '').trim()
+      : null;
+  final String? until = c.args.wasParsed('until')
+      ? ((c.args['until'] as String?) ?? '').trim()
+      : null;
+  try {
+    languages = normalizeSrsMinedImportLanguages(
+      c.multiOption('language'),
+      name: '--language',
+    );
+    sources = normalizeSrsMinedImportSources(
+      c.multiOption('source'),
+      name: '--source',
+    );
+    parseSrsMinedImportTimeRange(
+      since: since,
+      until: until,
+      sinceName: '--since',
+      untilName: '--until',
+    );
+  } on FormatException catch (e) {
+    throw CtlUsageError(e.message);
+  }
+  return CtlRequestSpec.post(
     '$_root/import-mined',
-    body: <String, Object?>{'confirm': true},
+    body: <String, Object?>{
+      if (yes) 'confirm': true else 'dryRun': true,
+      if (languages.isNotEmpty) 'languages': languages,
+      if (since != null) 'since': since,
+      if (until != null) 'until': until,
+      if (sources.isNotEmpty) 'sources': sources,
+    },
   );
 }
 
-String _renderImportMined(Object? data) => data is Map
-    ? '已导入 ${data['imported']} 条，跳过 ${data['skipped']} 条（已导入过 / 词形为空）'
-    : renderCtlJson(data);
+String _renderImportMined(Object? data) {
+  if (data is! Map) return renderCtlJson(data);
+  final int excluded = data['excluded'] is int ? data['excluded']! as int : 0;
+  if (data['dryRun'] == true) {
+    final Object? wouldImport = data['wouldImport'] ?? 0;
+    final Object? skipped = data['skipped'] ?? 0;
+    final Object? matched = data['matched'];
+    final Object? total = data['total'];
+    final String scope = excluded > 0
+        ? '，筛选匹配 $matched / $total 条（排除 $excluded 条）'
+        : (total != null ? '，共 $total 条' : '');
+    return '预览（未写入）：将导入 $wouldImport 条，跳过 $skipped 条（已导入过 / 词形为空）$scope；确认导入请加 --yes';
+  }
+  final String excludedPart = excluded > 0 ? '，筛选排除 $excluded 条' : '';
+  return '已导入 ${data['imported']} 条，跳过 ${data['skipped']} 条（已导入过 / 词形为空）$excludedPart';
+}
 
 const String _root = '/api/admin/srs';
 

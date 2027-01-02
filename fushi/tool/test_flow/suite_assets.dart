@@ -9,16 +9,73 @@
 /// much of an answer as what it has.
 library;
 
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:yaml/yaml.dart' show YamlList, YamlMap, loadYaml;
 
 enum AssetKind { asset, shader, font }
+
+/// One entry of an asset's `transformers:` list (`AssetTransformerEntry`).
+typedef AssetTransformer = ({String package, List<String> args});
+
+bool _sameTransformers(List<AssetTransformer> a, List<AssetTransformer> b) {
+  if (identical(a, b)) return true;
+  if (a.length != b.length) return false;
+  for (int i = 0; i < a.length; i++) {
+    if (a[i].package != b[i].package) return false;
+    final List<String> argsA = a[i].args;
+    final List<String> argsB = b[i].args;
+    if (argsA.length != argsB.length) return false;
+    for (int j = 0; j < argsA.length; j++) {
+      if (argsA[j] != argsB[j]) return false;
+    }
+  }
+  return true;
+}
+
+/// One font asset entry inside a pubspec's `flutter.fonts` family.
+class DeclaredFontAsset {
+  const DeclaredFontAsset(this.uri, {this.weight, this.style});
+
+  final Uri uri;
+  final int? weight;
+  final String? style;
+}
+
+/// One family in a pubspec's `flutter.fonts` section.
+class DeclaredFont {
+  const DeclaredFont(this.family, this.fonts);
+
+  final String family;
+  final List<DeclaredFontAsset> fonts;
+}
+
+/// One resolved font entry in `FontManifest.json`.
+class PlannedFontAsset {
+  const PlannedFontAsset(this.asset, {this.weight, this.style});
+
+  final String asset;
+  final int? weight;
+  final String? style;
+
+  String get key => '$asset|${weight ?? ''}|${style ?? ''}';
+}
+
+/// One resolved font family in `FontManifest.json`.
+class PlannedFont {
+  const PlannedFont(this.family, this.fonts);
+
+  final String family;
+  final List<PlannedFontAsset> fonts;
+}
 
 /// One entry of a pubspec's `flutter:` section.
 class DeclaredAsset {
   const DeclaredAsset(
     this.uri,
     this.kind, {
-    this.transformed = false,
+    this.transformers = const <AssetTransformer>[],
     this.deferred = false,
   });
 
@@ -26,8 +83,11 @@ class DeclaredAsset {
   final Uri uri;
   final AssetKind kind;
 
+  /// The transformer chain applied to this asset.
+  final List<AssetTransformer> transformers;
+
   /// Whether its content goes through a program on the way.
-  final bool transformed;
+  bool get transformed => transformers.isNotEmpty;
 
   /// Of a deferred component: in the bundle of the package itself only.
   final bool deferred;
@@ -42,12 +102,14 @@ class DeclaredAsset {
 class DeclaredAssets {
   const DeclaredAssets({
     this.assets = const <DeclaredAsset>[],
+    this.fonts = const <DeclaredFont>[],
     this.licenses = const <String>[],
     this.programs = const <String>{},
     this.material = false,
   });
 
   final List<DeclaredAsset> assets;
+  final List<DeclaredFont> fonts;
   final List<String> licenses;
 
   /// The packages of the transformers.
@@ -63,6 +125,7 @@ class DeclaredAssets {
     final Object? flutter = spec is YamlMap ? spec['flutter'] : null;
     if (flutter is! YamlMap) return const DeclaredAssets();
     final List<DeclaredAsset> assets = <DeclaredAsset>[];
+    final List<DeclaredFont> fonts = <DeclaredFont>[];
     final Set<String> programs = <String>{};
 
     List<Object?> list(Object? v, String what) => switch (v) {
@@ -88,14 +151,29 @@ class DeclaredAssets {
       final List<Object?> by = e is YamlMap
           ? list(e['transformers'], 'transformers')
           : const <Object?>[];
+      final List<AssetTransformer> transformers = <AssetTransformer>[];
       for (final Object? t in by) {
-        if (t case {'package': final String name}) programs.add(name);
+        if (t case {'package': final String name} when name.isNotEmpty) {
+          programs.add(name);
+          final List<String> args = <String>[
+            for (final Object? a in list(t['args'], 'args'))
+              if (a is String)
+                a
+              else
+                throw FormatException(
+                  'a transformer arg that is no string: $a',
+                ),
+          ];
+          transformers.add((package: name, args: args));
+        } else {
+          throw FormatException('a transformer without a package: $t');
+        }
       }
       assets.add(
         DeclaredAsset(
           uri,
           kind,
-          transformed: by.isNotEmpty,
+          transformers: transformers,
           deferred: deferred,
         ),
       );
@@ -108,11 +186,26 @@ class DeclaredAssets {
       add(e, AssetKind.shader);
     }
     for (final Object? family in list(flutter['fonts'], 'fonts')) {
-      if (family is! YamlMap || family['family'] == null) continue;
+      if (family is! YamlMap || family['family'] is! String) continue;
+      final String familyName = family['family'] as String;
+      final List<DeclaredFontAsset> familyFonts = <DeclaredFontAsset>[];
       for (final Object? f in list(family['fonts'], 'fonts')) {
         if (f case {'asset': final String a}) {
-          assets.add(DeclaredAsset(Uri.parse(a), AssetKind.font));
+          final Uri uri = Uri.parse(a);
+          assets.add(DeclaredAsset(uri, AssetKind.font));
+          final Object? w = f is YamlMap ? f['weight'] : null;
+          final Object? s = f is YamlMap ? f['style'] : null;
+          familyFonts.add(
+            DeclaredFontAsset(
+              uri,
+              weight: w is int ? w : null,
+              style: s is String ? s : null,
+            ),
+          );
         }
+      }
+      if (familyFonts.isNotEmpty) {
+        fonts.add(DeclaredFont(familyName, familyFonts));
       }
     }
     for (final Object? c in list(
@@ -126,6 +219,7 @@ class DeclaredAssets {
     }
     return DeclaredAssets(
       assets: assets,
+      fonts: fonts,
       licenses: <String>[
         for (final Object? l in list(flutter['licenses'], 'licenses'))
           if (l is String) l,
@@ -167,17 +261,42 @@ class PlacedAsset {
   bool get usable =>
       outside || declared.directory || source != null || variants.isNotEmpty;
 
-  /// Where the declaration leads, as one line.
-  String get state =>
-      '${declared.uri} ${outside ? 'outside' : source ?? (variants.isEmpty ? 'missing' : 'variants only')}';
+  /// Where the declaration leads, as one line (including resolution variants).
+  String get state {
+    if (outside) return '${declared.uri} outside';
+    final String base =
+        source ?? (variants.isEmpty ? 'missing' : 'variants only');
+    final List<String> extra =
+        variants.values.where((String v) => v != source).toList()..sort();
+    return extra.isEmpty
+        ? '${declared.uri} $base'
+        : '${declared.uri} $base (${extra.join(', ')})';
+  }
 }
 
 /// The bundle of one package.
 class PlannedBundle {
-  PlannedBundle(Iterable<PlacedAsset> placed) {
+  PlannedBundle(
+    Iterable<PlacedAsset> placed, {
+    List<PlannedFont> fonts = const <PlannedFont>[],
+  }) : fonts = List<PlannedFont>.unmodifiable(fonts) {
+    // Matches flutter_tools `ManifestAssetBundle._setIfConfigurationChanged`:
+    // first entry wins for each bundle path unless a later entry has a
+    // different transformer chain.
+    final Map<String, List<AssetTransformer>> configs =
+        <String, List<AssetTransformer>>{};
     for (final PlacedAsset p in placed) {
       if (p.name.isEmpty || p.outside) continue;
-      files.addAll(p.variants);
+      final List<AssetTransformer> config = p.declared.transformers;
+      for (final MapEntry<String, String> v in p.variants.entries) {
+        final List<AssetTransformer>? existing = configs[v.key];
+        if (existing == null || !_sameTransformers(existing, config)) {
+          files[v.key] = v.value;
+          configs[v.key] = config;
+        }
+      }
+      // Matches `_createAssetManifest`: later duplicate entries overwrite the
+      // manifest variant list for the same entry path.
       manifest[p.name] = p.variants.keys.toList();
     }
     for (final String f in files.keys) {
@@ -199,6 +318,267 @@ class PlannedBundle {
 
   /// Directory of the bundle (empty: itself) -> the names in it.
   final Map<String, Set<String>> names = <String, Set<String>>{};
+
+  /// What FontManifest.json says for in-checkout packages (and MaterialIcons).
+  final List<PlannedFont> fonts;
+
+  /// Why [diskManifest] (decoded from `AssetManifest.bin`) disagrees with this
+  /// planned bundle, or null when they agree. Assets of packages [isOutside]
+  /// accepts are ignored unless this bundle also declares them.
+  String? manifestMismatch(
+    Map<String, List<String>> diskManifest, {
+    required bool Function(String package) isOutside,
+  }) {
+    final Map<String, List<String>> expected = <String, List<String>>{
+      for (final MapEntry<String, List<String>> e in manifest.entries)
+        Uri.decodeFull(e.key): e.value.map(Uri.decodeFull).toList()..sort(),
+    };
+    bool outsidePath(String decoded) {
+      final List<String> s = decoded.split('/');
+      return s.length >= 2 && s.first == 'packages' && isOutside(s[1]);
+    }
+
+    for (final MapEntry<String, List<String>> e in expected.entries) {
+      final List<String>? actual = diskManifest[e.key];
+      if (actual == null) return 'AssetManifest.bin misses ${e.key}';
+      final List<String> sorted = actual.toList()..sort();
+      if (!_sameStrings(sorted, e.value)) {
+        return 'AssetManifest.bin disagrees on ${e.key}';
+      }
+    }
+    for (final MapEntry<String, List<String>> e in diskManifest.entries) {
+      if (expected.containsKey(e.key)) continue;
+      if (outsidePath(e.key) && e.value.every(outsidePath)) continue;
+      return 'AssetManifest.bin still lists ${e.key}';
+    }
+    return null;
+  }
+
+  /// Why [diskJson] (`FontManifest.json`) disagrees with [fonts], or null when
+  /// they agree. Families of packages [isOutside] accepts are ignored unless
+  /// this bundle also declares them.
+  String? fontManifestMismatch(
+    String diskJson, {
+    required bool Function(String package) isOutside,
+  }) {
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(diskJson);
+    } on FormatException catch (e) {
+      return 'FontManifest.json is unreadable: ${e.message}';
+    }
+    if (decoded is! List<Object?>) {
+      return 'FontManifest.json is not a JSON list';
+    }
+    final Map<String, List<String>> expected = <String, List<String>>{};
+    for (final PlannedFont f in fonts) {
+      (expected[f.family] ??= <String>[]).addAll(
+        f.fonts.map((PlannedFontAsset a) => a.key),
+      );
+    }
+    for (final List<String> entries in expected.values) {
+      entries.sort();
+    }
+    bool outsideFamily(String family) {
+      final List<String> s = family.split('/');
+      return s.length >= 3 && s.first == 'packages' && isOutside(s[1]);
+    }
+
+    final Map<String, List<String>> actual = <String, List<String>>{};
+    for (final Object? entry in decoded) {
+      if (entry is! Map<String, Object?>) {
+        return 'FontManifest.json has a non-object family entry';
+      }
+      final Object? family = entry['family'];
+      final Object? list = entry['fonts'];
+      if (family is! String || list is! List<Object?>) {
+        return 'FontManifest.json has an invalid family entry';
+      }
+      if (!expected.containsKey(family) && outsideFamily(family)) continue;
+      final List<String> target = actual[family] ??= <String>[];
+      for (final Object? item in list) {
+        if (item is! Map<String, Object?> || item['asset'] is! String) {
+          return 'FontManifest.json has an invalid font asset in $family';
+        }
+        final Object? weight = item['weight'];
+        final Object? style = item['style'];
+        target.add(
+          PlannedFontAsset(
+            item['asset']! as String,
+            weight: weight is int ? weight : null,
+            style: style is String ? style : null,
+          ).key,
+        );
+      }
+    }
+    for (final List<String> entries in actual.values) {
+      entries.sort();
+    }
+    for (final MapEntry<String, List<String>> e in expected.entries) {
+      final List<String>? got = actual[e.key];
+      if (got == null) return 'FontManifest.json misses ${e.key}';
+      if (!_sameStrings(got, e.value)) {
+        return 'FontManifest.json disagrees on ${e.key}';
+      }
+    }
+    for (final String family in actual.keys) {
+      if (!expected.containsKey(family)) {
+        return 'FontManifest.json still lists $family';
+      }
+    }
+    return null;
+  }
+}
+
+bool _sameStrings(List<String> a, List<String> b) {
+  if (a.length != b.length) return false;
+  for (int i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
+}
+
+/// Decodes Flutter's `AssetManifest.bin` (StandardMessageCodec wire format,
+/// `flutter_tools/lib/src/asset.dart:_createAssetManifestBinary`) into
+/// `asset -> variants`. Throws [FormatException] when malformed.
+Map<String, List<String>> decodeAssetManifestBin(Uint8List bytes) {
+  final _StandardMessageReader reader = _StandardMessageReader(bytes);
+  final Object? root = reader.readValue();
+  if (reader.hasRemaining) {
+    throw const FormatException('trailing bytes in AssetManifest.bin');
+  }
+  if (root is! Map<Object?, Object?>) {
+    throw const FormatException('AssetManifest.bin root is not a map');
+  }
+  final Map<String, List<String>> out = <String, List<String>>{};
+  for (final MapEntry<Object?, Object?> e in root.entries) {
+    if (e.key is! String || e.value is! List<Object?>) {
+      throw const FormatException('invalid AssetManifest.bin entry');
+    }
+    final List<String> variants = <String>[];
+    for (final Object? item in e.value! as List<Object?>) {
+      if (item is! Map<Object?, Object?> || item['asset'] is! String) {
+        throw const FormatException('invalid AssetManifest.bin variant');
+      }
+      variants.add(item['asset']! as String);
+    }
+    out[e.key! as String] = variants;
+  }
+  return out;
+}
+
+class _StandardMessageReader {
+  _StandardMessageReader(Uint8List bytes)
+    : _data = ByteData.sublistView(bytes),
+      _bytes = bytes;
+
+  final ByteData _data;
+  final Uint8List _bytes;
+  int _pos = 0;
+
+  bool get hasRemaining => _pos < _data.lengthInBytes;
+
+  void _need(int n) {
+    if (n < 0 || _pos + n > _data.lengthInBytes) {
+      throw const FormatException('truncated AssetManifest.bin');
+    }
+  }
+
+  void _align(int alignment) {
+    final int mod = _pos % alignment;
+    if (mod != 0) {
+      final int pad = alignment - mod;
+      _need(pad);
+      _pos += pad;
+    }
+  }
+
+  int _readUint8() {
+    _need(1);
+    return _data.getUint8(_pos++);
+  }
+
+  int _readSize() {
+    final int value = _readUint8();
+    if (value < 254) return value;
+    if (value == 254) {
+      _need(2);
+      final int n = _data.getUint16(_pos, Endian.host);
+      _pos += 2;
+      return n;
+    }
+    _need(4);
+    final int n = _data.getUint32(_pos, Endian.host);
+    _pos += 4;
+    return n;
+  }
+
+  Object? readValue() {
+    final int tag = _readUint8();
+    switch (tag) {
+      case 0:
+        return null;
+      case 1:
+        return true;
+      case 2:
+        return false;
+      case 3:
+        _need(4);
+        final int v = _data.getInt32(_pos, Endian.host);
+        _pos += 4;
+        return v;
+      case 4:
+        _need(8);
+        final int v = _data.getInt64(_pos, Endian.host);
+        _pos += 8;
+        return v;
+      case 5:
+      case 7:
+        final int len = _readSize();
+        _need(len);
+        final String s = utf8.decode(
+          Uint8List.sublistView(_bytes, _pos, _pos + len),
+        );
+        _pos += len;
+        return s;
+      case 6:
+        _align(8);
+        _need(8);
+        final double v = _data.getFloat64(_pos, Endian.host);
+        _pos += 8;
+        return v;
+      case 8:
+        final int len = _readSize();
+        _need(len);
+        final Uint8List v = Uint8List.sublistView(_bytes, _pos, _pos + len);
+        _pos += len;
+        return v;
+      case 9:
+      case 14:
+        final int len = _readSize();
+        _align(4);
+        _need(len * 4);
+        _pos += len * 4;
+        return null;
+      case 10:
+      case 11:
+        final int len = _readSize();
+        _align(8);
+        _need(len * 8);
+        _pos += len * 8;
+        return null;
+      case 12:
+        final int len = _readSize();
+        return <Object?>[for (int i = 0; i < len; i++) readValue()];
+      case 13:
+        final int len = _readSize();
+        return <Object?, Object?>{
+          for (int i = 0; i < len; i++) readValue(): readValue(),
+        };
+      default:
+        throw FormatException('unknown StandardMessageCodec tag $tag');
+    }
+  }
 }
 
 /// The names a bundle has from the SDK. [material]: `uses-material-design`.
@@ -247,6 +627,55 @@ class BundleRules {
       else
         _file(root, a, a.uri.pathSegments, dependency),
   ];
+
+  /// What [declared], the pubspec in [root], puts into `FontManifest.json`.
+  /// Mirrors flutter_tools `asset.dart` `_parseFonts` / `_parsePackageFonts`.
+  List<PlannedFont> placeFonts(
+    String root,
+    DeclaredAssets declared, {
+    String? dependency,
+  }) {
+    final List<PlannedFont> out = <PlannedFont>[];
+    if (dependency == null && declared.material) {
+      out.add(
+        const PlannedFont('MaterialIcons', <PlannedFontAsset>[
+          PlannedFontAsset('fonts/MaterialIcons-Regular.otf'),
+        ]),
+      );
+    }
+    for (final DeclaredFont font in declared.fonts) {
+      if (dependency == null) {
+        out.add(
+          PlannedFont(font.family, <PlannedFontAsset>[
+            for (final DeclaredFontAsset a in font.fonts)
+              PlannedFontAsset(a.uri.path, weight: a.weight, style: a.style),
+          ]),
+        );
+        continue;
+      }
+      out.add(
+        PlannedFont('packages/$dependency/${font.family}', <PlannedFontAsset>[
+          for (final DeclaredFontAsset a in font.fonts)
+            PlannedFontAsset(
+              a.uri.pathSegments.isNotEmpty &&
+                      a.uri.pathSegments.first == 'packages' &&
+                      !isFile(_in(root, a.uri.pathSegments))
+                  ? a.uri.path
+                  : Uri(
+                      pathSegments: <String>[
+                        'packages',
+                        dependency,
+                        ...a.uri.pathSegments,
+                      ],
+                    ).path,
+              weight: a.weight,
+              style: a.style,
+            ),
+        ]),
+      );
+    }
+    return out;
+  }
 
   /// The path of [segments] in [root]. One that leaves it is nothing a bundle
   /// has a name for.

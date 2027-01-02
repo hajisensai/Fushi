@@ -143,34 +143,131 @@ class FushiContinueHero extends StatelessWidget {
     final Color accent = eink
         ? cs.onSurface
         : (apple ? appleColorsOf(context).accent : tokens.surfaces.primary);
+    final TextStyle eyebrowStyle = tokens.type.sectionLabel.copyWith(
+      color: accent,
+    );
     final TextStyle titleStyle = tokens.type.listTitle.copyWith(
       fontWeight: FontWeight.w700,
       height: 1.2,
     );
+    final TextStyle metaStyle = tokens.type.metadata;
+    final double barHeight =
+        fushiMotionEnabled(context) && !isGlassDesign(context) ? 10 : 4;
 
-    Widget info() {
+    double measureTextHeight(
+      String text,
+      TextStyle style, {
+      int maxLines = 1,
+      double maxWidth = double.infinity,
+    }) {
+      final TextPainter painter = TextPainter(
+        text: TextSpan(
+          text: text.isEmpty ? 'Hg' : text,
+          style: DefaultTextStyle.of(context).style.merge(style),
+        ),
+        textDirection: Directionality.of(context),
+        textScaler: MediaQuery.textScalerOf(context),
+        maxLines: maxLines,
+      )..layout(maxWidth: maxWidth);
+      final double height = painter.height;
+      painter.dispose();
+      return height;
+    }
+
+    Widget info({required double maxHeight, required double maxWidth}) {
       final double? v = progress?.clamp(0.0, 1.0);
-      return Column(
+      final bool bounded = maxHeight.isFinite;
+      bool showEyebrow = true;
+      int titleMaxLines = 2;
+      int metaCount = metaLines.length;
+      bool showProgress = v != null;
+      if (bounded) {
+        double left = maxHeight;
+        final double progressHeight = v != null
+            ? tokens.spacing.gap * 1.25 +
+                  math.max(
+                    barHeight,
+                    progressLabel != null
+                        ? measureTextHeight(
+                            progressLabel!,
+                            metaStyle,
+                            maxWidth: maxWidth,
+                          )
+                        : 0,
+                  )
+            : 0;
+        final double titleOne = measureTextHeight(
+          title,
+          titleStyle,
+          maxLines: 1,
+          maxWidth: maxWidth,
+        );
+        final double titleTwo = measureTextHeight(
+          title,
+          titleStyle,
+          maxLines: 2,
+          maxWidth: maxWidth,
+        );
+        left -= titleOne;
+        showProgress = v != null && left >= progressHeight;
+        if (showProgress) left -= progressHeight;
+        final double eyebrowHeight = eyebrow.isNotEmpty
+            ? measureTextHeight(eyebrow, eyebrowStyle, maxWidth: maxWidth) +
+                  tokens.spacing.gap / 2
+            : 0;
+        showEyebrow = eyebrow.isNotEmpty && left >= eyebrowHeight;
+        if (showEyebrow) left -= eyebrowHeight;
+        titleMaxLines = 1;
+        final double extraTitleLine = math.max(0, titleTwo - titleOne);
+        if (extraTitleLine > 0 && left >= extraTitleLine) {
+          titleMaxLines = 2;
+          left -= extraTitleLine;
+        }
+        metaCount = 0;
+        for (int i = 0; i < metaLines.length; i++) {
+          final double iconSize = i == 0 && metaIcon != null
+              ? (metaStyle.fontSize ?? 12) + 2
+              : 0;
+          final double lineWidth = i == 0 && metaIcon != null
+              ? math.max(0, maxWidth - iconSize - 6)
+              : maxWidth;
+          final double lineHeight =
+              4 +
+              math.max(
+                iconSize,
+                measureTextHeight(metaLines[i], metaStyle, maxWidth: lineWidth),
+              );
+          if (left < lineHeight) break;
+          left -= lineHeight;
+          metaCount++;
+        }
+      }
+
+      final Widget texts = Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          Text(
-            eyebrow,
-            style: tokens.type.sectionLabel.copyWith(color: accent),
-          ),
-          SizedBox(height: tokens.spacing.gap / 2),
+          if (showEyebrow) ...<Widget>[
+            Text(
+              eyebrow,
+              maxLines: bounded ? 1 : null,
+              overflow: bounded ? TextOverflow.ellipsis : null,
+              style: eyebrowStyle,
+            ),
+            SizedBox(height: tokens.spacing.gap / 2),
+          ],
           ShelfTitleOverflowTooltip(
             title: title,
             style: titleStyle,
-            maxLines: 2,
+            maxLines: titleMaxLines,
             child: Text(
               title,
-              maxLines: 2,
+              maxLines: titleMaxLines,
               overflow: TextOverflow.ellipsis,
               style: titleStyle,
             ),
           ),
-          for (int i = 0; i < metaLines.length; i++)
+          for (int i = 0; i < metaCount; i++)
             Padding(
               padding: const EdgeInsets.only(top: 4),
               child: Row(
@@ -178,8 +275,8 @@ class FushiContinueHero extends StatelessWidget {
                   if (i == 0 && metaIcon != null) ...<Widget>[
                     FushiIcon(
                       metaIcon!,
-                      size: (tokens.type.metadata.fontSize ?? 12) + 2,
-                      color: tokens.type.metadata.color,
+                      size: (metaStyle.fontSize ?? 12) + 2,
+                      color: metaStyle.color,
                     ),
                     const SizedBox(width: 6),
                   ],
@@ -188,38 +285,69 @@ class FushiContinueHero extends StatelessWidget {
                       metaLines[i],
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: tokens.type.metadata,
+                      style: metaStyle,
                     ),
                   ),
                 ],
               ),
             ),
-          if (v != null) ...<Widget>[
-            SizedBox(height: tokens.spacing.gap * 1.25),
-            Row(
-              children: <Widget>[
-                Expanded(
-                  child: FushiLinearProgressIndicator(
-                    key: progressKey,
-                    value: v,
-                    minHeight: 4,
-                    borderRadius: const BorderRadius.all(Radius.circular(2)),
-                    // MD3 = M3 Expressive 波浪线性进度（轨道间隙 + 末端停止点，
-                    // 轨道色取主题的 M3E 轨道色）；Apple 原生细条；墨水屏平直。
-                    color: accent,
-                    backgroundColor: apple
-                        ? appleColorsOf(context).tertiaryFill
-                        : null,
-                  ),
-                ),
-                if (progressLabel != null) ...<Widget>[
-                  SizedBox(width: tokens.spacing.gap),
-                  Text(progressLabel!, style: tokens.type.metadata),
-                ],
-              ],
-            ),
-          ],
         ],
+      );
+      final Widget? progressRow = showProgress && v != null
+          ? Padding(
+              padding: EdgeInsets.only(top: tokens.spacing.gap * 1.25),
+              child: Row(
+                children: <Widget>[
+                  Expanded(
+                    child: FushiLinearProgressIndicator(
+                      key: progressKey,
+                      value: v,
+                      minHeight: 4,
+                      borderRadius: const BorderRadius.all(Radius.circular(2)),
+                      // MD3 = M3 Expressive 波浪线性进度（轨道间隙 + 末端停止点，
+                      // 轨道色取主题的 M3E 轨道色）；Apple 原生细条；墨水屏平直。
+                      color: accent,
+                      backgroundColor: apple
+                          ? appleColorsOf(context).tertiaryFill
+                          : null,
+                    ),
+                  ),
+                  if (progressLabel != null) ...<Widget>[
+                    SizedBox(width: tokens.spacing.gap),
+                    Text(progressLabel!, maxLines: 1, style: metaStyle),
+                  ],
+                ],
+              ),
+            )
+          : null;
+      if (!bounded) {
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[texts, ?progressRow],
+        );
+      }
+      // 有界高度（首页小组件格）下把文字块收进剩余高度，进度条留在下面；外层
+      // FushiCard 绝不超出父级给出的高度，避免被裁掉底边与圆角。
+      return ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: math.max(0, maxHeight)),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Flexible(
+              child: ClipRect(
+                child: OverflowBox(
+                  alignment: AlignmentDirectional.topStart,
+                  minHeight: 0,
+                  maxHeight: double.infinity,
+                  child: texts,
+                ),
+              ),
+            ),
+            ?progressRow,
+          ],
+        ),
       );
     }
 
@@ -238,13 +366,19 @@ class FushiContinueHero extends StatelessWidget {
           final BoxConstraints c = outer.deflate(pad);
           final bool roomy = c.maxWidth >= _roomyMinWidth;
           final double gap = tokens.spacing.gap * (roomy ? 2 : 1.5);
-          final double coverHeight =
-              this.coverHeight ?? (roomy ? _roomyCoverHeight : 102);
+          final double innerMaxHeight = c.maxHeight.isFinite
+              ? math.max(0, c.maxHeight)
+              : double.infinity;
+          final double coverHeight = math.min(
+            this.coverHeight ?? (roomy ? _roomyCoverHeight : 102),
+            innerMaxHeight,
+          );
           // 横图封面在窄卡上别吃掉信息列：宽度封顶卡宽 40%。
           final double coverWidth = (coverHeight * coverAspectRatio).clamp(
             0.0,
             c.maxWidth * 0.4,
           );
+          final double infoWidth = math.max(0, c.maxWidth - coverWidth - gap);
           final Widget coverBox = SizedBox(
             width: coverWidth,
             height: coverWidth / coverAspectRatio,
@@ -263,7 +397,10 @@ class FushiContinueHero extends StatelessWidget {
                         alignment: AlignmentDirectional.centerStart,
                         child: ConstrainedBox(
                           constraints: const BoxConstraints(maxWidth: 520),
-                          child: info(),
+                          child: info(
+                            maxHeight: innerMaxHeight,
+                            maxWidth: math.min(520, infoWidth),
+                          ),
                         ),
                       ),
                     ),
@@ -277,7 +414,12 @@ class FushiContinueHero extends StatelessWidget {
                       children: <Widget>[
                         coverBox,
                         SizedBox(width: gap),
-                        Expanded(child: info()),
+                        Expanded(
+                          child: info(
+                            maxHeight: innerMaxHeight,
+                            maxWidth: infoWidth,
+                          ),
+                        ),
                       ],
                     ),
                   ],

@@ -286,6 +286,7 @@ import 'package:fushi/src/media/video/metadata/video_scrape_runtime.dart';
 import 'package:fushi_engine/media/video/library/video_library_maintenance.dart';
 import 'package:fushi_engine/media/music/library/music_library_projection.dart';
 import 'package:fushi_engine/media/video/library/video_library_projection.dart';
+import 'package:fushi_engine/media/video/youtube_metadata_backfill.dart';
 import 'package:fushi_engine/media/video/subtitle/embedded_reference_subtitle_sync.dart';
 import 'package:fushi_engine/media/tracking/media_tracking_repository.dart';
 import 'package:fushi_engine/media/tracking/tracking_provider.dart'
@@ -1240,6 +1241,11 @@ class AppModel
             isLowMemory: () => prefsRepo.lowMemoryMode,
           ),
     );
+    // YouTube 在线视频元数据补取绑这一代连接：关闭开始时停掉在途补取并释放引用。
+    session.onClosing(
+      () => YoutubeMetadataBackfill.release(database),
+      label: 'youtubeMetadataBackfill',
+    );
     // 视频库行读缓存绑这一代连接：关闭开始时撤（停表级监听、关快照流）。
     session.onClosing(
       () => VideoLibraryProjection.release(database),
@@ -1441,7 +1447,9 @@ class AppModel
     );
   }
 
-  /// 媒体源共享的数据库引用：本代关闭时清掉（只清仍指向本代连接的那份）。
+  /// 媒体源共享的数据库引用：本代关闭时只撤活跃连接（[MediaSource.detachDatabase]），
+  /// 不再接受 SQL 与偏好写入/重载；已装载的偏好读快照归 [_mediaSourcePrefsSlot] 管，
+  /// 与 [prefsRepo] 同寿命（[PrefsCore.dispose] 保证关库后缓存仍可读）。
   void _attachMediaSourceDatabase(DatabaseSession session) {
     session.own<FushiDatabase>(
       () {
@@ -1449,7 +1457,7 @@ class AppModel
         MediaSource.setDatabase(database);
         return database;
       },
-      MediaSource.clearDatabase,
+      MediaSource.detachDatabase,
       label: 'MediaSource.setDatabase',
     );
   }
@@ -1700,6 +1708,13 @@ class AppModel
   @loadState
   PreferencesRepository? _prefsRepo;
 
+  /// 媒体源偏好读缓存槽位：与 [_prefsRepo] 同寿命（登记在 [_processLifetime] 上），
+  /// 下一代经 [_adoptLoadedPrefs] 整体替换，[dispose] 时撤掉。
+  final OwnedSlot<PrefsCore> _mediaSourcePrefsSlot = OwnedSlot<PrefsCore>(
+    'mediaSourcePrefs',
+    MediaSource.releasePreferences,
+  );
+
   /// 唯一的赋值口：只收已装载的仓库（没装载就交出 = 门放行后一读就抛），先
   /// `await loadFromDb()`（或 `core.load()`）再交出。
   ///
@@ -1708,6 +1723,10 @@ class AppModel
   void _adoptLoadedPrefs(PreferencesRepository repo) {
     repo.core.requireLoaded();
     _prefsRepo = repo;
+    _mediaSourcePrefsSlot.replace(_processLifetime, () {
+      MediaSource.retainPreferences(repo.core, ownedBy: repo.usesDatabase);
+      return repo.core;
+    });
     // 分词 / 匹配长度的扫描窗口按当前查词语言取出厂值（[FushiDicts.scanLengthReader]）。
     repo.lookupLanguageReader = () => effectiveLookupLanguage();
     // 要用户自备凭据的游戏资料源现取这一代偏好（没填就不发请求）。

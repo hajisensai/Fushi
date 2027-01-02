@@ -126,7 +126,7 @@ void main() {
   // reload」链路的身份真值：解压时写进 fushi-defaults.js（build），查词响应下发同一指纹
   //（extensionBuild），两侧一致 = 最新，不一致 = 扩展 reload 拉新。
   group('browser extension fingerprint (BUG-726)', () {
-    test('deterministic over content, order-independent', () {
+    test('deterministic over content, order-independent', () async {
       final Map<String, List<int>> a = <String, List<int>>{
         'background.js': <int>[1, 2, 3],
         'vendor/popup.js': <int>[4, 5],
@@ -135,14 +135,12 @@ void main() {
         'vendor/popup.js': <int>[4, 5],
         'background.js': <int>[1, 2, 3],
       };
-      expect(
-        computeBrowserExtensionFingerprint(a),
-        computeBrowserExtensionFingerprint(b),
-      );
-      expect(computeBrowserExtensionFingerprint(a), hasLength(16));
+      final String fpA = await computeBrowserExtensionFingerprint(a);
+      expect(fpA, await computeBrowserExtensionFingerprint(b));
+      expect(fpA, hasLength(16));
     });
 
-    test('changes when any file content changes', () {
+    test('changes when any file content changes', () async {
       final Map<String, List<int>> a = <String, List<int>>{
         'background.js': <int>[1, 2, 3],
       };
@@ -150,12 +148,12 @@ void main() {
         'background.js': <int>[1, 2, 4],
       };
       expect(
-        computeBrowserExtensionFingerprint(a),
-        isNot(computeBrowserExtensionFingerprint(b)),
+        await computeBrowserExtensionFingerprint(a),
+        isNot(await computeBrowserExtensionFingerprint(b)),
       );
     });
 
-    test('ignores fushi-defaults.js (rewritten on every extract)', () {
+    test('ignores fushi-defaults.js (rewritten on every extract)', () async {
       final Map<String, List<int>> a = <String, List<int>>{
         'background.js': <int>[1],
         'fushi-defaults.js': <int>[9, 9],
@@ -165,8 +163,8 @@ void main() {
         'fushi-defaults.js': <int>[7],
       };
       expect(
-        computeBrowserExtensionFingerprint(a),
-        computeBrowserExtensionFingerprint(b),
+        await computeBrowserExtensionFingerprint(a),
+        await computeBrowserExtensionFingerprint(b),
       );
     });
 
@@ -236,8 +234,38 @@ void main() {
       final String src = File(
         'lib/src/lookup/browser_extension_installer.dart',
       ).readAsStringSync();
-      expect(src, contains('build: computeBrowserExtensionFingerprint('));
+      expect(src, contains('build: await computeBrowserExtensionFingerprint('));
     });
+
+    test(
+      'Issue #6307：computeBrowserExtensionFingerprint 在后台 isolate 计算，结果与同步基线一致',
+      () async {
+        final Map<String, List<int>> assets = <String, List<int>>{
+          'background.js': utf8.encode('console.log("fushi");' * 512),
+          'vendor/popup.js': List<int>.generate(4096, (int i) => i & 0xff),
+          'fushi-defaults.js': utf8.encode('ignored'),
+        };
+
+        debugBrowserExtensionFingerprintSyncCallsInCurrentIsolate = 0;
+        final String expected = computeBrowserExtensionFingerprintSync(assets);
+        expect(expected, hasLength(16));
+        expect(
+          debugBrowserExtensionFingerprintSyncCallsInCurrentIsolate,
+          1,
+          reason: '前提：在主 isolate 同步调用必递增主 isolate 计数',
+        );
+
+        debugBrowserExtensionFingerprintSyncCallsInCurrentIsolate = 0;
+        final String actual = await computeBrowserExtensionFingerprint(assets);
+        expect(actual, expected, reason: '后台 isolate 哈希结果必须与同步基线一致');
+        expect(
+          debugBrowserExtensionFingerprintSyncCallsInCurrentIsolate,
+          0,
+          reason:
+              'computeBrowserExtensionFingerprint 不得在主线程 Isolate.current 做 SHA-256',
+        );
+      },
+    );
   });
 
   // TODO-1087：扩展默认端口/主机守卫。打包扩展的 fushi-defaults.js 与 background.js

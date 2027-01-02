@@ -8,7 +8,7 @@ import { test } from 'node:test';
 
 import { checkoutOf, dartOf, directReason, routeFor, schedulerOf } from './heavy_exec.mjs';
 import { LIST } from './heavy_guest.mjs';
-import { answer, findBareHeavyCommand, rerouted, splitSegments } from './require_heavy_lease.mjs';
+import { answer, bareHeavyRuns, findBareHeavyCommand, rerouted, splitSegments } from './require_heavy_lease.mjs';
 import { slicedToolInput } from './subagent_wait_slice.mjs';
 
 // Model a fresh agent command, not a subprocess of this test's lease or CI.
@@ -633,4 +633,70 @@ test('only registered guests and Fushi may use the snapshot path', (t) => {
   // The hook of a checkout from before this: no scheduler that could.
   assert.equal(schedulerOf(['cargo', 'test'], wt, other), null);
   assert.equal(directReason(['cargo', 'test'], own, { FUSHI_HEAVY_LEASE: '1' }), 'inside a scheduled run');
+});
+
+test('a variable the command does not use leaves it as it was typed: another project can still be asked about', () => {
+  const literal = (command) => bareHeavyRuns(command, '/elsewhere').map((r) => [r.words.join(' '), r.literal]);
+  for (const line of ['cargo test', 'X=1; cargo test', 'export X="a b"; cargo test "a b"', 'X=1; cargo test "$Y"']) {
+    const [[, was]] = literal(line);
+    assert.equal(was, true, line);
+  }
+  // What the shell makes of it is not what was typed.
+  assert.deepEqual(literal('C=cargo; $C test'), [['cargo test', false]]);
+});
+
+test('variables holding heavy.dart or scheduler runners are not double-wrapped, while cleared variables and bypasses are still caught', () => {
+  const runner = 'R';
+  for (const cmd of [
+    'HEAVY="dart tool/heavy.dart --"; $HEAVY flutter test test/a_test.dart',
+    'HEAVY="dart tool/heavy.dart --"\nfor f in test/a_test.dart test/b_test.dart; do\n  $HEAVY flutter test "$f" --no-pub\ndone',
+    'HEAVY="dart tool/heavy.dart --no-cache --"; ${HEAVY} flutter test test/a_test.dart',
+    'export HEAVY="dart tool/heavy.dart --"; bash -c \'$HEAVY flutter test test/a_test.dart\'',
+    'HEAVY="dart tool/heavy.dart --"; bash -c "$HEAVY flutter test test/a_test.dart"',
+    'HEAVY="$DART tool/heavy.dart --"; $HEAVY flutter test test/a_test.dart',
+    'HEAVY="node tool/claude_hooks/heavy_exec.mjs"; $HEAVY flutter test test/a_test.dart',
+    'HEAVY="node tool/claude_hooks/heavy_client.mjs heavy --"; $HEAVY flutter test test/a_test.dart',
+    'HEAVY="fushi/.dart_tool/client-heavy-0123456789abcdef01234567 --"; $HEAVY flutter test test/a_test.dart',
+    'H=tool/heavy.dart; dart "$H" -- flutter test test/a_test.dart',
+    'H="dart tool/heavy.dart"; $H -- test/a_test.dart',
+  ]) {
+    assert.equal(rerouted(cmd, { runner }), null, cmd);
+  }
+  // In a cloud session, a heavy.dart variable gets --session-env on the outer invocation, not heavy_exec inside it.
+  assert.equal(
+    rerouted('HEAVY="dart tool/heavy.dart --"; $HEAVY flutter test test/a_test.dart', { runner, session: true }),
+    'HEAVY="dart tool/heavy.dart --"; node "R" --session-env $HEAVY flutter test test/a_test.dart',
+  );
+  // Once cleared, overwritten, shadowed by a loop variable, or unexported into a single-quoted subshell, it is caught.
+  for (const cmd of [
+    'H="dart tool/heavy.dart --"; unset H; $H flutter test test/a_test.dart',
+    'H="dart tool/heavy.dart --"; H=""; $H flutter test test/a_test.dart',
+    'H="dart tool/heavy.dart --"; for H in "" sudo; do $H flutter test test/a_test.dart; done',
+    'H="dart tool/heavy.dart --"; bash -c \'$H flutter test test/a_test.dart\'',
+    'SUDO=sudo; $SUDO dart test/a_test.dart',
+    '$SUDO dart test/a_test.dart',
+  ]) {
+    assert.notEqual(rerouted(cmd, { runner }), null, cmd);
+  }
+  // A run a variable holds, whole or its tool alone.
+  for (const [cmd, want] of [
+    ['CMD="flutter test test/a_test.dart"; $CMD', 'CMD="flutter test test/a_test.dart"; node "R" $CMD'],
+    ['F=flutter; $F test test/a_test.dart', 'F=flutter; node "R" $F test test/a_test.dart'],
+    ['F=flutter; "$F" test test/a_test.dart', 'F=flutter; node "R" "$F" test test/a_test.dart'],
+  ]) {
+    assert.equal(rerouted(cmd, { runner }), want, cmd);
+  }
+  assert.equal(rerouted('CMD="git status"; $CMD', { runner }), null);
+  // Bypassing the scheduler through a heavy variable or light client is still refused.
+  const says = (command) => answer({ tool_name: 'Bash', cwd: '/x', tool_input: { command } })?.hookSpecificOutput;
+  for (const cmd of [
+    'HEAVY="dart tool/heavy.dart --"; FUSHI_HEAVY=off $HEAVY flutter test test/a_test.dart',
+    'H=tool/heavy.dart; FUSHI_HEAVY=off dart "$H" -- flutter test test/a_test.dart',
+    'FUSHI_HEAVY=off node tool/claude_hooks/heavy_client.mjs heavy -- flutter test',
+    'FUSHI_HEAVY=off fushi/.dart_tool/client-heavy-0123456789abcdef01234567 -- flutter test',
+  ]) {
+    const out = says(cmd);
+    assert.equal(out?.permissionDecision, 'deny', cmd);
+    assert.match(out.permissionDecisionReason, /绕过调度器/, cmd);
+  }
 });

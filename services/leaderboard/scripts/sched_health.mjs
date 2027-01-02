@@ -16,7 +16,8 @@ import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSyn
 import { connect } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
+import { runCli } from '../../../tool/env_proxy.mjs';
 import {
   DEV_CLI_ORIGIN, contentHash, feedbackInsertStatement, normalizeSubmission, ticketHash,
 } from '../src/feedback.js';
@@ -447,9 +448,4 @@ async function main(argv) {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  main(process.argv.slice(2)).catch((error) => {
-    console.error(plain(error.message));
-    process.exitCode = 1;
-  });
-}
+await runCli(import.meta.url, () => main(process.argv.slice(2)), (error) => console.error(plain(error.message)));

@@ -43,6 +43,7 @@ import '../test_flow/bounded_log.dart';
 import '../test_flow/heavy_job.dart';
 import '../test_flow/session_machine.dart' as session;
 import '../worktree_seed/worktree_env.dart' show parseWorktreeList;
+import 'file_lock.dart';
 import 'free_space.dart';
 import 'git_leftovers.dart';
 import 'open_paths.dart';
@@ -319,6 +320,7 @@ class DiskRoom {
     environment: _gitEnv,
     includeParentEnvironment: false,
     stdoutEncoding: utf8,
+    stderrEncoding: utf8,
   );
 
   /// Everything there is of [kDiskProducts], with why it stays, by the times
@@ -688,21 +690,15 @@ class DiskRoom {
   Future<({RandomAccessFile? lock, bool busy})> _cleaning(Duration wait) async {
     final Stopwatch sw = Stopwatch()..start();
     while (true) {
-      final RandomAccessFile raf;
       try {
         _state.createSync(recursive: true);
-        raf = File(
-          '${_state.path}/cleaning.lock',
-        ).openSync(mode: FileMode.append);
+        final RandomAccessFile? lock = tryLockFile(
+          File('${_state.path}/cleaning.lock'),
+        );
+        if (lock != null) return (lock: lock, busy: false);
       } on FileSystemException catch (e) {
         _notes.add('cleaning up without the lock: $e');
         return (lock: null, busy: false);
-      }
-      try {
-        raf.lockSync(FileLock.exclusive);
-        return (lock: raf, busy: false);
-      } on FileSystemException {
-        raf.closeSync();
       }
       if (sw.elapsed >= wait) return (lock: null, busy: true);
       await Future<void>.delayed(const Duration(milliseconds: 500));

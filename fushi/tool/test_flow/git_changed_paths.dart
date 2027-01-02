@@ -57,17 +57,29 @@ List<String> gitChangedPathsBetween(
   return _pathsOf(r, <String>['diff', from, ?to]);
 }
 
-/// [gitChangedPathsBetween] of [from] and the working tree, for who must not
-/// stand still while git runs (the scheduler).
-Future<List<String>> gitChangedPathsSince(String root, String from) async {
+/// [gitChangedPathsBetween] of [from] and [to] (the working tree when null),
+/// for who must not stand still while git runs (the scheduler).
+Future<List<String>> gitChangedPathsSince(
+  String root,
+  String from, [
+  String? to,
+]) async {
   final ProcessResult r = await Process.run(
     'git',
-    <String>['diff', '--name-only', '--no-renames', '-z', from, '--'],
+    <String>[
+      'diff',
+      '--name-only',
+      '--no-renames',
+      '-z',
+      from,
+      if (to != null) to,
+      '--',
+    ],
     workingDirectory: root,
     stdoutEncoding: utf8,
     stderrEncoding: utf8,
   );
-  return _pathsOf(r, <String>['diff', from]);
+  return _pathsOf(r, <String>['diff', from, ?to]);
 }
 
 /// The paths that [r] lists; a [ProcessException] of [what] when git failed.

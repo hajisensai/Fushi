@@ -211,6 +211,42 @@ void main() {
       final r = make((String _) async => true);
       expect(() => r.resolver.resolve('/m/vol.epub'), throwsStateError);
     });
+
+    test(
+      '目录分支经 probeDirectoryHasPageImages 异步判定：并发共用、mokuro 短路、禁同步 resolve',
+      () async {
+        final Completer<bool> dirGate = Completer<bool>();
+        final List<String> dirProbes = <String>[];
+        int mokuroCount = 0;
+        final ImportCarrierResolver resolver = ImportCarrierResolver(
+          isDirectory: (String _) => true,
+          isImageArchive: (String _) => false,
+          probeDirectoryHasPageImages: (String path) {
+            dirProbes.add(path);
+            return dirGate.future;
+          },
+          directoryCarrierFileCount: (String _) => 1,
+          directoryMokuroFileCount: (String _) => mokuroCount,
+        );
+
+        expect(() => resolver.resolve('/m/dir'), throwsStateError);
+
+        final Future<ImportCarrier> a = resolver.resolveAsync('/m/dir');
+        final Future<ImportCarrier> b = resolver.resolveAsync('/m/dir');
+        dirGate.complete(true);
+        expect(await a, ImportCarrier.mangaFolder);
+        expect(await b, ImportCarrier.mangaFolder);
+        expect(dirProbes, <String>['/m/dir']);
+
+        // mokuro 在场时短路，不必触发目录页图递归扫描。
+        mokuroCount = 1;
+        expect(
+          await resolver.resolveAsync('/m/mokuro_dir'),
+          ImportCarrier.mangaMokuro,
+        );
+        expect(dirProbes, <String>['/m/dir']);
+      },
+    );
   });
 
   group('MangaImportDialog 预填 .epub', () {

@@ -123,6 +123,13 @@ import 'package:fushi/src/media/manga/reader/manga_reader_study_stats.dart';
 import 'package:fushi/src/pages/implementations/statistics_center_page.dart';
 import 'package:fushi/src/focus/page_body_surface.dart';
 import 'package:fushi/src/focus/page_focus_ownership.dart';
+import 'package:fushi/src/focus/webview_hover_presence.dart';
+import 'package:fushi/src/focus/webview_key_bridge.dart'
+    show hostOwnsWebViewHoverLookup;
+import 'package:fushi/src/lookup/hover_lookup_modifier.dart'
+    show HoverLookupModifier;
+import 'package:fushi/src/reader/reader_host_hover_lookup.dart'
+    show readerHostHoverPointInside;
 import 'package:fushi/src/shortcuts/gamepad_service.dart'
     show GamepadButtonIntent;
 import 'package:fushi/src/shortcuts/window_fullscreen_hosts.dart'
@@ -294,6 +301,9 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   /// 查词弹窗开着时 barrier 上的点按 / 悬停转发到 WebView 覆盖层，见
   /// [MangaBarrierForwarder]。
   late final MangaBarrierForwarder _barrier;
+
+  /// 覆盖层 WebView 上的鼠标在场记录（页内悬停查词用，见 [WebViewHoverTracker]）。
+  late final WebViewHoverTracker _hover = WebViewHoverTracker(_evaluateHoverJs);
 
   /// 来源回看会话监听与「转为正常阅读」续读，见 [MangaSourceReviewController]。
   late final MangaSourceReviewController _review;
@@ -1527,6 +1537,10 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   String get navHostHoverLookupKeyFlag =>
       ReaderFushiSource.instance.hoverLookupModifier.jsEventFlag;
 
+  @override
+  String get navHostHoverLookupKeyName =>
+      ReaderFushiSource.instance.hoverLookupModifier.jsKeyName;
+
   // ── 来源回看 / 统计侧栏 / barrier 宿主口 ─────────────────────────────
 
   @override
@@ -1776,6 +1790,13 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   @override
   void onAllPopupsDismissed() {
     super.onAllPopupsDismissed();
+    // 与小说同口径：关窗后同一点上再按查词键要能重查。
+    if (hostOwnsWebViewHoverLookup) {
+      _barrier.resetHoverAnchor();
+    } else {
+      _barrier.clearHover();
+      unawaited(_evaluateHoverJs(kResetHoverAnchorJs));
+    }
     _settings.setLookupOpen(false);
     _readAloud.lookupClosed(MangaLookupSource.page, resume: true);
     _focusOwnership.reclaim(FocusReclaimCause.popupDismissed);
@@ -1790,6 +1811,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   /// 模型一页几十秒、读者翻得比识别快，不改道的话翻到的页永远还没轮到，体感就是
   /// 「要等整卷识别完才能查词」。
   void _onReaderPageChanged() {
+    _barrier.resetHoverAnchor();
     final int page = _nav.page.value;
     _ocr.onReaderPageChanged(page);
     _companion.publishNow();
@@ -1875,6 +1897,33 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   @override
   void inputHostTurn({required bool forward}) =>
       unawaited(_nav.step(forward: forward));
+
+  @override
+  HoverLookupModifier get inputHostHoverLookupModifier =>
+      ReaderFushiSource.instance.hoverLookupModifier;
+
+  @override
+  void inputHostTriggerHoverLookup() {
+    if (hostOwnsWebViewHoverLookup || isDictionaryShown) {
+      _barrier.triggerHostHoverLookup();
+      return;
+    }
+    unawaited(
+      _evaluateHoverJs(
+        'window.__mangaTriggerHoverLookup && '
+        'window.__mangaTriggerHoverLookup();',
+      ),
+    );
+  }
+
+  /// 给页内悬停查词状态机下一条指令；WebView 不在 / 正在销毁时只记日志。
+  Future<void> _evaluateHoverJs(String source) async {
+    try {
+      await _controller?.evaluateJavascript(source: source);
+    } catch (e, stack) {
+      ErrorLogService.instance.log('MangaFushiPage.hoverLookup', e, stack);
+    }
+  }
 
   // ── MangaReaderOcrHost ───────────────────────────────────────────────
 
@@ -2865,6 +2914,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     InAppWebViewController controller,
   ) async {
     await _nav.window.markReady(controller);
+    _hover.documentReady();
     await _settings.syncAutoScrollPause();
   }
 
@@ -2899,13 +2949,44 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   @override
   void onDismissBarrierHover(PointerHoverEvent event) => _barrier.hover(event);
 
+  @override
+  void onDismissBarrierEnter(PointerEnterEvent event) => _barrier.enter(event);
+
+  @override
+  void onDismissBarrierExit(PointerExitEvent event) => _barrier.clearHover();
+
+  void _handleWebViewHostHoverEnter(PointerEnterEvent event) =>
+      _barrier.noteHostEnter(event.localPosition);
+
+  void _handleWebViewHostHover(PointerHoverEvent event) {
+    final Offset local = event.localPosition;
+    final RenderBox? box = _barrier.viewport;
+    if (box != null && !readerHostHoverPointInside(local, box.size)) return;
+    _barrier.noteHostHover(local);
+  }
+
+  void _handleWebViewHostHoverExit(PointerExitEvent event) {
+    if (isDictionaryShown) return;
+    _barrier.clearHover();
+  }
+
   /// 构造原生 WebView（widget 测试宿主的加载早退路径永不触达这里）。
   Widget _buildWebView() {
+    final Widget surface = PageBodySurface(child: _buildWebViewSurface());
     // 重建 key 挂在 WebView **之上**：`manga_webview` 这个 ValueKey 是集成测试
-    // finder 的锚点，不能随代次变化。
+    // finder 的锚点，不能随代次变化。macOS 宿主腿平台（hostOwnsWebViewHoverLookup）
+    // 紧包一层 opaque:false 的 MouseRegion 接管正文悬停，与小说阅读器同构。
     return KeyedSubtree(
       key: _webViewDeathGuard.rebuildKey,
-      child: PageBodySurface(child: _buildWebViewSurface()),
+      child: hostOwnsWebViewHoverLookup
+          ? MouseRegion(
+              opaque: false,
+              onEnter: _handleWebViewHostHoverEnter,
+              onHover: _handleWebViewHostHover,
+              onExit: _handleWebViewHostHoverExit,
+              child: surface,
+            )
+          : WebViewHoverPresence(tracker: _hover, child: surface),
     );
   }
 
@@ -2979,6 +3060,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       // 脚本执行前注入）由 load 事件之后的它收尾；已被认领的这一代它直接跳过。
       onLoadStop: (InAppWebViewController controller, WebUri? url) async {
         await _nav.window.markReady(controller);
+        _hover.documentReady();
         await _settings.syncAutoScrollPause();
       },
       // 非 null 本身就是救命动作：Java 侧据此 `return true`，不再连坐杀 app。

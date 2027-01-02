@@ -317,6 +317,13 @@ Set<String> remoteDictionaryLookupHostIdsOf(
 String? interconnectTokenFor(FushiClientUrl candidate) =>
     hostAddressCredential(candidate);
 
+/// [urls] 里是否至少有一条**已启用且带配对凭据**的主机地址（只填地址、还没完成配对或
+/// 全部停用时为 false）。各处判「有没有已配对好的可用主机」统一走这里，避免只判
+/// `urls.isNotEmpty` / `u.enabled` 把「只填了地址」误当成已配对。
+bool hasPairedInterconnectHost(Iterable<FushiClientUrl> urls) => urls.any(
+  (FushiClientUrl u) => u.enabled && interconnectTokenFor(u) != null,
+);
+
 /// 设置页「手动填写」输入框显示的凭据：[urls] 每一行都带行内凭据且彼此相同时是它
 /// （手贴凭据写到每一行后就是这个形状），否则 null（各台 host 各有一份，没有「一份
 /// 共同的」可显示）。
@@ -1948,6 +1955,11 @@ class SyncRepository implements InterconnectPairingSource {
   /// 判据输入，见 `interconnect_role.dart`）。与 [getFushiClientUrls] 同一份解码。
   static bool hasPairedHostRows(String? raw) =>
       _fushiClientUrlsOf(raw).isNotEmpty;
+
+  /// 本机是否至少配对好了一台已启用的互联主机（[hasPairedInterconnectHost]）。
+  /// 纯本地读、零网络；只填了地址还没完成配对、凭据被清空或全部停用时返回 false。
+  Future<bool> hasPairedInterconnectCredentials() async =>
+      hasPairedInterconnectHost(await getFushiClientUrls());
 
   static List<FushiClientUrl> _fushiClientUrlsOf(String? raw) {
     if (raw == null) return const <FushiClientUrl>[];

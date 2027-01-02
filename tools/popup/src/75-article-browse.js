@@ -9,6 +9,7 @@
 
 const __FUSHI_ARTICLE_STYLE = `
 html.fushi-article #entries-container .entry-header,
+html.fushi-article #entries-container .entry-head-tools,
 html.fushi-article #entries-container summary.dict-label { display: none !important; }
 /* 阅读区就是书页，不套查词弹窗的词典卡片。 */
 html.fushi-article #entries-container .glossary-group {
@@ -313,7 +314,7 @@ function __fushiArticleRevealRight(rightX) {
     const scroller = __fushiArticleScroller();
     if (!scroller || !Number.isFinite(rightX)) return;
     scroller.scrollBy({
-        left: (rightX - scroller.getBoundingClientRect().right) / __fushiElementScale(scroller),
+        left: (rightX - __fushiClientRect(scroller).right) / __fushiElementScale(scroller),
         behavior: 'auto',
     });
 }
@@ -322,7 +323,7 @@ function __fushiArticleRevealRight(rightX) {
 function __fushiArticleRevealElement(element) {
     const state = __fushiArticleState();
     if (!state || !state.vertical || !element) return false;
-    __fushiArticleRevealRight(element.getBoundingClientRect().right);
+    __fushiArticleRevealRight(__fushiClientRect(element).right);
     return true;
 }
 

@@ -12,6 +12,21 @@ const DAY = 24 * 3600 * 1000;
 const basic = { Authorization: `Basic ${btoa('admin:pw')}` };
 const enc = (s) => new TextEncoder().encode(s);
 const KINDLE_FIXTURES_DIR = new URL('../../../native/fushi_compute/testdata/kindle/', import.meta.url);
+const ARCHIVE_FIXTURES_DIR = new URL('../../../packages/fushi_compute/test/fixtures/archive/', import.meta.url);
+const AUDIO_FIXTURES_DIR = new URL('../../../native/fushi_music/tests/fixtures/library/Formats/', import.meta.url);
+/** 仓库里的真实样本：[目录, 文件, 上传时叫什么]。 */
+const REAL_SAMPLES = [
+  [ARCHIVE_FIXTURES_DIR, 'plain.7z', 'dict.7z'],
+  [ARCHIVE_FIXTURES_DIR, 'plain.7z', 'comic.cb7'],
+  [ARCHIVE_FIXTURES_DIR, 'rar/m3_default.rar', 'comic.cbr'],
+  [ARCHIVE_FIXTURES_DIR, 'rar/compressed_text_rar300.rar', 'dict.rar'],
+  [AUDIO_FIXTURES_DIR, 'dsd.dsf', 'a.dsf'],
+  [AUDIO_FIXTURES_DIR, 'layer2.mp2', 'a.mp2'],
+  [AUDIO_FIXTURES_DIR, 'sample.ac3', 'a.ac3'],
+  [AUDIO_FIXTURES_DIR, 'sample.eac3', 'a.eac3'],
+  [AUDIO_FIXTURES_DIR, 'tta.tta', 'a.tta'],
+  [AUDIO_FIXTURES_DIR, 'wavpack.wv', 'a.wv'],
+];
 const KINDLE_FIXTURES = [
   'novel_kf7.mobi',
   'novel_joint.mobi',
@@ -314,6 +329,41 @@ describe('样本文件到期清理', () => {
 });
 
 describe('feedback_files 纯函数', () => {
+  it('真实的 7z / RAR / 音频样本按各自扩展名收下，换成别类扩展名不收', () => {
+    for (const [dir, file, name] of REAL_SAMPLES) {
+      const head = readFileSync(new URL(file, dir)).subarray(0, FILE_HEAD_BYTES);
+      expect(headMatches(parseFileName(name).group, head), name).toBe(true);
+      expect(headMatches(parseFileName('book.epub').group, head), name).toBe(false);
+      expect(headMatches(parseFileName('ep.mkv').group, head), name).toBe(false);
+    }
+  });
+
+  it('压缩包按内容收三种格式（.cbr 里是 zip 很常见），伪装成压缩包的别的东西不收', () => {
+    for (const ext of ['cbz', 'zip', 'cbr', 'rar', 'cb7', '7z']) {
+      const { group } = parseFileName(`a.${ext}`);
+      for (const head of [zipHead(), enc('Rar!\u001a\u0007\u0000'), new Uint8Array([0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c])]) {
+        expect(headMatches(group, head), ext).toBe(true);
+      }
+      for (const head of [enc('<html><script>'), enc('MZ\u0090'), enc('#!/bin/sh'), new Uint8Array()]) expect(headMatches(group, head), ext).toBe(false);
+    }
+  });
+
+  it('其余音视频容器的文件头', () => {
+    const bytes = (text) => Uint8Array.from(text, (c) => c.charCodeAt(0));
+    const asf = '\x30\x26\xb2\x75\x8e\x66\xcf\x11';
+    const heads = {
+      w64: 'riff\x2e\x91\xcf\x11', aiff: 'FORM\0\0\0\0AIFF', aifc: 'FORM\0\0\0\0AIFC', ape: 'MAC ', tak: 'tBaK', mpc: 'MPCK', dff: 'FRM8',
+      caf: 'caff', wma: asf, wmv: asf, flv: 'FLV\x01', mpg: '\0\0\x01\xb3', vob: '\0\0\x01\xba', rmvb: '.RMF',
+      ts: '\x47\x40\0\x10', m2ts: '\0\0\0\0\x47\x40', ogv: 'OggS', oga: 'OggS', mka: '\x1a\x45\xdf\xa3',
+    };
+    for (const [ext, head] of Object.entries(heads)) {
+      const { group } = parseFileName(`a.${ext}`);
+      expect(headMatches(group, bytes(head)), ext).toBe(true);
+      expect(headMatches(group, enc('<html><script>alert(1)</script>')), ext).toBe(false);
+      expect(headMatches(group, enc('MZ\u0090\0\u0003\0')), ext).toBe(false);
+    }
+  });
+
   it('headMatches 各分组', () => {
     expect(headMatches('text', enc('hello'))).toBe(true);
     expect(headMatches('text', new Uint8Array([0x68, 0, 0x69]))).toBe(false);

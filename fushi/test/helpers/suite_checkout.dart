@@ -1,7 +1,10 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import '../../tool/test_flow/dist_plan.dart' show DistUnit;
+import '../../tool/test_flow/suite_assets.dart'
+    show PlannedBundle, PlannedFont, PlannedFontAsset;
 import '../../tool/test_flow/suite_inputs.dart';
 import '../../tool/test_flow/suite_reads.dart';
 import '../../tool/test_flow/suite_results.dart';
@@ -69,6 +72,38 @@ class SuiteCheckout {
   void write(String rel, String text) => File('$path/$rel')
     ..parent.createSync(recursive: true)
     ..writeAsStringSync(text);
+
+  void writeBytes(String rel, List<int> bytes) => File('$path/$rel')
+    ..parent.createSync(recursive: true)
+    ..writeAsBytesSync(bytes);
+
+  /// Writes a StandardMessageCodec `AssetManifest.bin` (same wire format as
+  /// flutter_tools `ManifestAssetBundle._createAssetManifestBinary`) for
+  /// [package] (e.g. `fushi`), and a FontManifest.json without fonts, which it
+  /// always writes as well.
+  void writeAssetManifest(
+    Map<String, List<String>> manifest, {
+    String package = 'fushi',
+  }) {
+    writeBytes(
+      '$package/build/unit_test_assets/AssetManifest.bin',
+      encodeTestAssetManifestBin(manifest),
+    );
+    write('$package/build/unit_test_assets/FontManifest.json', '[]');
+  }
+
+  /// The manifests of the bundle on this disk, as suite_reads.sh `collect`
+  /// brings them along.
+  Map<String, Uint8List?> bundleOnDisk([
+    String package = 'fushi',
+  ]) => <String, Uint8List?>{
+    for (final String name in const <String>[
+      'AssetManifest.bin',
+      'FontManifest.json',
+    ])
+      if (File('$path/$package/build/unit_test_assets/$name') case final File f)
+        '$package/$name': f.existsSync() ? f.readAsBytesSync() : null,
+  };
 
   /// The native crates' registry with one crate that links `native/core`, and
   /// the script that says what it is built from.
@@ -170,8 +205,9 @@ SuiteReads suiteLooks({
   Map<SuiteLook, List<String>> looks = const <SuiteLook, List<String>>{},
   List<String> git = const <String>[],
   List<String> lost = const <String>[],
+  Map<String, Uint8List?> bundle = const <String, Uint8List?>{},
 }) {
-  final SuiteReads r = SuiteReads();
+  final SuiteReads r = SuiteReads()..bundleFiles.addAll(bundle);
   if (suite != null) r.suites.add(suite);
   looks.forEach((SuiteLook l, List<String> p) => r.looks[l] = p.toSet());
   r.git.addAll(git);
@@ -179,8 +215,105 @@ SuiteReads suiteLooks({
   return r;
 }
 
+/// The manifests of the bundle the tree of [i] makes for [package].
+Map<String, Uint8List?> madeBundle(SuiteInputs i, [String package = 'fushi']) {
+  final PlannedBundle b = i.bundleOf(package);
+  return <String, Uint8List?>{
+    '$package/AssetManifest.bin':
+        encodeTestAssetManifestBin(<String, List<String>>{
+          for (final MapEntry<String, List<String>> e in b.manifest.entries)
+            Uri.decodeFull(e.key): e.value.map(Uri.decodeFull).toList(),
+        }),
+    '$package/FontManifest.json': utf8.encode(
+      jsonEncode(<Object?>[
+        for (final PlannedFont f in b.fonts)
+          <String, Object?>{
+            'family': f.family,
+            'fonts': <Object?>[
+              for (final PlannedFontAsset a in f.fonts)
+                <String, Object?>{
+                  'asset': a.asset,
+                  'weight': ?a.weight,
+                  'style': ?a.style,
+                },
+            ],
+          },
+      ]),
+    ),
+  };
+}
+
 /// [text] of suite_reads.sh `collect` as the line it comes back in.
 String suiteReadsLine(String text) => jsonEncode(<String, Object?>{
   'type': kSuiteReadsEvent,
   'data': base64.encode(gzip.encode(utf8.encode(text))),
 });
+
+final RegExp _testVariantDpr = RegExp(r'\d+(?:\.\d*)?x$');
+
+/// Encodes [manifest] (`asset -> variants`) in Flutter's StandardMessageCodec
+/// binary format, matching flutter_tools `_createAssetManifestBinary`.
+Uint8List encodeTestAssetManifestBin(Map<String, List<String>> manifest) {
+  final BytesBuilder out = BytesBuilder(copy: false);
+  final ByteData scratch = ByteData(8);
+
+  void writeSize(int n) {
+    if (n < 254) {
+      out.addByte(n);
+    } else if (n <= 0xffff) {
+      out.addByte(254);
+      scratch.setUint16(0, n, Endian.host);
+      out.add(scratch.buffer.asUint8List(0, 2));
+    } else {
+      out.addByte(255);
+      scratch.setUint32(0, n, Endian.host);
+      out.add(scratch.buffer.asUint8List(0, 4));
+    }
+  }
+
+  void writeString(String s) {
+    final List<int> bytes = utf8.encode(s);
+    out.addByte(7);
+    writeSize(bytes.length);
+    out.add(bytes);
+  }
+
+  void writeFloat64(double d) {
+    out.addByte(6);
+    final int mod = out.length % 8;
+    if (mod != 0) {
+      for (int i = 0; i < 8 - mod; i++) {
+        out.addByte(0);
+      }
+    }
+    scratch.setFloat64(0, d, Endian.host);
+    out.add(scratch.buffer.asUint8List(0, 8));
+  }
+
+  double? parseDpr(String key) {
+    final List<String> segs = Uri.parse(key).pathSegments;
+    if (segs.length <= 1) return null;
+    final String? dpr = _testVariantDpr.stringMatch(segs[segs.length - 2]);
+    return dpr == null ? null : double.parse(dpr.substring(0, dpr.length - 1));
+  }
+
+  out.addByte(13);
+  writeSize(manifest.length);
+  manifest.forEach((String key, List<String> variants) {
+    writeString(key);
+    out.addByte(12);
+    writeSize(variants.length);
+    for (final String variant in variants) {
+      final double? dpr = parseDpr(variant);
+      out.addByte(13);
+      writeSize(dpr == null ? 1 : 2);
+      writeString('asset');
+      writeString(variant);
+      if (dpr != null) {
+        writeString('dpr');
+        writeFloat64(dpr);
+      }
+    }
+  });
+  return out.takeBytes();
+}

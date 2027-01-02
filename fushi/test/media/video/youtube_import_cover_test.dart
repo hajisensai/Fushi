@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -49,6 +50,23 @@ void main() {
     });
     tearDown(() async {
       if (tmp.existsSync()) await tmp.delete(recursive: true);
+    });
+
+    test('响应头到了、正文停住：到整体预算就放弃，不写文件', () async {
+      final StreamController<List<int>> body = StreamController<List<int>>();
+      addTearDown(body.close);
+      final String outputPath = p.join(tmp.path, 'stalled.jpg');
+      final String? result = await downloadVideoCoverToPath(
+        coverUrl: youtubeThumbnailUrl('vid123'),
+        outputPath: outputPath,
+        httpClient: MockClient.streaming(
+          (http.BaseRequest _, http.ByteStream _) async =>
+              http.StreamedResponse(body.stream, 200),
+        ),
+        timeout: const Duration(milliseconds: 50),
+      ).timeout(const Duration(seconds: 10));
+      expect(result, isNull);
+      expect(File(outputPath).existsSync(), isFalse);
     });
 
     test('2xx with bytes writes the file and returns the path', () async {

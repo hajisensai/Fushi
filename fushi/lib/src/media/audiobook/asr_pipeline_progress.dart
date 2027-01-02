@@ -155,16 +155,92 @@ String formatAsrPercent(double value) {
   return '$pct%';
 }
 
-/// 阶段轨用到的几种颜色（按设计系统取）。
-({Color accent, Color muted, Color error, Color strong, Color soft})
-_railColors(BuildContext context, Color? foreground) {
+/// 确保文字或图标色相对已知背景 [background] 满足 WCAG 最低对比度 [minRatio]。
+/// 先将半透明候选色合成到背景上，确保返回的实色与实际绘制像素一致；若未达标，
+/// 向配对前景 [fallback] 线性混色至刚达标。
+Color _ensureContrast(
+  Color candidate,
+  Color background,
+  Color fallback, {
+  required double minRatio,
+}) {
+  final Color opaque = candidate.a < 1
+      ? Color.alphaBlend(candidate, background)
+      : candidate;
+  final double initial = _contrastRatio(opaque, background);
+  if (initial >= minRatio) return opaque;
+  if (_contrastRatio(fallback, background) <= initial) return opaque;
+  double lo = 0;
+  double hi = 1;
+  for (int i = 0; i < 10; i++) {
+    final double mid = (lo + hi) / 2;
+    final Color mixed = Color.lerp(opaque, fallback, mid)!;
+    if (_contrastRatio(mixed, background) >= minRatio) {
+      hi = mid;
+    } else {
+      lo = mid;
+    }
+  }
+  return Color.lerp(opaque, fallback, hi)!;
+}
+
+double _contrastRatio(Color fg, Color bg) {
+  final Color effective = fg.a < 1 ? Color.alphaBlend(fg, bg) : fg;
+  final double l1 = effective.computeLuminance();
+  final double l2 = bg.computeLuminance();
+  return l1 > l2 ? (l1 + 0.05) / (l2 + 0.05) : (l2 + 0.05) / (l1 + 0.05);
+}
+
+/// 阶段轨用到的几种颜色（按设计系统与实际底色计算对比度）。
+///
+/// 彩色容器（[foreground] 非空）下，所有步骤标记与文字都派生自容器配对前景，
+/// 不再借用与底色无关的 `roles.outline` / `roles.accent`；中性底色下同样保证
+/// 所有步骤标签满足 WCAG AA（≥4.5:1），图标 ≥3:1。
+({
+  Color accent,
+  Color muted,
+  Color mutedText,
+  Color error,
+  Color strong,
+  Color soft,
+})
+_railColors(BuildContext context, Color? foreground, Color? background) {
   final FushiRoleColors roles = FushiRoleColors.of(context);
+  final Color bg = background ?? roles.groupedSurface;
+  final Color strong = foreground ?? roles.label;
+  final Color accent =
+      foreground ?? _ensureContrast(roles.accent, bg, strong, minRatio: 3.0);
+  final Color muted = _ensureContrast(
+    foreground?.withValues(alpha: 0.72) ?? roles.outline,
+    bg,
+    strong,
+    minRatio: 3.0,
+  );
+  final Color mutedText = _ensureContrast(
+    foreground?.withValues(alpha: 0.85) ?? roles.outline,
+    bg,
+    strong,
+    minRatio: 4.5,
+  );
+  final Color soft = _ensureContrast(
+    foreground?.withValues(alpha: 0.92) ?? roles.secondaryLabel,
+    bg,
+    strong,
+    minRatio: 4.5,
+  );
+  final Color error = _ensureContrast(
+    roles.destructive,
+    bg,
+    strong,
+    minRatio: 4.5,
+  );
   return (
-    accent: roles.accent,
-    muted: roles.outline,
-    error: roles.destructive,
-    strong: foreground ?? roles.label,
-    soft: foreground?.withValues(alpha: 0.7) ?? roles.secondaryLabel,
+    accent: accent,
+    muted: muted,
+    mutedText: mutedText,
+    error: error,
+    strong: strong,
+    soft: soft,
   );
 }
 
@@ -175,6 +251,7 @@ class AsrPipelineStageRail extends StatelessWidget {
   const AsrPipelineStageRail({
     required this.states,
     this.foreground,
+    this.background,
     this.compact = false,
     super.key,
   }) : assert(states.length == 5, 'one state per AsrPipelineStage');
@@ -185,13 +262,24 @@ class AsrPipelineStageRail extends StatelessWidget {
   /// 放在 tonal 色块上时的配对前景（文字用）；null = 页面前景。
   final Color? foreground;
 
+  /// 阶段轨所在容器的实际底色，用于保证深浅主题与反色色块下的文字对比度；
+  /// null = [FushiRoleColors.groupedSurface]。
+  final Color? background;
+
   /// 任务行里的小号版本。
   final bool compact;
 
   @override
   Widget build(BuildContext context) {
-    final ({Color accent, Color muted, Color error, Color strong, Color soft})
-    colors = _railColors(context, foreground);
+    final ({
+      Color accent,
+      Color muted,
+      Color mutedText,
+      Color error,
+      Color strong,
+      Color soft,
+    })
+    colors = _railColors(context, foreground, background);
     final Duration duration = fushiMotionDuration(context, FushiMotion.short);
     final double marker = compact ? 14 : 18;
     final TextStyle labelStyle = compact
@@ -262,7 +350,7 @@ class AsrPipelineStageRail extends StatelessWidget {
                         AsrStageState.failed => colors.error,
                         AsrStageState.done => colors.soft,
                         AsrStageState.skipped ||
-                        AsrStageState.pending => colors.muted,
+                        AsrStageState.pending => colors.mutedText,
                       },
                       fontWeight: states[i] == AsrStageState.active
                           ? FontWeight.w600
@@ -394,7 +482,11 @@ class AsrSmoothedProgressBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final double? target = value?.clamp(0.0, 1.0);
     if (target == null) {
-      return const FushiLinearProgressIndicator(value: null);
+      return FushiLinearProgressIndicator(
+        value: null,
+        color: foreground,
+        backgroundColor: foreground?.withValues(alpha: 0.24),
+      );
     }
     return TweenAnimationBuilder<double>(
       tween: Tween<double>(end: target),
@@ -404,7 +496,13 @@ class AsrSmoothedProgressBar extends StatelessWidget {
         final double shown = v.clamp(0.0, 1.0);
         return Row(
           children: <Widget>[
-            Expanded(child: FushiLinearProgressIndicator(value: shown)),
+            Expanded(
+              child: FushiLinearProgressIndicator(
+                value: shown,
+                color: foreground,
+                backgroundColor: foreground?.withValues(alpha: 0.24),
+              ),
+            ),
             const SizedBox(width: 12),
             Text(
               formatAsrPercent(shown),

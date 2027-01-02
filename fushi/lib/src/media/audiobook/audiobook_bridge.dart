@@ -193,7 +193,13 @@ window.__fushiHighlight = function(selector, reveal, pauseEnabled, fromChapterSt
   document.querySelectorAll('.fushi-active').forEach(function(e) {
     e.classList.remove('fushi-active');
   });
-  if (!selector) { window.__fushiPrevHighlight = null; return; }
+  if (!selector) {
+    window.__fushiPrevHighlight = null;
+    if (window.fushiReader && 'activeSelectorCue' in window.fushiReader) {
+      window.fushiReader.activeSelectorCue = null;
+    }
+    return;
+  }
   var el = document.querySelector(selector);
   if (!el) return;
   var revealedImage = window.__fushiImagePauseAdvance(

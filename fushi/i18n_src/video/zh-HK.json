@@ -1814,8 +1814,11 @@
   "video_youtube_invalid_subscription": "請輸入 YouTube 頻道或播放清單連結。",
   "video_youtube_no_updates": "此訂閱暫時沒有影片。",
   "video_youtube_reset": "清空本機訂閱和已看記錄？",
+  "video_youtube_service_unavailable": "YouTube 訂閱服務暫不可用（HTTP $code），請稍後重試。",
   "video_youtube_subscribe": "Subscribe on YouTube via RSS",
   "video_youtube_subscribe_hint": "貼上 YouTube 頻道或播放清單連結，即可在這裡檢視最近 15 段影片，無需登入。",
+  "video_youtube_subscription_not_found": "找不到該 YouTube 頻道或播放清單，請檢查連結是否正確。",
   "video_youtube_subscriptions": "訂閱",
+  "video_youtube_timeout": "連線 YouTube 逾時，請檢查網絡後重試。",
   "video_youtube_unsubscribe": "取消訂閱"
 }

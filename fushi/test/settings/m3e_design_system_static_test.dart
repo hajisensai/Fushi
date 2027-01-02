@@ -121,7 +121,11 @@ void main() {
     ],
     'lib/src/pages/implementations/media_source_picker_dialog_page.dart':
         <String>['FushiListItem'],
-    'lib/src/pages/base_source_page.dart': <String>['FushiPopupSurface'],
+    // 搜索加载占位卡已收口到共享 helper buildLookupSearchPlaceholder
+    // （dictionary_popup_layer.dart，内部即 FushiPopupSurface），不再各页手写壳。
+    'lib/src/pages/base_source_page.dart': <String>[
+      'buildLookupSearchPlaceholder',
+    ],
     // 2026-10 统计中心重设计：区块卡收敛成共享 StatSectionCard（stat_shared.dart，
     // 内部就是一张 FushiCard），页面不再直接写 FushiCard——共享壳在下一条钉住。
     'lib/src/pages/implementations/reading_statistics_page.dart': <String>[
@@ -223,6 +227,7 @@ void main() {
       'FushiOverlayScaffold',
     ],
     'lib/src/pages/implementations/dictionary_popup_layer.dart': <String>[
+      'buildLookupSearchPlaceholder',
       'FushiPopupSurface',
     ],
     'lib/src/pages/implementations/book_css_editor_page.dart': <String>[

@@ -82,9 +82,15 @@ ProcThreadStat? parseProcThreadStat(String stat) {
 String threadGroupOf(String name) => name.replaceAll(RegExp(r'\d+'), '#');
 
 /// 读本进程全部线程的 `/proc/self/task/*/stat`（tid → 读数）；没有 /proc 返回空表。
-Map<int, ProcThreadStat> readProcThreads() {
+Map<int, ProcThreadStat> readProcThreads({
+  @visibleForTesting String taskDirPath = '/proc/self/task',
+}) {
+  assert(() {
+    debugReadProcThreadsCallsInCurrentIsolate++;
+    return true;
+  }());
   final Map<int, ProcThreadStat> out = <int, ProcThreadStat>{};
-  final Directory dir = Directory('/proc/self/task');
+  final Directory dir = Directory(taskDirPath);
   final List<FileSystemEntity> tasks;
   try {
     tasks = dir.listSync(followLinks: false);
@@ -92,7 +98,7 @@ Map<int, ProcThreadStat> readProcThreads() {
     return out;
   }
   for (final FileSystemEntity t in tasks) {
-    final int? tid = int.tryParse(t.path.split('/').last);
+    final int? tid = int.tryParse(t.path.split(RegExp(r'[/\\]')).last);
     if (tid == null) continue;
     try {
       final ProcThreadStat? s = parseProcThreadStat(
@@ -192,26 +198,63 @@ String _ticksToSec(int ticks) =>
 }
 
 /// 本进程自启动以来的 CPU 节拍（`/proc/self/stat` 的 utime+stime，含已退出线程）。
-int? _readProcessTicks() {
+int? _readProcessTicks({String processStatPath = '/proc/self/stat'}) {
   try {
-    return parseProcThreadStat(
-      File('/proc/self/stat').readAsStringSync(),
-    )?.ticks;
+    return parseProcThreadStat(File(processStatPath).readAsStringSync())?.ticks;
   } on FileSystemException {
     return null;
   }
 }
 
+int _probeResetEpoch = 0;
 Map<int, ProcThreadStat> _lastThreads = <int, ProcThreadStat>{};
 
+/// 后台 isolate 一次性读取 `/proc/self/task/*/stat` 与 `/proc/self/stat`（顶层函数，
+/// 不捕获主线程上下文）。
+(Map<int, ProcThreadStat>, int?) _readProcCpuSnapshotSync(
+  String taskDirPath,
+  String processStatPath,
+) => (
+  readProcThreads(taskDirPath: taskDirPath),
+  _readProcessTicks(processStatPath: processStatPath),
+);
+
+/// 仅测试用：覆写 [threadCpuProbe] 读取的 `/proc/self/task` 与 `/proc/self/stat` 路径。
+@visibleForTesting
+String? debugProcTaskDirOverride;
+
+@visibleForTesting
+String? debugProcStatPathOverride;
+
+/// 仅测试用：覆写 [nativeMapsProbe] 读取的 `/proc/self/maps` 路径。
+@visibleForTesting
+String? debugNativeMapsPathOverride;
+
 /// `cpu=…s[组 秒 …] cpuSum=…s[组 秒 …]`：上次采样以来各线程组吃的 CPU，连同进程
-/// 自启动以来的累计（[describeCumulativeCpu]）。
-String? threadCpuProbe() {
-  if (!_hasProc) return null;
-  final Map<int, ProcThreadStat> now = readProcThreads();
-  final String? delta = describeThreadCpuDelta(_lastThreads, now);
-  _lastThreads = now;
-  final String? sum = describeCumulativeCpu(_readProcessTicks(), now);
+/// 自启动以来的累计（[describeCumulativeCpu]）。读 `/proc/self/task/*/stat` 与
+/// `/proc/self/stat` 经 [runIsolateWithRoots] 放到后台 isolate，不阻塞主线程。
+Future<String?> threadCpuProbe() async {
+  final String? taskOverride = debugProcTaskDirOverride;
+  final String? statOverride = debugProcStatPathOverride;
+  if (taskOverride == null && statOverride == null && !_hasProc) {
+    return null;
+  }
+  final int epoch = _probeResetEpoch;
+  final String tasks = taskOverride ?? '/proc/self/task';
+  final String procStat = statOverride ?? '/proc/self/stat';
+  final (
+    Map<int, ProcThreadStat> now,
+    int? processTicks,
+  ) = await runIsolateWithRoots<(Map<int, ProcThreadStat>, int?)>(
+    () => _readProcCpuSnapshotSync(tasks, procStat),
+    debugName: 'thread-cpu-probe',
+  );
+  final Map<int, ProcThreadStat> previous = epoch == _probeResetEpoch
+      ? _lastThreads
+      : const <int, ProcThreadStat>{};
+  final String? delta = describeThreadCpuDelta(previous, now);
+  if (epoch == _probeResetEpoch) _lastThreads = now;
+  final String? sum = describeCumulativeCpu(processTicks, now);
   final String out = <String?>[delta, sum].whereType<String>().join(' ');
   return out.isEmpty ? null : out;
 }
@@ -247,9 +290,22 @@ String _mb(int bytes) => bytes >= 1 << 20
     ? '${(bytes / (1 << 20)).toStringAsFixed(bytes >= 100 << 20 ? 0 : 1)}MB'
     : '${(bytes / 1024).ceil()}KB';
 
+/// 仅测试用：记录当前 isolate 上执行 [describeMaps] 的次数。后台 isolate 拥有独立的
+/// 顶层变量副本，因此在后台 isolate 执行时主 isolate 上的计数保持不变。
+@visibleForTesting
+int debugDescribeMapsCallsInCurrentIsolate = 0;
+
+/// 仅测试用：记录当前 isolate 上执行 [readProcThreads] 的次数。
+@visibleForTesting
+int debugReadProcThreadsCallsInCurrentIsolate = 0;
+
 /// `/proc/self/maps` 正文 → `vm=[组 虚拟大小/映射数 …] sec=[块大小×个数 …]`。
 @visibleForTesting
 String? describeMaps(String maps, {int top = kNativeAttributionTop}) {
+  assert(() {
+    debugDescribeMapsCallsInCurrentIsolate++;
+    return true;
+  }());
   final Map<String, (int bytes, int count)> groups = <String, (int, int)>{};
   final Map<int, int> secondary = <int, int>{};
   for (final String line in maps.split('\n')) {
@@ -288,14 +344,25 @@ String? describeMaps(String maps, {int top = kNativeAttributionTop}) {
   return b.toString();
 }
 
-/// `vm=[…] sec=[…]`：匿名映射分组。
-String? nativeMapsProbe() {
-  if (!_hasProc) return null;
+/// 后台 isolate 读 `/proc/self/maps` 并汇总匿名映射分组（顶层函数，不捕获任何上下文）。
+String? _readNativeMapsSync(String mapsPath) {
   try {
-    return describeMaps(File('/proc/self/maps').readAsStringSync());
+    return describeMaps(File(mapsPath).readAsStringSync());
   } on FileSystemException {
     return null;
   }
+}
+
+/// `vm=[…] sec=[…]`：匿名映射分组。经 [runIsolateWithRoots] 在后台 isolate 读完并
+/// 逐行解析 `/proc/self/maps`，不阻塞主线程（Issue #6307）。
+Future<String?> nativeMapsProbe() {
+  final String? override = debugNativeMapsPathOverride;
+  if (override == null && !_hasProc) return Future<String?>.value(null);
+  final String path = override ?? '/proc/self/maps';
+  return runIsolateWithRoots<String?>(
+    () => _readNativeMapsSync(path),
+    debugName: 'native-maps-probe',
+  );
 }
 
 /// `/proc/self/smaps` 正文 → 按映射组（含文件映射，按「上级目录/文件名」——词典、模型各自
@@ -340,6 +407,20 @@ String _lastTwoSegments(String path) {
 final Set<int> _dumped = <int>{};
 final Set<int> _fileDumped = <int>{};
 
+/// 后台 isolate 一次性读取全部线程累计 CPU 与 `/proc/self/smaps`（顶层函数，不捕获
+/// 主线程回调）。
+(String, String) _readSmapsAndCpuDumpSync() {
+  final Map<int, ProcThreadStat> threads = readProcThreads();
+  final String cpu =
+      describeThreadCpuDelta(const <int, ProcThreadStat>{}, threads, top: 40) ??
+      '-';
+  try {
+    return (describeSmapsRss(File('/proc/self/smaps').readAsStringSync()), cpu);
+  } on Object catch (e) {
+    return ('smaps! $e', cpu);
+  }
+}
+
 /// 每次采样后调用：malloc 首次越过 [kNativeAttributionDumpThresholdsMb] 某一档、或文件映射
 /// 常驻（[fileRssMb]）首次越过 [kFileRssDumpThresholdsMb] 某一档时，后台读 smaps + 全部线程
 /// 累计 CPU，交给 [sink]。两项都取不到（非 Android）时什么都不做；一次采样最多 dump 一份。
@@ -351,22 +432,15 @@ void maybeDumpNativeAttribution(
   if (!_hasProc) return;
   final String? trigger = nativeAttributionDumpTrigger(mallocMb, fileRssMb);
   if (trigger == null) return;
-  final Map<int, ProcThreadStat> threads = readProcThreads();
-  final String cpu =
-      describeThreadCpuDelta(const <int, ProcThreadStat>{}, threads, top: 40) ??
-      '-';
-  runIsolateWithRoots<String>(() {
-        try {
-          return describeSmapsRss(File('/proc/self/smaps').readAsStringSync());
-        } on Object catch (e) {
-          return 'smaps! $e';
-        }
-      })
-      .then((String rss) {
-        sink('$trigger rss=[$rss] 累计$cpu');
+  runIsolateWithRoots<(String, String)>(
+        _readSmapsAndCpuDumpSync,
+        debugName: 'native-attribution-dump',
+      )
+      .then(((String, String) dump) {
+        sink('$trigger rss=[${dump.$1}] 累计${dump.$2}');
       })
       .catchError((Object e) {
-        sink('$trigger smaps! $e 累计$cpu');
+        sink('$trigger smaps! $e 累计-');
       });
 }
 
@@ -427,7 +501,13 @@ String? nativeAttributionDumpProbe() {
 /// 测试收尾：清掉跨调用状态。
 @visibleForTesting
 void resetNativeAttributionProbe() {
+  _probeResetEpoch++;
   _lastThreads = <int, ProcThreadStat>{};
   _dumped.clear();
   _fileDumped.clear();
+  debugDescribeMapsCallsInCurrentIsolate = 0;
+  debugReadProcThreadsCallsInCurrentIsolate = 0;
+  debugNativeMapsPathOverride = null;
+  debugProcTaskDirOverride = null;
+  debugProcStatPathOverride = null;
 }

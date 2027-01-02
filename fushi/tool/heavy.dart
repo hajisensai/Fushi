@@ -164,7 +164,8 @@ import 'test_flow/light_client.dart';
 import 'test_flow/step_processes.dart';
 import 'test_flow/suite_load_stall.dart';
 import 'test_flow/dist_plan.dart' show DistUnit;
-import 'test_flow/suite_inputs.dart' show SuiteInputs, kSuiteEdgesFile;
+import 'test_flow/suite_inputs.dart'
+    show SuiteInputs, greenBundleProblem, kSuiteEdgesFile;
 import 'test_flow/suite_results.dart';
 import 'test_flow/test_entry.dart';
 import 'worktree_seed/hook_needs.dart';
@@ -182,19 +183,19 @@ Future<void> _main(List<String> args) async {
   }
   // Only arguments before the first separator belong to this client.
   final int sep = args.indexOf('--');
-  final List<String> own = sep == -1 ? args : args.sublist(0, sep);
-  if (own.contains('--status')) {
+  final List<String> outerOwn = sep == -1 ? args : args.sublist(0, sep);
+  if (outerOwn.contains('--status')) {
     heavyBroadStatus(
       heavyStateDir(),
       now: DateTime.now(),
     ).forEach(stdout.writeln);
     exit(await schedPrintStatus(out: stdout.writeln));
   }
-  if (own.isNotEmpty && own.first.startsWith('--stats')) {
-    return _stats(_intArg(own, '--stats=') ?? 7);
+  if (outerOwn.isNotEmpty && outerOwn.first.startsWith('--stats')) {
+    return _stats(_intArg(outerOwn, '--stats=') ?? 7);
   }
-  if (own.isNotEmpty && own.first.startsWith('--replay')) {
-    return _replay(_intArg(own, '--replay=') ?? 7);
+  if (outerOwn.isNotEmpty && outerOwn.first.startsWith('--replay')) {
+    return _replay(_intArg(outerOwn, '--replay=') ?? 7);
   }
   if (sep < 0 || sep == args.length - 1) {
     stderr.writeln(
@@ -216,16 +217,36 @@ Future<void> _main(List<String> args) async {
   // directory that is none of this repository's.
   // Machine admission alone never grants upload permission. Only the
   // installed agent runner enables review of an unregistered workspace.
-  final bool workspace = own.contains('--workspace');
+  final bool workspace = outerOwn.contains('--workspace');
   final List<String> typed = args.sublist(sep + 1);
+  // A hand-written heavy.dart invocation wrapped again by a hook
+  // (`node heavy_exec.mjs ...`) or by another heavy.dart client: peel off the
+  // redundant scheduler layer(s) so SDK check, booking, caching and offload
+  // all see the real command. Keep `--project-local` / `--workspace` intact
+  // so they never bypass local-only pinning.
+  final HeavyUnwrappedCommand unwrapped = workspace
+      ? HeavyUnwrappedCommand(command: typed)
+      : unwrapHeavyCommand(typed);
+  final bool peel =
+      unwrapped.unwrapped && !unwrapped.projectLocal && !unwrapped.workspace;
+  final List<String> own = peel
+      ? mergeHeavyOwnOptions(outerOwn, unwrapped.ownOptions)
+      : outerOwn;
+  final List<String> peeled = peel ? unwrapped.command : typed;
+  if (peel) {
+    stderr.writeln(
+      'heavy: unwrapped ${unwrapped.wrappers.join(' -> ')}: '
+      '`${peeled.join(' ')}`',
+    );
+  }
   // `dart run test:test x` and the like are `dart test x`: from here on that
   // is the command, for every decision below (test_flow/heavy_dart_test.dart).
   // Another project's runs exactly as typed.
   final List<String> original = workspace
-      ? typed
-      : heavyCanonicalCommand(typed);
-  if (!identical(original, typed)) {
-    stderr.writeln('heavy: `${typed.join(' ')}` is `${original.join(' ')}`');
+      ? peeled
+      : heavyCanonicalCommand(peeled);
+  if (!identical(original, peeled)) {
+    stderr.writeln('heavy: `${peeled.join(' ')}` is `${original.join(' ')}`');
   }
   final HeavyProjectReview? review =
       workspace && own.contains('--review-project')
@@ -674,6 +695,14 @@ class _Heavy {
   /// the tree it ran on is still the one it started on.
   HeavyCachedResult? _green;
 
+  /// Whether any of [_green]'s run was on this machine: what the disk of this
+  /// checkout has then counts.
+  bool _ranHere = false;
+
+  /// Whether the run reads what `flutter test` bundles. `dart test` does not.
+  bool get _usesAssetBundle =>
+      classified.kind == HeavyKind.test && heavyReadsAssetBundle(sdkCommand);
+
   /// The suites of this run that need not run, and what it adds to them; null:
   /// they all run and nothing is remembered but the whole ([_recall]).
   SuiteMemory? _memory;
@@ -979,13 +1008,16 @@ class _Heavy {
   }
 
   /// Holds a green run of a cacheable command for [settle] to remember.
+  /// [onThisDisk]: some of it ran on this machine, whatever [where] calls it.
   void _remember(
     HeavyRanWhere where,
     int code, {
     required Duration ran,
     String tail = '',
+    bool? onThisDisk,
   }) {
     if (cacheKey == null || code != 0) return;
+    _ranHere = onThisDisk ?? where == HeavyRanWhere.here;
     _green = HeavyCachedResult(
       at: DateTime.now(),
       label: command.join(' '),
@@ -1045,20 +1077,46 @@ class _Heavy {
       case HeavyTreeAfterRun.unchecked:
         break;
     }
-    final HeavyCachedResult? green = _green;
-    final String? key = cacheKey;
-    if (green != null && key != null && heavyMayRemember(t)) {
-      writeHeavyResult(heavyStateDir(), key, green, now: DateTime.now());
+    SuiteInputs? settledInputs = _memory?.inputs;
+    Future<SuiteInputs?> of(String tree) async {
+      if (settledInputs?.content.tree == tree) return settledInputs;
+      return settledInputs = await SuiteInputs.openCheckout(
+        _repoRoot,
+        tree,
+        edgeCache: _suiteEdges,
+      );
     }
+
+    bool staleBundle = false;
     if (_memory case final SuiteMemory memory) {
-      Future<SuiteInputs?> of(String tree) =>
-          SuiteInputs.openCheckout(_repoRoot, tree, edgeCache: _suiteEdges);
       final bool same = t == HeavyTreeAfterRun.same;
       if (same || (t == HeavyTreeAfterRun.changed && after != null)) {
         final SuiteInputs? started = memory.inputs ?? await of(memory.tree);
         // Each suite whose own inputs are what they were.
         final SuiteInputs? now = same ? null : await of(after!);
         if (same || now != null) memory.remember(before: started, after: now);
+        staleBundle = memory.sawStaleBundle;
+      }
+    }
+    final HeavyCachedResult? green = _green;
+    final String? key = cacheKey;
+    if (green != null && key != null && heavyMayRemember(t)) {
+      final String? bundleWhy = await greenBundleProblem(
+        root: _repoRoot,
+        package: before != null && _usesAssetBundle
+            ? _memory?.package ?? heavyCwdInCheckout(_cwd, root)
+            : null,
+        ranHere: _ranHere,
+        recordedStale: staleBundle,
+        inputs: () => of(before!),
+      );
+      if (bundleWhy != null) {
+        stderr.writeln(
+          'heavy: green result not cached ($bundleWhy); the next flutter test '
+          'here makes the bundle anew',
+        );
+      } else {
+        writeHeavyResult(heavyStateDir(), key, green, now: DateTime.now());
       }
     }
     return settled;
@@ -1201,7 +1259,13 @@ class _Heavy {
     // A green made of other runs' is found suite by suite again, for as long as
     // each of them holds.
     if (_memory?.partly != true) {
-      _remember(o.where, code, ran: sw.elapsed - o.queued, tail: o.tail);
+      _remember(
+        o.where,
+        code,
+        ran: sw.elapsed - o.queued,
+        tail: o.tail,
+        onThisDisk: o.anyHere,
+      );
     }
     return code;
   }
@@ -2098,9 +2162,18 @@ class _LocalRun {
 /// the batches.jsonl it wrote; [tail] is the end of its run.log (what a
 /// cache hit repeats).
 class _JobOutcome {
-  const _JobOutcome(this.where, this.queued, this.tail);
+  const _JobOutcome(
+    this.where,
+    this.queued,
+    this.tail, {
+    required this.anyHere,
+  });
 
+  /// [HeavyRanWhere.elsewhere] when any batch ran there.
   final HeavyRanWhere where;
+
+  /// Whether any batch ran here, others elsewhere or not.
+  final bool anyHere;
   final Duration queued;
   final String tail;
 
@@ -2109,13 +2182,18 @@ class _JobOutcome {
     final DateTime begun = end.subtract(took);
     DateTime? first;
     bool elsewhere = false;
+    bool here = false;
     try {
       for (final String line in File(
         '${dir.path}/batches.jsonl',
       ).readAsLinesSync()) {
         final Object? j = jsonDecode(line);
         if (j is! Map<String, Object?>) continue;
-        if (j['node'] != kSchedLocalNode) elsewhere = true;
+        if (j['node'] == kSchedLocalNode) {
+          here = true;
+        } else {
+          elsewhere = true;
+        }
         final DateTime? start = DateTime.tryParse('${j['start']}');
         if (start != null && (first == null || start.isBefore(first))) {
           first = start;
@@ -2132,6 +2210,8 @@ class _JobOutcome {
       elsewhere ? HeavyRanWhere.elsewhere : HeavyRanWhere.here,
       queued,
       tail,
+      // Nothing on record: where it ran is not known.
+      anyHere: here || !elsewhere,
     );
   }
 

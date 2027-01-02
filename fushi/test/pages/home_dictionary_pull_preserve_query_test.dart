@@ -238,13 +238,17 @@ void main() {
       '_buildPageFor',
       owner: '_HomeDictionaryPageState',
     );
-    final List<Expression> popScopes = callsNamed(buildPageFor, 'PopScope');
-    expect(popScopes, hasLength(1), reason: '_buildPageFor 应恰有一处 PopScope');
-    final Expression? onPop = namedArgumentOf(
-      popScopes.single,
-      'onPopInvokedWithResult',
+    final List<Expression> popScopes = callsNamed(
+      buildPageFor,
+      'SectionPopScope',
     );
-    expect(onPop, isNotNull, reason: 'PopScope 必须提供 onPopInvokedWithResult');
+    expect(
+      popScopes,
+      hasLength(1),
+      reason: '_buildPageFor 应恰有一处 SectionPopScope',
+    );
+    final Expression? onPop = namedArgumentOf(popScopes.single, 'onIntercept');
+    expect(onPop, isNotNull, reason: 'SectionPopScope 必须提供 onIntercept');
     final String onPopCode = dictAst.code(onPop!);
 
     expect(
@@ -262,7 +266,7 @@ void main() {
     expect(
       clearBranches,
       hasLength(1),
-      reason: 'PopScope 回调里应恰有一条 _hasActiveQuery 分支',
+      reason: 'SectionPopScope 回调里应恰有一条 _hasActiveQuery 分支',
     );
     expect(
       hasStatement(clearBranches.single.thenStatement, '_clearSearch();'),

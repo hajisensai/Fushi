@@ -8,7 +8,7 @@
 //   revoke <id>：DELETE /v1/admin/srs-donations/feeds/<id>，链接立即 404。
 //   --base：服务地址，默认环境变量 LEADERBOARD_URL，再默认 https://rank.fushi.moe。
 
-import { pathToFileURL } from 'node:url';
+import { runCli } from '../../../tool/env_proxy.mjs';
 
 const DEFAULT_BASE = 'https://rank.fushi.moe';
 
@@ -88,9 +88,4 @@ async function main() {
   console.log(JSON.stringify(data, null, 2));
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  main().catch((e) => {
-    console.error(e && e.message ? e.message : e);
-    process.exit(1);
-  });
-}
+await runCli(import.meta.url, main);

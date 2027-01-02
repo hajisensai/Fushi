@@ -11,6 +11,8 @@
 /// 可见性沿祖先链取与：外层 tab 隐藏时，里面「当前」视图同样不可见。
 library;
 
+import 'dart:async' show scheduleMicrotask;
+
 import 'package:flutter/widgets.dart';
 
 /// 当前子树是否处在可见分区里（自身与所有祖先分区都可见）。
@@ -73,12 +75,15 @@ class SectionVisibilityScope extends StatelessWidget {
 /// 用户的返回键，也不能在背后改自己的状态。
 ///
 /// 拦着返回就意味着这个分区**不在模块根**（多选模式等页内状态），同一份判据
-/// 顺带报给 [ModuleRootScope]：首页外壳据此不让横滑切模块。
+/// 顺带报给 [ModuleRootScope]（首页外壳据此不让横滑切模块，[locksModuleRoot]
+/// 为 false 时只报返回拦截、不锁横滑）以及 [RouteBackInterceptScope]（同路由的
+/// 顶层退出守卫据此知道本次返回已由内层消费，不再误弹退出告警）。
 class SectionPopScope extends StatelessWidget {
   const SectionPopScope({
     required this.intercepting,
     required this.onIntercept,
     required this.child,
+    this.locksModuleRoot = true,
     super.key,
   });
 
@@ -86,21 +91,147 @@ class SectionPopScope extends StatelessWidget {
   final VoidCallback onIntercept;
   final Widget child;
 
+  /// 拦截期间是否同时视为「离开了模块根」（禁用首页横滑切模块）。
+  ///
+  /// 默认 true（多选、牌组详情、编辑态等页内深层状态）；仍在模块根但仍需拦系统
+  /// 返回的页面（如设置 tab，BUG-3351 允许横滑切出）传 false。
+  final bool locksModuleRoot;
+
   @override
   Widget build(BuildContext context) {
     final bool active = intercepting && SectionVisibility.of(context);
     return ModuleRootAwayReporter(
-      away: active,
-      child: PopScope<Object?>(
-        canPop: !active,
-        onPopInvokedWithResult: (bool didPop, Object? result) {
-          if (didPop || !active) return;
-          onIntercept();
-        },
-        child: child,
+      away: active && locksModuleRoot,
+      child: RouteBackInterceptReporter(
+        intercepting: active,
+        child: PopScope<Object?>(
+          canPop: !active,
+          onPopInvokedWithResult: (bool didPop, Object? result) {
+            if (didPop || !active) return;
+            RouteBackInterceptScope.maybeOf(context)?.markHandled();
+            onIntercept();
+          },
+          child: child,
+        ),
       ),
     );
   }
+}
+
+/// 同路由内层返回拦截的统一登记表。
+///
+/// 首页根路由上，顶层退出守卫（`HomeSyncExitScope`）与各 tab 内层的页内返回拦截
+/// （[SectionPopScope]、嵌套 `NavigatorPopHandler`）挂在同一条 `ModalRoute` 上。
+/// Flutter 在一次返回里会同步遍历该路由全部 `PopEntry` 回调，不区分内外层；内层
+/// 在这里登记自己此刻是否活跃拦截，并在回调中标记本轮已消费，顶层即可按单一判据
+/// 退让，不再按页面逐个加特例。
+class RouteBackInterceptRegistry {
+  final Set<Object> _active = <Object>{};
+  bool _handledThisTurn = false;
+
+  /// 当前是否有活跃的内层返回拦截者，或本轮同步返回派发中已有内层消费。
+  bool get hasActiveInterceptor => _active.isNotEmpty || _handledThisTurn;
+
+  /// [owner] 报告自己此刻是否在拦截当前路由的系统返回。
+  void report(Object owner, {required bool intercepting}) {
+    if (intercepting) {
+      _active.add(owner);
+    } else {
+      _active.remove(owner);
+    }
+  }
+
+  /// 内层在 `onPopInvokedWithResult` 中实际消费本次返回时调用。
+  ///
+  /// 即使内层回调排在顶层之前且同步撤回了自己的登记，同一轮同步遍历里的顶层回调
+  /// 仍能读到 [hasActiveInterceptor] 为 true；微任务末尾自动复位，不影响下一次返回。
+  void markHandled() {
+    if (_handledThisTurn) return;
+    _handledThisTurn = true;
+    scheduleMicrotask(() => _handledThisTurn = false);
+  }
+
+  /// [owner] 卸载：撤回登记。
+  void remove(Object owner) => _active.remove(owner);
+}
+
+/// 向子树下发 [RouteBackInterceptRegistry]。
+///
+/// 只有挂着顶层退出守卫的路由（`HomeSyncExitScope`）挂载它；独立路由或组件测试中
+/// [maybeOf] 返回 null，内层登记方自动 no-op。
+class RouteBackInterceptScope extends InheritedWidget {
+  const RouteBackInterceptScope({
+    required this.registry,
+    required super.child,
+    super.key,
+  });
+
+  final RouteBackInterceptRegistry registry;
+
+  /// 不建立依赖：登记表对象本身不变，登记方只在状态变化 / 卸载 / 消费返回时写入。
+  static RouteBackInterceptRegistry? maybeOf(BuildContext context) => context
+      .getInheritedWidgetOfExactType<RouteBackInterceptScope>()
+      ?.registry;
+
+  @override
+  bool updateShouldNotify(RouteBackInterceptScope oldWidget) =>
+      registry != oldWidget.registry;
+}
+
+/// 把「本部件此刻在拦截当前路由的系统返回」报给最近的 [RouteBackInterceptScope]。
+///
+/// [intercepting] 须由调用方按有效可见性算好（隐藏分区不拦）；卸载时自动撤回。
+/// 不经 [SectionPopScope] 的嵌套 [NavigatorPopHandler] 宿主直接套本组件。
+class RouteBackInterceptReporter extends StatefulWidget {
+  const RouteBackInterceptReporter({
+    required this.intercepting,
+    required this.child,
+    super.key,
+  });
+
+  final bool intercepting;
+  final Widget child;
+
+  @override
+  State<RouteBackInterceptReporter> createState() =>
+      _RouteBackInterceptReporterState();
+}
+
+class _RouteBackInterceptReporterState
+    extends State<RouteBackInterceptReporter> {
+  RouteBackInterceptRegistry? _registry;
+
+  void _sync() {
+    final RouteBackInterceptRegistry? next = RouteBackInterceptScope.maybeOf(
+      context,
+    );
+    if (!identical(next, _registry)) {
+      _registry?.remove(this);
+      _registry = next;
+    }
+    _registry?.report(this, intercepting: widget.intercepting);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _sync();
+  }
+
+  @override
+  void didUpdateWidget(RouteBackInterceptReporter oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.intercepting != widget.intercepting) _sync();
+  }
+
+  @override
+  void dispose() {
+    _registry?.remove(this);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
 
 /// 首页外壳的「模块根」登记表：tab 内容里此刻**离开了根状态**的部件（多选模式、

@@ -10,7 +10,7 @@
 // 环境：CLOUDFLARE_API_TOKEN、CLOUDFLARE_ACCOUNT_ID。
 // 退出码：0 = 一致；1 = 不一致（需要 triggers deploy）；2 = 核不了（同样需要 triggers deploy）。
 
-import { pathToFileURL } from 'node:url';
+import { runCli } from '../../../tool/env_proxy.mjs';
 
 /**
  * 纯比较：wrangler 配置 vs 线上状态。返回不一致的原因列表（空 = 一致），或 throw 表示核不了。
@@ -104,6 +104,4 @@ async function main(argv) {
   }
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
-  process.exitCode = await main(process.argv);
-}
+await runCli(import.meta.url, () => main(process.argv));

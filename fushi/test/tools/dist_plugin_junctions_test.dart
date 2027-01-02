@@ -9,26 +9,59 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
-/// cmd's view of [path]: what CMake, a native program, would see.
-Future<bool> _cmdSees(String path) async {
+/// cmd's view of [relative] inside [cwd]: what CMake, a native program, would
+/// see. Using [workingDirectory] + a relative path avoids unquoted space issues
+/// when %TEMP% contains spaces.
+Future<bool> _cmdSees(String cwd, String relative) async {
   final ProcessResult r = await Process.run('cmd.exe', <String>[
+    '/d',
     '/c',
-    // Unquoted: Dart escapes inner quotes as \" for CreateProcess, which cmd
-    // does not undo. The temp paths here have no spaces.
-    'if exist $path (exit 0) else (exit 1)',
-  ]);
+    'if exist $relative (exit 0) else (exit 1)',
+  ], workingDirectory: cwd);
   return r.exitCode == 0;
 }
 
 /// cmd's `dir /AL` lines for the links in [dir].
 Future<String> _links(String dir) async {
   final ProcessResult r = await Process.run('cmd.exe', <String>[
+    '/d',
     '/c',
     'dir',
     '/AL',
     dir,
   ]);
   return '${r.stdout}';
+}
+
+/// Verifies every plugin name in [names] under [links] is a junction, working
+/// even on localized Windows locales where `dir /AL` does not print `<JUNCTION>`.
+Future<void> _expectJunctions(
+  String links,
+  List<String> names,
+  String dirOutput,
+) async {
+  if (RegExp('<JUNCTION>').allMatches(dirOutput).length == names.length) return;
+  for (final String name in names) {
+    final ProcessResult ps = await Process.run(
+      'powershell.exe',
+      <String>[
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        r'(Get-Item -LiteralPath $env:FUSHI_LINK -Force).LinkType',
+      ],
+      environment: <String, String>{
+        ...Platform.environment,
+        'FUSHI_LINK': '$links\\$name',
+      },
+    );
+    expect(
+      '${ps.stdout}'.trim(),
+      'Junction',
+      reason:
+          'link=$name\ndir /AL:\n$dirOutput\nLinkType:\n${ps.stdout}${ps.stderr}',
+    );
+  }
 }
 
 /// plugin_junctions.dart as worker_build.sh runs it. runInShell: the SDK's
@@ -76,7 +109,7 @@ void main() {
       for (final FileSystemEntity e in Directory(
         links,
       ).listSync(followLinks: false)) {
-        await Process.run('cmd.exe', <String>['/c', 'rmdir', e.path]);
+        await Process.run('cmd.exe', <String>['/d', '/c', 'rmdir', e.path]);
       }
     }
     root.deleteSync(recursive: true);
@@ -90,23 +123,40 @@ void main() {
       Directory('${root.path}\\stale\\windows').createSync(recursive: true);
       File('${root.path}\\stale\\keep').writeAsStringSync('keep');
       final ProcessResult mk = await Process.run('cmd.exe', <String>[
+        '/d',
         '/c',
         'mklink',
         '/J',
         '$links\\alpha',
         '${root.path}\\stale',
       ]);
-      expect(mk.exitCode, 0, reason: '${mk.stdout}${mk.stderr}');
+      if (mk.exitCode != 0) {
+        markTestSkipped(
+          'this Windows node cannot create directory junctions in temp dir '
+          '(exit ${mk.exitCode}): ${'${mk.stdout}${mk.stderr}'.trim()}',
+        );
+        return;
+      }
+      if (!await _cmdSees(links, r'alpha\windows')) {
+        markTestSkipped(
+          'this Windows session cannot traverse junctions it creates '
+          '(e.g. RedirectionGuard enforced)',
+        );
+        return;
+      }
 
       final ProcessResult r = await _junctions(app);
       expect(r.exitCode, 0, reason: '${r.stdout}${r.stderr}');
 
       final String dir = await _links(links);
-      expect(RegExp('<JUNCTION>').allMatches(dir).length, 2, reason: dir);
-      expect(dir, contains('${root.path}\\cache\\alpha]'));
-      expect(dir, isNot(contains('stale')));
+      await _expectJunctions(links, const <String>['alpha', 'beta'], dir);
+      expect(
+        dir.toLowerCase(),
+        contains('${root.path}\\cache\\alpha]'.toLowerCase()),
+      );
+      expect(dir.toLowerCase(), isNot(contains('stale')));
       for (final String p in <String>['alpha', 'beta']) {
-        expect(await _cmdSees('$links\\$p\\windows'), isTrue, reason: p);
+        expect(await _cmdSees(links, '$p\\windows'), isTrue, reason: p);
       }
       expect(File('${root.path}\\stale\\keep').readAsStringSync(), 'keep');
     },

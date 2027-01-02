@@ -66,7 +66,7 @@ class FushiModalSheetFrame extends StatelessWidget {
               (inDialog || glassDesign
                   ? EdgeInsets.fromLTRB(
                       tokens.spacing.page,
-                      0,
+                      scrollable ? tokens.spacing.gap : 0,
                       tokens.spacing.page,
                       tokens.spacing.page,
                     )

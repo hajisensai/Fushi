@@ -20,17 +20,30 @@ export 'package:fushi_engine/epub/isbn.dart' show normalizeIsbn13;
 
 /// 书目源请求失败（网络 / 超时 / 非 2xx / 响应结构不对）。查无此书**不是**异常。
 class BookCatalogException implements Exception {
-  const BookCatalogException(this.message, {this.statusCode});
+  const BookCatalogException(
+    this.reason, {
+    required this.source,
+    this.statusCode,
+  });
 
-  /// 技术描述（英文，UI 层套 i18n 外壳）。
-  final String message;
+  /// 出错的书目源（`AniList`、`openBD`…）。
+  final String source;
+
+  /// 失败原因（英文，不带源名）。外面的文案已经写明是哪个源时用它。
+  final String reason;
+
+  /// 带源名的技术描述（UI 层套 i18n 外壳）。源名在这里统一加，调用方不拼。
+  String get message => '$source $reason';
 
   /// 非 2xx 时的 HTTP 状态码。
   final int? statusCode;
 
   @override
   String toString() {
-    final String suffix = statusCode == null ? '' : ' (HTTP $statusCode)';
+    final String suffix =
+        statusCode == null || reason.contains('HTTP $statusCode')
+        ? ''
+        : ' (HTTP $statusCode)';
     return 'BookCatalogException: $message$suffix';
   }
 }
@@ -174,11 +187,14 @@ class BookCatalogHttp {
   };
 
   /// GET，返回 [BookCatalogResponse]（非 2xx 也返回，由调用方决定 404 等怎么解释）。
+  /// [source] 是报错里写的源名。
   Future<BookCatalogResponse> get(
     Uri uri, {
+    required String source,
     Map<String, String> headers = const <String, String>{},
   }) => _send(
     uri,
+    source,
     () => _client.get(
       uri,
       headers: <String, String>{..._baseHeaders, ...headers},
@@ -186,8 +202,13 @@ class BookCatalogHttp {
   );
 
   /// POST JSON。
-  Future<BookCatalogResponse> postJson(Uri uri, Object? body) => _send(
+  Future<BookCatalogResponse> postJson(
+    Uri uri,
+    Object? body, {
+    required String source,
+  }) => _send(
     uri,
+    source,
     () => _client.post(
       uri,
       headers: <String, String>{
@@ -201,6 +222,7 @@ class BookCatalogHttp {
 
   Future<BookCatalogResponse> _send(
     Uri uri,
+    String source,
     Future<http.Response> Function() request,
   ) async {
     await _reserveSlot(uri.host);
@@ -208,9 +230,12 @@ class BookCatalogHttp {
     try {
       res = await request().timeout(requestTimeout);
     } on TimeoutException {
-      throw BookCatalogException('request timed out: ${uri.host}${uri.path}');
+      throw BookCatalogException(
+        'request timed out: ${uri.host}${uri.path}',
+        source: source,
+      );
     } on http.ClientException catch (e) {
-      throw BookCatalogException('network error: ${e.message}');
+      throw BookCatalogException('network error: ${e.message}', source: source);
     }
     return BookCatalogResponse(
       res.statusCode,

@@ -3765,6 +3765,8 @@ void main() {
     'bash on a checkout of it, gives the same key (review of #4694: a '
     'copied input list missed patched_pub.dart)',
     () async {
+      final String? bashExecutable = resolveGitBashOrSkip(markTestSkipped);
+      if (bashExecutable == null) return;
       Future<ProcessResult> git(List<String> args) =>
           Process.run('git', <String>['-C', repo, ...args]);
       await git(<String>['init', '-q']);
@@ -3815,16 +3817,64 @@ void main() {
         r'^pub_key=\$\((?:[^\n]*\\\r?\n)*[^\n]*\)\s*$',
         multiLine: true,
       ).firstMatch(script)!;
-      final ProcessResult bash = await Process.run(resolveBash(), <String>[
+      final String assignment = line.group(0)!.replaceAll('\r\n', '\n').trim();
+      final ProcessResult bash = await Process.run(bashExecutable, <String>[
         '-c',
-        '${line.group(0)!.trim()}\nprintf %s "\$pub_key"',
+        '$assignment\nprintf %s "\$pub_key"',
       ], workingDirectory: repo);
-      expect(bash.exitCode, 0, reason: '${bash.stderr}');
+      expect(
+        bash.exitCode,
+        0,
+        reason:
+            'bash=$bashExecutable\n'
+            'stdout:\n${bash.stdout}\n'
+            'stderr:\n${bash.stderr}',
+      );
       final String tree =
           '${(await git(<String>['rev-parse', 'HEAD^{tree}'])).stdout}'.trim();
       expect(await schedPubWarmKey(repo, tree), '${bash.stdout}');
     },
   );
+
+  test('pub warm key: Windows prefers Git Bash over WSL System32\\bash.exe '
+      'and skips with a clear reason when Git Bash is unavailable', () {
+    bool Function(String) winFiles(Iterable<String> paths) {
+      final Set<String> set = <String>{
+        for (final String p in paths) p.replaceAll('/', r'\').toLowerCase(),
+      };
+      return (String candidate) =>
+          set.contains(candidate.replaceAll('/', r'\').toLowerCase());
+    }
+
+    final List<String> skippedWithGitBash = <String>[];
+    final String? found = resolveGitBashOrSkip(
+      skippedWithGitBash.add,
+      isWindows: true,
+      environment: const <String, String>{
+        'SystemRoot': r'C:\Windows',
+        'PATH': r'C:\Windows\System32;C:\Program Files\Git\bin',
+      },
+      fileExists: winFiles(const <String>[
+        r'C:\Windows\System32\bash.exe',
+        r'C:\Program Files\Git\bin\bash.exe',
+      ]),
+    );
+    expect(found, r'C:\Program Files\Git\bin\bash.exe');
+    expect(skippedWithGitBash, isEmpty);
+
+    final List<String> skippedWithoutGitBash = <String>[];
+    final String? missing = resolveGitBashOrSkip(
+      skippedWithoutGitBash.add,
+      isWindows: true,
+      environment: const <String, String>{
+        'SystemRoot': r'C:\Windows',
+        'PATH': r'C:\Windows\System32',
+      },
+      fileExists: winFiles(const <String>[r'C:\Windows\System32\bash.exe']),
+    );
+    expect(missing, isNull);
+    expect(skippedWithoutGitBash, <String>[kGitBashUnavailableReason]);
+  });
 
   test(
     'a native-only fix keeps pub warm but escapes a failed preparation',

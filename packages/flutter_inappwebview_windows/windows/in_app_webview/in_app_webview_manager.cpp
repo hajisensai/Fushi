@@ -145,6 +145,15 @@ namespace flutter_inappwebview_plugin
       disposeKeepAlive(keepAliveId);
       result->Success();
     }
+    else if (string_equals(methodName, "clearAllCache")) {
+      const bool includeDiskFiles = arguments
+        ? get_fl_map_value<bool>(*arguments, "includeDiskFiles", true)
+        : true;
+      const std::optional<std::string> webViewEnvironmentId = arguments
+        ? get_optional_fl_map_value<std::string>(*arguments, "webViewEnvironmentId")
+        : std::nullopt;
+      clearAllCache(includeDiskFiles, webViewEnvironmentId, std::move(result));
+    }
     else if (string_equals(methodName, "prepareForProcessExit")) {
       prepareForProcessExit();
       result->Success();
@@ -291,6 +300,55 @@ namespace flutter_inappwebview_plugin
       }
       keepAliveWebViews.erase(keepAliveId);
     }
+  }
+
+  void InAppWebViewManager::clearAllCache(
+    const bool includeDiskFiles,
+    const std::optional<std::string>& webViewEnvironmentId,
+    std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result)
+  {
+    auto result_ = std::shared_ptr<flutter::MethodResult<flutter::EncodableValue>>(std::move(result));
+    if (!includeDiskFiles) {
+      result_->Error(std::to_string(E_NOTIMPL), getHRMessage(E_NOTIMPL));
+      return;
+    }
+    if (!plugin || !plugin->webViewEnvironmentManager) {
+      result_->Error("0", "Cannot obtain the WebViewEnvironment!");
+      return;
+    }
+
+    auto clearWithEnv = [result_, includeDiskFiles](WebViewEnvironment* webViewEnvironment)
+      {
+        if (!webViewEnvironment) {
+          result_->Error("0", "Cannot obtain the WebViewEnvironment!");
+          return;
+        }
+        WebViewEnvironment::ClearCacheForWebView(
+          webViewEnvironment->getWebView(),
+          includeDiskFiles,
+          [result_](const HRESULT errorCode)
+          {
+            if (SUCCEEDED(errorCode)) {
+              result_->Success();
+            }
+            else {
+              result_->Error(std::to_string(errorCode), getHRMessage(errorCode));
+            }
+          });
+      };
+
+    if (webViewEnvironmentId.has_value()) {
+      auto& environments = plugin->webViewEnvironmentManager->webViewEnvironments;
+      auto it = environments.find(webViewEnvironmentId.value());
+      if (it == environments.end() || !it->second) {
+        result_->Error("0", "Cannot obtain the WebViewEnvironment!");
+        return;
+      }
+      clearWithEnv(it->second.get());
+      return;
+    }
+
+    plugin->webViewEnvironmentManager->createOrGetDefaultWebViewEnvironment(clearWithEnv);
   }
 
   void InAppWebViewManager::prepareForProcessExit()

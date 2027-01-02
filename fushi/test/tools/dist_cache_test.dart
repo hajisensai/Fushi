@@ -544,6 +544,75 @@ void main() {
     });
   });
 
+  test('bundles: a bundle of other assets is made anew, one of these is '
+      'kept', () {
+    final String assets = '$checkout/fushi/build/unit_test_assets';
+    final File manifest = File('$assets/AssetManifest.bin');
+    final File other = File(
+      '$checkout/packages/p/build/unit_test_assets/AssetManifest.bin',
+    );
+    void write(String path, [String text = '1']) => File('$checkout/$path')
+      ..parent.createSync(recursive: true)
+      ..writeAsStringSync(text);
+    void git(List<String> args) => ok(
+      Process.runSync('git', <String>[
+        '-c',
+        'core.autocrlf=false',
+        ...args,
+      ], workingDirectory: checkout),
+    );
+
+    /// What a prepare does to bundles made for the snapshot before.
+    bool kept() {
+      for (final File f in <File>[manifest, other]) {
+        f
+          ..parent.createSync(recursive: true)
+          ..writeAsStringSync('m');
+      }
+      git(<String>['add', '-A']);
+      ok(
+        Process.runSync(bash, <String>[
+          script,
+          'bundles',
+          state,
+        ], workingDirectory: checkout),
+      );
+      expect(other.existsSync(), manifest.existsSync());
+      return manifest.existsSync();
+    }
+
+    write('.gitignore', 'build/\n');
+    write('pubspec.lock');
+    write('fushi/pubspec.yaml');
+    write('fushi/assets/a.txt');
+    write('fushi/assets/b.txt');
+    write('fushi/lib/a.dart');
+    write('packages/p/pubspec.yaml');
+    expect(kept(), isFalse, reason: 'nobody knows what it was made of');
+    expect(kept(), isTrue);
+    // flutter_tools sees these by itself, or they are in no bundle.
+    write('fushi/assets/a.txt', '2');
+    write('fushi/test/new_test.dart');
+    write('docs/note.md');
+    expect(kept(), isTrue);
+    File('$checkout/fushi/assets/b.txt').deleteSync();
+    expect(kept(), isFalse, reason: 'a file is gone');
+    write('packages/p/pubspec.yaml', '2');
+    expect(kept(), isFalse, reason: 'what a dependency declares');
+    write('pubspec.lock', '2');
+    expect(kept(), isFalse, reason: 'another version of a package');
+    expect(kept(), isTrue);
+  });
+
+  test('worker_prepare.sh has them made anew before anything uses one', () {
+    final String prepare = File(
+      'tool/dist_test/worker_prepare.sh',
+    ).readAsStringSync();
+    final int at = prepare.indexOf(r'worker_cache.sh" bundles "$state"');
+    expect(at, greaterThan(prepare.indexOf('git checkout -q')));
+    expect(at, lessThan(prepare.indexOf('flutter test --no-pub test/')));
+  });
+
   test('keys and names are checked before anything is touched', () {
     for (final List<String> args in <List<String>>[
       <String>['native', state, _crate, '../x', _plat, '', 'true'],

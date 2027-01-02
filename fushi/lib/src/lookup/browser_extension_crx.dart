@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart' show sha256;
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:fushi_compute/fushi_compute.dart' show FushiComputeCrypto;
 import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 import 'package:fushi_engine/leaderboard/leaderboard_identity.dart';
@@ -60,11 +61,9 @@ Future<File> writeBrowserExtensionCrx({
     mayCreate: mayCreateKey,
   );
   final String directory = extensionDirectory.path;
-  final Uint8List zip = await runIsolateWithRoots<Uint8List>(
-    () => _zipDirectory(directory),
-  );
+  final Uint8List crx = await _packCrx3InBackground(directory, identity);
   final File out = File(browserExtensionCrxPath(directory));
-  await out.writeAsBytes(buildCrx3(zip: zip, identity: identity), flush: true);
+  await out.writeAsBytes(crx, flush: true);
   return out;
 }
 
@@ -102,11 +101,30 @@ Uint8List _zipDirectory(String directory) {
   return Uint8List.fromList(ZipEncoder().encode(archive)!);
 }
 
+/// 仅测试用：记录当前 isolate 上执行 [buildCrx3] 的次数。
+@visibleForTesting
+int debugBuildCrx3CallsInCurrentIsolate = 0;
+
+Future<Uint8List> _packCrx3InBackground(
+  String directory,
+  LeaderboardIdentity identity,
+) => runIsolateWithRoots<Uint8List>(
+  () => _packCrx3Sync(directory, identity),
+  debugName: 'browser-extension-crx',
+);
+
+Uint8List _packCrx3Sync(String directory, LeaderboardIdentity identity) =>
+    buildCrx3(zip: _zipDirectory(directory), identity: identity);
+
 /// 纯函数：给 [zip] 加上 CRX3 头。
 Uint8List buildCrx3({
   required Uint8List zip,
   required LeaderboardIdentity identity,
 }) {
+  assert(() {
+    debugBuildCrx3CallsInCurrentIsolate++;
+    return true;
+  }());
   final Uint8List crxId = Uint8List.fromList(
     sha256.convert(identity.spki).bytes.sublist(0, _kCrxIdBytes),
   );

@@ -28,10 +28,13 @@ import 'package:fushi_engine/utils/net/app_http.dart';
 
 /// DLsite 请求失败（网络 / 非 2xx / 响应结构不对）。查无此作**不是**异常，返回 null。
 class DlsiteException implements Exception {
-  const DlsiteException(this.message, {this.statusCode});
+  const DlsiteException(this.reason, {this.statusCode});
 
-  /// 技术描述（英文，UI 层套 i18n 外壳）。
-  final String message;
+  /// 失败原因（英文，不带源名）。外面的文案已经写明 DLsite 时用它。
+  final String reason;
+
+  /// 带源名的技术描述（UI 层套 i18n 外壳）。源名在这里统一加，调用方不拼。
+  String get message => 'DLsite $reason';
 
   /// 非 2xx 时的 HTTP 状态码。
   final int? statusCode;
@@ -376,7 +379,7 @@ String? dlsiteGuessCoverUrl(DlsiteWorkId id) {
 DlsiteWork? parseDlsiteProductJson(String body, DlsiteWorkId requested) {
   final Object? decoded = _decode(body);
   if (decoded is! List) {
-    throw const DlsiteException('DLsite product.json: expected a JSON array');
+    throw const DlsiteException('product.json: expected a JSON array');
   }
   for (final Object? item in decoded) {
     if (item is! Map) continue;
@@ -423,7 +426,7 @@ DlsiteRating? parseDlsiteRatingJson(String body, DlsiteWorkId id) {
   if (decoded is! Map) {
     // 查无此作时端点回 `[]`。
     if (decoded is List) return null;
-    throw const DlsiteException('DLsite product info: expected a JSON object');
+    throw const DlsiteException('product info: expected a JSON object');
   }
   final Object? entry = decoded[id.value];
   if (entry is! Map) return null;
@@ -450,12 +453,12 @@ DlsiteRating? parseDlsiteRatingJson(String body, DlsiteWorkId id) {
 List<DlsiteSearchCandidate> parseDlsiteSuggestJson(String body) {
   final Object? decoded = _decode(body);
   if (decoded is! Map) {
-    throw const DlsiteException('DLsite suggest: expected a JSON object');
+    throw const DlsiteException('suggest: expected a JSON object');
   }
   final Object? works = decoded['work'];
   if (works == null) return const <DlsiteSearchCandidate>[];
   if (works is! List) {
-    throw const DlsiteException('DLsite suggest: "work" is not an array');
+    throw const DlsiteException('suggest: "work" is not an array');
   }
   final List<DlsiteSearchCandidate> out = <DlsiteSearchCandidate>[];
   final Set<String> seen = <String>{};
@@ -621,19 +624,19 @@ class DlsiteClient {
     try {
       res = await _client.get(uri, headers: _headers).timeout(requestTimeout);
     } on TimeoutException {
-      throw DlsiteException('DLsite request timed out: ${uri.path}');
+      throw DlsiteException('request timed out: ${uri.path}');
     } on http.ClientException catch (e) {
-      throw DlsiteException('DLsite network error: ${e.message}');
+      throw DlsiteException('network error: ${e.message}');
     } on IOException catch (e) {
       // `IOClient` 只把 SocketException / HttpException 包成 ClientException；TLS 握手
       // 失败（HandshakeException，代理 / 证书问题）等其它传输层错误原样漏出。这里一并
       // 归成 DlsiteException：调用方（专辑页、整库识别的 DLsite 段）只按它处理网络失败，
       // 漏出去会打断整段曲库识别。
-      throw DlsiteException('DLsite network error: $e');
+      throw DlsiteException('network error: $e');
     }
     if (res.statusCode < 200 || res.statusCode >= 300) {
       throw DlsiteException(
-        'DLsite HTTP ${res.statusCode} for ${uri.path}',
+        'HTTP ${res.statusCode} for ${uri.path}',
         statusCode: res.statusCode,
       );
     }
@@ -678,7 +681,7 @@ Object? _decode(String body) {
   try {
     return jsonDecode(body.trim());
   } on FormatException catch (e) {
-    throw DlsiteException('DLsite malformed JSON: ${e.message}');
+    throw DlsiteException('malformed JSON: ${e.message}');
   }
 }
 

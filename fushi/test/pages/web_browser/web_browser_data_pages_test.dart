@@ -1,7 +1,13 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:flutter_inappwebview_windows/flutter_inappwebview_windows.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/foundation/pref_store.dart';
 import 'package:material_ui/material_ui.dart';
+
+import 'package:fushi/src/media/manga/cookie/manga_web_view_environment.dart';
 
 import 'package:fushi/src/pages/implementations/web_browser/pages/web_browser_bookmarks_page.dart';
 import 'package:fushi/src/pages/implementations/web_browser/pages/web_browser_clear_data_page.dart';
@@ -28,6 +34,9 @@ class _MapPrefStore implements PrefStore {
 }
 
 class _FakeCleaner implements WebBrowserSiteDataCleaner {
+  _FakeCleaner({this.cacheResult = true});
+
+  final bool cacheResult;
   int cookies = 0;
   int cache = 0;
 
@@ -43,7 +52,7 @@ class _FakeCleaner implements WebBrowserSiteDataCleaner {
   @override
   Future<bool> clearCache() async {
     cache++;
-    return true;
+    return cacheResult;
   }
 }
 
@@ -239,6 +248,157 @@ void main() {
     expect(cleaner.cookies, 1);
     expect(cleaner.cache, 1);
     expect(find.text(t.web_browser_clear_data_done), findsOneWidget);
+  });
+
+  testWidgets('clear data cache-only leaves cookies untouched on success', (
+    WidgetTester tester,
+  ) async {
+    final MemoryWebBrowserStore store = MemoryWebBrowserStore();
+    await store.recordVisit(url: Uri.parse('https://a.example/'), title: 'A');
+    final _FakeCleaner okCleaner = _FakeCleaner(cacheResult: true);
+    await tester.pumpWidget(
+      _wrap(WebBrowserClearDataPage(store: store, cleaner: okCleaner)),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(
+      find.byKey(const ValueKey<String>('web_browser_clear_data_history')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey<String>('web_browser_clear_data_action')),
+    );
+    await tester.pumpAndSettle();
+
+    expect(await store.history(), hasLength(1));
+    expect(okCleaner.cookies, 0);
+    expect(okCleaner.cache, 1);
+    expect(find.text(t.web_browser_clear_data_done), findsOneWidget);
+  });
+
+  testWidgets('clear data cache-only reports failure when clearCache fails', (
+    WidgetTester tester,
+  ) async {
+    final MemoryWebBrowserStore store = MemoryWebBrowserStore();
+    await store.recordVisit(url: Uri.parse('https://a.example/'), title: 'A');
+    final _FakeCleaner failCleaner = _FakeCleaner(cacheResult: false);
+    await tester.pumpWidget(
+      _wrap(WebBrowserClearDataPage(store: store, cleaner: failCleaner)),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey<String>('web_browser_clear_data_history')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey<String>('web_browser_clear_data_action')),
+    );
+    await tester.pumpAndSettle();
+
+    expect(await store.history(), hasLength(1));
+    expect(failCleaner.cookies, 0);
+    expect(failCleaner.cache, 1);
+    expect(find.text(t.web_browser_clear_data_failed), findsOneWidget);
+  });
+
+  group('InAppWebViewSiteDataCleaner.clearCache on Windows', () {
+    const MethodChannel managerChannel = MethodChannel(
+      'com.pichillilorenzo/flutter_inappwebview_manager',
+    );
+    const MethodChannel cookieChannel = MethodChannel(
+      'com.pichillilorenzo/flutter_inappwebview_cookiemanager',
+    );
+
+    late InAppWebViewPlatform? previousPlatform;
+
+    setUp(() {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      previousPlatform = InAppWebViewPlatform.instance;
+      InAppWebViewPlatform.instance = WindowsInAppWebViewPlatform();
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    });
+
+    tearDown(() {
+      final TestDefaultBinaryMessenger messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(managerChannel, null);
+      messenger.setMockMethodCallHandler(cookieChannel, null);
+      MangaWebViewEnvironment.override = null;
+      debugDefaultTargetPlatformOverride = null;
+      InAppWebViewPlatform.instance = previousPlatform;
+    });
+
+    test(
+      'passes shared WebViewEnvironment id without touching cookies',
+      () async {
+        final WindowsWebViewEnvironment envPlatform = WindowsWebViewEnvironment(
+          const WindowsWebViewEnvironmentCreationParams(),
+        );
+        final WebViewEnvironment env = WebViewEnvironment.fromPlatform(
+          platform: envPlatform,
+        );
+        MangaWebViewEnvironment.override = () async => env;
+
+        final List<MethodCall> managerCalls = <MethodCall>[];
+        final List<MethodCall> cookieCalls = <MethodCall>[];
+        final TestDefaultBinaryMessenger messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        messenger.setMockMethodCallHandler(managerChannel, (
+          MethodCall call,
+        ) async {
+          managerCalls.add(call);
+          return null;
+        });
+        messenger.setMockMethodCallHandler(cookieChannel, (
+          MethodCall call,
+        ) async {
+          cookieCalls.add(call);
+          return true;
+        });
+
+        final bool ok = await const InAppWebViewSiteDataCleaner().clearCache();
+        expect(ok, isTrue);
+        expect(cookieCalls, isEmpty);
+        expect(managerCalls, hasLength(1));
+        expect(managerCalls.single.method, 'clearAllCache');
+        expect(managerCalls.single.arguments, <String, dynamic>{
+          'includeDiskFiles': true,
+          'webViewEnvironmentId': envPlatform.id,
+        });
+      },
+    );
+
+    test(
+      'returns false without clearing default env when shared env is null',
+      () async {
+        MangaWebViewEnvironment.override = () async => null;
+        final List<MethodCall> managerCalls = <MethodCall>[];
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(managerChannel, (MethodCall call) async {
+              managerCalls.add(call);
+              return null;
+            });
+
+        final bool ok = await const InAppWebViewSiteDataCleaner().clearCache();
+        expect(ok, isFalse);
+        expect(managerCalls, isEmpty);
+      },
+    );
+
+    test('returns false when native clearAllCache fails', () async {
+      final WindowsWebViewEnvironment envPlatform = WindowsWebViewEnvironment(
+        const WindowsWebViewEnvironmentCreationParams(),
+      );
+      MangaWebViewEnvironment.override = () async =>
+          WebViewEnvironment.fromPlatform(platform: envPlatform);
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(managerChannel, (MethodCall call) async {
+            throw MissingPluginException('clearAllCache not implemented');
+          });
+
+      final bool ok = await const InAppWebViewSiteDataCleaner().clearCache();
+      expect(ok, isFalse);
+    });
   });
 
   testWidgets('site settings list, change and reset a site', (

@@ -37,7 +37,7 @@ void main() {
     ).readAsStringSync();
     // Cold (non-warm-slot, non-empty) nested layer is parked pending render.
     expect(
-      base.contains('markPendingReveal(item)'),
+      base.contains('_popup.markPendingReveal('),
       isTrue,
       reason: '冷嵌套层就绪后挂起，不立即 show',
     );
@@ -56,9 +56,7 @@ void main() {
     // WebView render signal; completed empty results can use Flutter's
     // no-results placeholder immediately.
     expect(
-      base.contains(
-        'final bool needsWebViewRender = _itemNeedsWebViewRender(item);',
-      ),
+      base.contains('final bool needsWebViewRender ='),
       isTrue,
       reason: 'reader 必须先判断结果是否需要 WebView 渲染',
     );

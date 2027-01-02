@@ -79,6 +79,13 @@ while left.acquire(blocking=False): compiler()
 for _ in range(count): done.acquire()
 ''';
 
+/// Takes the lock of the file a script has open as 9, as
+/// tool/dist_test/worker_slot.sh does: macOS has no flock(1). A script whose
+/// lock fails ends, it does not go on without one.
+const String _lock9 =
+    r'''perl -e 'use Fcntl qw(:flock); open(my $f, ">>&=", 9) or exit 2; '''
+    r'''exit(flock($f, LOCK_EX) ? 0 : 1)' || exit 9''';
+
 /// As ninja: [CMAKE_BUILD_PARALLEL_LEVEL] compilers all the time.
 const String _fakeNinja = r'''
 import os, sys, time
@@ -707,7 +714,8 @@ void main() {
       // Two of its processes need the same key: one compiles holding the
       // lock, the other waits for the lock and holds no thread meanwhile.
       const String locked =
-          r'exec 9>"$0"; flock 9; [ -e "$0.done" ] || "$@"; touch "$0.done"';
+          'exec 9>"\$0"; $_lock9; '
+          r'[ -e "$0.done" ] || "$@"; touch "$0.done"';
       final File mine = File('${tmp.path}/mine');
       final List<Process> two = <Process>[
         for (int i = 0; i < 2; i++)
@@ -928,14 +936,14 @@ void main() {
       final String key = '${tmp.path}/key';
       // The new one has the key's lock before it asks for its thread.
       final Process mine = await Process.start('bash', <String>[
-        '-c', r'exec 9>"$0"; flock 9; touch "$0.had"; "$@"', key, //
+        '-c', 'exec 9>"\$0"; $_lock9; touch "\$0.had"; "\$@"', key, //
         'python3', slot, '--label', 'native/k', '--how', 'jobserver', '--',
         'python3', '${tmp.path}/cargo.py', log.path, '12', '0.1',
       ], environment: _in(run));
       children.add(mine);
       await _until(() => File('$key.had').existsSync());
       final Process theirs = await Process.start('bash', <String>[
-        '-c', r'exec 9>"$0"; flock 9', key, //
+        '-c', 'exec 9>"\$0"; $_lock9', key, //
       ], environment: _in(old));
       children.add(theirs);
       expect(await theirs.exitCode.timeout(const Duration(seconds: 30)), 0);
@@ -1142,7 +1150,7 @@ void main() {
       expect(_read(log).ran, 8);
       expect(_read(log).most, inInclusiveRange(2, 4));
     }, skip: _none('cargo'));
-  }, skip: Platform.isWindows ? 'fifo, flock and python3' : null);
+  }, skip: Platform.isWindows ? 'fifo, flock(2) and python3' : null);
 }
 
 String? _none(String tool) {

@@ -115,7 +115,8 @@ cmd_app() {
   grep -q "sha256: $sha" "$work/app.fushi.reader.yml" || die "could not pin the launcher hash"
 
   local -a sign=()
-  mapfile -t sign < <(gpg_args)
+  local line
+  while IFS= read -r line; do sign+=("$line"); done < <(gpg_args)
   (cd "$work" && flatpak-builder --user --install-deps-from=flathub \
       --disable-rofiles-fuse --jobs="$JOBS" --state-dir="$STATE_DIR" \
       --default-branch="$branch" --repo="$out/repo" ${sign[@]+"${sign[@]}"} \
@@ -158,7 +159,8 @@ cmd_publish() {
     echo "flatpak_build: nothing published at $url yet, starting a new repo"
   fi
   local -a sign=()
-  mapfile -t sign < <(gpg_args)
+  local line
+  while IFS= read -r line; do sign+=("$line"); done < <(gpg_args)
   # Commits were signed when the app step committed them; pull-local carries
   # the detached signatures along.
   for ref in $(ostree --repo="$new_repo" refs | grep "^app/$APP_ID/"); do

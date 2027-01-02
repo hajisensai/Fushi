@@ -127,9 +127,9 @@ if [ -f "$root/fushi/tool/analyze.dart" ]; then
   two_step=("$dart_bin" "$root/fushi/tool/analyze.dart" --)
 fi
 if [ "$tool" = flutter ]; then
-  wp_spawn ${two_step[@]+"${two_step[@]}"} flutter analyze --no-pub "$@" ${paths[@]+"${paths[@]}"} < /dev/null 2>&1
+  wp_spawn --merge-stderr ${two_step[@]+"${two_step[@]}"} flutter analyze --no-pub "$@" ${paths[@]+"${paths[@]}"} < /dev/null
 else
-  wp_spawn ${two_step[@]+"${two_step[@]}"} "$dart_bin" analyze "$@" ${paths[@]+"${paths[@]}"} < /dev/null 2>&1
+  wp_spawn --merge-stderr ${two_step[@]+"${two_step[@]}"} "$dart_bin" analyze "$@" ${paths[@]+"${paths[@]}"} < /dev/null
 fi
 pid=$wp_child
 wp_holder "$state" analyze "$pid"

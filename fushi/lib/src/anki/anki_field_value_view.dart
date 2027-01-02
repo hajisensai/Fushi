@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart' show PointerScrollEvent;
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:material_ui/material_ui.dart';
@@ -12,6 +13,7 @@ import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/webview/webview_death_guard.dart';
 import 'package:fushi/src/webview/webview_new_window.dart';
+import 'package:fushi/src/webview/webview_pointer_scroll_interceptor.dart';
 import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 
 /// Anki 字段值的两种看法：渲染后的预览（默认）/ 原始 HTML 源码。
@@ -106,55 +108,60 @@ class _AnkiFieldValueViewState extends State<AnkiFieldValueView> {
                 : kAnkiFieldCollapsedHeight);
       return SizedBox(
         height: height,
-        child: KeyedSubtree(
-          key: _deathGuard.rebuildKey,
-          child: InAppWebView(
-            key: ValueKey<String>('anki-field-web-${widget.label}'),
-            initialData: InAppWebViewInitialData(
-              data: buildAnkiFieldPreviewHtml(
-                widget.value,
-                foreground: theme.colorScheme.onSurface,
+        // 这块高度跟内容走、折叠时靠「展开」看全，自己不滚：滚轮留给外层列表，否则
+        // WebView 先认领，鼠标停在预览上整页就滚不动。
+        child: WebViewPointerScrollInterceptScope(
+          onPointerScroll: (PointerScrollEvent event) => true,
+          child: KeyedSubtree(
+            key: _deathGuard.rebuildKey,
+            child: InAppWebView(
+              key: ValueKey<String>('anki-field-web-${widget.label}'),
+              initialData: InAppWebViewInitialData(
+                data: buildAnkiFieldPreviewHtml(
+                  widget.value,
+                  foreground: theme.colorScheme.onSurface,
+                ),
+                mimeType: 'text/html',
+                encoding: 'utf-8',
               ),
-              mimeType: 'text/html',
-              encoding: 'utf-8',
-            ),
-            initialSettings: InAppWebViewSettings(
-              javaScriptEnabled: true,
-              supportZoom: false,
-              disableContextMenu: true,
-              transparentBackground: true,
-              horizontalScrollBarEnabled: false,
-            ),
-            shouldOverrideUrlLoading: (_, NavigationAction action) async {
-              // 预览只显示，不跳转（about:blank / data 初始加载放行）。
-              final String scheme = action.request.url?.scheme ?? '';
-              return scheme == 'about' || scheme == 'data'
-                  ? NavigationActionPolicy.ALLOW
-                  : NavigationActionPolicy.CANCEL;
-            },
-            // 字段 HTML 来自导入的牌组（不可信）： 不可信内容不开新窗口（BUG-6140 同类；不开窗的应答只经 declineWebViewNewWindow，BUG-5963）。
-            onCreateWindow:
-                (
-                  InAppWebViewController controller,
-                  CreateWindowAction action,
-                ) => declineWebViewNewWindow(controller, action),
-            onLoadStop: (InAppWebViewController controller, _) async {
-              final Object? h = await controller.evaluateJavascript(
-                source: 'document.documentElement.scrollHeight',
-              );
-              if (!mounted || h is! num) return;
-              setState(() => _contentHeight = h.toDouble());
-            },
-            onWebContentProcessDidTerminate: (InAppWebViewController _) =>
-                unawaited(_deathGuard.handleWebContentTerminated()),
-            onRenderProcessGone:
-                (InAppWebViewController _, RenderProcessGoneDetail detail) =>
-                    unawaited(
-                      _deathGuard.handleDeath(
-                        didCrash: detail.didCrash,
-                        rendererPriorityAtExit: detail.rendererPriorityAtExit,
+              initialSettings: InAppWebViewSettings(
+                javaScriptEnabled: true,
+                supportZoom: false,
+                disableContextMenu: true,
+                transparentBackground: true,
+                horizontalScrollBarEnabled: false,
+              ),
+              shouldOverrideUrlLoading: (_, NavigationAction action) async {
+                // 预览只显示，不跳转（about:blank / data 初始加载放行）。
+                final String scheme = action.request.url?.scheme ?? '';
+                return scheme == 'about' || scheme == 'data'
+                    ? NavigationActionPolicy.ALLOW
+                    : NavigationActionPolicy.CANCEL;
+              },
+              // 字段 HTML 来自导入的牌组（不可信）： 不可信内容不开新窗口（BUG-6140 同类；不开窗的应答只经 declineWebViewNewWindow，BUG-5963）。
+              onCreateWindow:
+                  (
+                    InAppWebViewController controller,
+                    CreateWindowAction action,
+                  ) => declineWebViewNewWindow(controller, action),
+              onLoadStop: (InAppWebViewController controller, _) async {
+                final Object? h = await controller.evaluateJavascript(
+                  source: 'document.documentElement.scrollHeight',
+                );
+                if (!mounted || h is! num) return;
+                setState(() => _contentHeight = h.toDouble());
+              },
+              onWebContentProcessDidTerminate: (InAppWebViewController _) =>
+                  unawaited(_deathGuard.handleWebContentTerminated()),
+              onRenderProcessGone:
+                  (InAppWebViewController _, RenderProcessGoneDetail detail) =>
+                      unawaited(
+                        _deathGuard.handleDeath(
+                          didCrash: detail.didCrash,
+                          rendererPriorityAtExit: detail.rendererPriorityAtExit,
+                        ),
                       ),
-                    ),
+            ),
           ),
         ),
       );

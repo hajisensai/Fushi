@@ -99,9 +99,13 @@ finish() { # <exit code>
 }
 
 # This script ended the command: the checkout is free for the next run.
-give_up() { # <exit code>
+# Prints the optional reason ($2) last on stderr, after the child and its
+# Windows job have ended, so `stalled: ...` stays the final stderr line.
+give_up() { # <exit code> [stderr line]
   wp_kill "$child"
+  wp_job_end
   ours && rm -rf "$state/lock"
+  [ -z "${2:-}" ] || echo "$2" >&2
   finish "$1"
 }
 
@@ -126,7 +130,7 @@ flush() {
 
 where() { echo "$what${phase:+ ($phase)}"; }
 
-trap 'wp_kill "$child"; finish 143' TERM INT HUP
+trap 'wp_kill "$child"; wp_job_end; finish 143' TERM INT HUP
 
 say "==> $what under watch: every phase must keep making progress"
 started=$(wp_now)
@@ -190,13 +194,13 @@ while :; do
     ours && touch -c "$state/lock" 2>/dev/null
   elif [ $((now - last)) -ge "$stall" ]; then
     say "==> $(where): no progress for $((now - last))s, killing it"
-    echo "stalled: $(where) made no progress for $((now - last))s (no output${cpu_mark:+, no CPU time}) and was killed" >&2
-    give_up "$EX_STALLED"
+    give_up "$EX_STALLED" \
+      "stalled: $(where) made no progress for $((now - last))s (no output${cpu_mark:+, no CPU time}) and was killed"
   fi
   if [ "$max" -gt 0 ] && [ $((now - phase_at)) -ge "$max" ]; then
     say "==> $(where): still running after $((now - phase_at))s, killing it"
-    echo "stalled: $(where) ran past its ${max}s ceiling and was killed" >&2
-    give_up "$EX_STALLED"
+    give_up "$EX_STALLED" \
+      "stalled: $(where) ran past its ${max}s ceiling and was killed"
   fi
   if [ $((now - said)) -ge "$report" ]; then
     said=$now

@@ -259,6 +259,11 @@
     NavDictionaryCount: 'popup_nav_dictionary_count',
     NavEntryCount: 'popup_nav_entry_count',
     NavDictionaryFilter: 'popup_nav_dictionary_filter',
+    NavCaptionDictionary: 'popup_nav_caption_dictionary',
+    NavCaptionEntry: 'popup_nav_caption_entry',
+    NavChooseEntry: 'popup_nav_choose_entry',
+    NavEntryFilter: 'popup_nav_entry_filter',
+    NavEntryDictionaries: 'popup_nav_entry_dictionaries',
     NavChooseDictionary: 'popup_nav_choose_dictionary',
     NavNextDictionaryNamed: 'popup_nav_next_dictionary_named',
     NavPrevDictionaryNamed: 'popup_nav_prev_dictionary_named',
@@ -301,6 +306,7 @@
   // app 内由 popup_settings_injection.dart 的 popupHeadLabels() 注入；扩展没有的宿主控件（关闭 /
   // 前进后退 / 字号）不列。派生方式同上。
   var POPUP_HEAD_KEYS = {
+    audio: 'popup_header_button_audio',
     favorite: 'popup_header_button_favorite',
     srs: 'popup_header_button_srs',
     openAnki: 'popup_header_button_open_anki',

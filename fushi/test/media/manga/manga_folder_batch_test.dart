@@ -45,35 +45,38 @@ void main() {
   });
 
   group('目录形态判定（生产实参）', () {
-    test('装着整卷文件的目录 → mangaBatchFolder，而不是「没有页」的页图目录', () {
+    test('装着整卷文件的目录 → mangaBatchFolder，而不是「没有页」的页图目录', () async {
       _writeCbz(root, 'vol1.cbz');
       _writeCbz(root, 'vol2.cbz');
 
-      expect(MangaModule.directoryHasPageImages(root.path), isFalse);
+      expect(await MangaModule.directoryHasPageImages(root.path), isFalse);
       expect(MangaModule.directoryCarrierFileCount(root.path), 2);
       expect(
-        _classifyWithRealPredicates(root.path),
+        await _classifyWithRealPredicates(root.path),
         ImportCarrier.mangaBatchFolder,
       );
     });
 
-    test('页图目录仍是 mangaFolder（修复不得改动既有路径）', () {
+    test('页图目录仍是 mangaFolder（修复不得改动既有路径）', () async {
       File(p.join(root.path, '001.png')).writeAsBytesSync(_pngBytes());
 
-      expect(MangaModule.directoryHasPageImages(root.path), isTrue);
-      expect(_classifyWithRealPredicates(root.path), ImportCarrier.mangaFolder);
+      expect(await MangaModule.directoryHasPageImages(root.path), isTrue);
+      expect(
+        await _classifyWithRealPredicates(root.path),
+        ImportCarrier.mangaFolder,
+      );
     });
 
     // iycDWb7ys6：直接子层的散图只是整卷文件的封面 / 目录图，与来源库扫描
     // （planMangaFolders）同一让位判据——此前这里钉的是「页图优先」，同一个文件夹
     // 在「导入文件夹」里逐卷导入、在导入框里却成了一卷只有封面的页图目录。
-    test('散图与整卷文件同层 → 散图让位，这是一批卷（与来源库扫描同判）', () {
+    test('散图与整卷文件同层 → 散图让位，这是一批卷（与来源库扫描同判）', () async {
       File(p.join(root.path, 'cover.jpg')).writeAsBytesSync(_jpgBytes());
       _writeCbz(root, 'vol1.cbz');
 
-      expect(MangaModule.directoryHasPageImages(root.path), isFalse);
+      expect(await MangaModule.directoryHasPageImages(root.path), isFalse);
       expect(
-        _classifyWithRealPredicates(root.path),
+        await _classifyWithRealPredicates(root.path),
         ImportCarrier.mangaBatchFolder,
       );
       final MangaFolderPlan plan = planMangaFoldersInDirectory(root);
@@ -81,36 +84,42 @@ void main() {
       expect(plan.carrierPaths, <String>[p.join(root.path, 'vol1.cbz')]);
     });
 
-    test('子目录里的真页图旁边多一个包 → 仍是一卷页图目录（不被包吞掉）', () {
+    test('子目录里的真页图旁边多一个包 → 仍是一卷页图目录（不被包吞掉）', () async {
       final Directory ch01 = Directory(p.join(root.path, 'ch01'))..createSync();
       File(p.join(ch01.path, '001.png')).writeAsBytesSync(_pngBytes());
       _writeCbz(root, 'extra.cbz');
 
-      expect(MangaModule.directoryHasPageImages(root.path), isTrue);
-      expect(_classifyWithRealPredicates(root.path), ImportCarrier.mangaFolder);
+      expect(await MangaModule.directoryHasPageImages(root.path), isTrue);
+      expect(
+        await _classifyWithRealPredicates(root.path),
+        ImportCarrier.mangaFolder,
+      );
     });
 
     // BUG-2785：mokuro 标准产物「卷.mokuro + 同名页图子目录」。页图判据递归进子目录
     // 抢先认成页图目录，OCR 静默丢失。真文件系统判据下钉死新的优先级。
-    test('卷.mokuro + 同名页图子目录 → mangaMokuro，且能换出那个 .mokuro 文件', () {
+    test('卷.mokuro + 同名页图子目录 → mangaMokuro，且能换出那个 .mokuro 文件', () async {
       File(p.join(root.path, 'vol1.mokuro')).writeAsStringSync('{}');
       Directory(p.join(root.path, 'vol1')).createSync();
       File(p.join(root.path, 'vol1', '001.png')).writeAsBytesSync(_pngBytes());
 
       expect(
-        MangaModule.directoryHasPageImages(root.path),
+        await MangaModule.directoryHasPageImages(root.path),
         isTrue,
         reason: '前提：页图判据会递归看到子目录里的图（这正是抢先误判的来源）',
       );
       expect(MangaModule.directoryMokuroFileCount(root.path), 1);
-      expect(_classifyWithRealPredicates(root.path), ImportCarrier.mangaMokuro);
+      expect(
+        await _classifyWithRealPredicates(root.path),
+        ImportCarrier.mangaMokuro,
+      );
       expect(
         MangaModule.directorySingleMokuroPath(root.path),
         p.join(root.path, 'vol1.mokuro'),
       );
     });
 
-    test('两个 .mokuro → mangaBatchFolder；换不出单个文件', () {
+    test('两个 .mokuro → mangaBatchFolder；换不出单个文件', () async {
       for (final String vol in <String>['vol1', 'vol2']) {
         File(p.join(root.path, '$vol.mokuro')).writeAsStringSync('{}');
         Directory(p.join(root.path, vol)).createSync();
@@ -118,11 +127,57 @@ void main() {
       }
 
       expect(
-        _classifyWithRealPredicates(root.path),
+        await _classifyWithRealPredicates(root.path),
         ImportCarrier.mangaBatchFolder,
       );
       expect(MangaModule.directorySingleMokuroPath(root.path), isNull);
     });
+
+    test(
+      'Issue #6307：MangaModule.directoryHasPageImages 在后台 isolate 扫描目录，结果与同步基线一致',
+      () async {
+        final Directory withPages = Directory(p.join(root.path, 'with_pages'))
+          ..createSync();
+        final Directory nested = Directory(p.join(withPages.path, 'ch01'))
+          ..createSync();
+        File(p.join(nested.path, '001.png')).writeAsBytesSync(_pngBytes());
+
+        final Directory batchDir = Directory(p.join(root.path, 'batch_only'))
+          ..createSync();
+        File(p.join(batchDir.path, 'cover.jpg')).writeAsBytesSync(_jpgBytes());
+        _writeCbz(batchDir, 'vol1.cbz');
+
+        debugMangaDirHasPageImagesSyncCallsInCurrentIsolate = 0;
+        final bool expectedPages = mangaDirectoryHasPageImagesSync(
+          withPages.path,
+        );
+        final bool expectedBatch = mangaDirectoryHasPageImagesSync(
+          batchDir.path,
+        );
+        expect(expectedPages, isTrue);
+        expect(expectedBatch, isFalse);
+        expect(
+          debugMangaDirHasPageImagesSyncCallsInCurrentIsolate,
+          2,
+          reason: '前提：在主 isolate 同步调用必递增主 isolate 计数',
+        );
+
+        debugMangaDirHasPageImagesSyncCallsInCurrentIsolate = 0;
+        final bool actualPages = await MangaModule.directoryHasPageImages(
+          withPages.path,
+        );
+        final bool actualBatch = await MangaModule.directoryHasPageImages(
+          batchDir.path,
+        );
+        expect(actualPages, expectedPages);
+        expect(actualBatch, expectedBatch);
+        expect(
+          debugMangaDirHasPageImagesSyncCallsInCurrentIsolate,
+          0,
+          reason: 'directoryHasPageImages 不得在主线程 Isolate.current 同步递归列目录',
+        );
+      },
+    );
   });
 
   group('候选枚举', () {
@@ -361,7 +416,7 @@ void main() {
       _writeImageEpub(root, 'テスト漫画 2.epub');
 
       expect(
-        _classifyWithRealPredicates(root.path),
+        await _classifyWithRealPredicates(root.path),
         ImportCarrier.mangaBatchFolder,
       );
       expect(MangaModule.directoryCarrierFileCount(root.path), 2);
@@ -555,14 +610,14 @@ void main() {
   });
 }
 
-ImportCarrier _classifyWithRealPredicates(String path) => classifyImportCarrier(
-  path,
-  isDirectory: (String pth) => Directory(pth).existsSync(),
-  isImageArchive: MangaModule.isImageArchive,
-  directoryHasPageImages: MangaModule.directoryHasPageImages,
-  directoryCarrierFileCount: MangaModule.directoryCarrierFileCount,
-  directoryMokuroFileCount: MangaModule.directoryMokuroFileCount,
-);
+Future<ImportCarrier> _classifyWithRealPredicates(String path) =>
+    ImportCarrierResolver(
+      isDirectory: (String pth) => Directory(pth).existsSync(),
+      isImageArchive: MangaModule.isImageArchive,
+      probeDirectoryHasPageImages: MangaModule.directoryHasPageImages,
+      directoryCarrierFileCount: MangaModule.directoryCarrierFileCount,
+      directoryMokuroFileCount: MangaModule.directoryMokuroFileCount,
+    ).resolveAsync(path);
 
 Uint8List _pngBytes() =>
     Uint8List.fromList(img.encodePng(img.Image(width: 20, height: 40)));

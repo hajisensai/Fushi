@@ -16,6 +16,7 @@
 #include "external_video_handoff.h"
 #include "flutter_window.h"
 #include "hang_watchdog.h"
+#include "input_first_message_pump.h"
 #include "single_instance_mutex.h"
 #include "startup_reveal_policy.h"
 #include "tray_icon.h"
@@ -523,11 +524,10 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   // 的二进制证据。消息循环退出后先停掉，退出期不泵消息不算卡死。
   ::fushi::StartHangWatchdog(window.GetHandle());
 
-  ::MSG msg;
-  while (::GetMessage(&msg, nullptr, 0, 0)) {
-    ::TranslateMessage(&msg);
-    ::DispatchMessage(&msg);
-  }
+  // 不能写成裸 GetMessage 循环：连续出帧时鼠标 / 键盘会被引擎唤醒饿死
+  // （input_first_message_pump.h）。
+  ::fushi::Win32MessageQueue message_queue;
+  ::fushi::RunInputFirstMessageLoop(message_queue);
 
   ::fushi::StopHangWatchdog();
   test_audio_mute.reset();

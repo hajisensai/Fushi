@@ -62,15 +62,60 @@ class HeavyAnalyzeVia {
   final String cwd;
 }
 
+String _cleanSlashes(String p) {
+  final String forward = p.replaceAll(r'\', '/');
+  final bool unc = forward.startsWith('//');
+  final String collapsed = forward
+      .replaceAll(RegExp(r'/+'), '/')
+      .replaceFirst(RegExp(r'/+$'), '');
+  return unc ? '/$collapsed' : collapsed;
+}
+
 String _norm(String p, bool isWindows) {
-  final String s = p.replaceAll(r'\', '/').replaceFirst(RegExp(r'/+$'), '');
+  final String s = _cleanSlashes(p);
   return isWindows ? s.toLowerCase() : s;
 }
+
+/// Strips trailing path separators while keeping a bare drive root (`C:\` or
+/// `C:/`) or POSIX `/` intact. A trailing backslash on Windows would both
+/// make `FileSystemEntity.typeSync` follow a junction and escape the closing
+/// quote when Dart quotes a path containing spaces for `cmd /c mklink`.
+String _trimTrailingSep(String path) {
+  final String trimmed = path.replaceFirst(RegExp(r'[\\/]+$'), '');
+  if (trimmed.isEmpty) return path.isEmpty ? '' : path[0];
+  if (RegExp(r'^[A-Za-z]:$').hasMatch(trimmed)) {
+    return '$trimmed${path.contains(r'\') ? r'\' : '/'}';
+  }
+  return trimmed;
+}
+
+/// Formats [path] for Windows `cmd` / `mklink`: backslashes, collapsed
+/// internal separators (preserving UNC `\\`), and no trailing backslash except
+/// on a bare drive root (`C:\`).
+String heavyAnalyzeWinPath(String path) {
+  final String back = path.replaceAll('/', r'\');
+  final bool unc = back.startsWith(r'\\');
+  final String collapsed = back.replaceAll(RegExp(r'\\+'), r'\');
+  final String restored = unc ? '\\$collapsed' : collapsed;
+  return _trimTrailingSep(restored);
+}
+
+/// The `cmd` arguments that create a directory junction from [link] to
+/// [target]. `/d` disables `cmd.exe` AutoRun registry commands that may fail
+/// or pollute output on individual Windows nodes.
+List<String> heavyAnalyzeMklinkArgs(String link, String target) => <String>[
+  '/d',
+  '/c',
+  'mklink',
+  '/J',
+  heavyAnalyzeWinPath(link),
+  heavyAnalyzeWinPath(target),
+];
 
 /// The junction path of light slot [slot] in [stateDir], for a checkout
 /// whose analyzer plugins are [pluginKey] ([heavyAnalyzePluginKey]).
 String heavyAnalyzeLinkPath(String stateDir, int slot, {String? pluginKey}) =>
-    '${stateDir.replaceAll(r'\', '/').replaceFirst(RegExp(r'/+$'), '')}'
+    '${_cleanSlashes(stateDir)}'
     '/analyze-$slot${pluginKey == null ? '' : '-$pluginKey'}';
 
 /// The analyzer plugin directories [checkout] declares: every `path:` under
@@ -79,10 +124,9 @@ String heavyAnalyzeLinkPath(String stateDir, int slot, {String? pluginKey}) =>
 /// ones that exist, sorted. That is the plugins and what
 /// `dependency_overrides:` swaps into them (BUG-6161): both are code the
 /// plugin isolate is compiled from.
-List<String> heavyAnalyzePluginDirs(String checkout) {
-  final String root = checkout
-      .replaceAll(r'\', '/')
-      .replaceFirst(RegExp(r'/+$'), '');
+List<String> heavyAnalyzePluginDirs(String checkout, {bool? isWindows}) {
+  final bool win = isWindows ?? Platform.isWindows;
+  final String root = _cleanSlashes(checkout);
   final List<String> packages = <String>['$root/fushi'];
   final Directory pk = Directory('$root/packages');
   if (pk.existsSync()) {
@@ -90,7 +134,7 @@ List<String> heavyAnalyzePluginDirs(String checkout) {
       if (e is Directory) packages.add(e.path.replaceAll(r'\', '/'));
     }
   }
-  final Set<String> out = <String>{};
+  final Map<String, String> out = <String, String>{};
   for (final String dir in packages) {
     final File options = File('$dir/analysis_options.yaml');
     if (!options.existsSync()) continue;
@@ -115,11 +159,12 @@ List<String> heavyAnalyzePluginDirs(String checkout) {
             : '$dir/$rel',
       ).absolute.uri.normalizePath().toFilePath().replaceAll(r'\', '/');
       if (Directory(abs).existsSync()) {
-        out.add(abs.replaceFirst(RegExp(r'/+$'), ''));
+        final String clean = _cleanSlashes(abs);
+        out.putIfAbsent(win ? clean.toLowerCase() : clean, () => clean);
       }
     }
   }
-  return out.toList()..sort();
+  return out.values.toList()..sort();
 }
 
 /// The content of [checkout]'s analyzer plugins ([heavyAnalyzePluginDirs]):
@@ -193,41 +238,42 @@ HeavyAnalyzeVia? planHeavyAnalyzeVia({
     slot,
     pluginKey: pluginKey,
   );
-  final String rel = cwd
-      .replaceAll(r'\', '/')
-      .replaceFirst(RegExp(r'/+$'), '')
-      .substring(
-        checkout.replaceAll(r'\', '/').replaceFirst(RegExp(r'/+$'), '').length,
-      );
-  return HeavyAnalyzeVia(
-    link: link,
-    checkout: checkout.replaceAll(r'\', '/').replaceFirst(RegExp(r'/+$'), ''),
-    cwd: '$link$rel',
-  );
+  final String cleanCheckout = _cleanSlashes(checkout);
+  final String cleanCwd = _cleanSlashes(cwd);
+  final String rel = cleanCwd.substring(cleanCheckout.length);
+  return HeavyAnalyzeVia(link: link, checkout: cleanCheckout, cwd: '$link$rel');
 }
 
 /// Points the junction [link] at [target]: an existing link there is deleted
 /// first (the link only: never anything under its target). Throws a
 /// [FileSystemException] when [link] exists and is not a link, leaving it as
 /// it is.
-void pointHeavyAnalyzeLink(String link, String target) {
-  removeHeavyAnalyzeLink(link);
-  Directory(link).parent.createSync(recursive: true);
+void pointHeavyAnalyzeLink(
+  String link,
+  String target, {
+  void Function(String link)? removeExisting,
+  void Function(String link)? ensureParent,
+  ProcessResult Function(List<String> args)? runMklink,
+  void Function(String link)? verifyReadable,
+  void Function(String link)? deleteLink,
+}) {
+  final String cleanLink = _trimTrailingSep(link);
+  (removeExisting ?? removeHeavyAnalyzeLink)(cleanLink);
+  (ensureParent ??
+      (String path) =>
+          Directory(path).parent.createSync(recursive: true))(cleanLink);
   // A junction, explicitly: dart:io's Link.create makes a directory symlink
   // where the account may (developer mode), and only the junction was
   // measured to keep the analysis server on the alias path.
-  final ProcessResult r = Process.runSync('cmd', <String>[
-    '/c',
-    'mklink',
-    '/J',
-    link.replaceAll('/', r'\'),
-    target.replaceAll('/', r'\'),
-  ]);
+  final ProcessResult r =
+      (runMklink ?? (List<String> args) => Process.runSync('cmd', args))(
+        heavyAnalyzeMklinkArgs(cleanLink, target),
+      );
   if (r.exitCode != 0) {
     throw FileSystemException(
       'mklink /J failed (exit ${r.exitCode}): '
       '${'${r.stdout}${r.stderr}'.trim()}',
-      link,
+      cleanLink,
     );
   }
   // The analyze goes through the junction as a process this one starts, and
@@ -237,12 +283,16 @@ void pointHeavyAnalyzeLink(String link, String target) {
   // the run could not either: then no junction, the run goes from the real
   // path.
   try {
-    Directory(link).listSync();
+    (verifyReadable ?? (String path) => Directory(path).listSync())(cleanLink);
   } on FileSystemException catch (e) {
-    Link(link).deleteSync();
+    try {
+      (deleteLink ?? (String path) => Link(path).deleteSync())(cleanLink);
+    } on FileSystemException {
+      // Keep the original traversal error (e.g. errno 448) visible.
+    }
     throw FileSystemException(
       'this process may not go through the junction it made',
-      link,
+      cleanLink,
       e.osError,
     );
   }
@@ -251,19 +301,20 @@ void pointHeavyAnalyzeLink(String link, String target) {
 /// Deletes the junction [link] if there is one, never what it points at.
 /// Throws a [FileSystemException] when [link] exists and is not a link.
 void removeHeavyAnalyzeLink(String link) {
+  final String cleanLink = _trimTrailingSep(link);
   final FileSystemEntityType t = FileSystemEntity.typeSync(
-    link,
+    cleanLink,
     followLinks: false,
   );
   if (t == FileSystemEntityType.notFound) return;
   if (t != FileSystemEntityType.link) {
     throw FileSystemException(
       'exists and is not a junction; heavy does not touch it',
-      link,
+      cleanLink,
     );
   }
   // Removes the reparse point itself; the target directory is not followed.
-  Link(link).deleteSync();
+  Link(cleanLink).deleteSync();
 }
 
 /// [plan] with its junction in place, or null (and why, through [log]) when
@@ -272,10 +323,11 @@ void removeHeavyAnalyzeLink(String link) {
 HeavyAnalyzeVia? openHeavyAnalyzeVia(
   HeavyAnalyzeVia? plan, {
   required void Function(String line) log,
+  void Function(String link, String target)? pointLink,
 }) {
   if (plan == null) return null;
   try {
-    pointHeavyAnalyzeLink(plan.link, plan.checkout);
+    (pointLink ?? pointHeavyAnalyzeLink)(plan.link, plan.checkout);
   } on FileSystemException catch (e) {
     log(
       'heavy: cannot point ${plan.link} at ${plan.checkout} '

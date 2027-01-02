@@ -331,7 +331,8 @@ class ReaderSelectionController {
 
   /// 最后一次落在正文 WebView 盒内的指针位置（WebView 局部 == CSS 视口坐标）。
   /// 由正文 [MouseRegion] 与 dismiss barrier 两个 hover 入口共同维护（[noteHover]）；
-  /// 指针真离开正文时 [clearHover]。Shift 按下沿用它在**静止光标**处直接查词（BUG-880
+  /// 指针真离开正文（含从 barrier 移进弹窗）时 [clearHover]。滚动 / 翻页 / 关弹窗时鼠标没动，
+  /// 位置留着，只 [resetHoverAnchor]。Shift 按下沿用它在**静止光标**处直接查词（BUG-880
   /// 视频页同款：hover 只在移动时派发，停着按 Shift 没有事件）。
   Offset? get lastHoverLocal => _lastHoverLocal;
 
@@ -355,12 +356,22 @@ class ReaderSelectionController {
     _hoverGate.reset();
   }
 
-  /// Shift 按下瞬间在最后指针位置直接查词：返回该位置并同步推进锚点（紧随的微小抖动
-  /// 不会再查一次同一处）；没有记录的位置返回 null。
+  /// 鼠标没动、下面的内容换了（滚动 / 翻页 / 换章）或弹窗关了：只复位去重锚，同一点上再按
+  /// 查词键会重查；鼠标位置不变。
+  void resetHoverAnchor() => _hoverGate.reset();
+
+  /// 查词修饰键按下瞬间在最后指针位置直接查词：返回该位置并同步推进节流锚（紧随的
+  /// 微小抖动与同一位置重复按 / 连按不再重复查）；没有记录的位置或当前位置已查过返 null。
   Offset? takeShiftLookupPoint() {
     final Offset? local = _lastHoverLocal;
     if (local == null) return null;
-    _hoverGate.markLookedUp(local);
+    if (!_hoverGate.shouldLookup(
+      local,
+      shiftPressed: true,
+      hoverAutoLookup: false,
+    )) {
+      return null;
+    }
     return local;
   }
 

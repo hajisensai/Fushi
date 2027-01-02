@@ -2613,6 +2613,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
                     buildPopupLoadingPlaceholder(
                       rect: _popup.pendingRect!,
                       screen: screen,
+                      controller: _popup,
                     ),
                   for (int i = 0; i < _popup.entries.length; i++)
                     buildNestedPopupLayer(

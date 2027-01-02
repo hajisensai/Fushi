@@ -5,6 +5,7 @@
 #include <flutter/standard_message_codec.h>
 #include <functional>
 #include <map>
+#include <optional>
 #include <string>
 #include <variant>
 #include <wil/com.h>
@@ -52,6 +53,10 @@ namespace flutter_inappwebview_plugin
 
     void createInAppWebView(const flutter::EncodableMap* arguments, std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result);
     void disposeKeepAlive(const std::string& keepAliveId);
+    void clearAllCache(
+      bool includeDiskFiles,
+      const std::optional<std::string>& webViewEnvironmentId,
+      std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result);
   private:
     void prepareForProcessExit();
 

@@ -294,6 +294,7 @@ function popupWorld({ chrome, lockReply = null } = {}) {
   vm.runInContext(fs.readFileSync(path.join(__dirname, 'vendor', 'dict-media.js'), 'utf8'), ctx);
   vm.runInContext(popupBridgeSource + POPUP.slice(start, end), ctx);
   // 沙箱 link 消息按 entry://<键> 回查（BUG-6136）：真实解析函数在 popup.js 主文档链接那段。
+  vm.runInContext(POPUP.match(/function __fushiClientRect\(element\)\{[\s\S]*?\n\}/)[0], ctx);
   vm.runInContext(POPUP.match(/function dictEntryLinkTarget\(href\) \{[\s\S]*?\n\}/)[0], ctx);
   return { ctx, calls, posted, channels, wrapper, staticNode,
     mount(html) { vm.runInContext('mountDictScriptSandbox', ctx)(wrapper, html, 'NLT'); } };

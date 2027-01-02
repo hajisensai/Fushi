@@ -14,6 +14,9 @@ import 'dart:convert';
 
 import 'package:fushi_engine/media/metadata/books/book_catalog.dart';
 
+/// 报错里写的源名。
+const String _kSource = 'Rakuten Books';
+
 /// 楽天书籍检索端点。
 final Uri kRakutenBooksSearchEndpoint = Uri.parse(
   'https://openapi.rakuten.co.jp/services/api/BooksBook/Search/20170404',
@@ -65,7 +68,8 @@ class RakutenBooksClient {
   Future<List<BookCatalogRecord>> _query(Map<String, String> params) async {
     if (!credentials.isComplete) {
       throw const BookCatalogException(
-        'Rakuten Books applicationId / accessKey not configured',
+        'applicationId / accessKey not configured',
+        source: _kSource,
       );
     }
     final BookCatalogResponse res = await _http.get(
@@ -80,11 +84,13 @@ class RakutenBooksClient {
         },
       ),
       headers: const <String, String>{'Accept': 'application/json'},
+      source: _kSource,
     );
     if (res.statusCode == 404) return const <BookCatalogRecord>[];
     if (!res.isOk) {
       throw BookCatalogException(
-        'Rakuten Books HTTP ${res.statusCode}: ${rakutenErrorMessage(res.body)}',
+        'HTTP ${res.statusCode}: ${rakutenErrorMessage(res.body)}',
+        source: _kSource,
         statusCode: res.statusCode,
       );
     }
@@ -117,7 +123,10 @@ List<BookCatalogRecord> parseRakutenBooksResponse(String body) {
   try {
     decoded = jsonDecode(body);
   } on FormatException catch (e) {
-    throw BookCatalogException('Rakuten Books malformed JSON: ${e.message}');
+    throw BookCatalogException(
+      'malformed JSON: ${e.message}',
+      source: _kSource,
+    );
   }
   if (decoded is! Map<String, Object?>) return const <BookCatalogRecord>[];
   final Object? items = decoded['Items'] ?? decoded['items'];

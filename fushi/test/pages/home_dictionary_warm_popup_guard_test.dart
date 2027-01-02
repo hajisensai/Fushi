@@ -68,12 +68,14 @@ void main() {
       final String flat = src.replaceAll(RegExp(r'\s+'), ' ');
       expect(
         flat,
-        contains('(!_hasActiveQuery && !_hasVisiblePopup'),
+        contains(
+          'final bool intercepting = _hasActiveQuery || _hasVisiblePopup ||',
+        ),
         reason: 'back/exit must ignore the hidden warm slot',
       );
       expect(
         flat,
-        contains('!sectionVisible || (!_hasActiveQuery'),
+        contains('return SectionPopScope( intercepting: intercepting,'),
         reason:
             'a hidden keep-alive lookup tab must not intercept system back '
             '(BUG-4849)',

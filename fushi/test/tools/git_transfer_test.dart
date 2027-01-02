@@ -12,6 +12,8 @@ import 'package:test/test.dart';
 import '../../tool/disk/git_leftovers.dart';
 import '../../tool/disk/open_paths.dart';
 import '../../tool/git_transfer.dart';
+import '../../tool/test_flow/git_bash.dart'
+    show findGitBash, kGitBashUnavailableReason;
 import '../../tool/test_flow/step_processes.dart';
 import '../helpers/real_until.dart';
 import '../helpers/sdk_dart_executable.dart';
@@ -84,6 +86,8 @@ class _Remote {
 }
 
 void main() {
+  final String? bash = findGitBash();
+  final Object? bashSkip = bash == null ? kGitBashUnavailableReason : null;
   late Directory tmp;
   late String origin;
   late String seed;
@@ -173,10 +177,14 @@ void main() {
   }
 
   Future<void> fetchOnly() async {
-    final ProcessResult r = await Process.run('bash', <String>[
+    final ProcessResult r = await Process.run(bash!, <String>[
       fetch, 'origin', 'refs/heads/develop', //
     ], workingDirectory: seed);
-    expect(r.exitCode, 0, reason: '${r.stderr}');
+    expect(
+      r.exitCode,
+      0,
+      reason: 'bash=$bash\nstdout:\n${r.stdout}\nstderr:\n${r.stderr}',
+    );
   }
 
   test('a seed gets its newest commit and nothing of the history', () async {
@@ -209,30 +217,38 @@ void main() {
     commit('five');
     expect(await update(const Duration(minutes: 1)), isNull);
     expect(File('$seed/five').existsSync(), isTrue);
-  });
+  }, skip: bashSkip);
 
-  test('one that is cut off leaves nothing, and the old seed works', () async {
-    final String before = git(seed, <String>['rev-parse', 'HEAD']);
-    commit('three');
-    remote.stallAfter = 300 << 10;
-    // Left by the ones before this was fixed.
-    final File old = File('${gitObjects(seed)!}/pack/tmp_pack_0ld1ZZ')
-      ..writeAsBytesSync(List<int>.filled(4096, 1));
-    final String? why = await update(const Duration(seconds: 4));
-    expect(remote.stalled.isCompleted, isTrue);
-    expect(why, contains('more than 4s'));
-    expect(why, contains('deleted the'));
-    expect(left(), isEmpty);
-    expect(old.existsSync(), isFalse);
-    expect(git(seed, <String>['rev-parse', 'HEAD']), before);
-    expect(git(seed, <String>['status', '--porcelain']), isEmpty);
-    expect(git(seed, <String>['rev-parse', '--is-shallow-repository']), 'true');
-    git(seed, <String>['fsck', '--no-dangling']);
-    // And the next one, with a remote that answers, gets there.
-    remote.stallAfter = null;
-    expect(await update(const Duration(minutes: 1)), isNull);
-    expect(File('$seed/three').existsSync(), isTrue);
-  }, timeout: const Timeout(Duration(minutes: 2)));
+  test(
+    'one that is cut off leaves nothing, and the old seed works',
+    () async {
+      final String before = git(seed, <String>['rev-parse', 'HEAD']);
+      commit('three');
+      remote.stallAfter = 300 << 10;
+      // Left by the ones before this was fixed.
+      final File old = File('${gitObjects(seed)!}/pack/tmp_pack_0ld1ZZ')
+        ..writeAsBytesSync(List<int>.filled(4096, 1));
+      final String? why = await update(const Duration(seconds: 4));
+      expect(remote.stalled.isCompleted, isTrue);
+      expect(why, contains('more than 4s'));
+      expect(why, contains('deleted the'));
+      expect(left(), isEmpty);
+      expect(old.existsSync(), isFalse);
+      expect(git(seed, <String>['rev-parse', 'HEAD']), before);
+      expect(git(seed, <String>['status', '--porcelain']), isEmpty);
+      expect(
+        git(seed, <String>['rev-parse', '--is-shallow-repository']),
+        'true',
+      );
+      git(seed, <String>['fsck', '--no-dangling']);
+      // And the next one, with a remote that answers, gets there.
+      remote.stallAfter = null;
+      expect(await update(const Duration(minutes: 1)), isNull);
+      expect(File('$seed/three').existsSync(), isTrue);
+    },
+    timeout: const Timeout(Duration(minutes: 2)),
+    skip: bashSkip,
+  );
 
   test('the defect: git itself leaves what it had received', () async {
     commit('three');
@@ -306,7 +322,7 @@ void main() {
       contains('commits of its own'),
     );
     expect(File('$seed/mine').existsSync(), isTrue);
-  });
+  }, skip: bashSkip);
 
   // 首轮的判据是 `origin/develop == HEAD`：取完、还没 reset 时断一次，就永远报 commits of its own。
   test(
@@ -327,6 +343,7 @@ void main() {
       expect(await update(), isNull);
       there();
     },
+    skip: bashSkip,
   );
 
   test(
@@ -342,6 +359,7 @@ void main() {
       expect(await update(), isNull);
       there();
     },
+    skip: bashSkip,
   );
 
   test('ended after the files, before that was noted', () async {
@@ -356,7 +374,7 @@ void main() {
     commit('four');
     expect(await update(), isNull);
     there();
-  });
+  }, skip: bashSkip);
 
   group('ended while the files were being written', () {
     late String old;
@@ -420,7 +438,7 @@ void main() {
       expect(await update(), isNull);
       there();
     });
-  });
+  }, skip: bashSkip);
 
   // `reset --keep` 自己写到一半失败，退出码与「一眼看出不能动」相同；首轮据此当作没动过，
   // 删掉记号，seed 就永远停在新旧混合。
@@ -619,7 +637,7 @@ void main() {
       commit('three');
       remote.stallAfter = 300 << 10;
       await inStepProcesses((StepProcesses steps) async {
-        final Process p = await steps.start('bash', <String>[
+        final Process p = await steps.start(bash!, <String>[
           fetch, 'origin', 'refs/heads/develop', //
         ], workingDirectory: seed);
         await remote.stalled.future;
@@ -636,6 +654,7 @@ void main() {
       expect(left(), isEmpty);
     },
     timeout: const Timeout(Duration(minutes: 2)),
+    skip: bashSkip,
   );
 
   // The update was killed, the fetch it had started was not.
@@ -653,22 +672,29 @@ void main() {
     lock.deleteSync();
     expect(await update(), isNull);
     there();
-  });
+  }, skip: bashSkip);
 
   // Two processes: a lock of a file keeps out others, not the same one.
-  test('two at once: both end with it there', () async {
-    commit('three');
-    final List<ProcessResult> both = await Future.wait(<Future<ProcessResult>>[
-      for (int i = 0; i < 2; i++)
-        Process.run(sdkDartExecutable(), <String>[
-          File('tool/git_transfer.dart').absolute.path, 'update', seed, //
-        ]),
-    ]);
-    for (final ProcessResult r in both) {
-      expect(r.exitCode, 0, reason: '${r.stdout}${r.stderr}');
-    }
-    there();
-  }, timeout: const Timeout(Duration(minutes: 2)));
+  test(
+    'two at once: both end with it there',
+    () async {
+      commit('three');
+      final List<ProcessResult> both = await Future.wait(
+        <Future<ProcessResult>>[
+          for (int i = 0; i < 2; i++)
+            Process.run(sdkDartExecutable(), <String>[
+              File('tool/git_transfer.dart').absolute.path, 'update', seed, //
+            ]),
+        ],
+      );
+      for (final ProcessResult r in both) {
+        expect(r.exitCode, 0, reason: '${r.stdout}${r.stderr}');
+      }
+      there();
+    },
+    timeout: const Timeout(Duration(minutes: 2)),
+    skip: bashSkip,
+  );
 
   test('a commit made here stays, however the last one ended', () async {
     File('$seed/mine').writeAsStringSync('x');
@@ -684,14 +710,14 @@ void main() {
       expect(git(seed, <String>['rev-parse', 'HEAD']), mine);
       await fetchOnly();
     }
-  });
+  }, skip: bashSkip);
 
   test('a remote that is not there: why, and nothing changes', () async {
     await remote.close();
     final String? why = await update(const Duration(seconds: 30));
     expect(why, contains('fatal'));
     expect(File('$seed/two').existsSync(), isTrue);
-  });
+  }, skip: bashSkip);
 
   test('the object directory of a worktree and of a bare repository', () {
     git(origin, <String>[

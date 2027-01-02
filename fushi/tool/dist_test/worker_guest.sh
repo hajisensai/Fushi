@@ -348,14 +348,19 @@ case "$cwd/" in "$base/"*) ;; *) lack "package outside the checkout" ;; esac
 # Keep the worker's PATH entries, user configuration and mailbox out of
 # anonymous builds. Only the directories of the selected tools and standard
 # system binaries are needed. The test report reader is not on the job PATH.
+# New directories are appended after earlier tool_dir entries (and ahead of
+# the system fallback), so a secondary tool such as cc never shadows the
+# primary tool's directory (e.g. MSYS2/MinGW64 cc beside another cmake).
 tool_dir() {
-  local bin
+  local bin dir
   bin=$(type -P "$1") || lack "$1"
   [[ "$bin" = /* ]] || lack "no absolute executable for $1"
-  case ":$tool_path:" in
-    *":${bin%/*}:"*) ;;
-    *) tool_path="${bin%/*}:$tool_path" ;;
+  dir=${bin%/*}
+  case ":$tool_extra:" in
+    *":$dir:"*) ;;
+    *) tool_extra="${tool_extra:+$tool_extra:}$dir" ;;
   esac
+  tool_path="${tool_extra:+$tool_extra:}$tool_sys"
 }
 
 # Treat the wrapper JAR as part of the authorized project. Never execute the
@@ -388,7 +393,9 @@ wrapper_config() {
 execution=()
 if [ -n "$isolated" ]; then
   mkdir -p "$scratch/home" "$scratch/tmp" "$scratch/results" || lack "no project home"
-  tool_path=/usr/local/bin:/usr/bin:/bin
+  tool_sys=/usr/local/bin:/usr/bin:/bin
+  tool_extra=
+  tool_path=$tool_sys
   tool_dir "$tool"
   case "$project" in
     go)
@@ -441,8 +448,13 @@ if [ -n "$isolated" ]; then
     reader=$("${py[@]}" -I -S -c 'import sys; print(sys.executable)' | tr -d '\r') ||
       lack "Python 3 for test results"
     [ -n "$reader" ] || lack "Python 3 for test results"
+    if wp_windows && command -v cygpath > /dev/null 2>&1; then
+      reader=$(cygpath -u "$reader" 2>/dev/null || printf '%s' "$reader")
+    fi
   fi
-  execution=(env -i "PATH=$tool_path" "HOME=$scratch/home" "TMPDIR=$scratch/tmp"
+  wp_win_env_args "$scratch/tmp"
+  execution=(env -i ${wp_win_env[@]+"${wp_win_env[@]}"} "PATH=$tool_path"
+    "HOME=$scratch/home" "TMPDIR=$scratch/tmp"
     FUSHI_HEAVY=off LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null)
   case "$project" in
     go) execution+=(GOTOOLCHAIN=local GOENV=off GOWORK=off) ;;
@@ -452,7 +464,9 @@ if [ -n "$isolated" ]; then
   esac
 elif [ -n "$project" ]; then
   mkdir -p "$work.home" "$work.tmp" || lack "no project home"
-  execution=(env -i "PATH=$PATH" "HOME=$work.home" "TMPDIR=$work.tmp" FUSHI_HEAVY=off
+  wp_win_env_args "$work.tmp"
+  execution=(env -i ${wp_win_env[@]+"${wp_win_env[@]}"} "PATH=$PATH"
+    "HOME=$work.home" "TMPDIR=$work.tmp" FUSHI_HEAVY=off
     "RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}" "LANG=${LANG:-C.UTF-8}")
   case "$tool" in
     cargo) marker=Cargo.toml ;;
@@ -560,7 +574,8 @@ verb = sys.argv[1]
 print(go_tests() if verb == "go-test" else cases(verb), end="")
 PY
 )
-  if ! run_in "$scratch" "$reader" -I -S -c "$parser" "$verb" > "$scratch/count" ||
+  if ! run_in "$scratch" env MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' \
+      "$reader" -I -S -c "$parser" "$verb" > "$scratch/count" ||
       ! count=$(<"$scratch/count") || [[ ! "$count" =~ ^[0-9]+$ ]]; then
     echo 'guest: test report unreadable, requesting local verification' >&2
     count=0
@@ -638,7 +653,7 @@ case "$tool" in
       [ -f "$work/package-lock.json" ] && [ ! -L "$work/package-lock.json" ] || lack "missing package-lock.json"
       # Inspect the actual snapshot before npm can invoke a lifecycle script.
       # No shell syntax, secondary commands, pre/post hooks or custom flags.
-      run_in "$work" node -e '
+      run_in "$work" env MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' node -e '
         const task = process.argv[1];
         const read = file => JSON.parse(require("fs").readFileSync(file, "utf8"));
         const pkg = read("package.json"), lock = read("package-lock.json");
@@ -669,7 +684,8 @@ if [ -n "$isolated" ]; then
   rc=$?
   if [[ "$verb" = *-test && "$rc" = 0 ]]; then report_tests; fi
 else
-  run_in "$cwd" "$@" 2>&1
+  step --merge-stderr ${execution[@]+"${execution[@]}"} \
+    bash -c 'cd "$1" && shift && unset OLDPWD && exec "$@"' _ "$cwd" "$@"
   rc=$?
 fi
 drop

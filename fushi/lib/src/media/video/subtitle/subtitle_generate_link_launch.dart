@@ -24,6 +24,7 @@ import 'package:fushi/src/media/video/web_video_bridge.dart'
 import 'package:fushi/src/media/video/web_video_sites.dart'
     show
         ensureWebVideoEpisodeBook,
+        refreshWebVideoEpisodeBook,
         webVideoEpisodeTitle,
         webVideoEpisodeUrl,
         webVideoSiteDefaultTitle;
@@ -107,16 +108,17 @@ Future<void> _openEpisode(SubtitleGenerateLink link, AppModel appModel) async {
   if (appModel.database.writeGate.isReadonly) return;
   final String episodeUrl = webVideoEpisodeUrl(link.pageUrl)!;
   final VideoBookRepository repo = VideoBookRepository(appModel.database);
+  final String episodeTitle = webVideoEpisodeTitle(
+    pageTitle: link.title,
+    episodeUrl: episodeUrl,
+    siteTitle: webVideoSiteDefaultTitle(episodeUrl),
+  );
   final VideoBookRow? row;
   try {
     row = await ensureWebVideoEpisodeBook(
       repo,
       episodeUrl: episodeUrl,
-      title: webVideoEpisodeTitle(
-        pageTitle: link.title,
-        episodeUrl: episodeUrl,
-        siteTitle: webVideoSiteDefaultTitle(episodeUrl),
-      ),
+      title: episodeTitle,
     );
   } on Exception catch (error, stack) {
     ErrorLogService.instance.log('video.subtitleGenerateLink', error, stack);
@@ -127,6 +129,22 @@ Future<void> _openEpisode(SubtitleGenerateLink link, AppModel appModel) async {
     FushiToast.show(msg: t.video_subtitle_link_open_failed);
     return;
   }
+  // 封面与占位标题补全尽力而为、不阻塞打开播放页（与 PlayInFushiFeature / 订阅点播一致）。
+  unawaited(
+    refreshWebVideoEpisodeBook(
+      repo,
+      row,
+      videoTitle: episodeTitle,
+      pageImage: '',
+    ).then<void>(
+      (_) {},
+      onError: (Object error, StackTrace stack) => ErrorLogService.instance.log(
+        'video.subtitleGenerateLink.refresh',
+        error,
+        stack,
+      ),
+    ),
+  );
   final NavigatorState? navigator = appModel.navigatorKey.currentState;
   if (navigator == null || !navigator.mounted) return;
   await DesktopLookupService.instance.bringMainWindowToFront();

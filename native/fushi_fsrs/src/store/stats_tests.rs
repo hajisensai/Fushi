@@ -436,9 +436,27 @@ fn added_sources_subset_first_day() {
 fn mature_growth_accumulates_at_bucket_ends() {
     let now = jst(2026, 10, 15, 21);
     let today = JST.index(now);
+    let cards = [
+        C {
+            id: "a",
+            note: "n1",
+            deck: "d",
+            state: Some(State::Young),
+            days: 5,
+            ..C::default()
+        },
+        C {
+            id: "b",
+            note: "n2",
+            deck: "d",
+            state: Some(State::Mature),
+            days: 30,
+            ..C::default()
+        },
+    ];
     let (s, v) = fixture(
         now,
-        &[],
+        &cards,
         &[],
         &[(0, today - 50, 1), (1, today - 5, 1), (0, today - 2, -1)],
         Vec::new(),
@@ -861,4 +879,441 @@ fn library_series_titles_override_the_stored_source_titles() {
     );
     let r = report_of(&s, &req).unwrap();
     assert_eq!(r["sources"].as_array().unwrap().len(), 4);
+}
+
+/// 合成库（学熟后删卡 / 移牌组 / 重置 / 遗忘后撤销 / 暂停 / 搁置 / 删卡 Anki revlog / 恢复删除）：
+/// - 「成熟卡变化」曲线终点在全部、按牌组、按语言（含未标注 `""`）、牌组×语言及全部时间范围下都与当前可见成熟卡数一致；
+/// - 全部范围的成熟卡曲线在每个桶都等于各牌组之和、各语言之和；
+/// - 已删卡的答题次数 / 复习历史统计不受影响；
+/// - `stats_rows` 原始投影仍保留已删卡的成熟事件，笔记恢复后成熟卡数随之恢复。
+#[test]
+fn deleted_mature_cards_excluded_from_mature_curve_while_keeping_review_counts() {
+    use crate::store::gen4::cmd::stats::{stats_report, stats_rows};
+    use crate::store::gen4::parity::imported;
+    use crate::store::gen4::truth::Truth;
+    use crate::store::sync2::config::default_deck_id;
+    use crate::store::sync2::tests::{DAY, Device, P, deck_entity, edit};
+
+    const T0: i64 = 1_700_000_000_000;
+    let d = Device::new("stats-deleted-mature");
+    d.core.sync2_identity(P, T0).unwrap();
+    d.core.sync2_migrate(P, T0, None).unwrap();
+
+    let deck_a = default_deck_id(P);
+    let deck_b = "0193a1b2-0000-7000-8000-00000000d0b2".to_owned();
+    let nt = "0193a1b2-0000-7000-8000-000000000099";
+    let note_id = |k: u8| format!("0193a1b2-0000-7000-8000-0000000000b{k}");
+    let card_of = |n: &str| crate::registers::card_id(n, "t1", 0).unwrap();
+    let note_ent = |id: &str| json!({"t": "entity", "x": {"id": id, "p": P, "k": "note", "d": {"createdAt": T0, "guid": id, "noteTypeId": nt}}});
+    let rev = |id: &str, card: &str, at: i64, rating: i64, rtype: &str, queue: &str, ivl: i64| {
+        json!({"t": "log", "x": {
+            "id": id, "p": P, "card": card, "kind": "review", "rating": rating,
+            "hlc": format!("{at}:0:dart"), "at": at, "ts": "wall", "origin": "fushi",
+            "rtype": rtype, "dur": 4000, "utcOff": 0, "rollover": 4, "fv": 1,
+            "res": {"queue": queue, "ivl": ivl, "step": 0, "reps": 1, "lapses": 0, "scheduler": "fushi", "dueDay": 20_000}
+        }})
+    };
+    let reset_log = |id: &str, card: &str, at: i64| {
+        json!({"t": "log", "x": {
+            "id": id, "p": P, "card": card, "kind": "manual",
+            "hlc": format!("{at}:0:dart"), "at": at, "ts": "wall", "origin": "fushi",
+            "rtype": "manual", "dur": 0, "utcOff": 0, "rollover": 4, "fv": 1,
+            "res": {"queue": "new", "ivl": 0, "step": 0, "reps": 0, "lapses": 0, "scheduler": "fushi"}
+        }})
+    };
+    let undo_log = |id: &str, card: &str, at: i64, target: &str| {
+        json!({"t": "log", "x": {
+            "id": id, "p": P, "card": card, "kind": "undo", "revokes": target,
+            "hlc": format!("{at}:0:dart"), "at": at, "ts": "wall", "origin": "fushi",
+            "rtype": "manual", "dur": 0, "utcOff": 0, "rollover": 4, "fv": 1
+        }})
+    };
+    let anki_mature_rev = |id: &str, card: &str, at: i64, ivl: i64| {
+        json!({"t": "log", "x": {
+            "id": id, "p": P, "card": card, "kind": "review", "rating": 3,
+            "hlc": format!("{at}:0:anki"), "at": at, "ts": "wall", "origin": "anki",
+            "ankiId": at, "rtype": "review", "dur": 5000, "utcOff": 0, "rollover": 4, "alg": "anki",
+            "res": {"queue": "review", "ivl": ivl, "step": 0, "reps": 3, "lapses": 0, "scheduler": "fushi", "dueDay": 20_000}
+        }})
+    };
+
+    let (n1, n2, n3, n4, n5, n6, n7, n8) = (
+        note_id(1),
+        note_id(2),
+        note_id(3),
+        note_id(4),
+        note_id(5),
+        note_id(6),
+        note_id(7),
+        note_id(8),
+    );
+    let (c1, c2, c3, c4, c5, c6, c7, c8) = (
+        card_of(&n1),
+        card_of(&n2),
+        card_of(&n3),
+        card_of(&n4),
+        card_of(&n5),
+        card_of(&n6),
+        card_of(&n7),
+        card_of(&n8),
+    );
+    let deleted_anki_card = "0193a1b2-0000-7000-8000-00000000dead";
+    let now = T0 + 20 * DAY;
+    let today_day = Day {
+        utc_offset_min: 0,
+        rollover_hour: 4,
+    }
+    .index(now);
+
+    let mut events = vec![
+        deck_entity(&deck_a),
+        edit("deck", &deck_a, "name", json!("DeckA")),
+        json!({"t": "entity", "x": {"id": deck_b, "p": P, "k": "deck", "d": {"createdAt": 1}}}),
+        edit("deck", &deck_b, "name", json!("DeckB")),
+        json!({"t": "entity", "x": {"id": nt, "p": P, "k": "notetype", "d": {"createdAt": 1, "ntKind": "standard"}}}),
+        edit(
+            "notetype",
+            nt,
+            "fieldDef/fa",
+            json!({"name": "Front", "ord": 0}),
+        ),
+        edit(
+            "notetype",
+            nt,
+            "tmplDef/t1",
+            json!({"name": "Card 1", "ord": 0, "front": "{{Front}}"}),
+        ),
+    ];
+
+    // (note, deck, language)
+    let specs: [(&str, &str, Option<&str>); 8] = [
+        (&n1, &deck_a, Some("ja")), // 活着的成熟卡
+        (&n2, &deck_a, Some("ja")), // 学熟后删除（稍后还会测恢复）
+        (&n3, &deck_b, Some("en")), // 学熟后从 DeckB 移到 DeckA
+        (&n4, &deck_b, None),       // 未标注语言，学熟后删除
+        (&n5, &deck_b, Some("en")), // 学熟后重置为新卡
+        (&n6, &deck_b, Some("en")), // 学熟后遗忘再撤销 -> 仍成熟
+        (&n7, &deck_a, None),       // 学熟后暂停（仍在库里的成熟卡）
+        (&n8, &deck_b, Some("ja")), // 学熟后搁置（仍在库里的成熟卡）
+    ];
+    for (idx, (nid, dk, lang)) in specs.iter().enumerate() {
+        events.push(note_ent(nid));
+        events.push(edit("note", nid, "f/fa", json!(format!("w{idx}"))));
+        events.push(edit("note", nid, "deck", json!(dk)));
+        if let Some(l) = lang {
+            events.push(edit(
+                "note",
+                nid,
+                "source",
+                json!({"kind": "manual", "sourceLanguage": l}),
+            ));
+        }
+    }
+
+    // 8 张卡各自先学成年轻再学成熟（每张 2 次评分复习；n6 另多一次被撤销的遗忘）。
+    events.extend([
+        rev("l1a", &c1, T0 + DAY, 3, "learn", "review", 3),
+        rev("l1b", &c1, T0 + 2 * DAY, 3, "review", "review", 25),
+        rev("l2a", &c2, T0 + DAY, 3, "learn", "review", 4),
+        rev("l2b", &c2, T0 + 3 * DAY, 3, "review", "review", 30),
+        rev("l3a", &c3, T0 + DAY, 3, "learn", "review", 5),
+        rev("l3b", &c3, T0 + 4 * DAY, 3, "review", "review", 22),
+        rev("l4a", &c4, T0 + DAY, 3, "learn", "review", 4),
+        rev("l4b", &c4, T0 + 5 * DAY, 3, "review", "review", 40),
+        rev("l5a", &c5, T0 + DAY, 3, "learn", "review", 4),
+        rev("l5b", &c5, T0 + 4 * DAY, 3, "review", "review", 28),
+        rev("l6a", &c6, T0 + DAY, 3, "learn", "review", 4),
+        rev("l6b", &c6, T0 + 3 * DAY, 3, "review", "review", 24),
+        rev("l6c", &c6, T0 + 6 * DAY, 1, "review", "relearning", 0),
+        undo_log("l6u", &c6, T0 + 6 * DAY + 1000, "l6c"),
+        rev("l7a", &c7, T0 + DAY, 3, "learn", "review", 4),
+        rev("l7b", &c7, T0 + 6 * DAY, 3, "review", "review", 26),
+        rev("l8a", &c8, T0 + DAY, 3, "learn", "review", 4),
+        rev("l8b", &c8, T0 + 7 * DAY, 3, "review", "review", 23),
+        // 导入自 Anki 的已删卡成熟复习（库里无实体行，纯 extra）。
+        anki_mature_rev("lxa", deleted_anki_card, T0 + 2 * DAY + 500, 35),
+    ]);
+    d.apply(T0 + 7 * DAY, events);
+
+    // 后续状态变更：移牌组、重置、暂停、搁置、删卡。
+    d.apply(
+        T0 + 12 * DAY,
+        vec![
+            edit("card", &c3, "deck", json!(deck_a)),
+            reset_log("l5r", &c5, T0 + 9 * DAY),
+            edit("card", &c7, "suspended", json!(true)),
+            edit("card", &c8, "buried", json!(today_day + 1)),
+            edit("note", &n2, "deleted", json!(T0 + 10 * DAY)),
+            edit("note", &n4, "deleted", json!(T0 + 11 * DAY)),
+        ],
+    );
+
+    let (g4, diff) = imported(&d);
+    assert!(diff.is_empty(), "{diff:?}");
+    let t = Truth::new(&g4);
+    let col = t.binding_of(P).unwrap().unwrap().col;
+
+    let run = |at: i64, range: &str, decks: Option<&[&str]>, lang: Option<&str>| -> Value {
+        let mut req = json!({
+            "now": at, "utcOff": 0, "rollover": 4, "models": [],
+            "range": range, "includeLanguages": true,
+            "windows": {"all": [null, 0]},
+        });
+        if let Some(ds) = decks {
+            req["decks"] = json!(ds);
+        }
+        if let Some(l) = lang {
+            req["sourceLanguage"] = json!(l);
+        }
+        stats_report(&t, col, &req).unwrap()
+    };
+    let mature_vec = |r: &Value| -> Vec<i64> {
+        r["matureAt"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x.as_i64().unwrap())
+            .collect()
+    };
+    let last_mature = |r: &Value| -> i64 { *mature_vec(r).last().unwrap() };
+
+    // 活着的成熟卡共 5 张：
+    //   DeckA: c1(ja), c3(en, 移入), c7("", 暂停) -> 3
+    //   DeckB: c6(en, 遗忘已撤销), c8(ja, 搁置) -> 2
+    // （c2(已删)、c4(已删)、c5(已重置)、deleted_anki(无卡实体) 均不计入成熟卡曲线）
+    let all_month = run(now, "month", None, None);
+    assert_eq!(last_mature(&all_month), 5, "all decks/langs endpoint");
+    // 暂停的 c7 进 cardCounts[5]、搁置的 c8 进 cardCounts[6]，其余 3 张在 cardCounts[4]。
+    assert_eq!(all_month["cardCounts"], json!([1, 0, 0, 0, 3, 1, 1]));
+
+    // 按牌组、按语言（含未标注 ""）与牌组×语言组合，曲线终点全部与当前成熟卡数一致。
+    for (label, decks, lang, expected_mature) in [
+        ("all/all", None, None, 5),
+        ("all/ja", None, Some("ja"), 2),
+        ("all/en", None, Some("en"), 2),
+        ("all/empty", None, Some(""), 1),
+        ("A/all", Some(&[deck_a.as_str()][..]), None, 3),
+        ("B/all", Some(&[deck_b.as_str()][..]), None, 2),
+        ("A/ja", Some(&[deck_a.as_str()][..]), Some("ja"), 1),
+        ("A/en", Some(&[deck_a.as_str()][..]), Some("en"), 1),
+        ("A/empty", Some(&[deck_a.as_str()][..]), Some(""), 1),
+        ("B/ja", Some(&[deck_b.as_str()][..]), Some("ja"), 1),
+        ("B/en", Some(&[deck_b.as_str()][..]), Some("en"), 1),
+        ("B/empty", Some(&[deck_b.as_str()][..]), Some(""), 0),
+    ] {
+        for range in ["month", "threeMonths", "year", "all"] {
+            let r = run(now, range, decks, lang);
+            assert_eq!(
+                last_mature(&r),
+                expected_mature,
+                "scope={label} range={range} matureAt={:?}",
+                mature_vec(&r)
+            );
+        }
+        // 100 天后看「一个月」范围（成熟事件都在范围起点之前）：起始偏移仍精确等于当前成熟卡数。
+        let later = run(now + 100 * DAY, "month", decks, lang);
+        assert_eq!(
+            last_mature(&later),
+            expected_mature,
+            "later scope={label} matureAt={:?}",
+            mature_vec(&later)
+        );
+    }
+
+    // 可加性：每个桶上「全部」= DeckA + DeckB，也 = ja + en + ""。
+    let ma = mature_vec(&run(now, "month", Some(&[deck_a.as_str()]), None));
+    let mb = mature_vec(&run(now, "month", Some(&[deck_b.as_str()]), None));
+    let mall = mature_vec(&all_month);
+    for k in 0..mall.len() {
+        assert_eq!(mall[k], ma[k] + mb[k], "deck additivity at bucket {k}");
+    }
+    let mja = mature_vec(&run(now, "month", None, Some("ja")));
+    let men = mature_vec(&run(now, "month", None, Some("en")));
+    let mempty = mature_vec(&run(now, "month", None, Some("")));
+    for k in 0..mall.len() {
+        assert_eq!(
+            mall[k],
+            mja[k] + men[k] + mempty[k],
+            "language additivity at bucket {k}"
+        );
+    }
+
+    // 已删卡的答题次数统计不受影响：8 张卡 × 2 次有效评分 + deleted_anki 1 次 = 17 次（其中 5 次来自已删卡）。
+    assert_eq!(all_month["windows"]["all"][4], 17);
+    let heatmap_sum: i64 = all_month["countsByDay"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x[1].as_i64().unwrap())
+        .sum();
+    assert_eq!(heatmap_sum, 17);
+    // 按未标注语言 "" 筛选：可见 "" 卡 c7 的 2 次 + 已删卡的 5 次（c2 2 + c4 2 + deleted_anki 1）= 7 次复习照常保留。
+    let empty_lang = run(now, "month", None, Some(""));
+    assert_eq!(empty_lang["windows"]["all"][4], 7);
+    assert_eq!(last_mature(&empty_lang), 1);
+
+    // 原始投影 stats_rows 仍保留已删卡的成熟事件（用于投影回归测试与删除恢复）。
+    let raw = stats_rows(
+        &t,
+        col,
+        &json!({"now": now, "utcOff": 0, "rollover": 4, "models": []}),
+    )
+    .unwrap();
+    let raw_mat_cards: HashSet<&str> = raw["maturity"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x[0].as_str().unwrap())
+        .collect();
+    assert!(raw_mat_cards.contains(deleted_anki_card));
+
+    // 恢复已删除的 n2（DeckA / ja）：成熟卡曲线终点随之从 5 回到 6，DeckA/ja 从 1 回到 2。
+    d.apply(
+        T0 + 15 * DAY,
+        vec![edit("note", &n2, "deleted", Value::Null)],
+    );
+    let (g4_restored, diff2) = imported(&d);
+    assert!(diff2.is_empty(), "{diff2:?}");
+    let t2 = Truth::new(&g4_restored);
+    let col2 = t2.binding_of(P).unwrap().unwrap().col;
+    let restored_all = stats_report(
+        &t2,
+        col2,
+        &json!({"now": now, "utcOff": 0, "rollover": 4, "models": [], "range": "month"}),
+    )
+    .unwrap();
+    assert_eq!(last_mature(&restored_all), 6);
+    let restored_ja = stats_report(
+        &t2,
+        col2,
+        &json!({
+            "now": now, "utcOff": 0, "rollover": 4, "models": [],
+            "range": "month", "decks": [deck_a], "sourceLanguage": "ja"
+        }),
+    )
+    .unwrap();
+    assert_eq!(last_mature(&restored_ja), 2);
+}
+
+/// 已删卡只有成熟变化行（无评分复习）时，既不污染成熟曲线，也不把 `""` 混进 `sourceLanguages`；
+/// 有评分复习的已删卡仍保留答题次数并让 `""` 出现在 `sourceLanguages`，但成熟变化照样排除。
+#[test]
+fn deleted_maturity_only_card_does_not_leak_empty_language_or_mature_curve() {
+    let now = jst(2026, 10, 15, 21);
+    let ctx = Ctx::parse(&json!({"now": now, "utcOff": 540, "rollover": 4, "models": []})).unwrap();
+    let card_ja = Card {
+        id: "c_ja".into(),
+        note: "n_ja".into(),
+        deck: "d".into(),
+        queue: "review".into(),
+        days: 30,
+        suspended: false,
+        buried_until: None,
+        fushi: true,
+        due_day: None,
+        due_at: None,
+        stab: None,
+        diff: None,
+        last: None,
+        lapses: 0,
+        reps: 1,
+        added_at: now - 10 * DAY_MS,
+        last_log: None,
+        src: None,
+        language: "ja".into(),
+    };
+
+    // 场景 1：已删卡（下标 1）只有成熟变化（rating = None，例如 importAnchor / manual）。
+    let snap_mat_only = Snapshot {
+        profile: "p".into(),
+        key: String::new(),
+        gen: 0,
+        cards: vec![card_ja.clone()],
+        extra: vec!["deleted_anchor".into()],
+        reviews: vec![
+            Rev {
+                card: 0,
+                at: now - 5 * DAY_MS,
+                off: 540,
+                rating: Some(3),
+                kind: K_YOUNG,
+                dur: 3000,
+                prev_due: None,
+                maturity: 1,
+            },
+            Rev {
+                card: 1,
+                at: now - 4 * DAY_MS,
+                off: 540,
+                rating: None,
+                kind: 0,
+                dur: 0,
+                prev_due: None,
+                maturity: 1,
+            },
+        ],
+        sources: Vec::new(),
+    };
+    let r1 = report(
+        &snap_mat_only,
+        &ctx,
+        &json!({"range": "month", "includeLanguages": true, "windows": {"all": [null, 0]}}),
+    );
+    assert_eq!(r1["matureAt"].as_array().unwrap().last().unwrap(), 1);
+    assert_eq!(r1["sourceLanguages"], json!(["ja"]));
+    assert_eq!(r1["windows"]["all"][4], 1);
+
+    // 场景 2：已删卡既有评分复习又有成熟变化。
+    let mut snap_with_rev = snap_mat_only;
+    snap_with_rev.reviews[1].rating = Some(3);
+    snap_with_rev.reviews[1].kind = K_YOUNG;
+    snap_with_rev.reviews[1].dur = 5000;
+    let r2 = report(
+        &snap_with_rev,
+        &ctx,
+        &json!({"range": "month", "includeLanguages": true, "windows": {"all": [null, 0]}}),
+    );
+    assert_eq!(r2["matureAt"].as_array().unwrap().last().unwrap(), 1);
+    assert_eq!(r2["sourceLanguages"], json!(["", "ja"]));
+    assert_eq!(r2["windows"]["all"][4], 2);
+    let r2_empty = report(
+        &snap_with_rev,
+        &ctx,
+        &json!({"range": "month", "sourceLanguage": "", "windows": {"all": [null, 0]}}),
+    );
+    assert_eq!(r2_empty["matureAt"].as_array().unwrap().last().unwrap(), 0);
+    assert_eq!(r2_empty["windows"]["all"][4], 1);
+}
+
+/// 即使调用方绕过 View::build 直接构造含 extra 卡下标的 View，`aggregate` 也只计仍在库里的可见卡的成熟变化。
+#[test]
+fn aggregate_ignores_extra_maturity_events_even_when_called_directly() {
+    let now = jst(2026, 10, 15, 21);
+    let today = JST.index(now);
+    let cards = [C {
+        id: "live",
+        note: "n1",
+        deck: "d",
+        state: Some(State::Mature),
+        days: 30,
+        ..C::default()
+    }];
+    let (mut s, v) = fixture(
+        now,
+        &cards,
+        &[
+            (0, today - 5, 3, K_YOUNG, 10, 3000, false),
+            (1, today - 4, 3, K_YOUNG, 10, 4000, false),
+        ],
+        &[(0, today - 5, 1), (1, today - 4, 1)],
+        Vec::new(),
+    );
+    s.extra.push("gone".into());
+    let r = agg(
+        &s,
+        &v,
+        json!({"range": "month", "windows": {"all": [null, 0]}}),
+    );
+    assert_eq!(r["matureAt"].as_array().unwrap().last().unwrap(), 1);
+    assert_eq!(r["windows"]["all"][4], 2);
 }

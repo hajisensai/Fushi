@@ -349,7 +349,18 @@ void main() {
       await expectLater(() => post('al-2'), _status(400));
       await expectLater(() => post('nope'), _status(404));
       scraper.dlsiteFails = true;
-      await expectLater(() => post('al-1'), _status(409));
+      await expectLater(
+        () => post('al-1'),
+        throwsA(
+          isA<CtlFailure>()
+              .having((CtlFailure f) => f.status, 'status', 409)
+              .having(
+                (CtlFailure f) => f.message,
+                'message',
+                'DLsite 请求失败，稍后再试：network error: offline',
+              ),
+        ),
+      );
     });
 
     test('整库识别后台跑：重复启动 409、进度可查、取消后停在 cancelled', () async {

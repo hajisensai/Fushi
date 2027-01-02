@@ -39,6 +39,32 @@ enum HoverLookupModifier {
     };
   }
 
+  /// [key] 是否就是本查词修饰键本身（左 / 右键均算）。
+  bool matchesLogicalKey(LogicalKeyboardKey key) => switch (this) {
+    HoverLookupModifier.shift =>
+      key == LogicalKeyboardKey.shiftLeft ||
+          key == LogicalKeyboardKey.shiftRight,
+    HoverLookupModifier.ctrl =>
+      key == LogicalKeyboardKey.controlLeft ||
+          key == LogicalKeyboardKey.controlRight,
+    HoverLookupModifier.alt =>
+      key == LogicalKeyboardKey.altLeft || key == LogicalKeyboardKey.altRight,
+  };
+
+  /// 本次按键是否是「纯粹按下本查词修饰键」的首次按下沿：
+  /// - 仅认 [KeyDownEvent]（自动排除长按产生的 [KeyRepeatEvent] 与 [KeyUpEvent]）；
+  /// - 排除其它修饰键同时按下的组合键（如 Ctrl+Shift+P 里顺手按到 Shift 不算查词）。
+  bool isPurePressEvent(KeyEvent event, [HardwareKeyboard? keyboard]) {
+    if (event is! KeyDownEvent) return false;
+    if (!matchesLogicalKey(event.logicalKey)) return false;
+    final HardwareKeyboard kb = keyboard ?? HardwareKeyboard.instance;
+    if (this != HoverLookupModifier.shift && kb.isShiftPressed) return false;
+    if (this != HoverLookupModifier.ctrl && kb.isControlPressed) return false;
+    if (this != HoverLookupModifier.alt && kb.isAltPressed) return false;
+    if (kb.isMetaPressed) return false;
+    return true;
+  }
+
   static HoverLookupModifier fromStorage(Object? raw) {
     for (final HoverLookupModifier m in values) {
       if (m.storageKey == raw) return m;

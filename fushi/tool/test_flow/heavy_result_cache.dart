@@ -32,6 +32,7 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 
+import 'git_changed_paths.dart';
 import 'heavy_budget.dart';
 import 'heavy_exit_codes.dart';
 
@@ -188,6 +189,16 @@ bool heavyResultCacheable({
   return true;
 }
 
+/// Whether a test run of [argv] reads the asset bundle `flutter test` makes
+/// before it starts: all but `dart test`, which has none.
+bool heavyReadsAssetBundle(List<String> argv) =>
+    !(argv.length > 1 &&
+        argv[1] == 'test' &&
+        RegExp(
+          r'(?:^|[\\/])dart(?:\.exe|\.bat)?$',
+          caseSensitive: false,
+        ).hasMatch(argv.first));
+
 /// The cache key of [argv] run from [cwdInCheckout] (relative, `/`-separated,
 /// '' for the root) on the working tree [tree] with the project variables
 /// [environment] (only [heavyResultKeyEnvironment] of it counts).
@@ -201,7 +212,10 @@ String heavyResultKey({
     // 3 (2026-11-30): from then on a run here first makes the prebuilt
     // native libraries match the source (host_native_libs.dart); a green of
     // v2 may have come from an older library and is not reused.
-    'v': 3,
+    // 4 (2027-01-02): green test runs are verified against on-disk / captured
+    // build/unit_test_assets manifests; a v3 entry may have come from a stale
+    // AssetManifest.bin left behind after deleting an asset.
+    'v': 4,
     'tree': tree,
     'cwd': cwdInCheckout,
     'argv': argv,
@@ -443,14 +457,19 @@ Future<String?> heavyWorkingTree(
 }) async {
   File? copy;
   try {
-    final ProcessResult where = await Process.run('git', <String>[
-      '-C',
-      checkout,
-      'rev-parse',
-      '--path-format=absolute',
-      '--git-path',
-      'index',
-    ]);
+    final ProcessResult where = await Process.run(
+      'git',
+      <String>[
+        '-C',
+        checkout,
+        'rev-parse',
+        '--path-format=absolute',
+        '--git-path',
+        'index',
+      ],
+      stdoutEncoding: utf8,
+      stderrEncoding: utf8,
+    );
     if (where.exitCode != 0) return null;
     final File index = File((where.stdout as String).trim());
     scratch.createSync(recursive: true);
@@ -473,20 +492,21 @@ Future<String?> heavyWorkingTree(
       // Never wait on / take the checkout's own index lock.
       'GIT_OPTIONAL_LOCKS': '0',
     };
-    final ProcessResult add = await Process.run('git', <String>[
-      '-C',
-      checkout,
-      'add',
-      '-A',
-      '--',
-      '.',
-    ], environment: env);
+    final ProcessResult add = await Process.run(
+      'git',
+      <String>['-C', checkout, 'add', '-A', '--', '.'],
+      environment: env,
+      stdoutEncoding: utf8,
+      stderrEncoding: utf8,
+    );
     if (add.exitCode != 0) return null;
-    final ProcessResult tree = await Process.run('git', <String>[
-      '-C',
-      checkout,
-      'write-tree',
-    ], environment: env);
+    final ProcessResult tree = await Process.run(
+      'git',
+      <String>['-C', checkout, 'write-tree'],
+      environment: env,
+      stdoutEncoding: utf8,
+      stderrEncoding: utf8,
+    );
     if (tree.exitCode != 0) return null;
     final String sha = (tree.stdout as String).trim();
     return RegExp(r'^[0-9a-f]{40,64}$').hasMatch(sha) ? sha : null;
@@ -509,22 +529,7 @@ Future<List<String>> heavyChangedFiles(
   String after,
 ) async {
   try {
-    final ProcessResult r = await Process.run('git', <String>[
-      '-C',
-      checkout,
-      'diff-tree',
-      '--no-commit-id',
-      '--name-only',
-      '-r',
-      '-z',
-      before,
-      after,
-    ], stdoutEncoding: utf8);
-    if (r.exitCode != 0) return const <String>[];
-    return <String>[
-      for (final String p in '${r.stdout}'.split('\x00'))
-        if (p.isNotEmpty) p,
-    ]..sort();
+    return (await gitChangedPathsSince(checkout, before, after))..sort();
   } on Object {
     return const <String>[];
   }

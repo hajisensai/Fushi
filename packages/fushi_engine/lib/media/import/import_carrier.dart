@@ -232,12 +232,18 @@ class ImportCarrierResolver {
     required this.isDirectory,
     this.isImageArchive,
     this.probeImageArchive,
-    required this.directoryHasPageImages,
+    this.directoryHasPageImages,
+    this.probeDirectoryHasPageImages,
     required this.directoryCarrierFileCount,
     required this.directoryMokuroFileCount,
   }) : assert(
          isImageArchive != null || probeImageArchive != null,
          'ImportCarrierResolver needs a sync or an async image-archive probe',
+       ),
+       assert(
+         directoryHasPageImages != null || probeDirectoryHasPageImages != null,
+         'ImportCarrierResolver needs a sync or an async directory '
+         'page-image probe',
        );
 
   final bool Function(String path) isDirectory;
@@ -249,7 +255,14 @@ class ImportCarrierResolver {
   /// 异步开包判据（生产上跑在后台 isolate，见 `looksLikeImageArchiveInBackground`），
   /// 供 [resolveAsync]。没给时 [resolveAsync] 退回同步判据。
   final Future<bool> Function(String path)? probeImageArchive;
-  final bool Function(String path) directoryHasPageImages;
+
+  /// 同步目录页图判据，供 [resolve]。只给了 [probeDirectoryHasPageImages] 的
+  /// resolver 不能调 [resolve]（避免在 UI isolate 上同步递归列目录）。
+  final bool Function(String path)? directoryHasPageImages;
+
+  /// 异步目录页图判据（生产上跑在后台 isolate，见 `MangaModule.directoryHasPageImages`），
+  /// 供 [resolveAsync]。没给时 [resolveAsync] 退回同步判据。
+  final Future<bool> Function(String path)? probeDirectoryHasPageImages;
   final int Function(String path) directoryCarrierFileCount;
   final int Function(String path) directoryMokuroFileCount;
 
@@ -288,24 +301,25 @@ class ImportCarrierResolver {
     final ImportCarrier? cached = _cachedCarrier;
     if (cached != null && _cachedKey == key) return cached;
     final bool Function(String path)? probe = isImageArchive;
-    if (probe == null) {
+    final bool Function(String path)? dirProbe = directoryHasPageImages;
+    if (probe == null || dirProbe == null) {
       throw StateError(
-        'ImportCarrierResolver.resolve needs a sync isImageArchive; '
-        'use resolveAsync',
+        'ImportCarrierResolver.resolve needs sync isImageArchive and '
+        'directoryHasPageImages; use resolveAsync',
       );
     }
-    final ImportCarrier carrier = _classify(path, probe);
+    final ImportCarrier carrier = _classify(path, probe, dirProbe);
     _cachedKey = key;
     _cachedCarrier = carrier;
     return carrier;
   }
 
   /// [resolve] 的异步版：`.zip` / `.epub` 的开包判定交给 [probeImageArchive]
-  /// （后台 isolate），UI isolate 只做 stat 与按扩展名的分派（manga-3：选中一本
-  /// 几百 MB 的文字 EPUB，界面不再停住）。
+  /// （后台 isolate），目录页图递归扫描交给 [probeDirectoryHasPageImages]
+  /// （后台 isolate），UI isolate 只做 stat 与按扩展名的分派（manga-3 / Issue #6307）。
   ///
   /// 与 [resolve] 共用同一份记忆（键 = 路径 + 内容指纹）；同一个键的判定还在跑时
-  /// 再问，拿到的是同一个 Future，不另开一次包。
+  /// 再问，拿到的是同一个 Future，不另开一次包或重复扫目录。
   Future<ImportCarrier> resolveAsync(String path) async {
     final String key = _memoKey(path);
     final ImportCarrier? cached = _cachedCarrier;
@@ -329,9 +343,32 @@ class ImportCarrierResolver {
   }
 
   Future<ImportCarrier> _classifyAsync(String path) async {
-    final bool needsProbe =
-        _ambiguousArchiveExtensions.contains(p.extension(path).toLowerCase()) &&
-        !isDirectory(path);
+    final bool dir = isDirectory(path);
+    if (dir) {
+      final int mokuroCount = directoryMokuroFileCount(path);
+      final bool hasPageImages;
+      if (mokuroCount > 0) {
+        hasPageImages = false;
+      } else {
+        final Future<bool> Function(String path)? asyncDirProbe =
+            probeDirectoryHasPageImages;
+        final bool Function(String path)? syncDirProbe = directoryHasPageImages;
+        hasPageImages = asyncDirProbe != null
+            ? await asyncDirProbe(path)
+            : syncDirProbe!(path);
+      }
+      return classifyImportCarrier(
+        path,
+        isDirectory: (String _) => true,
+        isImageArchive: (String _) => false,
+        directoryHasPageImages: (String _) => hasPageImages,
+        directoryCarrierFileCount: directoryCarrierFileCount,
+        directoryMokuroFileCount: (String _) => mokuroCount,
+      );
+    }
+    final bool needsProbe = _ambiguousArchiveExtensions.contains(
+      p.extension(path).toLowerCase(),
+    );
     final Future<bool> Function(String path)? asyncProbe = probeImageArchive;
     final bool Function(String path)? syncProbe = isImageArchive;
     final bool imageArchive =
@@ -339,17 +376,18 @@ class ImportCarrierResolver {
         (asyncProbe != null ? await asyncProbe(path) : syncProbe!(path));
     // 判据本身仍是 [classifyImportCarrier]：开包的答案先在后台算好，再当常量谓词
     // 喂回去（它只会对二义扩展名问）。
-    return _classify(path, (String _) => imageArchive);
+    return _classify(path, (String _) => imageArchive, (String _) => false);
   }
 
   ImportCarrier _classify(
     String path,
     bool Function(String path) imageArchive,
+    bool Function(String path) hasPageImages,
   ) => classifyImportCarrier(
     path,
     isDirectory: isDirectory,
     isImageArchive: imageArchive,
-    directoryHasPageImages: directoryHasPageImages,
+    directoryHasPageImages: hasPageImages,
     directoryCarrierFileCount: directoryCarrierFileCount,
     directoryMokuroFileCount: directoryMokuroFileCount,
   );

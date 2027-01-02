@@ -6,12 +6,14 @@ import 'package:flutter/gestures.dart'
 import 'package:flutter/services.dart' hide ModifierKey;
 import 'package:fushi/src/focus/webview_key_bridge.dart'
     show hostOwnsWebViewPointerInput;
+import 'package:fushi/src/lookup/hover_lookup_modifier.dart'
+    show HoverLookupModifier;
 import 'package:fushi/src/media/manga/manga_reading_mode.dart';
 import 'package:fushi/src/media/manga/reader/manga_held_turn_gate.dart';
 import 'package:fushi/src/media/manga/reader/manga_volume_key_paging_controller.dart';
 import 'package:fushi/src/media/manga/reader/page/manga_reader_input.dart';
 import 'package:fushi/src/shortcuts/gamepad_service.dart'
-    show resolveSurfaceGamepadButton;
+    show focusedEditableText, resolveSurfaceGamepadButton;
 import 'package:fushi/src/shortcuts/input_binding.dart'
     show
         GamepadButton,
@@ -113,6 +115,13 @@ abstract interface class MangaReaderInputHost {
 
   /// 翻一页：长条模式跳页锚点，分页模式走翻页队列。
   void inputHostTurn({required bool forward});
+
+  /// 当前配置的悬停查词修饰键（Shift / Ctrl / Alt）。
+  HoverLookupModifier get inputHostHoverLookupModifier;
+
+  /// Issue #6274：静止光标上按下查词修饰键时，宿主侧触发就地查词（macOS / barrier 走
+  /// 宿主缓存坐标，其余平台调页内 `window.__mangaTriggerHoverLookup()`）。
+  void inputHostTriggerHoverLookup();
 }
 
 /// 漫画阅读器的输入解析与分派：键盘、手柄、鼠标（Flutter 指针腿与 WebView 鼠标桥）、
@@ -253,6 +262,12 @@ final class MangaReaderInputController {
   /// - 查词弹窗显示时，左右键关闭弹窗并翻页，Escape 只关闭弹窗；避免原生词典
   ///   WebView 持焦后把翻页键吞掉或让 Escape 落到外层退书。
   KeyEventResult handleKey(FocusNode node, KeyEvent event) {
+    // Issue #6274（对齐小说与视频页 BUG-880）：按下查词修饰键瞬间在最后指针位置就地
+    // 查词，不消费按键，避免影响任何修饰键组合快捷键；输入框聚焦时放行。
+    if (_host.inputHostHoverLookupModifier.isPurePressEvent(event) &&
+        focusedEditableText() == null) {
+      _host.inputHostTriggerHoverLookup();
+    }
     // 长按连发的放行判据与 WebView 持焦那条键桥（mangaNavigationKeyBridgeScript
     // 回传 e.repeat）共用 [_heldInputVerdict]，两条输入路径手感一致。
     final bool repeat = event is KeyRepeatEvent;

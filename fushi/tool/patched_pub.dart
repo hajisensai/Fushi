@@ -1200,12 +1200,12 @@ Future<TarTree> gitTree(PatchedPubEnv env, GitTarget t) async {
     '${env.pubCache}/git/cache',
     '${t.link}-',
   )) {
-    final ProcessResult r = Process.runSync('git', <String>[
-      '--git-dir=${bare.path}',
-      'archive',
-      '--format=tar',
-      t.sha,
-    ], stdoutEncoding: null);
+    final ProcessResult r = Process.runSync(
+      'git',
+      <String>['--git-dir=${bare.path}', 'archive', '--format=tar', t.sha],
+      stdoutEncoding: null,
+      stderrEncoding: utf8,
+    );
     if (r.exitCode == 0) {
       return readTar(Uint8List.fromList(r.stdout as List<int>));
     }
@@ -1214,10 +1214,12 @@ Future<TarTree> gitTree(PatchedPubEnv env, GitTarget t) async {
   final Directory tmp = owned.dir;
   try {
     void git(List<String> args) {
-      final ProcessResult r = Process.runSync('git', <String>[
-        '--git-dir=${tmp.path}',
-        ...args,
-      ]);
+      final ProcessResult r = Process.runSync(
+        'git',
+        <String>['--git-dir=${tmp.path}', ...args],
+        stdoutEncoding: utf8,
+        stderrEncoding: utf8,
+      );
       if (r.exitCode != 0) {
         throw PatchedPubException('git ${args.join(' ')}: ${r.stderr}'.trim());
       }
@@ -1237,12 +1239,12 @@ Future<TarTree> gitTree(PatchedPubEnv env, GitTarget t) async {
       t.url,
       t.sha,
     ]);
-    final ProcessResult r = Process.runSync('git', <String>[
-      '--git-dir=${tmp.path}',
-      'archive',
-      '--format=tar',
-      t.sha,
-    ], stdoutEncoding: null);
+    final ProcessResult r = Process.runSync(
+      'git',
+      <String>['--git-dir=${tmp.path}', 'archive', '--format=tar', t.sha],
+      stdoutEncoding: null,
+      stderrEncoding: utf8,
+    );
     if (r.exitCode != 0) {
       throw PatchedPubException('git archive ${t.sha}: ${r.stderr}');
     }
@@ -1554,33 +1556,33 @@ int _healGitCheckouts(PatchedPubEnv env) {
         !File('$dir/.git').existsSync()) {
       continue;
     }
-    final ProcessResult st = Process.runSync('git', <String>[
-      '-C',
-      dir,
-      '-c',
-      'safe.directory=*',
-      'status',
-      '--porcelain',
-      '--untracked-files=all',
-    ]);
+    final ProcessResult st = Process.runSync(
+      'git',
+      <String>[
+        '-C',
+        dir,
+        '-c',
+        'safe.directory=*',
+        'status',
+        '--porcelain',
+        '--untracked-files=all',
+      ],
+      stdoutEncoding: utf8,
+      stderrEncoding: utf8,
+    );
     if (st.exitCode != 0 || (st.stdout as String).trim().isEmpty) continue;
-    Process.runSync('git', <String>[
-      '-C',
-      dir,
-      '-c',
-      'safe.directory=*',
-      'checkout',
-      '--',
-      '.',
-    ]);
-    Process.runSync('git', <String>[
-      '-C',
-      dir,
-      '-c',
-      'safe.directory=*',
-      'clean',
-      '-fdq',
-    ]);
+    Process.runSync(
+      'git',
+      <String>['-C', dir, '-c', 'safe.directory=*', 'checkout', '--', '.'],
+      stdoutEncoding: utf8,
+      stderrEncoding: utf8,
+    );
+    Process.runSync(
+      'git',
+      <String>['-C', dir, '-c', 'safe.directory=*', 'clean', '-fdq'],
+      stdoutEncoding: utf8,
+      stderrEncoding: utf8,
+    );
     restored++;
     env.log(
       'patched_pub: restored pub cache git checkout ${_baseName(Directory(dir))}',

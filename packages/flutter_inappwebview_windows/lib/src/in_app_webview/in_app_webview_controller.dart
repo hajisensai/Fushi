@@ -14,6 +14,7 @@ import '../web_message/main.dart';
 
 import '../in_app_browser/in_app_browser.dart';
 import '../web_storage/web_storage.dart';
+import '../webview_environment/webview_environment.dart';
 
 import 'headless_in_app_webview.dart';
 import 'windows_web_resource_request.dart';
@@ -2742,9 +2743,15 @@ class WindowsInAppWebViewController extends PlatformInAppWebViewController
   }
 
   @override
-  Future<void> clearAllCache({bool includeDiskFiles = true}) async {
+  Future<void> clearAllCache({
+    bool includeDiskFiles = true,
+    WindowsWebViewEnvironment? webViewEnvironment,
+  }) async {
     Map<String, dynamic> args = <String, dynamic>{};
     args.putIfAbsent('includeDiskFiles', () => includeDiskFiles);
+    if (webViewEnvironment != null) {
+      args.putIfAbsent('webViewEnvironmentId', () => webViewEnvironment.id);
+    }
     await _staticChannel.invokeMethod('clearAllCache', args);
   }
 

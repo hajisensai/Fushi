@@ -12,6 +12,9 @@ import 'dart:convert';
 import 'package:fushi_engine/media/metadata/books/book_catalog.dart';
 import 'package:fushi_engine/media/metadata/books/ndl_search.dart';
 
+/// 报错里写的源名。
+const String _kSource = 'openBD';
+
 /// openBD 客户端。
 class OpenBdClient {
   OpenBdClient(this._http);
@@ -27,10 +30,12 @@ class OpenBdClient {
         'isbn': normalized,
       }),
       headers: const <String, String>{'Accept': 'application/json'},
+      source: _kSource,
     );
     if (!res.isOk) {
       throw BookCatalogException(
-        'openBD HTTP ${res.statusCode}',
+        'HTTP ${res.statusCode}',
+        source: _kSource,
         statusCode: res.statusCode,
       );
     }
@@ -45,10 +50,16 @@ BookCatalogRecord? parseOpenBdResponse(String body) {
   try {
     decoded = jsonDecode(body);
   } on FormatException catch (e) {
-    throw BookCatalogException('openBD malformed JSON: ${e.message}');
+    throw BookCatalogException(
+      'malformed JSON: ${e.message}',
+      source: _kSource,
+    );
   }
   if (decoded is! List<Object?>) {
-    throw const BookCatalogException('openBD response is not an array');
+    throw const BookCatalogException(
+      'response is not an array',
+      source: _kSource,
+    );
   }
   for (final Object? entry in decoded) {
     if (entry is! Map<String, Object?>) continue;

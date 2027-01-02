@@ -33,7 +33,7 @@ class LibraryChromeSpec<T extends Object> {
     this.selectedIsCurrent = true,
     this.soloTitle,
     this.import,
-    this.swipe,
+    this.swipeSelected,
     this.swipeCoversSubNavigation = false,
     this.navigationKey,
     this.iconOf,
@@ -76,8 +76,17 @@ class LibraryChromeSpec<T extends Object> {
   /// 当前视图自己的工具栏状态（显隐 / 折叠进度）。
   final FushiFloatingChromeController chrome;
 
-  /// 触屏横滑切相邻分区；null = 不支持。
-  final LibraryChromeSwipe<T>? swipe;
+  /// 横滑的真实起点。诊断页等可能与高亮的页签不同，null 表示禁用横滑。
+  final T? swipeSelected;
+
+  /// 先按一级组序，再按组内可见页签的用户顺序。导入不是页签，只能从它滑回。
+  List<T> swipeSections(
+    List<LibrarySectionTab<T>> Function(LibraryChromeGroup<T> group) ordered,
+  ) => <T>[
+    for (final LibraryChromeGroup<T> group in groups)
+      for (final LibrarySectionTab<T> tab in ordered(group)) tab.value,
+    if (import?.selected == true) ?swipeSelected,
+  ];
 
   /// M3E：横滑区域是否包住二级页签行（视频库包住，书架 / 漫画只包内容）。
   /// 只为保持 M3E 行为逐像素不变；Apple 外壳忽略。
@@ -174,13 +183,4 @@ class LibraryChromeImport {
 
   /// 导入是一组零散动作（音乐）时弹菜单的锚点。
   final GlobalKey? anchorKey;
-}
-
-/// 横滑切分区的序（与页签视觉序同一份真相）。
-@immutable
-class LibraryChromeSwipe<T extends Object> {
-  const LibraryChromeSwipe({required this.sections});
-
-  /// 按视觉序排列的分区值；当前分区不在其中时不响应。
-  final List<T> sections;
 }

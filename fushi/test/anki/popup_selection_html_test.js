@@ -359,7 +359,28 @@ function buildScreen() {
   assert.equal(state.html, '', 'clearSelectionSnapshot clears the html snapshot too');
 }
 
-// ⑥ 源级：buildMinePayload 只在纯文本就是这次快照时带上 HTML，并把它作为 wire 键上报。
+// ⑥ 选区包含表格或表内裸 thead/tbody：补齐外层 <table>、横向滚动容器与单元格样式（Issue #6284）。
+{
+  const thead = h('thead', {}, h('tr', {}, h('th', {}, '形'), h('th', {}, '語尾'), h('th', {}, '用例')));
+  const tbody = h('tbody', {}, h('tr', {}, h('td', {}, '未然'), h('td', {}, 'か'), h('td', {}, '書かない')));
+  const table = h('table', { class: 'gloss-sc-table' }, thead, tbody);
+  const dictWrapper = h('div', { 'data-dictionary': '大辞林' }, h('div', { class: 'gloss-sc-table-container' }, table));
+  h('div', { class: 'glossary-group' }, dictWrapper);
+
+  // 选区跨单元格落在 <table> 内：cloneContents() 只交出裸 thead + tbody。
+  const html = api.snapshotSelectionHtml(fakeSelection([fakeRange(table, [thead, tbody])], '形語尾用例'));
+  assert.ok(html.includes('<table class="gloss-sc-table" style="max-width:100%;box-sizing:border-box;">'),
+    `orphan thead/tbody selection must be wrapped back into its own <table> shell:\n${html}`);
+  assert.ok(html.includes('overflow-x:auto') && html.includes('max-width:100%'),
+    `selection table must carry the horizontal scroll container:\n${html}`);
+  assert.ok(html.includes('<td style="box-sizing:border-box;overflow-wrap:break-word;">'),
+    `selection cells must carry only the wrapping guard inline:\n${html}`);
+  // 弹窗默认外观走低特异性样式表，不内联（内联会压过词典自己的 CSS）。
+  assert.ok(/<style>[^<]*\.fushi-popup-selection \.gloss-sc-td \{[^<]*border-style:solid/.test(html),
+    `popup table look must come from the default stylesheet:\n${html}`);
+}
+
+// ⑦ 源级：buildMinePayload 只在纯文本就是这次快照时带上 HTML，并把它作为 wire 键上报。
 {
   const build = String(api.buildMinePayload);
   const freeze = String(api.freezeMineInputs);

@@ -26,8 +26,17 @@ void main() {
 
   late final String body = read('windows/runner/floating_lyric_window.cpp');
   late final String bodyHeader = read('windows/runner/floating_lyric_window.h');
+  late final String toolbar = read('windows/runner/hook_toolbar_window.cpp');
+  late final String toolbarHeader = read(
+    'windows/runner/hook_toolbar_window.h',
+  );
   late final String card = read('windows/runner/global_lookup_window.cpp');
+  late final String shadow = read('windows/runner/global_lookup_shadow.cpp');
+  late final String shadowHeader = read(
+    'windows/runner/global_lookup_shadow.h',
+  );
   late final String wiring = read('windows/runner/flutter_window.cpp');
+  late final String zPolicy = read('windows/runner/overlay_z_order_policy.h');
 
   test('正文窗有周期性置顶重申，且真的挂在定时器上', () {
     expect(
@@ -102,8 +111,17 @@ void main() {
       body,
       'void FloatingLyricWindow::ReassertTopmost()',
     );
+    final String resolveBlock = methodBody(
+      body,
+      'HWND FloatingLyricWindow::ResolveTopmostCeiling() const',
+    );
     expect(
-      bodyBlock.contains('topmost_ceiling_'),
+      resolveBlock.contains('topmost_ceiling_'),
+      isTrue,
+      reason: 'BUG-2365：天花板解析必须读 topmost_ceiling_',
+    );
+    expect(
+      bodyBlock.contains('ResolveTopmostCeiling()'),
       isTrue,
       reason: 'BUG-2365：重申时必须查天花板',
     );
@@ -113,11 +131,117 @@ void main() {
       isTrue,
       reason: '有可见查词卡时正文窗必须插在卡片之下，而不是 HWND_TOPMOST',
     );
-    // 抬完正文窗必须把逃生工具条重新顶上去，否则 BUG-951 的唯一出路被自己的正文盖住。
+    // 先把工具条同步到天花板下方，再把正文插到工具条下方（消除同一 tick 内的互换）。
+    final int syncIdx = bodyBlock.indexOf('SyncPassThroughToolbar();');
+    final int bodyPosIdx = bodyBlock.indexOf('SetWindowPos(hwnd_, ceiling,');
+    expect(syncIdx, greaterThanOrEqualTo(0), reason: 'BUG-951：重申时必须同步逃生工具条');
     expect(
-      bodyBlock.contains('SyncPassThroughToolbar();'),
+      syncIdx,
+      lessThan(bodyPosIdx),
+      reason: '#6283：先同步工具条到 ceiling 下，再把正文插到工具条下，避免瞬态互换',
+    );
+    expect(
+      bodyBlock.contains('pass_through_toolbar_.WindowHandle()'),
       isTrue,
-      reason: 'BUG-951：重申后必须把逃生工具条重新顶到正文之上',
+      reason: '#6283：工具条可见时正文窗应插在工具条正下方',
+    );
+  });
+
+  test('独立工具条也必须让位给查词卡及其投影，不得互抢 HWND_TOPMOST（#6283）', () {
+    expect(
+      zPolicy.contains('ToolbarInsertAfter('),
+      isTrue,
+      reason: 'Z 序让位策略必须收口在单一纯函数头里',
+    );
+    expect(
+      toolbarHeader.contains('HWND topmost_ceiling'),
+      isTrue,
+      reason: 'HookToolbarWindow::Show/Sync 必须接收天花板句柄',
+    );
+    final String toolbarShow = methodBody(
+      toolbar,
+      'bool HookToolbarWindow::Show(',
+    );
+    final String toolbarSync = methodBody(
+      toolbar,
+      'void HookToolbarWindow::Sync(',
+    );
+    expect(
+      toolbarShow.contains('ToolbarInsertAfter('),
+      isTrue,
+      reason: 'Show 不得无条件把工具条顶到 HWND_TOPMOST 盖住已打开的查词卡',
+    );
+    expect(
+      toolbarShow.contains('SetWindowPos(hwnd_, HWND_TOPMOST,'),
+      isFalse,
+      reason: 'Show 不得绕过天花板硬写 HWND_TOPMOST',
+    );
+    expect(
+      toolbarSync.contains('ToolbarInsertAfter('),
+      isTrue,
+      reason: 'Sync 不得无条件把工具条顶到 HWND_TOPMOST 与查词卡 800ms 守卫互闪',
+    );
+    expect(
+      toolbarSync.contains('SetWindowPos(hwnd_, HWND_TOPMOST,'),
+      isFalse,
+      reason: 'Sync 不得绕过天花板硬写 HWND_TOPMOST',
+    );
+    final String applyBlock = methodBody(
+      body,
+      'bool FloatingLyricWindow::ApplyToolbarVisibility()',
+    );
+    final String syncBlock = methodBody(
+      body,
+      'void FloatingLyricWindow::SyncPassThroughToolbar()',
+    );
+    expect(
+      applyBlock.contains('ResolveTopmostCeiling()'),
+      isTrue,
+      reason: 'ApplyToolbarVisibility 必须把天花板传给工具条 Show',
+    );
+    expect(
+      syncBlock.contains('ResolveTopmostCeiling()'),
+      isTrue,
+      reason: 'SyncPassThroughToolbar 必须把天花板传给工具条 Sync',
+    );
+    // 同类漏洞：移动 / 钳制 / 改宽 / 换槽表时的正文窗置顶也必须走 BodyInsertAfter。
+    for (final String sig in <String>[
+      'void FloatingLyricWindow::ClampCurrentPositionToWindowMonitor()',
+      'void FloatingLyricWindow::ApplyStyleWidth()',
+      'void FloatingLyricWindow::SetToolbarProfile(',
+      'void FloatingLyricWindow::MoveBodyTo(',
+    ]) {
+      final String fn = methodBody(body, sig);
+      expect(
+        fn.contains('BodyInsertAfter('),
+        isTrue,
+        reason: '$sig 必须通过 BodyInsertAfter 让位给可见查词卡',
+      );
+    }
+    // 查词卡投影也在 topmost 带紧贴卡片下方，天花板应优先返回可见投影以免与工具条互换。
+    expect(
+      shadowHeader.contains('HWND TopmostHandle() const;'),
+      isTrue,
+      reason: 'LookupShadowWindow 必须暴露可见置顶句柄供天花板使用',
+    );
+    expect(
+      shadow.contains('HWND LookupShadowWindow::TopmostHandle() const'),
+      isTrue,
+    );
+    final String ceilingFn = methodBody(
+      card,
+      'HWND GlobalLookupWindow::TopmostCeilingHandle() const',
+    );
+    expect(
+      ceilingFn.contains('shadow_.TopmostHandle()'),
+      isTrue,
+      reason: '可见投影存在时应以其为天花板，避免工具条与投影每 800ms 互换 Z 序',
+    );
+    // 游戏内直连查词卡也跑同一个 800ms 置顶守卫，gal 浮窗必须同样让位。
+    expect(
+      wiring.contains('gal_lookup_card_window_->TopmostCeilingHandle()'),
+      isTrue,
+      reason: 'gal_hook_text_window_ 也要让位给可见的直连查词卡',
     );
   });
 

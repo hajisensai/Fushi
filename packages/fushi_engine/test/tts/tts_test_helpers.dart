@@ -9,6 +9,8 @@ import 'package:fushi_engine/tts/tts_provider.dart';
 import 'package:fushi_engine/tts/tts_types.dart';
 import 'package:fushi_engine/utils/archive/archive_unpacker.dart';
 
+import '../support/poll_until.dart';
+
 /// 16-bit PCM WAV。[dataSizeField] 覆盖 data 块头里写的长度（模拟流式 WAV）。
 Uint8List buildWav({
   int sampleRate = 8000,
@@ -158,19 +160,10 @@ class FakeTtsProvider extends TtsProvider {
   }
 }
 
-/// 轮询直到 [condition] 成立（异步文件操作没有确定的 microtask 次数）。
-Future<void> waitFor(
-  bool Function() condition, {
-  Duration timeout = const Duration(seconds: 5),
-}) async {
-  final Stopwatch sw = Stopwatch()..start();
-  while (!condition()) {
-    if (sw.elapsed > timeout) {
-      throw TimeoutException('condition not met', timeout);
-    }
-    await Future<void>.delayed(const Duration(milliseconds: 5));
-  }
-}
+/// 轮询直到 [condition] 成立（异步文件操作没有确定的 microtask 次数）；没有自己的时限，
+/// 只受用例自己的超时约束（见 `pollUntil`）。
+Future<void> waitFor(bool Function() condition) =>
+    pollUntil(condition, reason: 'waitFor 的条件成立');
 
 /// 让在途异步工作有机会推进（用于断言「什么都没发生」）。
 Future<void> settle([int ms = 100]) =>

@@ -12,6 +12,16 @@ import '../../tool/test_flow/ci_workflows.dart';
 import '../../tool/test_flow/local_gate_reads.dart';
 import '../../tool/test_flow/local_gate_reuse.dart';
 
+/// The names of the files of [dir] ending in [suffix], as a shell sorts them.
+List<String> _testsIn(Directory dir, String suffix) =>
+    dir
+        .listSync()
+        .whereType<File>()
+        .map((File f) => f.uri.pathSegments.last)
+        .where((String n) => n.endsWith(suffix))
+        .toList()
+      ..sort();
+
 void main() {
   final String root = Directory.current.parent.path.replaceAll(r'\', '/');
   late Directory logs;
@@ -90,17 +100,23 @@ void main() {
             expect(scripts, isNot(contains('pretest')));
             expect(scripts, isNot(contains('posttest')));
             command = scripts['test'] as String;
-          } else if (command == 'node --test *.test.js') {
+          } else if (command.startsWith('node --test ') &&
+              command.contains('*')) {
             // The local gate also has to work without a glob-expanding shell.
-            expect(dir, 'tools/browser-extension');
-            final List<String> tests =
-                Directory('../tools/browser-extension')
-                    .listSync()
-                    .whereType<File>()
-                    .where((File f) => f.path.endsWith('.test.js'))
-                    .map((File f) => f.uri.pathSegments.last)
-                    .toList()
-                  ..sort();
+            final List<String> tests = switch ('$dir: $command') {
+              'tools/browser-extension: node --test *.test.js' => _testsIn(
+                Directory('../tools/browser-extension'),
+                '.test.js',
+              ),
+              '.: node --test tools/popup/*.test.mjs' => <String>[
+                for (final String name in _testsIn(
+                  Directory('../tools/popup'),
+                  '.test.mjs',
+                ))
+                  'tools/popup/$name',
+              ],
+              final String other => fail('which files does this run: $other'),
+            };
             expect(tests, isNotEmpty);
             command = 'node --test ${tests.join(' ')}';
           }

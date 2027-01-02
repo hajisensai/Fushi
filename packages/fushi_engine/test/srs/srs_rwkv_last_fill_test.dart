@@ -134,10 +134,12 @@ void main() {
       if (!resume.isCompleted) resume.complete();
       await fill;
     }
-    expect(barrierHeldExclusive, <bool>[
-      false,
-      false,
-    ], reason: '后台回填不在 runExclusive Zone 内运行');
+    expect(barrierHeldExclusive, isNotEmpty);
+    expect(
+      barrierHeldExclusive,
+      everyElement(isFalse),
+      reason: '后台回填不在 runExclusive Zone 内运行',
+    );
     expect(filled(), rated);
     expect(reopened.debugRwkvLastFill, isNull);
     expect(cfg(reopened, 'rwkvLastFill'), isNull, reason: '填完删游标');

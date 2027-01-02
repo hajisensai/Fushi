@@ -49,5 +49,17 @@ void main() {
       isFalse,
       reason: '给了同步判据就可能被同步 resolve 用上，回到 UI isolate 开包',
     );
+    expect(
+      src.contains(
+        'probeDirectoryHasPageImages: MangaModule.directoryHasPageImages',
+      ),
+      isTrue,
+      reason: '目录页图扫描必须走后台 isolate（Issue #6307）',
+    );
+    expect(
+      src.contains('directoryHasPageImages:'),
+      isFalse,
+      reason: '给了同步目录判据就可能被同步 resolve 用上，回到 UI isolate 同步递归列目录',
+    );
   });
 }

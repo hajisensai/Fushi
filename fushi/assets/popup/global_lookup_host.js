@@ -859,6 +859,7 @@
     }
     shell.style.left = (typeof f.left === 'number' ? f.left : 0) + 'px';
     shell.style.top = (typeof f.top === 'number' ? f.top : 0) + 'px';
+    if (shell.__lookupRecord) shell.__lookupRecord.navTop = null;
     if (typeof f.width === 'number') {
       if (shell.style.width !== f.width + 'px' && shell.__lookupRecord) {
         shell.__lookupRecord.contentMeasureDirty = true;
@@ -1160,6 +1161,16 @@
         // 坐标原点就是取词处。
         avoid: { left: -24, top: -16, width: 48, height: 32 },
         onChange: function () { scheduleMeasure(record.route, true); },
+        // 四面都放不下：卡片让出一条。下一次量高从 descriptor 的上限重算，不会越让越矮。
+        onYield: function (card) {
+          if (record.navTop == null) record.navTop = style.top;
+          style.top = card.top + 'px';
+          style.height = card.height + 'px';
+          if (record.shellRect) {
+            record.shellRect[1] = card.top;
+            record.shellRect[3] = card.height;
+          }
+        },
       });
       if (rect) navRail = { owner: record, rect: rect };
     });
@@ -3668,6 +3679,11 @@
         return;
       }
       routedFrameCount++;
+      if (record.navTop != null) {
+        // 上一轮给跳转条让过位：从原位重新算。
+        record.shell.style.top = record.navTop;
+        record.navTop = null;
+      }
       var left = parseFloat(record.shell.style.left) || 0;
       var top = parseFloat(record.shell.style.top) || 0;
       var width = parseFloat(record.shell.style.width) || 0;
@@ -3706,7 +3722,8 @@
         left = parseFloat(record.shell.style.left) || 0;
         top = parseFloat(record.shell.style.top) || 0;
       }
-      shellRects.push([left, top, width, height]);
+      record.shellRect = [left, top, width, height];
+      shellRects.push(record.shellRect);
       if (firstShellHeight <= 0 && height > 0) {
         firstShellHeight = height;
       }

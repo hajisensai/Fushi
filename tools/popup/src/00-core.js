@@ -1174,8 +1174,6 @@ const ICON_PATHS = {
     chevronUp: 'M12 8l-6 6 1.41 1.41L12 10.83l4.59 4.58L18 14z',
     chevronDown: 'M16.59 8.59L12 13.17 7.41 8.59 6 10l6 6 6-6z',
     // keyboard_double_arrow_up / keyboard_double_arrow_down（上 / 下一个词条）
-    navEntryPrev: 'M6 17.59L7.41 19 12 14.42 16.59 19 18 17.59l-6-6zM6 11l1.41 1.41L12 7.83l4.59 4.58L18 11l-6-6z',
-    navEntryNext: 'M18 6.41L16.59 5 12 9.58 7.41 5 6 6.41l6 6zM18 13l-1.41-1.41L12 16.17l-4.59-4.58L6 13l6 6z',
     // vertical_align_top / vertical_align_bottom（到顶 / 到底）
     navTop: 'M8 11h3v10h2V11h3l-4-4-4 4zM4 3v2h16V3H4z',
     navBottom: 'M16 13h-3V3h-2v10H8l4 4 4-4zM4 19v2h16v-2H4z',
@@ -1202,6 +1200,23 @@ const ICON_PATHS = {
     mined: 'M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z',
     // search_off（查完为空的 M3E 空态色块图标；取代旧的彩色 emoji 放大镜）
     searchOff: 'M15.5 14h-.79l-.28-.27C15.41 12.59 16 11.11 16 9.5 16 5.91 13.09 3 9.5 3 6.08 3 3.28 5.64 3.03 9h2.02C5.3 6.75 7.18 5 9.5 5 11.99 5 14 7.01 14 9.5S11.99 14 9.5 14c-.17 0-.33-.03-.5-.05v2.02c.17.02.33.03.5.03 1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zM6.47 10.82L4 13.29 1.53 10.82l-.71.71L3.29 14 .82 16.47l.71.71L4 14.71l2.47 2.47.71-.71L4.71 14l2.47-2.47z',
+};
+
+// 词条头常驻的那几颗与跳转条用同一种线条（1.8 粗、圆头），看上去一样重；实心的 Material 字形和细线的 ×
+// 摆在一排粗细不一。Material / 墨水屏下优先于 ICON_PATHS；filled = 同一轮廓填实。
+const LINE_ICON_PATHS = {
+    audio: { d: 'M4 9.5v5h3.5l4.5 4v-13l-4.5 4zM15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11' },
+    audioOff: { d: 'M4 9.5v5h3.5l4.5 4v-13l-4.5 4zM16 9.5l5 5M21 9.5l-5 5' },
+    favorite: { d: 'M12 4l2.5 5.1 5.6.8-4 4 .9 5.6-5-2.7-5 2.7.9-5.6-4-4 5.6-.8z' },
+    favorited: { d: 'M12 4l2.5 5.1 5.6.8-4 4 .9 5.6-5-2.7-5 2.7.9-5.6-4-4 5.6-.8z', filled: true },
+    close: { d: 'M6.5 6.5l11 11M17.5 6.5l-11 11' },
+    back: { d: 'M14.5 6l-6 6 6 6' },
+    forward: { d: 'M9.5 6l6 6-6 6' },
+    navMore: { d: 'M6 12h.01M12 12h.01M18 12h.01', width: 2.8 },
+    chevronUp: { d: 'M7 14.5l5-5 5 5' },
+    chevronDown: { d: 'M7 9.5l5 5 5-5' },
+    navTop: { d: 'M6 5.5h12M7.5 14.5l4.5-4.5 4.5 4.5M12 10v9' },
+    navBottom: { d: 'M6 18.5h12M7.5 9.5l4.5 4.5 4.5-4.5M12 14V5' },
 };
 
 // Apple 设计系统（用户 2026-11-26「按钮都切换 SF」）：同一组语义名换成 SF 风格字形——取自
@@ -1245,9 +1260,7 @@ const APPLE_ICON_PATHS = {
     chevronUp: { viewBox: '-98 -22 568 568', d: 'M6 333 172 164Q179 157 186 157Q194 157 201 164L367 333Q372 337 372 347Q372 355 366.5 361Q361 367 353 367Q344 367 339 361L186 205L34 361Q29 367 20 367Q12 367 6 361Q0 355 0 347Q0 338 6 333Z' },
     // chevron.down（搜索条的下一处）
     chevronDown: { viewBox: '-98 -22 568 568', d: 'M186 367Q178 367 172 361L6 191Q0 185 0 177Q0 169 6 163Q12 157 20 157Q26 157 34 163L186 319L339 163Q347 157 353 157Q361 157 366.5 163Q372 169 372 177Q372 186 367 191L201 361Q195 367 186 367Z' },
-    // 跳转按钮排：chevron.up / chevron.down 叠两层 = 上 / 下一个词条，加杆与横线 = 到顶 / 到底。
-    navEntryPrev: { viewBox: '-98 -22 568 568', d: 'M6 333 172 164Q179 157 186 157Q194 157 201 164L367 333Q372 337 372 347Q372 355 366.5 361Q361 367 353 367Q344 367 339 361L186 205L34 361Q29 367 20 367Q12 367 6 361Q0 355 0 347Q0 338 6 333Z', transform: 'translate(0 -95)', badge: { transform: 'translate(0 95)', d: 'M6 333 172 164Q179 157 186 157Q194 157 201 164L367 333Q372 337 372 347Q372 355 366.5 361Q361 367 353 367Q344 367 339 361L186 205L34 361Q29 367 20 367Q12 367 6 361Q0 355 0 347Q0 338 6 333Z' } },
-    navEntryNext: { viewBox: '-98 -22 568 568', d: 'M186 367Q178 367 172 361L6 191Q0 185 0 177Q0 169 6 163Q12 157 20 157Q26 157 34 163L186 319L339 163Q347 157 353 157Q361 157 366.5 163Q372 169 372 177Q372 186 367 191L201 361Q195 367 186 367Z', transform: 'translate(0 -95)', badge: { transform: 'translate(0 95)', d: 'M186 367Q178 367 172 361L6 191Q0 185 0 177Q0 169 6 163Q12 157 20 157Q26 157 34 163L186 319L339 163Q347 157 353 157Q361 157 366.5 163Q372 169 372 177Q372 186 367 191L201 361Q195 367 186 367Z' } },
+    // 跳转条：加杆与横线 = 到顶 / 到底。
     navTop: { viewBox: '-98 -4 568 568', d: 'M6 333 172 164Q179 157 186 157Q194 157 201 164L367 333Q372 337 372 347Q372 355 366.5 361Q361 367 353 367Q344 367 339 361L186 205L34 361Q29 367 20 367Q12 367 6 361Q0 355 0 347Q0 338 6 333Z', badge: { transform: 'translate(0 0)', d: 'M37 88H335Q352 88 352 105Q352 122 335 122H37Q20 122 20 105Q20 88 37 88ZM169 200H203V455Q203 472 186 472Q169 472 169 455Z' } },
     navBottom: { viewBox: '-98 -40 568 568', d: 'M186 367Q178 367 172 361L6 191Q0 185 0 177Q0 169 6 163Q12 157 20 157Q26 157 34 163L186 319L339 163Q347 157 353 157Q361 157 366.5 163Q372 169 372 177Q372 186 367 191L201 361Q195 367 186 367Z', badge: { transform: 'translate(0 0)', d: 'M37 402H335Q352 402 352 419Q352 436 335 436H37Q20 436 20 419Q20 402 37 402ZM169 324V69Q169 52 186 52Q203 52 203 69V324Z' } },
     navMore: { viewBox: '-98 -22 568 568', d: 'M18 262a34 34 0 1 0 68 0a34 34 0 1 0-68 0zM152 262a34 34 0 1 0 68 0a34 34 0 1 0-68 0zM286 262a34 34 0 1 0 68 0a34 34 0 1 0-68 0z' },
@@ -1309,6 +1322,12 @@ function iconSvg(name) {
             + '" fill="currentColor" aria-hidden="true"><path'
             + (apple.transform ? ' transform="' + apple.transform + '"' : '')
             + ' d="' + apple.d + '"></path>' + badge + '</svg>';
+    }
+    const line = LINE_ICON_PATHS[name];
+    if (line) {
+        return '<svg class="inline-action-icon" viewBox="0 0 24 24" aria-hidden="true"><path fill="'
+            + (line.filled ? 'currentColor' : 'none') + '" stroke="currentColor" stroke-width="' + (line.width || 1.8)
+            + '" stroke-linecap="round" stroke-linejoin="round" d="' + line.d + '"></path></svg>';
     }
     const d = ICON_PATHS[name] || '';
     return '<svg class="inline-action-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="' + d + '"></path></svg>';
@@ -1767,15 +1786,167 @@ function constructFuriganaPlain(expression, reading) {
 }
 
 
-function applyTableStyles(html) {
-    const tableStyle = 'table-layout:auto;border-collapse:collapse;';
-    const cellStyle = 'border-style:solid;padding:0.25em;vertical-align:top;border-width:1px;border-color:currentColor;';
-    const thStyle = 'font-weight:bold;' + cellStyle;
-    
-    return html
-    .replace(/<table(?=[>\s])/g, `<table style="${tableStyle}"`)
-    .replace(/<th(?=[>\s])/g, `<th style="${thStyle}"`)
-    .replace(/<td(?=[>\s])/g, `<td style="${cellStyle}"`);
+// 制卡导出表格的统一约束（Issue #6284 / BUG-1676）：
+//   * 外层容器承担横向滚动与宽度上限（display:block;max-width:100%;overflow-x:auto），
+//     表格本体保持原生 table 布局（绝不对 <table> 设 display:block，否则 thead/tbody 脱列导致表头错位）；
+//   * 单元格启用 border-box 与 break-word 折行，在 Anki 桌面与 AnkiDroid 窄屏上都不撑爆卡片；
+//   * 内联的只有这些护栏，前置在元素已有内联 style 之前合并成单个 style 属性，绝不产生重复
+//     style 属性，也不对单元格写 display，避免压掉词典 CSS 的 display:none 隐藏列；
+//   * 边框、内边距、粗体这些默认外观不内联：保留 class、随卡附词典 CSS 的两条导出路径
+//     （HTML/MDX 释义与 {popup-selection-html}）里，内联默认值会压过词典自己的规则。它们走
+//     exportedTableDefaultStyleTag 的低特异性样式表，词典 CSS 照常覆盖。
+const EXPORT_TABLE_CONTAINER_STYLE =
+    'display:block;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch;box-sizing:border-box;';
+const EXPORT_TABLE_GUARD_STYLE = 'max-width:100%;box-sizing:border-box;';
+const EXPORT_TABLE_CELL_GUARD_STYLE = 'box-sizing:border-box;overflow-wrap:break-word;';
+// HTML/MDX 释义里最外层滚动容器的标记：默认外观只认它里面的表格，不波及同一张卡片上别的表格。
+const EXPORT_HTML_TABLE_CLASS = 'fushi-dict-table';
+
+const ORPHAN_TABLE_SECTION_TAGS = new Set(['THEAD', 'TBODY', 'TFOOT', 'CAPTION', 'COLGROUP', 'COL']);
+const ORPHAN_TABLE_ROW_TAGS = new Set(['TR']);
+const ORPHAN_TABLE_CELL_TAGS = new Set(['TH', 'TD']);
+
+function readElementInlineStyle(element) {
+    const attr = typeof element.getAttribute === 'function' ? element.getAttribute('style') : null;
+    if (attr && attr.trim()) return attr.trim();
+    const cssText = element.style?.cssText;
+    return cssText ? cssText.trim() : '';
+}
+
+function writeElementInlineStyle(element, cssText) {
+    if (typeof element.setAttribute === 'function') {
+        element.setAttribute('style', cssText);
+        // 真 DOM（CSSStyleDeclaration.item 为函数）的 setAttribute('style') 会自动同步到
+        // style.cssText 且保留属性原文里的厂商前缀；极简假 DOM（_popup_dom_host.js）两边
+        // 分存，只在假 DOM 上同步 style.cssText。
+        if (element.style && typeof element.style.item !== 'function') {
+            element.style.cssText = cssText;
+        }
+    } else if (element.style) {
+        element.style.cssText = cssText;
+    }
+}
+
+function prependElementInlineStyle(element, prefix) {
+    const existing = readElementInlineStyle(element);
+    const merged = existing ? `${prefix}${existing}` : prefix;
+    writeElementInlineStyle(element, merged);
+}
+
+function elementHasClass(element, className) {
+    if (!element) return false;
+    if (element.classList && typeof element.classList.contains === 'function') {
+        return element.classList.contains(className);
+    }
+    const attr = typeof element.getAttribute === 'function' ? (element.getAttribute('class') || '') : '';
+    return attr.split(/\s+/).includes(className);
+}
+
+function findAncestorElement(node, predicate) {
+    for (let cur = node && node.parentNode; cur && cur.nodeType === 1; cur = cur.parentNode) {
+        if (predicate(cur)) return cur;
+    }
+    return null;
+}
+
+// 选区落在单个 <table> 内部时（如从表头拖到正文单元格），Range.cloneContents() 返回的是没有
+// 外层 <table> 的裸 <thead>/<tbody>/<tr>/<th>/<td>；Anki 的 HTML5 解析器会静默丢弃脱离
+// <table> 的表格标签。按连续段补回 <table>（及裸单元格的 <tr>），再统一走表格导出规范化。
+// [tableShell] 是选区所在那张 <table> 的空壳（只有属性）：词典 CSS 常按表格的 class 命中
+// （`.nlt td{…}`），补一个裸 <table> 这些规则就全部落空。
+function wrapOrphanTableParts(container, tableShell) {
+    if (!container || !container.childNodes || !container.childNodes.length) return;
+    const isTablePart = (node) => {
+        if (!node || node.nodeType !== 1) return false;
+        const tag = node.tagName.toUpperCase();
+        return ORPHAN_TABLE_SECTION_TAGS.has(tag) ||
+            ORPHAN_TABLE_ROW_TAGS.has(tag) ||
+            ORPHAN_TABLE_CELL_TAGS.has(tag);
+    };
+    const isBlankText = (node) => node && node.nodeType === 3 &&
+        !String(node.nodeValue ?? node.textContent ?? '').trim();
+
+    let i = 0;
+    while (i < container.childNodes.length) {
+        if (!isTablePart(container.childNodes[i])) {
+            i++;
+            continue;
+        }
+        const table = tableShell ? tableShell.cloneNode(false) : document.createElement('table');
+        let openRow = null;
+        const anchor = container.childNodes[i];
+        container.insertBefore(table, anchor);
+        i++;
+        while (i < container.childNodes.length) {
+            const cur = container.childNodes[i];
+            if (isTablePart(cur)) {
+                const tag = cur.tagName.toUpperCase();
+                if (ORPHAN_TABLE_CELL_TAGS.has(tag)) {
+                    if (!openRow) {
+                        openRow = document.createElement('tr');
+                        table.appendChild(openRow);
+                    }
+                    openRow.appendChild(cur);
+                } else {
+                    openRow = null;
+                    table.appendChild(cur);
+                }
+            } else if (isBlankText(cur)) {
+                let next = i + 1;
+                while (next < container.childNodes.length && isBlankText(container.childNodes[next])) next++;
+                if (next < container.childNodes.length && isTablePart(container.childNodes[next])) {
+                    table.appendChild(cur);
+                } else {
+                    break;
+                }
+            } else {
+                break;
+            }
+        }
+    }
+}
+
+// 统一规范化导出 DOM 树里的 HTML 表格（HTML/MDX 词典导出与 {popup-selection-html} 共用）：
+//   1. 最外层 <table> 补齐横向滚动容器（已有 .gloss-sc-table-container 的原地补内联样式，
+//      嵌套在另一个 <table> 里的子表不套第二层滚动容器）；
+//   2. 在 DOM 层把宽度 / 折行护栏前置合并进单个 style 属性，保留词典已有内联样式
+//      （width / table-layout / text-align / display:none 等），绝不再用正则拼第二个 style。
+// [containerClass] 给最外层滚动容器打的标记（见 EXPORT_HTML_TABLE_CLASS）。
+function normalizeExportedHtmlTables(root, containerClass) {
+    if (!root || typeof root.querySelectorAll !== 'function') return;
+    const styledContainers = new Set();
+    const markContainer = (container) => {
+        styledContainers.add(container);
+        if (containerClass && !elementHasClass(container, containerClass)) {
+            container.setAttribute('class', `${container.getAttribute('class') || ''} ${containerClass}`.trim());
+        }
+    };
+    const tables = [...root.querySelectorAll('table')];
+    for (const table of tables) {
+        if (!table.parentNode) continue;
+        const existingContainer = findAncestorElement(
+            table,
+            (el) => elementHasClass(el, 'gloss-sc-table-container'),
+        );
+        if (existingContainer) {
+            if (!styledContainers.has(existingContainer)) {
+                markContainer(existingContainer);
+                if (!/overflow-x\s*:/i.test(readElementInlineStyle(existingContainer))) {
+                    prependElementInlineStyle(existingContainer, EXPORT_TABLE_CONTAINER_STYLE);
+                }
+            }
+        } else if (!findAncestorElement(table, (el) => el.tagName.toUpperCase() === 'TABLE')) {
+            const wrapper = document.createElement('div');
+            writeElementInlineStyle(wrapper, EXPORT_TABLE_CONTAINER_STYLE);
+            table.parentNode.insertBefore(wrapper, table);
+            wrapper.appendChild(table);
+            markContainer(wrapper);
+        }
+        prependElementInlineStyle(table, EXPORT_TABLE_GUARD_STYLE);
+    }
+    for (const el of root.querySelectorAll('th,td')) {
+        prependElementInlineStyle(el, EXPORT_TABLE_CELL_GUARD_STYLE);
+    }
 }
 
 // BUG-2825：Yomitan 导出到 Anki 时（anki-template-renderer.js `_getStructuredContentHtml`
@@ -1832,6 +2003,21 @@ const STRUCTURED_CONTENT_EXPORT_STYLE = [
     cssText: styles.map(([property, value]) => `${property}:${value};`).join(''),
 }));
 
+// 上表里的表格默认外观（边框 / 内边距 / 粗体表头……），与弹窗 popup.css 的 `.gloss-sc-table` 一组同源。
+const EXPORT_TABLE_DEFAULT_RULES = STRUCTURED_CONTENT_EXPORT_STYLE
+    .filter(({ selectors }) => /^\.gloss-sc-(?:table|thead|th)(?:,|$)/.test(selectors));
+
+// 把表格默认外观写成卡片里的一段 <style>。[scope] 是一个 class 选择器，[toSelector] 把
+// `.gloss-sc-td` 换成那条导出路径里实际命中的选择器。最终每条至多两个 class，不高于词典 CSS 的作用域
+// `.yomitan-glossary [data-dictionary=…] <词典选择器>`（exportedDictStyleTag），这段又排在词典 CSS 前面，
+// 所以词典写了就以词典为准。
+// 不用 :where() 压特异性：旧 AnkiDroid WebView / Qt5 版 Anki 不认它，会整条规则丢掉。
+function exportedTableDefaultStyleTag(scope, toSelector) {
+    const css = EXPORT_TABLE_DEFAULT_RULES.map(({ selectors, cssText }) =>
+        `${selectors.split(',').map(selector => `${scope} ${toSelector(selector)}`).join(', ')} { ${cssText} }`);
+    return `<style>${css.join('\n')}</style>`;
+}
+
 // 生成器自己的 class：`structured-content` 与 `gloss-*`。只有它们是上游会内联后剥掉的那一类；
 // 本仓自加的 class（`fushi-selection` 高亮、`glossary-list` 等）不属于 structured-content-style.json，
 // 原样保留。
@@ -1864,7 +2050,19 @@ function inlineStructuredContentExportStyles(root) {
                 // 伪元素等选择器在 matches() 上抛 SyntaxError；上游同样跳过。
             }
         }
-        return { element, tokens, cssText: cssText + (element.style?.cssText || '') };
+        // Issue #6284：表格宽度上限与单元格折行护栏前置在词典内联样式之前，词典自有样式照旧优先。
+        if (tokens.includes('gloss-sc-table')) {
+            cssText += EXPORT_TABLE_GUARD_STYLE;
+        } else if (tokens.includes('gloss-sc-th') || tokens.includes('gloss-sc-td')) {
+            cssText += EXPORT_TABLE_CELL_GUARD_STYLE;
+        }
+        const existing = readElementInlineStyle(element);
+        // .gloss-sc-table-container 在导出建树时已写入完整容器护栏（含 display:block），
+        // 不再前置重复的 display:block;。
+        if (tokens.includes('gloss-sc-table-container') && /^display\s*:/i.test(existing)) {
+            cssText = '';
+        }
+        return { element, tokens, cssText: cssText + existing };
     });
     for (const entry of styled) {
         if (!entry) continue;
@@ -1876,7 +2074,7 @@ function inlineStructuredContentExportStyles(root) {
             element.removeAttribute('class');
         }
         if (cssText.length > 0) {
-            element.setAttribute('style', cssText);
+            writeElementInlineStyle(element, cssText);
         } else {
             element.removeAttribute('style');
         }
@@ -1890,13 +2088,14 @@ function inlineStructuredContentExportStyles(root) {
     }
 }
 
-// 一条义项导出树的最终序列化。structured-content 走 Yomitan 的规范化（表格样式也在那张表里，
-// 再跑 applyTableStyles 会给已带 style 的 <td> 塞第二个 style 属性，浏览器只认第一个，
-// 词典自己的单元格样式就丢了）；HTML 型词典（sanitizeHtml 那条路）不是 structured-content，
-// 它的 class 是词典 CSS 的命中目标，保持原样。
+// 一条义项导出树的最终序列化。structured-content 走 Yomitan 的规范化（剥 gloss-* 类并
+// 内联规则样式 + 表格宽度/折行护栏）；HTML 型词典（sanitizeHtml 那条路）保留词典自己的
+// class（styles.css 靠它命中），并在 DOM 层包横向滚动容器、合并宽度护栏；默认外观随字段附一段
+// 样式表（constructGlossaryFields）。
 function serializeExportedGlossary(root, structured) {
     if (!structured) {
-        return applyTableStyles(root.innerHTML);
+        normalizeExportedHtmlTables(root, EXPORT_HTML_TABLE_CLASS);
+        return root.innerHTML;
     }
     inlineStructuredContentExportStyles(root);
     return root.innerHTML;
@@ -2090,7 +2289,7 @@ function pointHitsRenderedImagePixels(node, clientX, clientY) {
         // 无法测量真实像素矩形时退回旧行为（整盒可点），不让预览功能失效。
         return true;
     }
-    const rect = pixelEl.getBoundingClientRect();
+    const rect = __fushiClientRect(pixelEl);
     if (!rect || (rect.width <= 0 && rect.height <= 0)) {
         return true;
     }
@@ -2285,12 +2484,27 @@ function snapshotSelectionHtml(sel) {
     for (let i = 0; i < sel.rangeCount; i++) {
         const range = sel.getRangeAt(i);
         if (!range || range.collapsed) continue;
-        parts.push({ fragment: range.cloneContents(), dictName: selectionRangeDictionary(range) });
+        parts.push({
+            fragment: range.cloneContents(),
+            dictName: selectionRangeDictionary(range),
+            tableShell: selectionRangeTableShell(range),
+        });
     }
     return serializeSelectionHtml(parts);
 }
 
-// parts: [{ fragment: DocumentFragment, dictName: string }]
+// 选区整个落在一张 <table> 里时那张表的空壳（属性照选区净化），否则 null。
+function selectionRangeTableShell(range) {
+    let anchor = range.commonAncestorContainer;
+    if (anchor && anchor.nodeType !== 1) anchor = anchor.parentElement || anchor.parentNode;
+    const table = anchor && typeof anchor.closest === 'function' ? anchor.closest('table') : null;
+    if (!table) return null;
+    const shell = table.cloneNode(false);
+    sanitizeSelectionElementAttributes(shell);
+    return shell;
+}
+
+// parts: [{ fragment: DocumentFragment, dictName: string, tableShell?: Element }]
 function serializeSelectionHtml(parts) {
     if (!parts || !parts.length) return '';
     const body = document.createElement('div');
@@ -2302,13 +2516,19 @@ function serializeSelectionHtml(parts) {
     }
     sanitizeSelectionHtmlTree(body);
     if (!(body.textContent || '').trim()) return '';
+    Array.from(body.childNodes).forEach((wrapper, index) => {
+        wrapOrphanTableParts(wrapper, parts[index].tableShell);
+    });
+    normalizeExportedHtmlTables(body);
 
     const dictNames = [];
     body.querySelectorAll('[data-dictionary]').forEach(node => {
         const name = node.getAttribute('data-dictionary');
         if (name && !dictNames.includes(name)) dictNames.push(name);
     });
-    let styles = '';
+    // 弹窗里的表格默认外观来自 popup.css 的 `.gloss-sc-*`；片段保留了这些 class，给它们同一份默认值。
+    let styles = body.querySelectorAll('.gloss-sc-table,.gloss-sc-th,.gloss-sc-td').length > 0
+        ? exportedTableDefaultStyleTag('.fushi-popup-selection', selector => selector) : '';
     for (const dictName of dictNames) {
         styles += exportedDictStyleTag(dictName, window.dictionaryStyles?.[dictName]);
     }
@@ -2545,6 +2765,10 @@ function constructGlossaryFields(entryIndex, frozen) {
     
     let glossaryItems = '';
     const styles = Object.create(null);
+    // HTML/MDX 释义里有表格的词典：它们的字段附一份表格默认外观，排在词典 CSS 前面。
+    const htmlTableDicts = new Set();
+    const htmlTableStyle = () => exportedTableDefaultStyleTag(
+        `.${EXPORT_HTML_TABLE_CLASS}`, selector => selector.replace('.gloss-sc-', ''));
     let combinedPrevTags = null;
     let lastDict = null;
     let currentGlossary = '';
@@ -2555,6 +2779,7 @@ function constructGlossaryFields(entryIndex, frozen) {
         }
         
         let html = `<div style="text-align: left;" class="yomitan-glossary"><ol>${currentGlossary}</ol>`;
+        if (htmlTableDicts.has(lastDict)) html += htmlTableStyle();
         const css = window.dictionaryStyles?.[lastDict];
         if (css) html += (styles[lastDict] ??= exportedDictStyleTag(lastDict, css));
         html += `</div>`;
@@ -2599,6 +2824,7 @@ function constructGlossaryFields(entryIndex, frozen) {
         const tags = filteredTags.length > 0 ? filteredTags.join(', ') : '';
         rewriteExportedGlossaryAnchors(tempDiv);
         highlightExportedGlossary(tempDiv, selectionSpans, entryIndex, glossaryIndex);
+        if (!structured && tempDiv.querySelector('table')) htmlTableDicts.add(dictName);
         const content = serializeExportedGlossary(tempDiv, structured);
         let label = '';
         /* 词典改名（v95）刻意**不**翻这里：本行进的是导出到 Anki 的卡片正文。
@@ -2629,6 +2855,7 @@ function constructGlossaryFields(entryIndex, frozen) {
     result += glossaryItems;
     result += '</ol>';
     
+    if (htmlTableDicts.size) result += htmlTableStyle();
     for (const css of Object.values(styles)) {
         result += css;
     }
@@ -4689,14 +4916,14 @@ function openCrossAppAudioPanel(idx, editSentence = false, hasAudio = true) {
 
         const snap = (ms) => Math.round(ms / CROSS_APP_AUDIO_SNAP_MS) * CROSS_APP_AUDIO_SNAP_MS;
         const msAt = (clientX) => {
-            const rect = wave.getBoundingClientRect();
+            const rect = __fushiClientRect(wave);
             if (rect.width <= 0) return 0;
             return snap(Math.max(0, Math.min(1, (clientX - rect.left) / rect.width)) * totalMs);
         };
         let drag = null; // {mode, grabOffsetMs, pointerId}
         wave.addEventListener('pointerdown', (e) => {
             if (typeof e.button === 'number' && e.button !== 0) return;
-            const rect = wave.getBoundingClientRect();
+            const rect = __fushiClientRect(wave);
             const x = e.clientX - rect.left;
             const startX = range.startMs / totalMs * rect.width;
             const endX = range.endMs / totalMs * rect.width;
@@ -4803,7 +5030,7 @@ function showInlineHint(button, message) {
     if (stale) stale.remove();
     const hint = uiText(el('div', { className: 'inline-hint', textContent: message }));
     __fushiOverlayParent().appendChild(hint);
-    __fushiPositionAnchoredOverlay(hint, __fushiHeadAnchorOf(button).getBoundingClientRect(), {
+    __fushiPositionAnchoredOverlay(hint, __fushiClientRect(__fushiHeadAnchorOf(button)), {
         prefer: 'above',
         gap: 6,
         margin: 4,
@@ -6716,7 +6943,7 @@ function __dictSandboxHandleMessage(frame, data, ports) {
     if (now - __dictSandboxLastAction < 300) return;
     __dictSandboxLastAction = now;
 
-    const frameRect = typeof __fushiClientRect === 'function' ? __fushiClientRect(frame) : frame.getBoundingClientRect();
+    const frameRect = __fushiClientRect(frame);
     // frame 报的是它自己的 px；界面缩放、阅读字号都把整个 frame 放大过，要乘回去才是视口坐标（BUG-6797）。
     const scale = frameRect.width > 0 && frame.offsetWidth > 0 ? frameRect.width / frame.offsetWidth : 1;
     const raw = data.rect && typeof data.rect === 'object' ? data.rect : {};
@@ -6920,7 +7147,7 @@ const __fushiArticleFramePorts = new WeakMap();
 // 元素自己的 1px 在视口里是多少 px：界面缩放（<html> 的 zoom）与阅读字号（容器的 zoom）都算在内。
 // 视口坐标与元素内坐标 / 滚动量之间换算用它。
 function __fushiElementScale(element) {
-    const rect = element.getBoundingClientRect();
+    const rect = __fushiClientRect(element);
     const layout = element.offsetWidth;
     return rect.width > 0 && layout > 0 ? rect.width / layout : 1;
 }
@@ -6930,7 +7157,7 @@ function __fushiArticleRevealFramePoint(frame, data) {
     const state = __fushiArticleState();
     if (!state || !state.vertical) return false;
     const right = Math.max(-200000, Math.min(Number(data.right) || 0, 200000));
-    __fushiArticleRevealRight(frame.getBoundingClientRect().right - right * __fushiElementScale(frame));
+    __fushiArticleRevealRight(__fushiClientRect(frame).right - right * __fushiElementScale(frame));
     return true;
 }
 
@@ -7716,13 +7943,13 @@ function renderStructuredContent(parent, node, language = null, dictName = null,
         const container = document.createElement('div');
         container.classList.add('gloss-sc-table-container');
         if (exporting) {
-            // BUG-1676：弹窗有 popup.css 的
+            // BUG-1676 / Issue #6284：弹窗有 popup.css 的
             // `.gloss-sc-table-container{display:block;overflow-x:auto}`（上游 Yomitan 同款）
             // 兜住超宽表格，Anki 卡片上没有那份 CSS。`table-layout:auto` 的 td 首选宽度
             // 不理会百分比 max-width（循环依赖，浏览器直接忽略），所以卡片上任何一张超宽
             // structured-content 表格都会连带把整张卡撑出屏幕，而不只是自己变宽。
-            // 把护栏放在容器上：表格保留自己的列宽算法，溢出改为容器内横向滚动。
-            container.style.cssText += 'display:block;max-width:100%;overflow-x:auto;';
+            // 把护栏放在容器上：表格保留原生 table 布局与列宽算法，溢出改为容器内横向滚动。
+            writeElementInlineStyle(container, EXPORT_TABLE_CONTAINER_STYLE);
         }
         container.appendChild(element);
         parent.appendChild(container);
@@ -8049,7 +8276,7 @@ function createPitchGroup(pitchData, reading) {
             const rect = __fushiClientRect(countPill);
             const host = window.__fushiRoot && window.__fushiRoot.host;
             const hostRect = host && typeof host.getBoundingClientRect === 'function'
-                ? host.getBoundingClientRect() : null;
+                ? __fushiClientRect(host) : null;
             const leftEdge = hostRect && hostRect.width > 0 ? hostRect.left : 0;
             const rightEdge = hostRect && hostRect.width > 0 ? hostRect.right : __fushiViewportWidth();
             if (rightEdge > leftEdge && (rect.left + rect.width / 2) > (leftEdge + rightEdge) / 2) {
@@ -8460,10 +8687,10 @@ function __fushiProbeFixedOverlay(overlay) {
     s.bottom = 'auto';
     s.left = '0px';
     s.top = '0px';
-    const origin = overlay.getBoundingClientRect();
+    const origin = __fushiClientRect(overlay);
     s.left = '100px';
     s.top = '100px';
-    const probe = overlay.getBoundingClientRect();
+    const probe = __fushiClientRect(overlay);
     const probed = Math.abs(probe.left - origin.left) > 1 || Math.abs(probe.top - origin.top) > 1;
     const sx = probed ? ((probe.left - origin.left) / 100 || 1) : 1;
     const sy = probed ? ((probe.top - origin.top) / 100 || 1) : 1;
@@ -8476,7 +8703,7 @@ function __fushiProbeFixedOverlay(overlay) {
         s.top = 'auto';
         s.right = '0px';
         s.bottom = '0px';
-        const edge = overlay.getBoundingClientRect();
+        const edge = __fushiClientRect(overlay);
         left = origin.left;
         top = origin.top;
         right = edge.right > left ? edge.right : right;
@@ -8488,7 +8715,7 @@ function __fushiProbeFixedOverlay(overlay) {
         }
         const host = window.__fushiRoot && window.__fushiRoot.host;
         if (host && typeof host.getBoundingClientRect === 'function') {
-            const r = host.getBoundingClientRect();
+            const r = __fushiClientRect(host);
             if (r.width > 0 && r.height > 0) {
                 const ow = host.offsetWidth || r.width;
                 const scrollbar = host.clientWidth ? Math.max(0, (ow - host.clientWidth) * (r.width / ow)) : 0;
@@ -8522,7 +8749,7 @@ function __fushiPositionAnchoredOverlay(overlay, anchorRect, opts) {
         const availW = Math.max(80, bounds.right - bounds.left - margin * 2);
         overlay.style.maxWidth = Math.max(80, Math.min(opts.maxStyleWidth * sx, availW) / sx) + 'px';
     }
-    const overlayRect = overlay.getBoundingClientRect();
+    const overlayRect = __fushiClientRect(overlay);
     const minLeft = bounds.left + margin;
     const maxLeft = bounds.right - overlayRect.width - margin;
     let left = anchorRect.left + anchorRect.width / 2 - overlayRect.width / 2;
@@ -8632,7 +8859,7 @@ function __fushiLayoutButtonTip(button) {
     }
     // 按钮行在弹窗顶部，优先置于按钮下方居中；下方放不下再翻到上方，并夹在视口内。锚定
     // 屏幕坐标而非视口边缘，in-app 全窗弹窗与 app 外覆盖窗都可见。
-    __fushiPositionAnchoredOverlay(__fushiBtnTipEl, button.getBoundingClientRect(), {
+    __fushiPositionAnchoredOverlay(__fushiBtnTipEl, __fushiClientRect(button), {
         prefer: 'below',
         gap: 6,
         margin: 4,
@@ -8732,7 +8959,7 @@ function showNoAudioHint(button) {
     const hint = uiText(el('div', { className: 'audio-hint', textContent: message }));
     __fushiOverlayParent().appendChild(hint);
     // 先量尺寸再定位：置于按钮上方居中，空间不足翻到下方，并夹在视口内。
-    __fushiPositionAnchoredOverlay(hint, __fushiHeadAnchorOf(button).getBoundingClientRect(), {
+    __fushiPositionAnchoredOverlay(hint, __fushiClientRect(__fushiHeadAnchorOf(button)), {
         prefer: 'above',
         gap: 6,
         margin: 4,
@@ -8831,11 +9058,15 @@ window.fushiCloseAudioSourceMenu = closeAudioSourceMenu;
 
 // 扩展里菜单挂在 shadow root 顶层，是 #entries-container 的兄弟：容器上 setProperty 的
 // 主题变量（--md-* 等）继承不到，材质 / 墨水屏 class 也不在祖先链上。这里把这几样从
-// 容器（in-app 是 <html>）抄到菜单自身。in-app 菜单挂 body，变量本就继承，抄一遍无害。
+// 容器（in-app 是 <html>）抄到菜单自身；菜单样式用到的都要在名单里（popup-menu-theme-vars.test.js）。in-app 菜单挂 body，变量本就继承，抄一遍无害。
 const AUDIO_MENU_THEME_VARS = [
     '--text-color', '--background-color', '--md-primary', '--md-on-primary',
     '--md-surface-container-high', '--md-outline-variant', '--primary-color',
     '--surface-container-high', '--outline-variant', '--fushi-card-bg-rgb',
+    '--md-sys-color-surface-container-high', '--md-surface-container',
+    '--md-secondary-container', '--md-on-secondary-container',
+    '--md-tertiary', '--md-tertiary-container', '--md-on-tertiary-container',
+    '--md-sys-shape-corner-large',
 ];
 function applyAudioMenuTheme(menu) {
     const container = __fushiContainer();
@@ -8891,7 +9122,7 @@ function audioMenuBounds(menu, origin) {
     s.top = 'auto';
     s.right = '0px';
     s.bottom = '0px';
-    const edge = menu.getBoundingClientRect();
+    const edge = __fushiClientRect(menu);
     s.right = 'auto';
     s.bottom = 'auto';
     s.left = '0px';
@@ -8904,7 +9135,7 @@ function audioMenuBounds(menu, origin) {
     }
     const host = window.__fushiRoot && window.__fushiRoot.host;
     if (host && typeof host.getBoundingClientRect === 'function') {
-        const r = host.getBoundingClientRect();
+        const r = __fushiClientRect(host);
         if (r.width > 0 && r.height > 0) {
             const ow = host.offsetWidth || r.width;
             const scrollbar = host.clientWidth ? Math.max(0, (ow - host.clientWidth) * (r.width / ow)) : 0;
@@ -8927,10 +9158,10 @@ function positionAudioSourceMenu(menu, button) {
     s.bottom = 'auto';
     s.left = '0px';
     s.top = '0px';
-    const origin = menu.getBoundingClientRect();
+    const origin = __fushiClientRect(menu);
     s.left = '100px';
     s.top = '100px';
-    const probe = menu.getBoundingClientRect();
+    const probe = __fushiClientRect(menu);
     const sx = (probe.left - origin.left) / 100 || 1;
     const sy = (probe.top - origin.top) / 100 || 1;
     s.left = '0px';
@@ -8938,8 +9169,8 @@ function positionAudioSourceMenu(menu, button) {
     const bounds = audioMenuBounds(menu, origin);
     const margin = 8;
     s.maxWidth = Math.max(160, Math.min(320 * sx, bounds.right - bounds.left - margin * 2) / sx) + 'px';
-    const size = menu.getBoundingClientRect();
-    const btn = button.getBoundingClientRect();
+    const size = __fushiClientRect(menu);
+    const btn = __fushiClientRect(button);
     const place = computeAudioMenuPlacement(btn, size.width, size.height, bounds, 6, margin);
     s.maxHeight = (place.maxHeight / sy) + 'px';
     s.left = ((place.left - origin.left) / sx) + 'px';
@@ -9223,6 +9454,16 @@ async function openAudioSourceMenu(button, request, options) {
 // 收藏词的释义快照（纯文本）：按词典分段「【词典名】释义」，跳过隐藏词典与重定向
 // 条目（与制卡 constructGlossaryHtml 同一过滤口径）。收藏夹只做展示用，故取纯文本
 // 并截断——完整 HTML 释义在批量制卡时由 Dart 侧重新查词生成，不靠这份快照。
+function glossaryPlainText(g) {
+    const tempDiv = document.createElement('div');
+    let content = g.content;
+    try {
+        if (typeof content === 'string') content = JSON.parse(content);
+    } catch { /* 释义本来就是一段纯文本 */ }
+    renderStructuredContent(tempDiv, content, dictionaryLanguageOf(g.dictionary), g.dictionary, true);
+    return (tempDiv.textContent || '').replace(/\s+/g, ' ').trim();
+}
+
 const FAVORITE_GLOSSARY_MAX_CHARS = 2000;
 function favoriteGlossaryText(entryIndex) {
     const entry = window.lookupEntries?.[entryIndex];
@@ -9242,14 +9483,7 @@ function favoriteGlossaryText(entryIndex) {
             flush();
             lastDict = g.dictionary;
         }
-        const tempDiv = document.createElement('div');
-        try {
-            const content = typeof g.content === 'string' ? JSON.parse(g.content) : g.content;
-            renderStructuredContent(tempDiv, content, dictionaryLanguageOf(g.dictionary), g.dictionary, true);
-        } catch {
-            renderStructuredContent(tempDiv, g.content, dictionaryLanguageOf(g.dictionary), g.dictionary, true);
-        }
-        const text = (tempDiv.textContent || '').replace(/\s+/g, ' ').trim();
+        const text = glossaryPlainText(g);
         if (text) current.push(text);
     }
     flush();
@@ -9453,7 +9687,7 @@ function createEntryHeader(entry, idx) {
         const hit = resolveExpressionTapTarget(expression, e.target);
         const anchorEl = hit ? hit.anchorEl : expressionSpan;
         const term = hit ? hit.term : expression;
-        const rect = anchorEl.getBoundingClientRect();
+        const rect = __fushiClientRect(anchorEl);
         __fushiPopupBridge.callHandler('onLinkClick', term, {
             x: rect.left,
             y: rect.top,
@@ -9461,7 +9695,7 @@ function createEntryHeader(entry, idx) {
             height: rect.height
         });
     });
-    // 词头不折行，超长横向滚动；吸住之后读音（.entry-head-reading）跟在它后面。
+    // 词头放不下时先缩字号再折行（80-entry-head.js）；吸住之后读音（.entry-head-reading）跟在它后面。
     const headerMain = el('div', { className: 'entry-header-main' });
     const expressionScroll = el('div', { className: 'expression-scroll' });
     expressionScroll.appendChild(expressionSpan);
@@ -10647,11 +10881,13 @@ window.fushiPopupBuildMinePayloadFor = async function(expression, reading) {
             if (el.scrollTop > 0) el.scrollTop = 0;
             el = el.parentNode;
         }
-        // el 停在 Document（in-app：整份文档就是弹窗）或 ShadowRoot（扩展）上。只有前者
-        // 才把文档滚动表面也归零。
+        // el 停在 Document（in-app：整份文档就是弹窗）或 ShadowRoot（扩展）上。扩展里滚的是
+        // shadow 宿主自己，它也属于弹窗；再往外就是宿主网页。
         if (el && el.nodeType === 9) {
             const surface = el.scrollingElement || el.documentElement;
             if (surface && surface.scrollTop > 0) surface.scrollTop = 0;
+        } else if (el && el.host && el.host.scrollTop > 0) {
+            el.host.scrollTop = 0;
         }
     }
 
@@ -11002,7 +11238,7 @@ window.__fushiArticleHold = function () {
         __fushiArticleApplyLayout();
         return;
     }
-    const at = body.getBoundingClientRect();
+    const at = __fushiClientRect(body);
     const left = container.scrollLeft, top = container.scrollTop;
     const width = container.offsetWidth, height = container.offsetHeight;
     // 两个容器同一个 id：词典样式与阅读样式都按 #entries-container 写。新的在文档里排在前面，
@@ -11018,8 +11254,8 @@ window.__fushiArticleHold = function () {
     container.scrollLeft = left;
     container.scrollTop = top;
     // 按正文本身对回原位：页面可能有 zoom（按比例折算），外边距合并脱离排版流后也不一样。
-    const now = body.getBoundingClientRect();
-    const ratio = width > 0 ? container.getBoundingClientRect().width / width || 1 : 1;
+    const now = __fushiClientRect(body);
+    const ratio = width > 0 ? __fushiClientRect(container).width / width || 1 : 1;
     container.style.left = `${(at.left - now.left) / ratio}px`;
     container.style.top = `${(at.top - now.top) / ratio}px`;
     __fushiArticleApplyLayout();
@@ -11346,8 +11582,8 @@ function buildEntryElement(entry, idx, maximumDictionaryBlocks = Infinity) {
 
     const deinflection = createDeinflectionSection(entry);
 
-    // 第二行：读音（音调线）→ 词频 → 词形 → 变形，纯文字，可换行。它是词条头的下一个兄弟，跟正文
-    // 滚走；弹窗够宽时由 __fushiLayoutEntryHeads 整行并进第一行（80-entry-head.js）。
+    // 第二行：读音（音调线）→ 词频 → 词形 → 变形，纯文字，可换行，跟正文滚走；弹窗够宽时由
+    // __fushiLayoutEntryHeads 整行并进第一行，不够宽时首项挪进工具行（80-entry-head.js）。
     const header = entryDiv.firstElementChild;
     const freqSection = createFrequencySection(entry.frequencies);
     const pitchSection = createPitchSection(entry.pitches, entry.reading);
@@ -11362,6 +11598,7 @@ function buildEntryElement(entry, idx, maximumDictionaryBlocks = Infinity) {
         entryDiv.appendChild(meta);
         meta.__fushiHeader = header;
         header.__fushiHead.meta = meta;
+        header.__fushiHead.sections = metaItems;
     }
     __fushiObserveEntryHead(header);
 
@@ -12515,28 +12752,43 @@ function __fushiClientRect(element){
         ? sel.clientRectOf(element)
         : element.getBoundingClientRect();
 }
+// Range 在客户区坐标里的框，同上。
+function __fushiClientRangeRect(range){
+    const sel = window.fushiSelection;
+    const rect = range.getBoundingClientRect();
+    return (sel && typeof sel.rectToClientSpace === 'function')
+        ? sel.rectToClientSpace(range.startContainer, rect) : rect;
+}
 // 被点链接的框，带上它的排向（竖排的弹窗放在这一列的左右侧）。
 function __fushiLinkRect(anchor){
     const rect = __fushiClientRect(anchor);
     return { x: rect.left, y: rect.top, width: rect.width, height: rect.height,
         vertical: /^(?:vertical|sideways)/.test(getComputedStyle(anchor).writingMode || '') };
 }
+// 弹窗内容的 1 layout px 画出来是几个客户区 px。扩展浮窗挂在网页的 <body> 下面，网页自己写在
+// html / body 上的 zoom 也乘在内容上，所以宿主那一级要再乘上它外面的有效 zoom。
 function __fushiPopupContentZoom(){
     var host = window.__fushiRoot && window.__fushiRoot.host;
-    var raw = (host && host.style && host.style.zoom) ||
+    var hostRaw = host && host.style && host.style.zoom;
+    var raw = hostRaw ||
         (document.documentElement && document.documentElement.style &&
             document.documentElement.style.zoom);
     var z = parseFloat(raw);
-    return (Number.isFinite(z) && z > 0) ? z : 1;
+    z = (Number.isFinite(z) && z > 0) ? z : 1;
+    var sel = window.fushiSelection;
+    return hostRaw && host.parentElement && sel && typeof sel.effectiveZoomOf === 'function'
+        ? z * sel.effectiveZoomOf(host.parentElement) : z;
 }
-// 元素在内容布局坐标系里的真实高度（layout px，精确到子像素）：优先从客户区视觉高除回
-// 当前 zoom，避免 offsetHeight 取整在非 100% 缩放下与实际底边差半格；无布局盒（单测假
-// DOM）时回落 offsetHeight。
+// 元素在内容布局坐标系里的真实高度（layout px，精确到子像素）：客户区视觉高除回元素自己的
+// 实测比例。offsetHeight 取整，在非 100% 缩放下与实际底边差半格；用实测比例而不是弹窗 zoom，
+// 祖先的 zoom 与入场动画的 scale 都一起消掉。没有布局盒时回落 offsetHeight。
 function __fushiElementLayoutHeight(element){
     if (!element) return 0;
     if (typeof element.getBoundingClientRect === 'function') {
-        const h = __fushiClientRect(element).height;
-        if (Number.isFinite(h) && h > 0) return h / __fushiPopupContentZoom();
+        const rect = __fushiClientRect(element);
+        if (rect.height > 0 && rect.width > 0 && element.offsetWidth > 0) {
+            return rect.height * element.offsetWidth / rect.width;
+        }
     }
     return element.offsetHeight || 0;
 }
@@ -12669,6 +12921,7 @@ function __fushiApplyPendingScrollTop(isFinal) {
     const y = window.__fushiPendingScrollTop || 0;
     if (!(y > 0)) { __fushiWatchPendingScroll(false); return; }
     const el = __fushiPopupScroller();
+    __fushiSettleEntryHeads();
     if (isFinal || (el.scrollHeight - el.clientHeight) >= y) {
         __fushiYieldReadingAnchor(); // 连 pending 一起作废，没到 final 的下面补回
         el.scrollTop = y;
@@ -13240,7 +13493,7 @@ function __fushiCaptureReadingAnchor() {
     for (const dy of [4, 40, 80, 120, 200]) {
         const el = rootNode.elementFromPoint(box.left + Math.min(60, box.width / 4), line + dy);
         if (!el || !root.contains(el) || el === root) continue;
-        if (!el.closest('summary') && el.closest('.glossary-content, .entry-header')) {
+        if (!el.closest('summary') && el.closest('.glossary-content, .entry-header, .entry-head-tools')) {
             __fushiAnchorReadingAt(el);
             return;
         }

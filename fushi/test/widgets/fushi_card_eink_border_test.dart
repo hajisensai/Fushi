@@ -21,7 +21,8 @@ RoundedRectangleBorder _cardShape(WidgetTester tester) {
       matching: find.byType(AnimatedContainer),
     ),
   );
-  final ShapeDecoration decoration = container.decoration! as ShapeDecoration;
+  final ShapeDecoration decoration =
+      container.foregroundDecoration! as ShapeDecoration;
   return decoration.shape as RoundedRectangleBorder;
 }
 

@@ -48,8 +48,9 @@ abstract final class MangaModule {
   static Future<bool> probeImageArchive(FushiDatabase db, String path) =>
       looksLikeImageArchiveInBackground(path, db: db);
 
-  /// 目录里有没有页图（[ImportCarrier] 的目录分支判据）。
-  static bool directoryHasPageImages(String path) =>
+  /// 目录里有没有页图（[ImportCarrier] 的目录分支判据）。经 `runIsolateWithRoots`
+  /// 在后台 isolate 递归扫描目录，不阻塞主线程（Issue #6307）。
+  static Future<bool> directoryHasPageImages(String path) =>
       mangaDirectoryHasPageImages(path);
 
   /// 目录直接子层的整卷载体文件数（[ImportCarrier] 的目录分支判据）。

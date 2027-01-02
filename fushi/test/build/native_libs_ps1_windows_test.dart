@@ -9,6 +9,7 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
+import '../helpers/dir_links.dart';
 import '../helpers/native_registry.dart';
 
 /// `tool/native_crates_test.py` 里只有 Windows 主机能跑的用例（起真 PowerShell 跑
@@ -47,6 +48,7 @@ List<String> _windowsOnlyTests(String script) {
 
 void main() {
   test('native_libs.ps1 的用例全部真跑，不以 skip 过关', () {
+    requireDirLinks();
     final String repo = p.normalize(p.absolute('..'));
     final String script = p.join(repo, 'tool', 'native_crates_test.py');
     final List<String> names = _windowsOnlyTests(

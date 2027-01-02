@@ -39,9 +39,11 @@ export const FEEDBACK_WIRE = Object.freeze({
   dailyQuotaError: 'upload_quota_daily',
   fileExtensions: Object.freeze([
     'txt', 'md', 'markdown', 'rst', 'org', 'log', 'srt', 'ass', 'ssa', 'vtt', 'lrc', 'json', 'csv', 'tsv',
-    'epub', 'mobi', 'azw', 'azw3', 'cbz', 'zip', 'pdf', 'mdx', 'mdd',
-    'mp3', 'aac', 'm4a', 'm4b', 'flac', 'ogg', 'opus', 'wav',
-    'mp4', 'm4v', 'mov', 'mkv', 'webm', 'avi',
+    'mokuro', 'dsl', 'm3u', 'm3u8',
+    'epub', 'mobi', 'azw', 'azw3', 'pdf', 'cbz', 'zip', 'cbr', 'rar', 'cb7', '7z', 'mdx', 'mdd',
+    'mp3', 'mp2', 'mpa', 'aac', 'm4a', 'm4b', 'alac', 'flac', 'ogg', 'oga', 'opus', 'wav', 'w64', 'aiff', 'aif', 'aifc',
+    'ape', 'wv', 'tak', 'tta', 'mpc', 'dsf', 'dff', 'ac3', 'eac3', 'ec3', 'mka', 'caf', 'wma',
+    'mp4', 'm4v', 'mov', 'mkv', 'webm', 'avi', 'ts', 'm2ts', 'mts', 'flv', 'wmv', 'mpg', 'mpeg', 'vob', 'ogv', 'rmvb', 'rm',
   ]),
 });
 

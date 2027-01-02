@@ -19,7 +19,7 @@
 
 import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { runCli } from '../../../tool/env_proxy.mjs';
 
 const DEFAULT_BASE = 'https://rank.fushi.moe';
 const DEFAULT_OUT = 'D:\\fushi-train\\data\\donations';
@@ -232,9 +232,4 @@ async function main() {
   if (r.failed.length) process.exit(1);
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  main().catch((e) => {
-    console.error(e && e.message ? e.message : e);
-    process.exit(1);
-  });
-}
+await runCli(import.meta.url, main);

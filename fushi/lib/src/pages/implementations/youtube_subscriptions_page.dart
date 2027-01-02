@@ -1,4 +1,8 @@
+import 'dart:async';
+import 'dart:io' show SocketException;
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
@@ -25,10 +29,58 @@ import 'package:fushi_engine/media/video/video_book_repository.dart';
 
 // 按偏好仓库实例分：切换数据根时壳传进新仓库，旧实例随 autoDispose 释放；普通偏好通知
 // 不会重建计时器。
-final _subscriptions = ChangeNotifierProvider.autoDispose
+@visibleForTesting
+final youtubeSubscriptionsProvider = ChangeNotifierProvider.autoDispose
     .family<YoutubeSubscriptions, PreferencesRepository>(
       (ref, PreferencesRepository prefs) => YoutubeSubscriptions(prefs),
     );
+
+/// 把 YouTube 订阅操作中的异常映射成用户可见的本地化提示。
+///
+/// 按结构化错误类型分流：
+/// - 服务端 5xx / 429 暂不可用 → 展示具体 HTTP 状态码；
+/// - 输入链接格式不合法 / 找不到目标频道或播放列表 → 分别给出明确的链接提示；
+/// - 请求超时 / HTTP 408 / 底层连接超时 → 提示网络超时；
+/// - 其余网络或非预期响应失败 → 兜底通用提示。
+String youtubeSubscriptionErrorMessage(Object error) {
+  if (error is YoutubeSubscriptionFeedException) {
+    return switch (error.kind) {
+      YoutubeSubscriptionFeedErrorKind.serviceUnavailable =>
+        error.statusCode != null
+            ? t.video_youtube_service_unavailable(code: error.statusCode!)
+            : t.video_youtube_action_failed,
+      YoutubeSubscriptionFeedErrorKind.invalidLink =>
+        t.video_youtube_subscription_not_found,
+      YoutubeSubscriptionFeedErrorKind.timeout => t.video_youtube_timeout,
+      YoutubeSubscriptionFeedErrorKind.invalidResponse =>
+        t.video_youtube_action_failed,
+    };
+  }
+  if (error is FormatException) {
+    return t.video_youtube_invalid_subscription;
+  }
+  if (_isTimeoutError(error)) {
+    return t.video_youtube_timeout;
+  }
+  return t.video_youtube_action_failed;
+}
+
+bool _isTimeoutError(Object error) {
+  if (error is TimeoutException) return true;
+  if (error is SocketException) {
+    return _hasTimeoutMessage(error.message) ||
+        _hasTimeoutMessage(error.osError?.message ?? '');
+  }
+  if (error is http.ClientException) {
+    return _hasTimeoutMessage(error.message);
+  }
+  return false;
+}
+
+bool _hasTimeoutMessage(String message) {
+  final String lower = message.toLowerCase();
+  return lower.contains('timed out') || lower.contains('timeout');
+}
 
 /// 视频库在线组中的 RSS 时间线。壳在首次进入后保活，刷新不依赖当前选中的频道。
 class YoutubeSubscriptionsPage extends ConsumerStatefulWidget {
@@ -56,24 +108,32 @@ class YoutubeSubscriptionsPage extends ConsumerStatefulWidget {
 class _YoutubeSubscriptionsPageState
     extends ConsumerState<YoutubeSubscriptionsPage> {
   String? _selected;
+  String _draftLink = '';
   bool _adding = false;
   bool _opening = false;
 
   void _message(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(FushiSnackBar(content: Text(message)));
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(FushiSnackBar(content: Text(message)));
   }
 
-  Future<void> _run(Future<void> Function() action) async {
+  Future<bool> _run(Future<void> Function() action) async {
     try {
       await action();
-    } on FormatException {
-      _message(t.video_youtube_invalid_subscription);
+      return true;
     } on Object catch (error) {
-      debugPrint('[youtube subscriptions] ${error.runtimeType}');
-      _message(t.video_youtube_action_failed);
+      if (error is YoutubeSubscriptionFeedException) {
+        debugPrint(
+          '[youtube subscriptions] ${error.kind.name}'
+          '${error.statusCode == null ? '' : ' HTTP ${error.statusCode}'}',
+        );
+      } else if (error is! FormatException && !_isTimeoutError(error)) {
+        debugPrint('[youtube subscriptions] ${error.runtimeType}');
+      }
+      _message(youtubeSubscriptionErrorMessage(error));
+      return false;
     }
   }
 
@@ -83,17 +143,20 @@ class _YoutubeSubscriptionsPageState
       context: context,
       title: t.video_youtube_subscribe,
       message: t.video_youtube_subscribe_hint,
+      initialValue: _draftLink,
       icon: FushiIcons.subscriptions,
       keyboardType: TextInputType.url,
       hintText: 'https://www.youtube.com/@…',
     );
     if (link == null || !mounted || _adding) return;
+    _draftLink = link;
     setState(() => _adding = true);
     try {
-      await _run(() async {
+      final bool ok = await _run(() async {
         final YoutubeSubscriptionFeed feed = await model.subscribe(link);
         if (mounted) setState(() => _selected = feed.url);
       });
+      if (ok && mounted) _draftLink = '';
     } finally {
       if (mounted) setState(() => _adding = false);
     }
@@ -214,7 +277,9 @@ class _YoutubeSubscriptionsPageState
     if (!StoreRestrictedCapability.onlineVideoSource.isAvailable) {
       return const SizedBox.shrink();
     }
-    final YoutubeSubscriptions model = ref.watch(_subscriptions(widget.prefs));
+    final YoutubeSubscriptions model = ref.watch(
+      youtubeSubscriptionsProvider(widget.prefs),
+    );
     final List<YoutubeSubscriptionFeed> feeds = model.feeds;
     final YoutubeSubscriptionFeed? selected = feeds
         .where((YoutubeSubscriptionFeed f) => f.url == _selected)
