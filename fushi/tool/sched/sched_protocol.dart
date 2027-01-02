@@ -807,7 +807,7 @@ const int kSchedProtocol = 1;
 ///
 /// 122: building the desktop mihon sidecar is heavy work of its own
 /// (test_flow/heavy_commands.dart). Message fields unchanged.
-const int kSchedGeneration = 125;
+const int kSchedGeneration = 126;
 
 /// In place of a generation, for a peer that is this very code: it knows
 /// everything this one does, also what has no number yet. It keeps the import
@@ -941,7 +941,7 @@ const int kSchedPartialHandOver = 125;
 /// worktree lock is held by somebody it did not start, and takes a local task
 /// back that found it held all the same (`giveBack`). Of an older one the client
 /// keeps the slot and waits with it.
-const int kSchedGiveBackGeneration = kSchedSinceThis;
+const int kSchedGiveBackGeneration = 126;
 
 /// The oldest client generation a daemon serves ([kSchedGeneration] is the
 /// newest). Raise it -- with a new [kSchedGeneration] -- when the daemon
