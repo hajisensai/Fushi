@@ -4137,16 +4137,21 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
   /// 同一条命令里内核还守默认牌组不变式（BUG-5209）：默认牌组带着删除标记（旧版删祖先牌组时连带删了它）就复活并挂回
   /// 顶层，是一笔本机写（随同步传到别的设备），回包 `revive` 带本机状态行的修订号与纪元，这里照本机写命令接
   /// （[_absorbLocalWrite]）。宿主不先读默认牌组。
-  Future<void> _registerCacheConfig() => runExclusive(() async {
-    final Map<String, Object?> r = await _sync2(
-      SrsKernelOp.cacheConfigSet,
-      <String, Object?>{'now': now().$1, 'caches': srsCacheConfig()},
-    );
-    final Object? revive = r['revive'];
-    if (revive is Map) _absorbLocalWrite(revive.cast<String, Object?>());
-    if (r['changed'] == true || revive != null) _invalidateDerivedCaches();
-    if (r['rwkvLastFill'] == true) _startRwkvLastFill();
-  });
+  Future<void> _registerCacheConfig() async {
+    final bool fill = await runExclusive(() async {
+      final Map<String, Object?> r = await _sync2(
+        SrsKernelOp.cacheConfigSet,
+        <String, Object?>{'now': now().$1, 'caches': srsCacheConfig()},
+      );
+      final Object? revive = r['revive'];
+      if (revive is Map) _absorbLocalWrite(revive.cast<String, Object?>());
+      if (r['changed'] == true || revive != null) _invalidateDerivedCaches();
+      return r['rwkvLastFill'] == true;
+    });
+    // 在独占区外启动后台回填，避免把 `runExclusive` 的 `_writeZoneKey` 泄漏到脱离独占区的长任务
+    // （与 [answerAndStudy] 在独占区外触发 `onAnswered` 同理），同时保留外层 [debugWithRwkvFillBarrier] 的 Zone。
+    if (fill) _startRwkvLastFill();
+  }
 
   /// 一步回填的卡数（[_runRwkvLastFill]）：每张卡逐卡重放全部历史，手机上一步约零点几秒，期间别的写入在内核写锁上排队。
   static const int _kRwkvLastFillBatch = 64;
