@@ -11100,7 +11100,7 @@ function createGlossarySection(dictName, contents, dictIdx, entryIdx, totalDicts
         summary.appendChild(__fushiRemoteDictGlyph());
     }
     if (__fushiIsTocFeatureEnabled()) {
-        __fushiTocReserveCrumb(details, summary, __fushiDictDisplayName(dictName));
+        __fushiTocAddButton(details, summary, __fushiDictDisplayName(dictName));
     }
     details.appendChild(summary);
 
@@ -17669,7 +17669,7 @@ function __fushiSettingsMiniPopup(popup) {
 // =====================================================================
 // 查词弹窗目录 + 内容内搜索（设计稿 fushi/build/popup_index_design，参照物书堂「目录下拉 +
 // 内容を検索」）。词典正文的排版一个字不改，只在外面加导航：
-//   · 每本词典的标题行（summary.dict-label）粘顶，右侧是「这本词典现在滚到哪」的位置条，
+//   · 每本词典的标题行（summary.dict-label）粘顶，右侧是目录按钮，
 //     点它打开这一本的目录；
 //   · 总目录（词条头 ☰ / 宿主顶栏按钮 / 键 T）列出全部词条 × 词典，展开看子目录；
 //   · 内容内搜索（Ctrl+F / 目录里的入口）：n / m 计数、上一处 / 下一处、「全部 / 只看命中」、
@@ -18764,7 +18764,7 @@ function __fushiTocContextOf(block) {
     };
 }
 
-// 只读 DOM；位置条由调用方在一批都读完之后再写（__fushiTocDecorate）。
+// 只读 DOM；目录按钮由调用方在一批都读完之后再显形（__fushiTocDecorate）。
 function __fushiTocBuild(block, scanner) {
     let toc;
     try {
@@ -18821,7 +18821,7 @@ function __fushiTocLoadSentence(generation) {
 }
 
 // 首屏渲染完成后空闲时建：每个空闲片最多扫 8 ms（requestIdleCallback 给的剩余时间更短就按
-// 它），超时就让出，下一片从停下的那一块接着扫（一本之内也能停）。位置条等全部扫完
+// 它），超时就让出，下一片从停下的那一块接着扫（一本之内也能停）。目录按钮等全部扫完
 // 再一次写进去。
 const FUSHI_TOC_IDLE_BUDGET_MS = 8;
 
@@ -18846,7 +18846,6 @@ function __fushiTocSchedule() {
             __fushiFindUpdateBar();
         }
     }
-    __fushiTocState.blocks = null;
     if (__fushiTocState.pending) return;
     __fushiTocState.pending = true;
     const whenIdle = typeof requestIdleCallback === 'function'
@@ -18899,8 +18898,6 @@ function __fushiTocSchedule() {
         for (const block of built) __fushiTocDecorate(block, block.groupEl.__fushiToc);
         __fushiTocMenuFill(fresh);
         state.pending = false;
-        state.blocks = __fushiTocBlocks();
-        __fushiTocUpdateCrumbs();
     };
     next();
 }
@@ -18913,64 +18910,41 @@ function __fushiTocReset() {
     __fushiTocState = null;
 }
 
-// ---------- 标题行位置条 ----------
-function __fushiTocNodePath(node) {
-    if (!node) return '';
-    return node.parent ? node.parent.label + ' › ' + node.label : node.label;
-}
-
-// 标题行建出来时就带着位置条的空位（createGlossarySection 调用），词典名从第一帧起就按最终版式
-// 排。目录是首屏之后空闲时才扫出来的：那时才插位置条的话，词典名会当着用户的面从一行折成两行、
-// 正文整体下移。位置条的最小宽与文字无关（见 popup.css），所以填字只占剩余空间，不动词典名。
-function __fushiTocReserveCrumb(groupEl, summary, displayName) {
-    const crumb = el('span', { className: 'fushi-toc-crumb is-reserved' });
-    crumb.setAttribute('role', 'button');
-    crumb.setAttribute('aria-haspopup', 'menu');
-    crumb.setAttribute('aria-expanded', 'false');
-    crumb.title = __fushiTocText('DictMenuTitle', 'Contents of {name}', { name: displayName });
-    crumb.appendChild(el('span', { className: 'fushi-toc-crumb-text' }));
-    crumb.appendChild(el('span', { className: 'fushi-toc-crumb-caret', 'aria-hidden': 'true' }));
+// ---------- 标题行目录按钮 ----------
+// 标题行建出来时就带着目录按钮（createGlossarySection 调用），只是先不可见。目录是首屏之后空闲时
+// 才扫出来的：那时才往标题行里插东西，词典名会当着用户的面从一行折成两行、正文整体下移。按钮
+// 尺寸固定、不带文字，显形与否都不影响排版；「现在读到哪一节」在打开的菜单里标出来。
+function __fushiTocAddButton(groupEl, summary, displayName) {
+    const button = el('span', { className: 'fushi-toc-button is-reserved', innerHTML: iconSvg('toc') });
+    const label = __fushiTocText('DictMenuTitle', 'Contents of {name}', { name: displayName });
+    button.setAttribute('role', 'button');
+    button.setAttribute('aria-haspopup', 'menu');
+    button.setAttribute('aria-expanded', 'false');
+    button.setAttribute('aria-label', label);
+    button.title = label;
     // 不让按下进入 <summary> 的长按选词典 / 开合，也不让节点拿鼠标焦点（BUG-2447）。
     const swallow = (e) => { if (e) e.stopPropagation(); };
-    crumb.addEventListener('mousedown', (e) => { swallow(e); if (e && e.button === 0) e.preventDefault(); });
-    crumb.addEventListener('touchstart', swallow, { passive: true });
-    crumb.addEventListener('touchend', swallow);
-    crumb.addEventListener('click', (e) => {
+    button.addEventListener('mousedown', (e) => { swallow(e); if (e && e.button === 0) e.preventDefault(); });
+    button.addEventListener('touchstart', swallow, { passive: true });
+    button.addEventListener('touchend', swallow);
+    button.addEventListener('click', (e) => {
         if (e) { e.preventDefault(); e.stopPropagation(); }
         const block = __fushiTocBlocks().find((b) => b.groupEl === groupEl);
-        if (block) __fushiTocOpenDictMenu(block, crumb);
+        if (block) __fushiTocOpenDictMenu(block, button);
     });
     const name = summary.querySelector('.dict-name');
-    if (name && name.nextSibling) summary.insertBefore(crumb, name.nextSibling);
-    else summary.appendChild(crumb);
-    if (__fushiPopupReducedMotion()) crumb.classList.add('no-motion');
-    summary.classList.add('fushi-toc-labelled');
-    return crumb;
+    if (name && name.nextSibling) summary.insertBefore(button, name.nextSibling);
+    else summary.appendChild(button);
+    if (__fushiPopupReducedMotion()) button.classList.add('no-motion');
+    return button;
 }
 
+// 推不出目录的词典，按钮留着位置、不可见也不可点：收掉它词典名又会重排一次。
 function __fushiTocDecorate(block, toc) {
     const summary = block.summaryEl;
-    let crumb = summary.querySelector ? summary.querySelector('.fushi-toc-crumb') : null;
-    if (!toc.flat.length) {
-        // 推不出目录：空位留着（不可见、不可点），收掉它词典名又会重排一次。
-        if (crumb) {
-            crumb.classList.add('is-reserved');
-            crumb.__fushiTocCurrent = null;
-            crumb.querySelector('.fushi-toc-crumb-text').textContent = '';
-        }
-        return;
-    }
-    if (!crumb) crumb = __fushiTocReserveCrumb(block.groupEl, summary, block.displayName);
-    crumb.__fushiTocCurrent = null;
-    __fushiTocSetCrumb(crumb, toc.flat[0]);
-    crumb.classList.remove('is-reserved');
-}
-
-function __fushiTocSetCrumb(crumb, node) {
-    if (!crumb || crumb.__fushiTocCurrent === node) return;
-    crumb.__fushiTocCurrent = node;
-    const text = crumb.querySelector('.fushi-toc-crumb-text');
-    if (text) text.textContent = __fushiTocNodePath(node);
+    let button = summary.querySelector ? summary.querySelector('.fushi-toc-button') : null;
+    if (!button && toc.flat.length) button = __fushiTocAddButton(block.groupEl, summary, block.displayName);
+    if (button) button.classList.toggle('is-reserved', !toc.flat.length);
 }
 
 // 滚动容器的可见区（getBoundingClientRect 空间）。文档滚动时底边按宿主注入的可见高度与
@@ -19013,48 +18987,32 @@ function __fushiTocStickyOffset(block) {
     return barH + head;
 }
 
-function __fushiTocUpdateCrumbs() {
-    // 每个滚动帧都来：建完目录后的登记表直接复用（有新块到达时 __fushiTocSchedule 作废它）。
-    const blocks = (__fushiTocState && __fushiTocState.blocks) || __fushiTocBlocks();
-    if (!blocks.length) return;
-    const scroller = __fushiPopupScroller();
-    const view = __fushiTocViewport(scroller);
+// 这本词典现在读到哪一节（菜单里标成当前）。只在打开菜单时量，不跟着滚动算。
+function __fushiTocCurrentNode(block, toc) {
+    if (!toc || !toc.flat.length || !block.groupEl.open) return null;
+    const view = __fushiTocViewport(__fushiPopupScroller());
+    const g = __fushiClientRect(block.groupEl);
+    if (g.bottom < view.top || g.top > view.bottom) return null;
     const z = __fushiPopupContentZoom();
-    __fushiUpdateStuckHeaders();
-    // 先读完全部几何再改文字：边读边写会让每张卡都重新排版一次。
-    const updates = [];
-    for (const block of blocks) {
-        const g = __fushiClientRect(block.groupEl);
-        const toc = block.groupEl.__fushiToc;
-        const crumb = block.summaryEl.querySelector ? block.summaryEl.querySelector('.fushi-toc-crumb') : null;
-        if (!toc || !crumb || !toc.flat.length || !block.groupEl.open) continue;
-        if (g.bottom < view.top || g.top > view.bottom) continue;
-        const line = Math.max(view.top, g.top) + (__fushiTocHeadOffset() + __fushiTocStickyOffset(block)) * z + 2 * z;
-        const flat = toc.flat;
-        // 节点按文档序排，同一张卡里纵坐标单调：二分找最后一个起点在线上方的节点。
-        let lo = 0;
-        let hi = flat.length - 1;
-        let found = 0;
-        while (lo <= hi) {
-            const mid = (lo + hi) >> 1;
-            const r = __fushiClientRect(flat[mid].el);
-            if (r.top <= line) { found = mid; lo = mid + 1; } else hi = mid - 1;
-        }
-        updates.push([crumb, flat[found]]);
+    const line = Math.max(view.top, g.top) + (__fushiTocHeadOffset() + __fushiTocStickyOffset(block)) * z + 2 * z;
+    const flat = toc.flat;
+    // 节点按文档序排，同一张卡里纵坐标单调：二分找最后一个起点在线上方的节点。
+    let lo = 0;
+    let hi = flat.length - 1;
+    let found = 0;
+    while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        const r = __fushiClientRect(flat[mid].el);
+        if (r.top <= line) { found = mid; lo = mid + 1; } else hi = mid - 1;
     }
-    for (const [crumb, node] of updates) __fushiTocSetCrumb(crumb, node);
+    return flat[found];
 }
 
-var __fushiTocScrollRaf = 0;
 function __fushiTocOnScroll(e) {
-    if (__fushiTocMenu && e && e.target && __fushiTocMenu.menu &&
+    if (!__fushiTocMenu || __fushiTocMenu.keepOnScroll) return;
+    if (e && e.target && __fushiTocMenu.menu &&
         (e.target === __fushiTocMenu.menu || __fushiTocContains(__fushiTocMenu.menu, e.target))) return;
-    if (__fushiTocMenu && !__fushiTocMenu.keepOnScroll) __fushiTocCloseMenu();
-    if (__fushiTocScrollRaf || typeof requestAnimationFrame !== 'function') return;
-    __fushiTocScrollRaf = requestAnimationFrame(() => {
-        __fushiTocScrollRaf = 0;
-        __fushiTocUpdateCrumbs();
-    });
+    __fushiTocCloseMenu();
 }
 
 function __fushiTocWatchScroll() {
@@ -19065,7 +19023,7 @@ function __fushiTocWatchScroll() {
         if (window.visualViewport && typeof window.visualViewport.addEventListener === 'function') {
             window.visualViewport.addEventListener('resize', __fushiFindKeepCurrentVisible);
         }
-        // 展开 / 收起一本词典：位置条跟着重算（toggle 不冒泡，捕获阶段收）。
+        // 展开 / 收起一本词典：粘住的标题跟着重算（toggle 不冒泡，捕获阶段收）。
         if (typeof document.addEventListener === 'function') {
             document.addEventListener('toggle', __fushiTocOnToggle, true);
         }
@@ -19082,7 +19040,7 @@ function __fushiTocWatchScroll() {
 function __fushiTocOnToggle(e) {
     const t = e && e.target;
     if (!t || !t.classList || !t.classList.contains('glossary-group')) return;
-    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(__fushiTocUpdateCrumbs);
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(__fushiUpdateStuckHeaders);
 }
 
 // ---------- 跳转 ----------
@@ -19143,8 +19101,6 @@ function __fushiTocJump(block, node) {
     const go = () => {
         __fushiTocScrollTo(target, node ? __fushiTocStickyOffset(block) : __fushiTopBarsHeight());
         __fushiTocFlash(node ? target : block.groupEl);
-        const crumb = block.summaryEl.querySelector('.fushi-toc-crumb');
-        if (crumb && node) __fushiTocSetCrumb(crumb, node);
     };
     // 展开 / 转回普通渲染后的几何下一帧才准。
     if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => requestAnimationFrame(go));
@@ -19432,10 +19388,9 @@ function __fushiTocSourceLabel(source) {
 function __fushiTocOpenDictMenu(block, anchor) {
     const toc = __fushiTocOf(block);
     if (!toc || !toc.flat.length) return false;
-    const crumb = block.summaryEl.querySelector('.fushi-toc-crumb');
-    const current = crumb ? crumb.__fushiTocCurrent : null;
+    const current = __fushiTocCurrentNode(block, toc);
     const pick = (node) => { __fushiTocCloseMenu(); __fushiTocJump(block, node); };
-    __fushiTocOpenMenu(anchor || crumb || block.summaryEl, {
+    __fushiTocOpenMenu(anchor || block.summaryEl.querySelector('.fushi-toc-button') || block.summaryEl, {
         kind: 'dict',
         title: __fushiTocText('DictMenuTitle', 'Contents of {name}', { name: block.displayName }),
         titleChip: __fushiTocSourceLabel(toc.source),
@@ -19474,12 +19429,9 @@ function __fushiTocDictRow(block, expanded) {
         expandable: hasNodes,
         expanded,
         onActivate: jump,
-        children: hasNodes ? () => {
-            const crumb = block.summaryEl.querySelector('.fushi-toc-crumb');
-            return __fushiTocNodeRows(block, toc, crumb ? crumb.__fushiTocCurrent : null,
-                (node) => { __fushiTocCloseMenu(); __fushiTocJump(block, node); })
-                .map((r) => Object.assign(r, { level: r.level + 1, focus: expanded && r.focus }));
-        } : null,
+        children: hasNodes ? () => __fushiTocNodeRows(block, toc, __fushiTocCurrentNode(block, toc),
+            (node) => { __fushiTocCloseMenu(); __fushiTocJump(block, node); })
+            .map((r) => Object.assign(r, { level: r.level + 1, focus: expanded && r.focus })) : null,
     };
 }
 
@@ -20163,13 +20115,12 @@ function __fushiFindDecorateCounts() {
         let badge = block.summaryEl.querySelector('.fushi-find-count');
         if (!badge) {
             badge = el('span', { className: 'fushi-find-count' });
-            const crumb = block.summaryEl.querySelector('.fushi-toc-crumb');
+            const button = block.summaryEl.querySelector('.fushi-toc-button');
             const name = block.summaryEl.querySelector('.dict-name');
-            const before = crumb || (name ? name.nextSibling : null);
+            const before = button || (name ? name.nextSibling : null);
             if (before) block.summaryEl.insertBefore(badge, before);
             else block.summaryEl.appendChild(badge);
         }
-        if (block.summaryEl.classList) block.summaryEl.classList.add('fushi-toc-labelled');
         const hits = __fushiTocText('HitCount', '{count} matches', { count: block.hitCount || 0 });
         const inScope = __fushiFindInScope(block);
         // 范围外：前缀「不在范围内 ·」单独一段，窄屏（触屏）由 CSS 收起只留命中数，变暗已经说明了。
@@ -20369,7 +20320,7 @@ function __fushiFindBuildBar() {
     const scopeBtn = el('button', { className: 'fushi-find-scope', type: 'button' });
     scopeBtn.setAttribute('aria-haspopup', 'menu');
     scopeBtn.appendChild(el('span', { className: 'fushi-find-scope-text' }));
-    scopeBtn.appendChild(el('span', { className: 'fushi-toc-crumb-caret', 'aria-hidden': 'true' }));
+    scopeBtn.appendChild(el('span', { className: 'fushi-find-scope-caret', 'aria-hidden': 'true' }));
     scopeBtn.addEventListener('click', (e) => { e.stopPropagation(); __fushiFindOpenScopeMenu(); });
     const field = el('label', { className: 'fushi-find-field' });
     field.appendChild(el('span', { className: 'fushi-find-glass', innerHTML: iconSvg('search') }));

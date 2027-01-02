@@ -38,13 +38,13 @@
     };
     window.renderPopup();
     const headers = () => Array.from(container.querySelectorAll('.glossary-group > summary'));
-    const crumbs = () => container.querySelectorAll('.fushi-toc-crumb:not(.is-reserved)').length;
-    for (let i = 0; i < 300 && (window._renderInProgress || headers().length < names.length || (toc && crumbs() < names.length)); i++) await frames(1);
+    const buttons = () => container.querySelectorAll('.fushi-toc-button:not(.is-reserved)').length;
+    for (let i = 0; i < 300 && (window._renderInProgress || headers().length < names.length || (toc && buttons() < names.length)); i++) await frames(1);
     window.__fushiDecorateBrowseBridges();
     await frames(5);
     check(container.querySelectorAll('.fushi-browse-open').length === browsable.length, 'only browsable dictionaries get the button',
       container.querySelectorAll('.fushi-browse-open').length);
-    if (toc) check(crumbs() === names.length, 'every header has a position crumb', crumbs());
+    if (toc) check(buttons() === names.length, 'every header has a contents button', buttons());
 
     const shown = (el) => el.getClientRects().length > 0;
     const nameOf = (h) => h.querySelector('.dict-name');

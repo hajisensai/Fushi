@@ -11100,7 +11100,7 @@ function createGlossarySection(dictName, contents, dictIdx, entryIdx, totalDicts
         summary.appendChild(__fushiRemoteDictGlyph());
     }
     if (__fushiIsTocFeatureEnabled()) {
-        __fushiTocReserveCrumb(details, summary, __fushiDictDisplayName(dictName));
+        __fushiTocAddButton(details, summary, __fushiDictDisplayName(dictName));
     }
     details.appendChild(summary);
 

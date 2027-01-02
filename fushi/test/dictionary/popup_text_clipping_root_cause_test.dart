@@ -114,22 +114,13 @@ void main() {
         expect(decl(tag, 'overflow-wrap'), 'anywhere');
       }
 
-      final String? crumb = ruleBody(css, '.fushi-toc-crumb');
-      expect(crumb, isNotNull);
-      expect(decl(crumb!, 'flex'), '1 1 0', reason: '位置条只占剩余空间');
-      for (final String selector in <String>[
-        'html.fushi-m3e .fushi-toc-crumb',
-        'html.fushi-apple:not(.eink) .fushi-toc-crumb',
-      ]) {
-        final String? skin = ruleBody(css, selector);
-        expect(skin, isNotNull);
-        expect(decl(skin!, 'flex'), isNull, reason: '伸缩规则只有基础层一份');
-      }
-      final String? name = RegExp(
-        r'\.fushi-toc-labelled > \.dict-name \{([^}]*)\}',
-      ).firstMatch(css)?.group(1);
+      final String? button = ruleBody(css, '.fushi-toc-button');
+      expect(button, isNotNull);
+      expect(decl(button!, 'flex'), 'none', reason: '目录按钮尺寸固定，不随内容变');
+      final String? name = ruleBody(css, '.dict-label > .dict-name');
       expect(name, isNotNull);
-      expect(decl(name!, 'flex'), '0 1 auto', reason: '还放不下时词典名收缩换行');
+      expect(decl(name!, 'flex'), '1 1 auto', reason: '放不下时词典名收缩换行');
+      expect(decl(name, 'min-width'), '0');
     });
   });
 

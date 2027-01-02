@@ -469,8 +469,8 @@ function testMultipleMarksInSameTextNodeAndCloseAnchor() {
   assert.strictEqual(scrolledEl, lockedRow, 'keepPosition close climbs out of <mark> to the connected host element');
 }
 
-// 目录登记：词条块经 data-fushi-entry-idx 找回词条，标题行插入位置条。
-function testBlocksAndCrumb() {
+// 目录登记：词条块经 data-fushi-entry-idx 找回词条，标题行插入目录按钮。
+function testBlocksAndButton() {
   const api = load();
   const container = buildEntries();
   const blocks = api.blocks();
@@ -478,12 +478,12 @@ function testBlocksAndCrumb() {
   eq(blocks.map((b) => b.term), ['place', 'place', 'placement']);
   const toc = api.tocOf(blocks[1]);
   assert.strictEqual(toc.source, 'layout');
-  assert.ok(blocks[1].summaryEl.querySelector('.fushi-toc-crumb'), 'crumb is added to the dictionary title row');
+  assert.ok(blocks[1].summaryEl.querySelector('.fushi-toc-button'), 'contents button is added to the dictionary title row');
   assert.strictEqual(api.tocOf(blocks[1]), toc, 'built once per block');
-  // 推不出结构的那本不加位置条。
+  // 推不出结构的那本不加目录按钮。
   const toc2 = api.tocOf(blocks[2]);
   assert.strictEqual(toc2.nodes.length, 0);
-  assert.strictEqual(blocks[2].summaryEl.querySelector('.fushi-toc-crumb'), null);
+  assert.strictEqual(blocks[2].summaryEl.querySelector('.fushi-toc-button'), null);
   api.tocReset();
   assert.ok(container);
 }
@@ -712,7 +712,7 @@ function testKeyHints() {
 }
 
 // 默认关闭（BUG-6244）：未显式开启 __fushiTocFeatureEnabled 时，不扫描构建目录、不挂
-// 位置条 / fushi-toc-enabled 类，目录与内容内搜索入口均直接返回 false。
+// 目录按钮 / fushi-toc-enabled 类，目录与内容内搜索入口均直接返回 false。
 function testDisabledByDefault() {
   const api = load(null, { keepDefaultDisabled: true });
   const container = h('div', { id: 'entries-container' });
@@ -728,7 +728,7 @@ function testDisabledByDefault() {
 
   api.tocSchedule();
   assert.strictEqual(group.__fushiToc, undefined, 'tocSchedule must not build TOC when disabled');
-  assert.strictEqual(summary.querySelector('.fushi-toc-crumb'), null, 'no crumb injected when disabled');
+  assert.strictEqual(summary.querySelector('.fushi-toc-button'), null, 'no button injected when disabled');
   assert.strictEqual(sb.document.documentElement.classList.contains('fushi-toc-enabled'), false, 'no fushi-toc-enabled class when disabled');
   assert.strictEqual(sb.window.fushiPopupToggleToc(), false, 'fushiPopupToggleToc returns false when disabled');
   assert.strictEqual(sb.window.fushiPopupOpenFind(), false, 'fushiPopupOpenFind returns false when disabled');
@@ -761,7 +761,7 @@ function testPerformanceContracts() {
   let steps = 1;
   while (!scanner.step(() => false)) steps++;
   assert.ok(steps > 3, 'scan stops at every block when out of budget');
-  assert.strictEqual(block.summaryEl.querySelector('.fushi-toc-crumb'), null, 'scanning does not write to the DOM');
+  assert.strictEqual(block.summaryEl.querySelector('.fushi-toc-button'), null, 'scanning does not write to the DOM');
   const sliced = api.buildBody(block.bodyEl, scanner);
   assert.strictEqual(sliced.source, whole.source);
   const digest = (toc) => JSON.stringify(toc.flat.map((n) => [n.label, n.order]));
@@ -940,7 +940,7 @@ testFindScopesAndCounts();
 testFoldAndClose();
 testUserSelectNoneFallsBackToMark();
 testMultipleMarksInSameTextNodeAndCloseAnchor();
-testBlocksAndCrumb();
+testBlocksAndButton();
 testFindRerunsWhenChunksArrive();
 testTocFindKeyOwnership();
 testKeyHints();

@@ -9,8 +9,8 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/popup_chrome_page.dart';
 
-/// 词典标题行的位置条文字随滚动变，标题行高度不许跟着变：标题变高会让粘顶线下的当前小节
-/// 换一个、位置条文字又变回去，不滚动也来回抽搐。
+/// 词典标题行的目录按钮要等后台扫完目录才显形，显形前后（以及滚动时）标题行高度、词典名折行
+/// 与正文位置都不许变；读到哪一节在打开的菜单里标出来。
 ///
 /// 弹性布局、折行、粘顶与滚动锚定都是排版引擎的行为，假 DOM 验不了，所以在真 Chromium 里跑
 /// 真 popup.js / popup.css。断言在同目录 popup_toc_header_height_page.js。
@@ -26,14 +26,14 @@ void main() {
         ('扩展 shadow root', 'fushi-m3e', true),
       ]) {
     test(
-      '$name：位置条文字变化不改标题行高度，停下后画面不动',
+      '$name：目录按钮显形与滚动都不改标题行排版',
       () async {
         final Map<String, dynamic> report = await runPopupPageInChrome(
           chrome!,
           _document(design: design, extension: extension),
         );
         expect(report['failures'], isEmpty);
-        expect(report['passed'] as int, 9);
+        expect(report['passed'] as int, 7);
       },
       skip: chrome == null ? 'Chromium required; set CHROME_EXECUTABLE' : false,
       timeout: const Timeout(Duration(seconds: 90)),
