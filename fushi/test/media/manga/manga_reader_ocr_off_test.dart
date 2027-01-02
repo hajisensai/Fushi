@@ -161,6 +161,7 @@ void main() {
   late MangaOcrJobRegistry registry;
   late _Host host;
   late MangaReaderOcrController ocr;
+  final List<String> repaired = <String>[];
 
   void open(String trigger) {
     service = _LocalOcr();
@@ -174,6 +175,7 @@ void main() {
       registry: registry,
       prefs: _Prefs(),
       ocrService: () => service,
+      repairAiGeometry: (EpubBookRow row) async => repaired.add(row.bookKey),
     );
     addTearDown(() async {
       controller.dispose();
@@ -273,6 +275,38 @@ void main() {
       '改后',
     ]);
     expect(host.overlays, <int, String>{0: '改后'});
+  });
+
+  test('开书：只有丢了逐字热区的大模型块才去修几何', () async {
+    MokuroPayload payload({required bool ai}) => MokuroPayload(
+      images: <MokuroImage>[
+        MokuroImage(
+          url: 'p1.jpg',
+          size: const MokuroSize(10, 10),
+          blocks: <MokuroBlock>[
+            MokuroBlock(
+              rectangle: const MokuroRect.fromLTRB(0, 0, 5, 5),
+              isVertical: true,
+              fontSize: 4,
+              zIndex: 0,
+              lines: const <String>['字'],
+              aiRecognized: ai,
+            ),
+          ],
+        ),
+      ],
+    );
+    open('off');
+    repaired.clear();
+    for (final bool ai in <bool>[false, true]) {
+      ocr.onChapterPresented(
+        row: host.ocrHostBookRow,
+        payload: payload(ai: ai),
+        streaming: false,
+      );
+      await settle();
+      expect(repaired, ai ? <String>['book'] : isEmpty);
+    }
   });
 
   test('cancelReaderAutomatic 只停阅读器自动排的（含排队的其它章）', () async {

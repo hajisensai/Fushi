@@ -26,6 +26,8 @@ import 'package:fushi_engine/media/manga/manga_page_identity.dart';
 import 'package:fushi_engine/media/manga/manga_pdf_text_layer.dart'
     show mangaVolumeOcrSettled, preservePdfTextLayerPage;
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
+import 'package:fushi_engine/ocr/manga_ai_ocr_refiner.dart'
+    show mangaPayloadLostAiAnchors;
 import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart'
     show isMangaOcrRelayoutCandidate, isMangaOcrRelayoutPending;
 import 'package:fushi_engine/ocr/manga_ocr_selected_service.dart'
@@ -141,10 +143,12 @@ final class MangaReaderOcrController {
     required MangaOcrJobRegistry registry,
     required PreferencesRepository prefs,
     required MangaOcrService Function() ocrService,
+    required Future<void> Function(EpubBookRow row) repairAiGeometry,
   }) : _host = host,
        _registry = registry,
        _prefs = prefs,
-       _ocrService = ocrService {
+       _ocrService = ocrService,
+       _repairAiGeometry = repairAiGeometry {
     _registryChanges = registry.changes.listen((_) => _syncVolumeJob());
     _textEdits = registry.textEdits.listen(_reloadEditedText);
   }
@@ -152,6 +156,10 @@ final class MangaReaderOcrController {
   final MangaReaderOcrHost _host;
   final PreferencesRepository _prefs;
   final MangaOcrService Function() _ocrService;
+
+  /// 修好这一卷里大模型改过字、丢了逐字热区的块；修完经注册表通知回来
+  /// （[_reloadEditedText]）。
+  final Future<void> Function(EpubBookRow row) _repairAiGeometry;
 
   /// 整卷 OCR 任务归 app 级注册表所有（BUG-2449）；本页只观察。
   /// [_volumeSubscription] 是观察者订阅，取消它不影响底层任务。
@@ -356,6 +364,7 @@ final class MangaReaderOcrController {
         payload,
       ),
     );
+    if (mangaPayloadLostAiAnchors(payload)) unawaited(_repairLostAnchors(row));
     _reattachRunningJob(directory);
     unawaited(maybeStartVolume());
   }
@@ -740,6 +749,18 @@ final class MangaReaderOcrController {
     }
   }
 
+  Future<void> _repairLostAnchors(EpubBookRow row) async {
+    try {
+      await _repairAiGeometry(row);
+    } on Exception catch (error, stack) {
+      ErrorLogService.instance.log(
+        'MangaFushiPage.repairAiGeometry',
+        error,
+        stack,
+      );
+    }
+  }
+
   /// 重进一本正在跑整卷 OCR 的书 / 章：接回注册表里的任务，HUD 从当前进度接着显示。
   ///
   /// 只接目录一致的任务：在线书按章各有章目录（`chapters/<digest>`），A 章的任务
@@ -923,6 +944,8 @@ final class MangaReaderOcrController {
       // 按内容算签名的卷，签名跟着文字变：手里那份成品要重新核对。
       _host.ocrVolumeTextRecovered();
       await _replaceLoadedOverlays(payload);
+      // 盘上没有逐页缓存补回的那些页（它们只在内存里），整卷换成盘上的之后再补一次。
+      await _recoverIncrementalCache(directory, at, payload);
     } on Exception catch (error, stack) {
       ErrorLogService.instance.log(
         'MangaFushiPage.reloadEditedText',
