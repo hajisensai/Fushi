@@ -103,6 +103,15 @@ VideoNameInfo parseVideoFilename(String filename) =>
 
 /// 批量 [parseVideoFilename]：规则引擎只跨一次 FFI，结果与 [filenames] 一一对应。
 List<VideoNameInfo> parseVideoFilenames(List<String> filenames) {
+  if (filenames.isEmpty) return const <VideoNameInfo>[];
+  return _parseVideoFilenamesWithRaw(filenames).infos;
+}
+
+({List<VideoNameInfo> infos, List<ParsedMediaName> parsed})
+_parseVideoFilenamesWithRaw(List<String> filenames) {
+  if (filenames.isEmpty) {
+    return (infos: const <VideoNameInfo>[], parsed: const <ParsedMediaName>[]);
+  }
   // MoviePilot/Emby style identity blocks are matching directives, not part
   // of the display title. Keep the original path for the metadata resolver,
   // but strip the block before filename parsing and honor explicit S/E values.
@@ -111,10 +120,13 @@ List<VideoNameInfo> parseVideoFilenames(List<String> filenames) {
       filename.replaceAll(_explicitIdentityBlock, ' '),
   ];
   final List<ParsedMediaName> parsed = FilenameParser.parseAll(stripped);
-  return <VideoNameInfo>[
-    for (int i = 0; i < filenames.length; i++)
-      _videoNameInfoOf(filenames[i], stripped[i], parsed[i]),
-  ];
+  return (
+    infos: <VideoNameInfo>[
+      for (int i = 0; i < filenames.length; i++)
+        _videoNameInfoOf(filenames[i], stripped[i], parsed[i]),
+    ],
+    parsed: parsed,
+  );
 }
 
 final RegExp _explicitIdentityBlock = RegExp(r'\{\[([^\]]+)\]\}');
@@ -502,15 +514,18 @@ LocalEpisodeKey? localEpisodeOfPath(
   );
 }
 
+/// 路径里的解码文件名（网络来源的 URL 段是百分号编码的，与
+/// [groupVideosIntoPlaylists] 同口径先解码）。
+String _decodedFileNameOf(String path) {
+  final List<String> segments = _pathSegments(path);
+  return _decodedSegment(path, segments.isEmpty ? path : segments.last);
+}
+
 /// 路径里的文件名解析结果。网络来源的 URL 段是百分号编码的，必须与
 /// [groupVideosIntoPlaylists] 同口径先解码：`Show%20A%20S01E01` 里 `S` 前面是 `0`，
 /// `SxxEyy` 的分隔边界不成立，不解码就整批解不出集号。
-VideoNameInfo _fileNameInfoOf(String path) {
-  final List<String> segments = _pathSegments(path);
-  return parseVideoFilename(
-    _decodedSegment(path, segments.isEmpty ? path : segments.last),
-  );
-}
+VideoNameInfo _fileNameInfoOf(String path) =>
+    parseVideoFilename(_decodedFileNameOf(path));
 
 /// 视频文件所属**作品的根目录**（小写、`/` 分隔，作比较键用）：父目录；父目录是
 /// 纯季目录（`Season 01` / `S02` / `第2季` / `2nd Season`——规则引擎解出季号、
@@ -543,8 +558,8 @@ String videoWorkRootDirectory(String path) {
 /// 顺位号在「前面几集没导入 / 缺集」时必然说谎——`S01E05` 排在列表第 3 位就被
 /// 标成 `03`。集号是文件名里写着的事实，不是列表下标的函数，故一律现场解析。
 int? parsedEpisodeNumberOf(String pathOrName) =>
-    // 只要集号，季号是哪来的不影响它。
-    parseVideoPath(pathOrName, directorySeason: null).episode;
+    // 只要集号，季号（含目录季号回落）不影响集号，避免无谓解析父目录。
+    _fileNameInfoOf(pathOrName).episode;
 
 /// 一批路径的**显示集号**（BUG-2369）：先按单文件名规则解析，解不出的再用
 /// 同目录兄弟文件的差分定号补齐。返回值与 [pathsOrNames] 同序、同长。
@@ -638,11 +653,28 @@ List<int?> fillEpisodeNumbersFromSiblings(
   if (paths.length != perFile.length) return perFile;
   if (!perFile.contains(null)) return perFile;
   final List<int?> out = List<int?>.of(perFile);
+  final List<List<int>> candidateDirs = <List<int>>[];
+  final List<int> toCheckMovieHint = <int>[];
   for (final List<int> indices in _byDirectory(paths).values) {
+    if (indices.length < 2) continue;
+    if (indices.every((int i) => perFile[i] != null)) continue;
+    candidateDirs.add(indices);
+    toCheckMovieHint.addAll(indices);
+  }
+  if (candidateDirs.isEmpty) return out;
+  final List<VideoNameInfo> checked = parseVideoFilenames(<String>[
+    for (final int i in toCheckMovieHint) decodedSourceBasename(paths[i]),
+  ]);
+  final Map<int, bool> movieHintByIndex = <int, bool>{
+    for (int k = 0; k < toCheckMovieHint.length; k++)
+      toCheckMovieHint[k]: checked[k].isMovieHint,
+  };
+  for (final List<int> indices in candidateDirs) {
     final SiblingEpisodeNumbering? sib = _acceptedSiblingNumbering(
       paths,
       perFile,
       indices,
+      isMovieHint: (int i) => movieHintByIndex[i] ?? false,
     );
     if (sib == null) continue;
     for (final int i in indices) {
@@ -664,9 +696,20 @@ class _SiblingResolution {
   final List<String?> series;
 }
 
-_SiblingResolution _resolveWithSiblings(List<String> paths) {
+_SiblingResolution _resolveWithSiblings(
+  List<String> paths, {
+  List<VideoNameInfo>? preParsedInfos,
+}) {
+  if (paths.isEmpty) {
+    return const _SiblingResolution(<int?>[], <String?>[]);
+  }
+  final List<VideoNameInfo> infos =
+      preParsedInfos ??
+      parseVideoFilenames(<String>[
+        for (final String path in paths) _decodedFileNameOf(path),
+      ]);
   final List<int?> perFile = <int?>[
-    for (final String path in paths) parsedEpisodeNumberOf(path),
+    for (final VideoNameInfo info in infos) info.episode,
   ];
   final List<int?> episodes = List<int?>.of(perFile);
   final List<String?> series = List<String?>.filled(paths.length, null);
@@ -675,6 +718,7 @@ _SiblingResolution _resolveWithSiblings(List<String> paths) {
       paths,
       perFile,
       indices,
+      isMovieHint: (int i) => infos[i].isMovieHint,
     );
     if (sib == null) continue;
     for (final int i in indices) {
@@ -702,11 +746,14 @@ _SiblingResolution _resolveWithSiblings(List<String> paths) {
 SiblingEpisodeNumbering? _acceptedSiblingNumbering(
   List<String> paths,
   List<int?> perFile,
-  List<int> allIndices,
-) {
+  List<int> allIndices, {
+  required bool Function(int index) isMovieHint,
+}) {
+  if (allIndices.length < 2) return null;
+  if (allIndices.every((int i) => perFile[i] != null)) return null;
   final List<int> indices = <int>[
     for (final int i in allIndices)
-      if (!parseVideoFilename(decodedSourceBasename(paths[i])).isMovieHint) i,
+      if (!isMovieHint(i)) i,
   ];
   if (indices.length < 2) return null;
   if (indices.any((int i) => isDiscMemberPath(paths[i]))) return null;
@@ -721,15 +768,22 @@ SiblingEpisodeNumbering? _acceptedSiblingNumbering(
   return agrees ? sib : null;
 }
 
+/// 视频路径所属父目录的归一分桶键（无目录段的裸文件名返回空串）。
+///
+/// 同目录兄弟集合差分（[_byDirectory]）与归组前预过滤（`VideoFolderGroupCoordinator`）
+/// 共用这一口径，保证含散片目录的兄弟集合划分完全一致。
+String videoParentDirectoryKey(String path) {
+  final List<String> segments = _pathSegments(path);
+  return segments.length < 2
+      ? ''
+      : segments.sublist(0, segments.length - 1).join('/').toLowerCase();
+}
+
 /// 按父目录把下标分桶（无目录段的裸文件名归同一桶）。
 Map<String, List<int>> _byDirectory(List<String> paths) {
   final Map<String, List<int>> byDir = <String, List<int>>{};
   for (int i = 0; i < paths.length; i++) {
-    final List<String> segments = _pathSegments(paths[i]);
-    final String key = segments.length < 2
-        ? ''
-        : segments.sublist(0, segments.length - 1).join('/').toLowerCase();
-    byDir.putIfAbsent(key, () => <int>[]).add(i);
+    byDir.putIfAbsent(videoParentDirectoryKey(paths[i]), () => <int>[]).add(i);
   }
   return byDir;
 }
@@ -839,13 +893,22 @@ class VideoGroup {
 /// 父目录名同样过一遍规则引擎剥掉字幕组/画质块；父目录自己也解不出标题时
 /// （`Season 1`、`01`）用父目录原名——它至少能把同一目录的文件归到一起，且
 /// 不会把两个季目录并成一组（并了会让 S1E01 与 S2E01 撞键丢文件）。
-String _groupingSeries(String path, String name, VideoNameInfo info) {
+String _groupingSeries(
+  String path,
+  String name,
+  VideoNameInfo info, {
+  required String parsedTitle,
+  required Map<String, String> parsedParentCache,
+}) {
   if (info.episode == null) return videoGroupingSeries(info);
-  if (FilenameParser.parse(name).title.trim().isNotEmpty) return info.series;
+  if (parsedTitle.trim().isNotEmpty) return info.series;
   final List<String> segments = _pathSegments(path);
   if (segments.length < 2) return info.series;
   final String parent = _decodedSegment(path, segments[segments.length - 2]);
-  final String parsed = FilenameParser.parse(parent).title.trim();
+  final String parsed = parsedParentCache.putIfAbsent(
+    parent,
+    () => FilenameParser.parse(parent).title.trim(),
+  );
   if (parsed.isNotEmpty) return parsed;
   final String raw = parent.trim();
   return raw.isEmpty ? info.series : raw;
@@ -866,28 +929,44 @@ String _decodedSegment(String path, String segment) {
 /// 把一批视频文件路径按解析出的系列名分组成 [VideoGroup]，组内按 季→集→标题 排序，
 /// 组间按系列名（不区分大小写）稳定排序。纯函数（只读文件名，不碰磁盘），便于单测。
 List<VideoGroup> groupVideosIntoPlaylists(List<String> paths) {
+  if (paths.isEmpty) return const <VideoGroup>[];
   final Map<String, List<VideoEpisode>> byKey = <String, List<VideoEpisode>>{};
   final Map<String, String> displaySeries = <String, String>{};
+
+  // 解码后的文件名参与解析/展示（decodedSourceBasename）：网络来源的
+  // http(s) URL 段是百分号编码的，不解码会把 %20 之类渗进系列名与集标题；
+  // 本地路径原样返回，行为不变。整批只跨一次 FFI，后续兄弟差分与系列名回落
+  // 共用这一份解析结果。
+  final List<String> names = <String>[
+    for (final String path in paths) decodedSourceBasename(path),
+  ];
+  final (:List<VideoNameInfo> infos, :List<ParsedMediaName> parsed) =
+      _parseVideoFilenamesWithRaw(names);
 
   // 集号与系列名都先过一遍**兄弟集合差分**（BUG-2369）：同目录里只要有文件
   // 单看文件名解不出集号，就用「公共前后缀之外那段数字」定号，并让整个目录
   // 共用同一个系列名——否则 `Show 1.mkv … Show 12.mkv` 里 1..9 的集号留在系列
   // 名里（`Show 1` / `Show 2`），同一部番会被拆成一堆单集卡。
   // 目录里每个文件都自带集号时差分不介入，行为与修复前逐字相同。
-  final _SiblingResolution sib = _resolveWithSiblings(paths);
+  final _SiblingResolution sib = _resolveWithSiblings(
+    paths,
+    preParsedInfos: infos,
+  );
+  final Map<String, String> parsedParentCache = <String, String>{};
 
-  // 解码后的文件名参与解析/展示（decodedSourceBasename）：网络来源的
-  // http(s) URL 段是百分号编码的，不解码会把 %20 之类渗进系列名与集标题；
-  // 本地路径原样返回，行为不变。
-  final List<String> names = <String>[
-    for (final String path in paths) decodedSourceBasename(path),
-  ];
-  final List<VideoNameInfo> infos = parseVideoFilenames(names);
   for (int i = 0; i < paths.length; i++) {
     final String path = paths[i];
     final String name = names[i];
     final VideoNameInfo info = infos[i];
-    final String series = sib.series[i] ?? _groupingSeries(path, name, info);
+    final String series =
+        sib.series[i] ??
+        _groupingSeries(
+          path,
+          name,
+          info,
+          parsedTitle: parsed[i].title,
+          parsedParentCache: parsedParentCache,
+        );
     final String key = series.toLowerCase();
     displaySeries.putIfAbsent(key, () => series);
     byKey

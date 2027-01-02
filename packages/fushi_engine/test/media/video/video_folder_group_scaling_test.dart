@@ -4,6 +4,7 @@ import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/scraper/filename_parser.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
+import 'package:fushi_engine/media/video/video_filename_parser.dart';
 import 'package:fushi_engine/media/video/video_folder_group_coordinator.dart';
 import 'package:test/test.dart';
 
@@ -198,5 +199,148 @@ void main() {
     );
     expect(result.names, lessThan(members + 40 * 6));
     expect(result.batches, lessThan(40 * 6), reason: '合集成员整批跨一次 FFI');
+  });
+
+  test('全部视频已在播放列表里时，重扫跳过 groupVideosIntoPlaylists（零解析）', () async {
+    final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    final List<String> paths = <String>[
+      for (int s = 0; s < playlists; s++)
+        for (int e = 1; e <= episodes; e++)
+          '/m/s$s/Series ${_word(600 + s)} - '
+              '${e.toString().padLeft(2, '0')}.mkv',
+    ];
+    await db.batch((Batch b) {
+      for (final String path in paths) {
+        b.insert(
+          db.videoBooks,
+          VideoBooksCompanion.insert(
+            bookUid: path,
+            title: path,
+            videoPath: rootRegistry.toStored(path),
+          ),
+        );
+      }
+    });
+    final VideoFolderGroupCoordinator coordinator = VideoFolderGroupCoordinator(
+      database: db,
+      repository: VideoBookRepository(db),
+    );
+    final VideoFolderGroupSummary first = await coordinator.groupPaths(
+      videoPaths: paths,
+    );
+    expect(first.createdCollectionIds, hasLength(playlists));
+
+    final int batchesBefore = FilenameParser.debugParseBatches;
+    final int namesBefore = FilenameParser.debugParsedNames;
+    final VideoFolderGroupSummary rescan = await coordinator.groupPaths(
+      videoPaths: paths,
+    );
+    expect(rescan.createdCollectionIds, isEmpty);
+    expect(rescan.updatedCollectionIds, isEmpty);
+    expect(
+      FilenameParser.debugParseBatches - batchesBefore,
+      0,
+      reason: '所有视频均已在播放列表中，重扫不得再调用文件名规则引擎',
+    );
+    expect(FilenameParser.debugParsedNames - namesBefore, 0);
+  });
+
+  test('增量重扫保留含散片目录的同目录兄弟差分（BUG-2369），并跳过其余已归组目录', () async {
+    final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    final List<String> otherPaths = <String>[
+      for (int s = 0; s < 10; s++)
+        for (int e = 1; e <= 12; e++)
+          '/m/s$s/Series ${_word(500 + s)} - '
+              '${e.toString().padLeft(2, '0')}.mkv',
+    ];
+    const List<String> initialUnpadded = <String>[
+      '/m/Chuunibyou/Chuunibyou 10.mkv',
+      '/m/Chuunibyou/Chuunibyou 11.mkv',
+    ];
+    await db.batch((Batch b) {
+      for (final String path in <String>[...otherPaths, ...initialUnpadded]) {
+        b.insert(
+          db.videoBooks,
+          VideoBooksCompanion.insert(
+            bookUid: path,
+            title: path,
+            videoPath: rootRegistry.toStored(path),
+          ),
+        );
+      }
+    });
+    final VideoFolderGroupCoordinator coordinator = VideoFolderGroupCoordinator(
+      database: db,
+      repository: VideoBookRepository(db),
+    );
+    await coordinator.groupPaths(
+      videoPaths: <String>[...otherPaths, ...initialUnpadded],
+    );
+    final MediaCollectionRow chuuni = (await db.getAllMediaCollections())
+        .singleWhere((MediaCollectionRow c) => c.name == 'Chuunibyou');
+
+    // 新增单数字未补零分集：必须依靠同目录已有兄弟 10/11 差分定号，归入原合集并排首位。
+    const String newEp = '/m/Chuunibyou/Chuunibyou 2.mkv';
+    await db
+        .into(db.videoBooks)
+        .insert(
+          VideoBooksCompanion.insert(
+            bookUid: newEp,
+            title: newEp,
+            videoPath: rootRegistry.toStored(newEp),
+          ),
+        );
+
+    final int batchesBefore = FilenameParser.debugParseBatches;
+    final int namesBefore = FilenameParser.debugParsedNames;
+    final VideoFolderGroupSummary incremental = await coordinator.groupPaths(
+      videoPaths: <String>[...otherPaths, ...initialUnpadded, newEp],
+      createdVideoPaths: const <String>[newEp],
+    );
+    expect(incremental.createdCollectionIds, isEmpty);
+    expect(incremental.updatedCollectionIds, <int>[chuuni.id]);
+    expect(
+      (await db.getCollectionItems(
+        chuuni.id,
+      )).map((MediaCollectionItemRow row) => row.entryKey).toList(),
+      <String>[
+        '/m/Chuunibyou/Chuunibyou 10.mkv',
+        '/m/Chuunibyou/Chuunibyou 11.mkv',
+        '/m/Chuunibyou/Chuunibyou 2.mkv',
+      ],
+    );
+    // 批量解析：groupVideosIntoPlaylists 只解析含散片目录（3 个文件 + 1 个公共前缀），
+    // 加上 _PlaylistSeriesIndex 一次整批解析已有成员，不该出现逐文件 O(N) 跨边界。
+    expect(
+      FilenameParser.debugParseBatches - batchesBefore,
+      lessThanOrEqualTo(5),
+      reason: '增量重扫只对含散片目录与索引做批量 FFI，不得逐文件解析',
+    );
+    expect(
+      FilenameParser.debugParsedNames - namesBefore,
+      lessThan(otherPaths.length + 20),
+      reason: '已归组的 10 个目录不得再进入 groupVideosIntoPlaylists',
+    );
+  });
+
+  test('groupVideosIntoPlaylists 对多系列批量跨 FFI，不做逐文件重复解析', () {
+    final List<String> paths = <String>[
+      for (int s = 0; s < playlists; s++)
+        for (int e = 1; e <= episodes; e++)
+          '/m/s$s/Series ${_word(400 + s)} - '
+              '${e.toString().padLeft(2, '0')}.mkv',
+    ];
+    final int batchesBefore = FilenameParser.debugParseBatches;
+    final int namesBefore = FilenameParser.debugParsedNames;
+    final List<VideoGroup> groups = groupVideosIntoPlaylists(paths);
+    expect(groups, hasLength(playlists));
+    expect(
+      FilenameParser.debugParseBatches - batchesBefore,
+      lessThanOrEqualTo(2),
+      reason: '整批路径应在一次 FFI 批次内解析完毕，避免 O(N) 次跨边界',
+    );
+    expect(FilenameParser.debugParsedNames - namesBefore, paths.length);
   });
 }

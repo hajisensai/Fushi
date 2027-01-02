@@ -58,9 +58,9 @@ class VideoFolderGroupCoordinator {
     for (final String path in videoPaths) {
       uniquePaths.putIfAbsent(normalizeVideoPath(path), () => path);
     }
+    final List<String> sortedKeys = uniquePaths.keys.toList()..sort();
     final List<String> paths = <String>[
-      for (final String key in uniquePaths.keys.toList()..sort())
-        uniquePaths[key]!,
+      for (final String key in sortedKeys) uniquePaths[key]!,
     ];
     if (paths.isEmpty) return _emptySummary;
 
@@ -76,10 +76,10 @@ class VideoFolderGroupCoordinator {
     final List<String> reusedVideoUids = <String>[];
     final List<String> unowned = <String>[];
     final List<String> regrouped = <String>[];
-    for (final String path in paths) {
-      final VideoBookRow? row = booksByPath[normalizeVideoPath(path)];
+    for (final String key in sortedKeys) {
+      final VideoBookRow? row = booksByPath[key];
       if (row == null) continue;
-      if (createdPathKeys.contains(normalizeVideoPath(path))) {
+      if (createdPathKeys.contains(key)) {
         createdVideoUids.add(row.bookUid);
       } else {
         reusedVideoUids.add(row.bookUid);
@@ -120,14 +120,18 @@ class VideoFolderGroupCoordinator {
     // 曲目文件名没有系列名（`24. 悲愴.flac`），交给按系列名归组只会一首一个散片；
     // 交给目录模式又会把 `CDs/` 下十几张专辑糊成一个合集。专辑目录才是曲目的
     // 天然归属单位。
-    final List<String> audioPaths = <String>[
-      for (final String path in paths)
-        if (isAudioOnlyMediaPath(path)) path,
-    ];
-    final List<String> visualPaths = <String>[
-      for (final String path in paths)
-        if (!isAudioOnlyMediaPath(path)) path,
-    ];
+    final List<String> audioPaths = <String>[];
+    final List<String> visualPaths = <String>[];
+    final List<String> visualPathKeys = <String>[];
+    for (int i = 0; i < paths.length; i++) {
+      final String path = paths[i];
+      if (isAudioOnlyMediaPath(path)) {
+        audioPaths.add(path);
+      } else {
+        visualPaths.add(path);
+        visualPathKeys.add(sortedKeys[i]);
+      }
+    }
     await _groupIntoFolderCollections(
       folders: _bucketByFolder(
         audioPaths,
@@ -172,19 +176,34 @@ class VideoFolderGroupCoordinator {
     // 「同一文件名系列、不同作品」拆成多个合集后（Shoko 多 series），重扫若再按
     // overlap 最多的候选把它们并回去，拆分就被撤销；用户手动拆的合集同理。
     final Set<String> alreadyInPlaylist = known.memberUids;
-    final List<_SeriesRows> loose = <_SeriesRows>[
-      for (final VideoGroup group in groupVideosIntoPlaylists(visualPaths))
-        if (<VideoBookRow>[
-              for (final VideoEpisode episode in group.episodes)
-                if (booksByPath[normalizeVideoPath(episode.path)]
-                    case final VideoBookRow row
-                    when !alreadyInPlaylist.contains(row.bookUid))
-                  row,
-            ]
-            case final List<VideoBookRow> rows when rows.isNotEmpty)
-          (group: group, rows: rows),
-    ];
-    if (loose.isNotEmpty) {
+    // 先筛掉已归属播放列表（或未入库）的目录，再做文件名归组：全部已归好组的重扫直接跳过
+    // [groupVideosIntoPlaylists]；有散行待归组时保留其所在目录的全部同目录路径，确保
+    // 兄弟集合差分定号（BUG-2369）与全量分组同解，其余已归组目录零解析。
+    final List<String> groupingPaths = _pathsForPlaylistGrouping(
+      visualPaths,
+      visualPathKeys: visualPathKeys,
+      booksByPath: booksByPath,
+      alreadyInPlaylist: alreadyInPlaylist,
+    );
+    final List<_SeriesRows> loose = groupingPaths.isEmpty
+        ? const <_SeriesRows>[]
+        : <_SeriesRows>[
+            for (final VideoGroup group in groupVideosIntoPlaylists(
+              groupingPaths,
+            ))
+              if (<VideoBookRow>[
+                    for (final VideoEpisode episode in group.episodes)
+                      if (booksByPath[normalizeVideoPath(episode.path)]
+                          case final VideoBookRow row
+                          when !alreadyInPlaylist.contains(row.bookUid))
+                        row,
+                  ]
+                  case final List<VideoBookRow> rows when rows.isNotEmpty)
+                (group: group, rows: rows),
+          ];
+    if (loose.isNotEmpty &&
+        (known.members.isNotEmpty ||
+            loose.any((_SeriesRows e) => e.group.isPlaylist))) {
       _PlaylistSeriesIndex indexOf(_LibraryPlaylists library) =>
           _PlaylistSeriesIndex(
             library,
@@ -605,6 +624,29 @@ class VideoFolderGroupCoordinator {
 
 CollectionMemberKey _videoKey(String bookUid) =>
     (mediaType: MediaKind.video.dbValue, entryKey: bookUid);
+
+/// 挑选需要送入 [groupVideosIntoPlaylists] 的路径：
+/// - 全部视频均已在播放列表中（或不在库中）时返回空列表，直接跳过整批文件名解析；
+/// - 存在未归组视频时，按 [videoParentDirectoryKey] 保留其所在目录的全部同目录路径，
+///   让同目录兄弟集合差分（BUG-2369）与全量归组得到一致结果，其余已归组目录全部跳过。
+List<String> _pathsForPlaylistGrouping(
+  List<String> visualPaths, {
+  required List<String> visualPathKeys,
+  required Map<String, VideoBookRow> booksByPath,
+  required Set<String> alreadyInPlaylist,
+}) {
+  final Set<String> looseDirs = <String>{};
+  for (int i = 0; i < visualPaths.length; i++) {
+    final VideoBookRow? row = booksByPath[visualPathKeys[i]];
+    if (row == null || alreadyInPlaylist.contains(row.bookUid)) continue;
+    looseDirs.add(videoParentDirectoryKey(visualPaths[i]));
+  }
+  if (looseDirs.isEmpty) return const <String>[];
+  return <String>[
+    for (final String path in visualPaths)
+      if (looseDirs.contains(videoParentDirectoryKey(path))) path,
+  ];
+}
 
 /// 一个系列与它里面还没进播放列表的行。
 typedef _SeriesRows = ({VideoGroup group, List<VideoBookRow> rows});
