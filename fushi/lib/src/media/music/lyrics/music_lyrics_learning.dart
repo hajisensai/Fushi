@@ -87,16 +87,16 @@ class MusicLyricLineWindow {
 
 /// 「上 N 行 / 下 N 行」制卡上下文：以 [lineIndex] 为锚，往前取最多 [prevCount] 个、
 /// 往后取最多 [nextCount] 个**主行**（跳过伴唱 / 空行，与 AB 循环「再加一行」同一判据
-/// [musicLyricNextMainLine] / [musicLyricPreviousMainLine]）。两侧都按播放顺序排好；到
-/// 歌词两端自然封顶（条数不再增长，高级制卡对话框据此禁用对应的「加一句」）。锚越界或
-/// 无时间歌词时两侧都为空。
+/// [musicLyricNextMainLine] / [musicLyricPreviousMainLine]）。两侧都按行序排好；到
+/// 歌词两端自然封顶（条数不再增长，高级制卡对话框据此禁用对应的「加一句」）。无时间歌词
+/// 同样支持纯文本前后句选取（#6353）；锚越界时两侧都为空。
 ({List<int> prev, List<int> next}) musicLyricContextLines(
   LyricTimeline t,
   int lineIndex, {
   required int prevCount,
   required int nextCount,
 }) {
-  if (!t.isSynced || lineIndex < 0 || lineIndex >= t.lines.length) {
+  if (lineIndex < 0 || lineIndex >= t.lines.length) {
     return (prev: const <int>[], next: const <int>[]);
   }
   final List<int> prev = <int>[];

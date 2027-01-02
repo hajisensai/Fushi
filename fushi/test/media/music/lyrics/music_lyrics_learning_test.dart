@@ -244,7 +244,7 @@ void main() {
       );
     });
 
-    test('锚越界 / 无时间歌词：两侧都为空', () {
+    test('锚越界时两侧为空；无时间歌词同样可取前后主行（#6353）', () {
       final LyricTimeline t = _timeline();
       expectContext(
         musicLyricContextLines(t, 9, prevCount: 1, nextCount: 1),
@@ -258,8 +258,8 @@ void main() {
       );
       expectContext(
         musicLyricContextLines(unsynced, 1, prevCount: 1, nextCount: 1),
-        <int>[],
-        <int>[],
+        <int>[0],
+        <int>[3],
       );
     });
 

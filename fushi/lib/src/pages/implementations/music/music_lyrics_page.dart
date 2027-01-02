@@ -429,6 +429,7 @@ AudioPlaybackRange? _musicLineRange(MusicLyricLineWindow w) => w.durationMs > 0
 typedef _MusicMiningInputs = ({
   MusicPlayItem? item,
   MusicLyricLineWindow? window,
+  String? sentence,
   ({int startMs, int endMs})? trackClip,
   LyricTimeline? timeline,
   ({String furigana, String reading}) ruby,
@@ -1298,6 +1299,41 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     );
   }
 
+  /// 当前查词行原文（有时间与无时间歌词共用）。
+  String? get _lookupLineText {
+    final MusicLyricLineWindow? w = _lookupWindow;
+    if (w != null) return w.text;
+    final LyricTimeline? t = _timeline;
+    final int? line = _lookupLine;
+    if (t == null || line == null || line < 0 || line >= t.lines.length) {
+      return null;
+    }
+    final String text = t.lines[line].text.trim();
+    return text.isEmpty ? null : text;
+  }
+
+  /// 当前查词行在歌词时间轴里有没有可加减的相邻行。
+  bool get _hasLyricContextNeighbours {
+    final LyricTimeline? t = _timeline;
+    final int? line = _lookupLine;
+    if (t == null || line == null) return false;
+    final ({List<int> prev, List<int> next}) around = musicLyricContextLines(
+      t,
+      line,
+      prevCount: 1,
+      nextCount: 1,
+    );
+    return around.prev.isNotEmpty || around.next.isNotEmpty;
+  }
+
+  /// 合成后的卡片句子文本（有时间 / 无时间歌词、锁定上下文均适用）。
+  String? get _miningSentenceText {
+    if (_miningDraft.isLocked) return _miningDraft.composeText('');
+    final String? base = _lookupLineText;
+    if (base == null || base.isEmpty) return null;
+    return _miningDraft.composeText(base);
+  }
+
   /// 收藏词的上下文：查词所在那行；时间锚点沿用收藏句的音乐口径（起点 / 时长毫秒复用
   /// normCharOffset / normCharLength，制卡历史边界上再拆成 position_ms / duration_ms）。
   @override
@@ -1349,21 +1385,28 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
   @override
   ValueListenable<bool> get sentenceContextLocked => _miningDraft.locked;
 
-  /// 锁定 / 解锁当前上下文（换曲时连锁一起丢）。
+  /// 锁定 / 解锁当前上下文（换曲时连锁一起丢；有时间与无时间歌词均可锁定）。
   Future<void> _setContextLocked(bool locked) async {
     final MusicLyricLineWindow? line = _lookupWindow;
     final LyricTimeline? timeline = _timeline;
+    final int? lineIndex = line?.lineIndex ?? _lookupLine;
+    final String? text = _lookupLineText;
     if (!locked) {
       _miningDraft.unlock();
-    } else if (line != null && timeline != null) {
+    } else if (timeline != null &&
+        lineIndex != null &&
+        lineIndex >= 0 &&
+        lineIndex < timeline.lines.length &&
+        text != null &&
+        text.isNotEmpty) {
       _miningDraft.lock(
         MiningDraftSentence(
-          sentence: line.text,
+          sentence: text,
           rubySpans: musicLyricSentenceRubySpans(
-            timeline.lines[line.lineIndex].syllables,
-            line.text,
+            timeline.lines[lineIndex].syllables,
+            text,
           ),
-          audioRange: _musicLineRange(line),
+          audioRange: line == null ? null : _musicLineRange(line),
         ),
       );
     }
@@ -1409,65 +1452,83 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     return _miningDraft.length;
   }
 
-  /// 「高级制卡」对话框里本页提供的分区：句子（前后文行，与阅读器 / 视频同一套草稿
-  /// 回调）+ 句子音频（区间显示、起止微调、试听）。卡图只有封面，「不要图片」由覆盖项
-  /// 的 omitImage 承载，不给图片分区。没有带时间的查词行（无时间歌词 / 还没查词）时
-  /// 两个分区都没有意义，对话框只剩卡组与字段。
+  /// 「高级制卡」对话框里本页提供的分区：句子（前后文行，有时间与无时间歌词共用，
+  /// 只有单行无邻居且未锁定时不显示）+ 句子音频（仅带时间歌词提供区间显示、起止微调
+  /// 与试听）。卡图只有封面，「不要图片」由覆盖项的 omitImage 承载，不给图片分区。
   @override
   Future<AdvancedMiningSections> buildAdvancedMiningSections({
     required String matched,
   }) async {
     final MusicPlayItem? item = _engine.current;
-    if (item == null || _lookupWindow == null) {
+    if (item == null) {
       return AdvancedMiningSections.none;
     }
-    _advancedMiningSession = (
-      trackUid: item.trackUid,
-      lookupPosition: _engine.position,
-      suspendedLoop: null,
-      previewed: false,
-    );
+    final MusicLyricLineWindow? window = _lookupWindow;
+    final String? lineText = _lookupLineText;
+    final bool showSentence =
+        _miningDraft.isLocked || _hasLyricContextNeighbours;
+    if (!showSentence && window == null) {
+      return AdvancedMiningSections.none;
+    }
+    if (window != null) {
+      _advancedMiningSession = (
+        trackUid: item.trackUid,
+        lookupPosition: _engine.position,
+        suspendedLoop: null,
+        previewed: false,
+      );
+    }
     return AdvancedMiningSections(
-      sentence: AdvancedMiningSentenceSection(
-        fetchPreview: () async => buildSentenceContextPreview(
-          draft: _miningDraft,
-          current: _lookupWindow?.text ?? '',
-          currentOffset: _lookupCharIndex,
-        ),
-        setContext: _setMiningContext,
-        draft: _miningDraft,
-        editSentence: (SentenceContextSlot slot, int index, String text) async {
-          _miningDraft.editSentence(slot: slot, index: index, text: text);
-        },
-        removeSentence:
-            (SentenceContextSlot slot, int index, bool removed) async {
-              _miningDraft.setSentenceRemoved(
-                slot: slot,
-                index: index,
-                removed: removed,
-              );
-            },
-        setLocked: _setContextLocked,
-      ),
-      audio: AdvancedMiningAudioSection(
-        describe: (int startDeltaMs, int endDeltaMs) async {
-          final ({int startMs, int endMs})? clip = _miningClip(
-            startDeltaMs: startDeltaMs,
-            endDeltaMs: endDeltaMs,
-          );
-          if (clip == null || clip.endMs <= clip.startMs) return null;
-          return AdvancedMiningAudioWindow(
-            startMs: clip.startMs,
-            endMs: clip.endMs,
-          );
-        },
-        preview: _previewMiningAudio,
-        stopPreview: _rangePreview.stop,
-        nudgeStepMs: appModel.prefsRepo.advancedMiningAudioNudgeStepMs,
-        onNudgeStepChanged: (int ms) =>
-            unawaited(appModel.prefsRepo.setAdvancedMiningAudioNudgeStepMs(ms)),
-      ),
-      onClosed: _closeAdvancedMiningSession,
+      sentence: showSentence
+          ? AdvancedMiningSentenceSection(
+              fetchPreview: () async => buildSentenceContextPreview(
+                draft: _miningDraft,
+                current: lineText ?? '',
+                currentOffset: _lookupCharIndex,
+              ),
+              setContext: _setMiningContext,
+              draft: _miningDraft,
+              editSentence:
+                  (SentenceContextSlot slot, int index, String text) async {
+                    _miningDraft.editSentence(
+                      slot: slot,
+                      index: index,
+                      text: text,
+                    );
+                  },
+              removeSentence:
+                  (SentenceContextSlot slot, int index, bool removed) async {
+                    _miningDraft.setSentenceRemoved(
+                      slot: slot,
+                      index: index,
+                      removed: removed,
+                    );
+                  },
+              setLocked: _setContextLocked,
+            )
+          : null,
+      audio: window == null
+          ? null
+          : AdvancedMiningAudioSection(
+              describe: (int startDeltaMs, int endDeltaMs) async {
+                final ({int startMs, int endMs})? clip = _miningClip(
+                  startDeltaMs: startDeltaMs,
+                  endDeltaMs: endDeltaMs,
+                );
+                if (clip == null || clip.endMs <= clip.startMs) return null;
+                return AdvancedMiningAudioWindow(
+                  startMs: clip.startMs,
+                  endMs: clip.endMs,
+                );
+              },
+              preview: _previewMiningAudio,
+              stopPreview: _rangePreview.stop,
+              nudgeStepMs: appModel.prefsRepo.advancedMiningAudioNudgeStepMs,
+              onNudgeStepChanged: (int ms) => unawaited(
+                appModel.prefsRepo.setAdvancedMiningAudioNudgeStepMs(ms),
+              ),
+            ),
+      onClosed: window == null ? null : _closeAdvancedMiningSession,
     );
   }
 
@@ -1527,23 +1588,35 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
   _MusicMiningInputs _captureMiningInputs(MiningRequestOverrides? overrides) {
     final LyricTimeline? timeline = _timeline;
     final MusicLyricLineWindow? current = _lookupWindow;
+    final int? lineIndex = current?.lineIndex ?? _lookupLine;
+    final String? lineText = _lookupLineText;
+    final bool validLine =
+        timeline != null &&
+        lineIndex != null &&
+        lineIndex >= 0 &&
+        lineIndex < timeline.lines.length &&
+        lineText != null &&
+        lineText.isNotEmpty;
     return (
       item: _engine.current,
       window: _miningWindow,
+      sentence: _miningSentenceText,
       trackClip: _miningClip(
         startDeltaMs: overrides?.audioStartDeltaMs ?? 0,
         endDeltaMs: overrides?.audioEndDeltaMs ?? 0,
       ),
       timeline: timeline,
-      ruby: current == null || timeline == null
-          ? (furigana: '', reading: '')
-          : _miningDraft.composeRuby(
-              current.text,
+      ruby: validLine
+          ? _miningDraft.composeRuby(
+              lineText,
               musicLyricSentenceRubySpans(
-                timeline.lines[current.lineIndex].syllables,
-                current.text,
+                timeline.lines[lineIndex].syllables,
+                lineText,
               ),
-            ),
+            )
+          : _miningDraft.isLocked
+          ? _miningDraft.composeRuby('', const <FushiRubySpan>[])
+          : (furigana: '', reading: ''),
       // 句子取自本机识别生成的歌词；切歌后 [_lyrics] 就是下一首的了。
       speechLyrics: _lyrics?.source == MusicLyricsSource.asr,
       lookupGeneration: activeLookupGeneration,
@@ -1586,6 +1659,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     final (
       :item,
       :window,
+      sentence: capturedSentence,
       :trackClip,
       :timeline,
       ruby: lineRuby,
@@ -1605,10 +1679,12 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
             clipEndMs: trackClip.endMs,
           );
     final bool wantImage = !(overrides?.omitImage ?? false);
-    final String sentence = window?.text.isNotEmpty ?? false
-        ? window!.text
-        : (fields['sentence'] ?? '');
-    final ({String furigana, String reading}) ruby = window?.text == sentence
+    final String? effectiveCaptured = capturedSentence?.isNotEmpty ?? false
+        ? capturedSentence
+        : (window?.text.isNotEmpty ?? false ? window!.text : null);
+    final String sentence = effectiveCaptured ?? (fields['sentence'] ?? '');
+    final ({String furigana, String reading}) ruby =
+        effectiveCaptured != null && effectiveCaptured == sentence
         ? lineRuby
         : (furigana: '', reading: '');
     final BaseAnkiRepository repo = ref.read(ankiRepositoryProvider);

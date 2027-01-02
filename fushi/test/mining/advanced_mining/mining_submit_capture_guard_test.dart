@@ -38,6 +38,12 @@ const Map<String, String> _draftHosts = <String, String>{
       'lib/src/pages/implementations/music/music_lyrics_page.dart',
   'lib/src/pages/implementations/home_dictionary_page.dart':
       'lib/src/pages/implementations/home_dictionary_page.dart',
+  'lib/src/pages/implementations/texthooker_page.dart':
+      'lib/src/pages/implementations/texthooker_page.dart',
+  'lib/src/pages/implementations/reader_pdf_page.dart':
+      'lib/src/pages/implementations/reader_pdf_page.dart',
+  'lib/src/pages/implementations/web_video_fushi_page.dart':
+      'lib/src/pages/implementations/web_video_fushi_page.dart',
 };
 
 void main() {
