@@ -123,7 +123,7 @@ void schedDaemonTests(SchedDaemonPart part) {
     Duration remoteIdleRelease = kSchedRemoteIdleRelease,
     Duration stalledFor = kSchedStalledFor,
     Duration congestedFor = kSchedCongestedFor,
-    Duration grantTaken = kSchedGrantTaken,
+    Duration? grantTaken,
     List<String> localCaps = const <String>['golden'],
     Set<String> localExes = const <String>{},
     Duration scanEvery = const Duration(milliseconds: 100),
@@ -192,7 +192,13 @@ void schedDaemonTests(SchedDaemonPart part) {
       remoteIdleRelease: remoteIdleRelease,
       stalledFor: stalledFor,
       congestedFor: congestedFor,
-      grantTaken: grantTaken,
+      // The clients of these tests never say that they took a slot. Where the
+      // test moves the clock, by minutes at once, the next look (every 100 ms of
+      // real time) would take it back from them, before or after what the test
+      // does next: as fast as the machine is (BUG-6921).
+      grantTaken:
+          grantTaken ??
+          (clock == null ? kSchedGrantTaken : const Duration(days: 365)),
       officialScripts: officialScripts,
       autoGate: autoGate,
       clock: clock,
@@ -2200,7 +2206,10 @@ void schedDaemonTests(SchedDaemonPart part) {
       }) async {
         Duration later = Duration.zero;
         final _FakeCloud cloud = _FakeCloud('cloud-1');
-        DateTime clock() => DateTime.now().add(later);
+        // Time passes only as the test says: what the daemon decides here hangs
+        // on how long the batch has run, and a slow machine must not add to it.
+        final DateTime base = DateTime.now();
+        DateTime clock() => base.add(later);
         for (final _FakeCloud c in <_FakeCloud>[cloud, ...more]) {
           c
             ..away = true
@@ -8953,15 +8962,19 @@ Duration? _noEta(
   SchedWorldExtras extras = const SchedWorldExtras(),
 }) => null;
 
-/// Polls [cond] until it holds (or fails the test after [timeout]).
+/// Until [cond] holds: as long as the test may take, or [timeout] where that is
+/// what is tested. Not ten seconds of a clock: a machine that runs other suites
+/// beside this one took longer.
 Future<void> _until(
   bool Function() cond, {
-  Duration timeout = const Duration(seconds: 10),
+  Duration? timeout,
   String what = 'condition',
 }) async {
   final Stopwatch sw = Stopwatch()..start();
   while (!cond()) {
-    if (sw.elapsed > timeout) fail('$what not met within $timeout');
+    if (timeout != null && sw.elapsed > timeout) {
+      fail('$what not met within $timeout');
+    }
     await Future<void>.delayed(const Duration(milliseconds: 10));
   }
 }

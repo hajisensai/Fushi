@@ -493,6 +493,7 @@ void main() {
         replaced = ran.replaced;
       }
     });
+    // 屏障：claimed 等的就是下面断言读的 began。
     await claimed(kLocalGateUnitConcurrency);
     // Nothing handed out yet: no third one.
     await Future<void>.delayed(const Duration(milliseconds: 100));

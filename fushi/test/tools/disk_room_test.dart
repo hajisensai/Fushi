@@ -66,6 +66,16 @@ class _FullDirectory implements Directory {
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
 
+/// [six] capitals as Dart's createTemp has them on this system: that is all it
+/// uses on Linux; on macOS small ones come between, and six capitals are a
+/// person's word, which stays (products.dart tempEntry).
+String random(String six) => Platform.isMacOS
+    ? <String>[
+        for (int i = 0; i < six.length; i++)
+          i.isEven ? six[i].toLowerCase() : six[i],
+      ].join()
+    : six;
+
 void main() {
   late Directory tmp;
   late String root;
@@ -123,7 +133,12 @@ void main() {
   }
 
   setUp(() {
-    tmp = Directory.systemTemp.createTempSync('fushi_disk_room_');
+    // macOS: the temporary directory is behind a link, and what is logged is not.
+    tmp = Directory(
+      Directory.systemTemp
+          .createTempSync('fushi_disk_room_')
+          .resolveSymbolicLinksSync(),
+    );
     final String base = tmp.resolveSymbolicLinksSync().replaceAll(r'\', '/');
     root = '$base/repo';
     temp = '$base/tmp';
@@ -180,7 +195,7 @@ void main() {
       product('$root/native/a/target'),
       product('$wt/native/b/target'),
       product('$root/fushi/build/test_cache'),
-      product('$temp/flutter_tools.ABCDEF'),
+      product('$temp/flutter_tools.${random('ABCDEF')}'),
     ];
     final List<String> stay = <String>[
       product('$root/native/a/prebuilt'),
@@ -240,7 +255,9 @@ void main() {
     ];
     final List<String> go = <String>[
       for (final String n in <String>[
-        'fushi-ask-ABCDEF', 'rph-chrome-zQIo0Y', 'fushi_greedy_k3_x9d2a', //
+        'fushi-ask-${random('ABCDEF')}',
+        'rph-chrome-zQIo0Y',
+        'fushi_greedy_k3_x9d2a', //
         'fushi-mihon-build-0123456789abcdef0123456789abcdef',
       ])
         product('$temp/$n'),
@@ -254,9 +271,9 @@ void main() {
   });
 
   test('a repository at any depth keeps what holds it', () async {
-    final String t = product('$temp/flutter_tools.ABCDEF');
+    final String t = product('$temp/flutter_tools.${random('ABCDEF')}');
     git(tmp.path, <String>['clone', '--quiet', root, '$t/a/b/clone']);
-    final String bare = product('$temp/heavy_guest_ABCDEF');
+    final String bare = product('$temp/heavy_guest_${random('ABCDEF')}');
     git(tmp.path, <String>['init', '--quiet', '--bare', '$bare/deep/r.git']);
     final String build = product('$root/fushi/build/app');
     git(tmp.path, <String>['clone', '--quiet', root, '$build/somewhere/c']);
@@ -281,12 +298,12 @@ void main() {
   // The mailbox of a job handed on (sched_session_queue.dart): a repository, but
   // of that tool and with nothing of its own in it.
   test('only the repository its maker puts there is no reason', () async {
-    final String mailbox = product('$temp/fushi-submit-ABCDEF');
+    final String mailbox = product('$temp/fushi-submit-${random('ABCDEF')}');
     git(tmp.path, <String>['init', '--quiet', '--bare', '$mailbox/box.git']);
-    final String other = product('$temp/fushi-submit-GHIJKL');
+    final String other = product('$temp/fushi-submit-${random('GHIJKL')}');
     git(tmp.path, <String>['init', '--quiet', '--bare', '$other/box.git']);
     git(tmp.path, <String>['clone', '--quiet', root, '$other/mine']);
-    final String deep = product('$temp/fushi-submit-MNOPQR');
+    final String deep = product('$temp/fushi-submit-${random('MNOPQR')}');
     git(tmp.path, <String>['init', '--quiet', '--bare', '$deep/a/box.git']);
     final DiskReport r = (await room(free: (_) => 0).clean())!;
     expect(r.deleted.map((DiskDeleted d) => d.path), <String>[mailbox]);
@@ -294,7 +311,7 @@ void main() {
   });
 
   test('made by hand under such a name: stays', () async {
-    final String p = product('$temp/flutter_tools.ABCDEF');
+    final String p = product('$temp/flutter_tools.${random('ABCDEF')}');
     Process.runSync('chmod', <String>['755', p]);
     expect((await room(free: (_) => 0).clean())!.deleted, isEmpty);
     expect(there(p), isTrue);
@@ -372,7 +389,7 @@ void main() {
   test(
     'what was moved here a moment ago is not idle, whatever its times',
     () async {
-      final String p = product('$temp/flutter_tools.ABCDEF');
+      final String p = product('$temp/flutter_tools.${random('ABCDEF')}');
       File('$p/deep/data').setLastModifiedSync(DateTime(2020));
       expect(
         (await room(
@@ -429,14 +446,14 @@ void main() {
       ];
       temps = <String>[
         product(
-          '$temp/flutter_tools.AAAAAA',
+          '$temp/flutter_tools.${random('AAAAAA')}',
           idle: idle + const Duration(hours: 2),
         ),
         product(
-          '$temp/flutter_tools.BBBBBB',
+          '$temp/flutter_tools.${random('BBBBBB')}',
           idle: idle + const Duration(hours: 1),
         ),
-        product('$temp/flutter_tools.CCCCCC', idle: idle),
+        product('$temp/flutter_tools.${random('CCCCCC')}', idle: idle),
       ];
     });
 
@@ -571,7 +588,7 @@ void main() {
     final String cannot = product('${wts.first}/native/a/target');
     final List<String> can = <String>[
       product('${wts.last}/native/a/target'),
-      product('$temp/flutter_tools.ABCDEF'),
+      product('$temp/flutter_tools.${random('ABCDEF')}'),
     ];
     // Its lock is there and cannot be opened, whoever this runs as.
     Directory(
@@ -616,7 +633,7 @@ void main() {
       final List<String> go = <String>[
         product('$root/native/a/target'),
         product('$wt/fushi/build/app'),
-        product('$temp/flutter_tools.ABCDEF'),
+        product('$temp/flutter_tools.${random('ABCDEF')}'),
       ];
       final DiskReport r = (await onFullDisk(
         () => room(free: (_) => 0).clean(),
@@ -656,7 +673,7 @@ void main() {
       onDisk(memory);
       final List<String> go = <String>[
         product('$root/native/a/target', bytes: 5 * _mib),
-        product('$temp/flutter_tools.ABCDEF', bytes: 3 * _mib),
+        product('$temp/flutter_tools.${random('ABCDEF')}', bytes: 3 * _mib),
       ];
       disk.fill();
       expect(volumeAt(root)!.free, 0);
@@ -672,7 +689,7 @@ void main() {
       onDisk((String at) => SmallDisk.memory(at, kib: 20 << 10, files: 400));
       final List<String> go = <String>[
         product('$root/native/a/target'),
-        product('$temp/flutter_tools.ABCDEF'),
+        product('$temp/flutter_tools.${random('ABCDEF')}'),
       ];
       final Directory many = Directory('${disk.path}/many')..createSync();
       try {
