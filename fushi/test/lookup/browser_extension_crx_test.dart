@@ -99,10 +99,16 @@ void main() {
     File('${dir.path}/vendor/a.js').writeAsStringSync('// a\n' * 200);
     final File key = File('${root.path}/private/crx.key');
 
+    debugBuildCrx3CallsInCurrentIsolate = 0;
     final File out = await writeBrowserExtensionCrx(
       extensionDirectory: dir,
       keyFile: key,
       mayCreateKey: true,
+    );
+    expect(
+      debugBuildCrx3CallsInCurrentIsolate,
+      0,
+      reason: 'CRX3 打包与整包 SHA-256/P-256 签名应在后台 isolate 完成，不阻塞主线程',
     );
     expect(out.path, browserExtensionCrxPath(dir.path));
     final first = _verifyCrx(out.readAsBytesSync());

@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/media/import/import_carrier.dart';
+import 'package:fushi/src/media/manga/import/manga_folder_batch.dart'
+    show mangaDirectoryHasPageImagesSync;
 import 'package:fushi/src/media/manga/manga_module.dart';
 import 'package:path/path.dart' as p;
 
@@ -70,7 +72,7 @@ void main() {
     path,
     isDirectory: (String p) => Directory(p).existsSync(),
     isImageArchive: MangaModule.isImageArchive,
-    directoryHasPageImages: MangaModule.directoryHasPageImages,
+    directoryHasPageImages: mangaDirectoryHasPageImagesSync,
     directoryCarrierFileCount: MangaModule.directoryCarrierFileCount,
     directoryMokuroFileCount: MangaModule.directoryMokuroFileCount,
   );

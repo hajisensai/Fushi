@@ -2151,7 +2151,7 @@ class _ExitEvidenceObserver with WidgetsBindingObserver {
   @override
   void didHaveMemoryPressure() {
     marker.recordMemoryPressure(nowMs: DateTime.now().millisecondsSinceEpoch);
-    PreviousExitLog.sampleMemory(trigger: 'pressure');
+    unawaited(PreviousExitLog.sampleMemory(trigger: 'pressure'));
     ErrorLogService.instance.logDiagnostic(
       kMemoryPressureSource,
       'system memory pressure; rss=${(ProcessInfo.currentRss / (1 << 20)).round()}MB '
@@ -2161,8 +2161,9 @@ class _ExitEvidenceObserver with WidgetsBindingObserver {
 }
 
 /// 内存采样的子系统探针：返回一小段紧凑读数（如 `srs=1/1 …`），没有可报的返回 null。
-/// 每次采样同步调用，必须便宜（不做 I/O、不等锁）。
-typedef MemoryProbe = String? Function();
+/// 便宜的无 I/O 读数可同步返回；需要读大 `/proc` 文件或枚举目录的探针须返回 `Future`
+/// 并经 `runIsolateWithRoots` 放到后台 isolate，绝不在主线程阻塞。
+typedef MemoryProbe = FutureOr<String?> Function();
 
 /// 进程线程数探针（Android / Linux 读 `/proc/self/status` 的 `Threads:`）：`thr=95`；别的平台
 /// 或读不到返回 null。线程栈也吃地址空间与内存，看它随时间涨不涨。
@@ -2219,30 +2220,79 @@ String? parseProcStatusThreads(String? status) {
   return m == null ? null : 'thr=${m.group(1)}';
 }
 
-/// 一次内存采样的文本：`HH:mm:ss rss=…MB max=…MB [探针…] [(trigger)]`。探针抛异常时记
-/// `probe!` 而不是让采样失败（取证不能反过来变成崩溃源）。
-String describeMemorySample({
+String _formatMemorySample({
   required DateTime now,
   required int rssBytes,
   required int maxRssBytes,
-  List<MemoryProbe> probes = const <MemoryProbe>[],
+  required List<String?> readings,
   String? trigger,
 }) {
   String two(int v) => v.toString().padLeft(2, '0');
   final StringBuffer b = StringBuffer()
     ..write('${two(now.hour)}:${two(now.minute)}:${two(now.second)} ')
     ..write('rss=${rssBytes >> 20}MB max=${maxRssBytes >> 20}MB');
+  for (final String? reading in readings) {
+    if (reading != null && reading.isNotEmpty) b.write(' $reading');
+  }
+  if (trigger != null) b.write(' ($trigger)');
+  return b.toString();
+}
+
+Future<String?> _guardAsyncMemoryProbe(Future<String?> future) async {
+  try {
+    return await future;
+  } on Object {
+    return 'probe!';
+  }
+}
+
+/// 收集 [probes] 本次读数；全部同步返回时直接产出 `List<String?>`，存在异步探针时并行
+/// 等待并产出 `Future<List<String?>>`。任一探针同步抛出或异步报错都折成 `'probe!'`。
+FutureOr<List<String?>> _collectMemoryProbeReadings(List<MemoryProbe> probes) {
+  final List<FutureOr<String?>> pending = <FutureOr<String?>>[];
+  bool hasAsync = false;
   for (final MemoryProbe probe in probes) {
-    String? reading;
+    FutureOr<String?> reading;
     try {
       reading = probe();
     } on Object {
       reading = 'probe!';
     }
-    if (reading != null && reading.isNotEmpty) b.write(' $reading');
+    if (reading is Future<String?>) {
+      hasAsync = true;
+      pending.add(_guardAsyncMemoryProbe(reading));
+    } else {
+      pending.add(reading);
+    }
   }
-  if (trigger != null) b.write(' ($trigger)');
-  return b.toString();
+  if (!hasAsync) {
+    return <String?>[
+      for (final FutureOr<String?> item in pending) item as String?,
+    ];
+  }
+  return Future.wait<String?>(<Future<String?>>[
+    for (final FutureOr<String?> item in pending)
+      item is Future<String?> ? item : Future<String?>.value(item),
+  ]);
+}
+
+/// 一次内存采样的文本：`HH:mm:ss rss=…MB max=…MB [探针…] [(trigger)]`。探针抛异常时记
+/// `probe!` 而不是让采样失败（取证不能反过来变成崩溃源）。
+Future<String> describeMemorySample({
+  required DateTime now,
+  required int rssBytes,
+  required int maxRssBytes,
+  List<MemoryProbe> probes = const <MemoryProbe>[],
+  String? trigger,
+}) async {
+  final List<String?> readings = await _collectMemoryProbeReadings(probes);
+  return _formatMemorySample(
+    now: now,
+    rssBytes: rssBytes,
+    maxRssBytes: maxRssBytes,
+    readings: readings,
+    trigger: trigger,
+  );
 }
 
 /// 启动时调用一次（[ErrorLogService.init] 之后）。
@@ -2253,6 +2303,8 @@ abstract final class PreviousExitLog {
   static PreviousExitVerdict? _verdict;
   static Timer? _memoryTimer;
   static List<MemoryProbe> _memoryProbes = const <MemoryProbe>[];
+  static int _samplingEpoch = 0;
+  static bool _periodicSampleInFlight = false;
 
   /// 本次启动对上次退出的判定（[foldIntoErrorLog] 之后可读；没有异常退出为 null）。
   static PreviousExitVerdict? get verdict => _verdict;
@@ -2261,10 +2313,9 @@ abstract final class PreviousExitLog {
   /// [kMemorySampleInterval] 把进程 RSS 与 [probes] 的读数写进会话标记，下次启动若上次没正常
   /// 退出，「上次未正常退出」那条带上崩前最近几次采样。
   ///
-  /// 开始时那一次采样默认立即采。它要同步读一遍各探针（Android 上含 /proc 的各线程
-  /// CPU、匿名映射分组，小米平板 5 实测 60–70 ms），所以生产启动传 [firstSampleAfter]
-  /// （首帧上屏且入场动效跑完）把它挪出首帧关键路径；周期定时器照旧立即开始，
-  /// [firstSampleAfter] 一直不完成也只是少了开头这一次。
+  /// 开始时那一次采样默认立即采。生产启动传 [firstSampleAfter]（首帧上屏且入场动效跑完）
+  /// 把它挪出首帧关键路径；周期定时器照旧立即开始，[firstSampleAfter] 一直不完成也只是
+  /// 少了开头这一次。
   static void startMemorySampling({
     List<MemoryProbe> probes = const <MemoryProbe>[],
     Future<void>? firstSampleAfter,
@@ -2273,17 +2324,19 @@ abstract final class PreviousExitLog {
     if (_marker == null || _memoryTimer != null) return;
     final Timer timer = Timer.periodic(
       kMemorySampleInterval,
-      (_) => sampleMemory(),
+      (_) => unawaited(sampleMemory()),
     );
     _memoryTimer = timer;
     if (firstSampleAfter == null) {
-      sampleMemory(trigger: 'start');
+      unawaited(sampleMemory(trigger: 'start'));
       return;
     }
     unawaited(
       firstSampleAfter.then((_) {
         // 等待期间采样被停掉（测试收尾）就不再补这一次。
-        if (identical(_memoryTimer, timer)) sampleMemory(trigger: 'start');
+        if (identical(_memoryTimer, timer)) {
+          unawaited(sampleMemory(trigger: 'start'));
+        }
       }),
     );
   }
@@ -2291,21 +2344,80 @@ abstract final class PreviousExitLog {
   /// 停止周期采样（测试收尾用）。
   @visibleForTesting
   static void stopMemorySampling() {
+    _samplingEpoch++;
+    _periodicSampleInFlight = false;
     _memoryTimer?.cancel();
     _memoryTimer = null;
     _memoryProbes = const <MemoryProbe>[];
   }
 
   /// 立即采一次（周期定时器、系统内存压力回调调用）。没开始记录会话时为空操作。
-  static void sampleMemory({String? trigger}) {
+  ///
+  /// 全部探针为同步返回时立即落盘；存在异步探针（后台 isolate 读 `/proc` 等）时并行
+  /// 等待它们全部完成后再落盘，不阻塞主线程。周期采样若上一轮还在跑则跳过，防堆积。
+  static Future<void> sampleMemory({String? trigger}) {
     final SessionMarker? marker = _marker;
-    if (marker == null) return;
+    if (marker == null) return Future<void>.value();
+    final bool isPeriodic = trigger == null;
+    if (isPeriodic && _periodicSampleInFlight) return Future<void>.value();
+    final DateTime now = DateTime.now();
+    final int rssBytes = ProcessInfo.currentRss;
+    final int maxRssBytes = ProcessInfo.maxRss;
+    final int epoch = _samplingEpoch;
+    final FutureOr<List<String?>> collected = _collectMemoryProbeReadings(
+      _memoryProbes,
+    );
+    if (collected is List<String?>) {
+      marker.recordMemorySample(
+        _formatMemorySample(
+          now: now,
+          rssBytes: rssBytes,
+          maxRssBytes: maxRssBytes,
+          readings: collected,
+          trigger: trigger,
+        ),
+      );
+      return Future<void>.value();
+    }
+    if (isPeriodic) _periodicSampleInFlight = true;
+    return _finishAsyncMemorySample(
+      collected,
+      marker: marker,
+      epoch: epoch,
+      isPeriodic: isPeriodic,
+      now: now,
+      rssBytes: rssBytes,
+      maxRssBytes: maxRssBytes,
+      trigger: trigger,
+    );
+  }
+
+  static Future<void> _finishAsyncMemorySample(
+    Future<List<String?>> readingsFuture, {
+    required SessionMarker marker,
+    required int epoch,
+    required bool isPeriodic,
+    required DateTime now,
+    required int rssBytes,
+    required int maxRssBytes,
+    required String? trigger,
+  }) async {
+    final List<String?> readings;
+    try {
+      readings = await readingsFuture;
+    } finally {
+      if (isPeriodic && epoch == _samplingEpoch) {
+        _periodicSampleInFlight = false;
+      }
+    }
+    // 等待期间会话被换掉或采样已停（测试收尾）：不再回写旧标记。
+    if (!identical(_marker, marker) || epoch != _samplingEpoch) return;
     marker.recordMemorySample(
-      describeMemorySample(
-        now: DateTime.now(),
-        rssBytes: ProcessInfo.currentRss,
-        maxRssBytes: ProcessInfo.maxRss,
-        probes: _memoryProbes,
+      _formatMemorySample(
+        now: now,
+        rssBytes: rssBytes,
+        maxRssBytes: maxRssBytes,
+        readings: readings,
         trigger: trigger,
       ),
     );
@@ -2445,6 +2557,8 @@ abstract final class PreviousExitLog {
         : null;
     final PreviousSession? previous = marker.start(nowMs: now, launch: launch);
     _previous = previous;
+    _samplingEpoch++;
+    _periodicSampleInFlight = false;
     _marker = marker;
 
     // Android 的退出记录先取：同一 pid 的记录带着进程死时的重要性，会话标记的前后台

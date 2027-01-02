@@ -4,7 +4,7 @@ import 'dart:typed_data' show BytesBuilder, Uint8List;
 
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:external_path/external_path.dart';
-import 'package:flutter/foundation.dart' show debugPrint;
+import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
 import 'package:flutter/services.dart' show AssetManifest, ByteData, rootBundle;
 import 'package:path/path.dart' as p;
 import 'package:fushi/src/lookup/browser_extension_copy.dart';
@@ -14,6 +14,7 @@ import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/storage/platform_fixed_restore.dart'
     show extensionSigningKeyPending;
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 import 'package:fushi_engine/utils/misc/atomic_text_file.dart'
     show
         readAtomicallyWrittenTextFile,
@@ -121,10 +122,17 @@ String buildBrowserExtensionDefaultsJs(
   return b.toString();
 }
 
-/// BUG-726：扩展内容指纹。对「相对路径 → 字节」的全量 map（排除安装时会被重写的
-/// `fushi-defaults.js`）按路径排序后做 sha256，取前 16 hex。纯函数，便于测试；
-/// 同一份内置扩展在任何机器上指纹恒等，内容变（app 升级带来新扩展）指纹必变。
-String computeBrowserExtensionFingerprint(Map<String, List<int>> assets) {
+/// 仅测试用：记录当前 isolate 上执行 [computeBrowserExtensionFingerprintSync] 的次数。
+@visibleForTesting
+int debugBrowserExtensionFingerprintSyncCallsInCurrentIsolate = 0;
+
+/// BUG-726：扩展内容指纹的同步计算本体。
+@visibleForTesting
+String computeBrowserExtensionFingerprintSync(Map<String, List<int>> assets) {
+  assert(() {
+    debugBrowserExtensionFingerprintSyncCallsInCurrentIsolate++;
+    return true;
+  }());
   final List<String> keys =
       assets.keys.where((String k) => k != _kDefaultsFileName).toList()..sort();
   final BytesBuilder input = BytesBuilder(copy: false);
@@ -136,6 +144,18 @@ String computeBrowserExtensionFingerprint(Map<String, List<int>> assets) {
   }
   return sha256.convert(input.takeBytes()).toString().substring(0, 16);
 }
+
+/// BUG-726：扩展内容指纹。对「相对路径 → 字节」的全量 map（排除安装时会被重写的
+/// `fushi-defaults.js`）按路径排序后做 sha256，取前 16 hex。经
+/// [runIsolateWithRoots] 放到后台 isolate 计算，避免 4+ MB 内置扩展资产在主线程
+/// 同步哈希引发无响应（Issue #6307）；同一份内置扩展在任何机器上指纹恒等，内容变
+/// （app 升级带来新扩展）指纹必变。
+Future<String> computeBrowserExtensionFingerprint(
+  Map<String, List<int>> assets,
+) => runIsolateWithRoots<String>(
+  () => computeBrowserExtensionFingerprintSync(assets),
+  debugName: 'browser-extension-fingerprint',
+);
 
 /// BUG-726：从已解压副本的 `fushi-defaults.js` 源码里解析 `build` 指纹。
 /// 旧版副本（无 build 键）返回 null —— 与当前指纹必然不等，触发刷新，正是所求。
@@ -223,13 +243,13 @@ Future<void> _extractExtensionTo(
   Directory dest,
   Map<String, Uint8List> assets,
   BrowserExtensionServerConfig? serverConfig,
-) => replaceBrowserExtensionCopy(dest, <String, List<int>>{
+) async => replaceBrowserExtensionCopy(dest, <String, List<int>>{
   ...assets,
   if (serverConfig != null)
     _kDefaultsFileName: utf8.encode(
       buildBrowserExtensionDefaultsJs(
         serverConfig,
-        build: computeBrowserExtensionFingerprint(assets),
+        build: await computeBrowserExtensionFingerprint(assets),
       ),
     ),
 }, commitFile: _kDefaultsFileName);
@@ -324,13 +344,26 @@ Future<Map<String, Uint8List>> _loadBundledExtensionAssets() async {
 }
 
 /// BUG-726：当前 app 内置扩展的内容指纹（进程内缓存；内置资产运行期不变）。
-Future<String> bundledBrowserExtensionFingerprint() async {
-  return _bundledFingerprintCache ??= computeBrowserExtensionFingerprint(
-    await _loadBundledExtensionAssets(),
-  );
+Future<String> bundledBrowserExtensionFingerprint() {
+  final String? cached = _bundledFingerprintCache;
+  if (cached != null) return Future<String>.value(cached);
+  return _bundledFingerprintInFlight ??= _computeBundledFingerprint();
+}
+
+Future<String> _computeBundledFingerprint() async {
+  try {
+    final String build = await computeBrowserExtensionFingerprint(
+      await _loadBundledExtensionAssets(),
+    );
+    _bundledFingerprintCache = build;
+    return build;
+  } finally {
+    _bundledFingerprintInFlight = null;
+  }
 }
 
 String? _bundledFingerprintCache;
+Future<String>? _bundledFingerprintInFlight;
 
 /// 改了 Fushi API 的密钥 / 端口后，把新真值写进本机已解压的扩展副本的
 /// `fushi-defaults.js`（保留其 build 指纹，不重解压其它文件）。扩展在连接被拒（401 /
