@@ -4,7 +4,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
-/// BUG-7101：主消息循环写成裸 `GetMessage` 时，连续出帧会把鼠标 / 键盘饿死。
+/// BUG-7132：主消息循环写成裸 `GetMessage` 时，连续出帧会把鼠标 / 键盘饿死。
 /// 循环本身的行为由 windows/runner/tests/input_first_message_pump_test.cpp 验，
 /// 这里只钉「主循环用的是它、且那个测试随构建执行」。
 void main() {

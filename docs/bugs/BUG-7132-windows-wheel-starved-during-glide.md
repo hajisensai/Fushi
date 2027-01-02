@@ -1,4 +1,4 @@
-## BUG-7101 · Windows 滚轮滑行期间输入被引擎唤醒饿死，拨了没反应、随后猛跳一段
+## BUG-7132 · Windows 滚轮滑行期间输入被引擎唤醒饿死，拨了没反应、随后猛跳一段
 - **报告**：2027-01-02（所有者本机，安装版，Windows 11，4K 144 Hz，200% 缩放。原话：「无论是浏览器还是查词内webview很流畅，一到flutter的ui滚动感觉很卡手」「好像是Windows才有问题，mac还是正常的」）
 - **真实性**：✅ 真 bug，与 BUG-4387 / BUG-4893 同一机制。
   - 根因：`fushi/windows/runner/main.cpp:527` 的主循环是裸 `GetMessage`。Flutter 的 UI 线程就是平台线程，引擎每个任务都靠 `PostMessage(WM_NULL)` 唤醒（引擎 `task_runner_window.cc` 的 `WakeUp`），而 `GetMessage` 固定先取投递消息、后取硬件输入。高刷新率大窗口下一段滚轮滑行（`kDesktopWheelScrollDuration` 240 ms）能让队列里始终有下一条唤醒，期间的滚轮全部排不上、被系统合并成一条，滑行停了才到。
