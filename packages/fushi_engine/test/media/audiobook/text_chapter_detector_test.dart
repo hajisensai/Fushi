@@ -166,6 +166,208 @@ void main() {
           '第三章 转',
         ]);
       });
+
+      test('连号跨章出现也不当成卷', () {
+        expect(
+          _titles(<String>[
+            ..._book(<String>[chapters[0]]),
+            '第一部手机是他送的',
+            '第一卷胶片用完了',
+            '第一集，他刚出场',
+            '第一篇写得很好',
+            '　　第一部电影票房大卖',
+            '第一部、第二部他都买了',
+            ..._body(),
+            ..._book(<String>[chapters[1]]),
+            '第二部手机响了',
+            '第二卷胶片也快没了',
+            '第二集，他就死了',
+            '第二篇他没有看完',
+            '　　第二部电影口碑崩盘',
+            '第二部什么时候出？',
+            ..._body(),
+            ..._book(<String>[chapters[2]]),
+            '第三部手机也丢了',
+            ..._body(),
+          ]),
+          chapters,
+        );
+
+        // 双倍行距无缩进、书前文案与第一章里各有一句连号正文也不认。
+        expect(
+          _titles(<String>[
+            '这是一段回忆。',
+            '',
+            '第一部手机是他送的',
+            '',
+            '第一章 起',
+            '',
+            '窗外下着雨。',
+            '',
+            '第二部手机响了',
+            '',
+            '第二章 承',
+            '',
+            '雨停了。',
+          ]),
+          <String>['第一章 起', '第二章 承'],
+        );
+
+        // 无章短篇里出现连号正文不凭空分卷。
+        expect(
+          _titles(<String>[
+            ..._body(),
+            '第一部手机是他送的',
+            ..._body(),
+            '第二部手机响了',
+            ..._body(),
+          ]),
+          isEmpty,
+        );
+      });
+
+      test('分卷书里跨卷重号或末卷后续号的粘连正文不当成卷', () {
+        final List<String> lines = <String>[
+          ..._book(<String>['第一卷 风云', '第一章 起']),
+          '第一部手机是他送的',
+          ..._body(),
+          ..._book(<String>['第二卷 雷雨', '第二章 承']),
+          '第一部手机又响了',
+          '第三卷书他没有看完',
+          ..._body(),
+          ..._book(<String>['第三章 转']),
+          '第三卷胶片用完了',
+          ..._body(),
+        ];
+        expect(_titles(lines), <String>[
+          'V:第一卷 风云',
+          '第一章 起',
+          'V:第二卷 雷雨',
+          '第二章 承',
+          '第三章 转',
+        ]);
+      });
+
+      test('日文正文与对白里连号的「第一部…」「第一巻…」不当成卷', () {
+        final List<String> lines = <String>[
+          ..._book(<String>['第一話　春']),
+          '第一巻を読み終えた',
+          '「第一部の感想を聞かせて」',
+          ..._body(),
+          ..._book(<String>['第二話　夏']),
+          '第二巻を手に取った',
+          '「第二部の続きが気になる」',
+          ..._body(),
+          ..._book(<String>['第三話　秋']),
+        ];
+        expect(_titles(lines), <String>['第一話　春', '第二話　夏', '第三話　秋']);
+      });
+
+      test('英文正文里句首或折行的 Part / Book / Volume / Chapter 不当成标题', () {
+        final List<String> lines = <String>[
+          ..._book(<String>['CHAPTER I.']),
+          'Part 1 was the hardest of all.',
+          'Book 1 of the series lay untouched.',
+          'part one of the letter lay torn on the floor',
+          'chapter 1 of the treaty had expired',
+          'Prologue was recited at dusk.',
+          ..._body(),
+          ..._book(<String>['CHAPTER II.']),
+          'Part 2 had been lost in the snow.',
+          'Book 2 of the series was missing.',
+          'volume 2 was never printed in Moscow',
+          'Part 1 I enjoyed more than expected.',
+          'Part 2 I skipped altogether.',
+          ..._body(),
+        ];
+        expect(_titles(lines), <String>['CHAPTER I.', 'CHAPTER II.']);
+
+        expect(
+          _titles(
+            _book(<String>[
+              'Part 1 The Beginning',
+              'Chapter 1',
+              'Part 2 The Return',
+              'Chapter 2',
+            ]),
+          ),
+          <String>[
+            'V:Part 1 The Beginning',
+            'Chapter 1',
+            'V:Part 2 The Return',
+            'Chapter 2',
+          ],
+        );
+      });
+
+      test('正文里紧跟上一章编号的粘连句子不当成章', () {
+        final List<String> lines = <String>[
+          ..._book(<String>['第一章 起']),
+          '第二章写得真不错',
+          ..._body(),
+          ..._book(<String>['第二章 承', '第三章 转']),
+        ];
+        expect(_titles(lines), <String>['第一章 起', '第二章 承', '第三章 转']);
+      });
+    });
+
+    test('含常见字、统一缩进、日文粘连或紧跟章标题的真卷名照认', () {
+      expect(
+        _titles(
+          _book(<String>[
+            '第一卷初入江湖',
+            '第一章 起',
+            '第二卷异世界的召唤',
+            '第二章 承',
+            '第三卷不死鸟之歌',
+            '第三章 转',
+            '第四卷帝都风云',
+            '第四章 合',
+            '第五卷他乡遇故知',
+            '第五章 终',
+          ]),
+        ),
+        <String>[
+          'V:第一卷初入江湖',
+          '第一章 起',
+          'V:第二卷异世界的召唤',
+          '第二章 承',
+          'V:第三卷不死鸟之歌',
+          '第三章 转',
+          'V:第四卷帝都风云',
+          '第四章 合',
+          'V:第五卷他乡遇故知',
+          '第五章 终',
+        ],
+      );
+
+      expect(
+        _titles(_book(<String>['第一部旅立ち', '第一話　朝', '第二部再会', '第二話　夜'])),
+        <String>['V:第一部旅立ち', '第一話　朝', 'V:第二部再会', '第二話　夜'],
+      );
+
+      expect(
+        _titles(_book(<String>['第一卷、一念永恒', '第一章 起', '第二卷、三生三世', '第二章 承'])),
+        <String>['V:第一卷、一念永恒', '第一章 起', 'V:第二卷、三生三世', '第二章 承'],
+      );
+
+      expect(
+        _titles(_book(<String>['　　第一卷风云', '　　第一章 起', '　　第二卷雷雨', '　　第二章 承'])),
+        <String>['V:第一卷风云', '第一章 起', 'V:第二卷雷雨', '第二章 承'],
+      );
+
+      expect(
+        _titles(<String>[
+          '',
+          '第一卷风云',
+          '第一章 起',
+          ..._body(),
+          '第二卷雷雨',
+          '第二章 承',
+          ..._body(),
+        ]),
+        <String>['V:第一卷风云', '第一章 起', 'V:第二卷雷雨', '第二章 承'],
+      );
     });
 
     test('卷名紧跟计数词、编号接得上时照认', () {

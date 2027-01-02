@@ -4,7 +4,8 @@
 ///
 /// - **带计数词的**（`第1章 …`、`第十二回`、`卷五`、`Chapter 3`）：写法本身就说明
 ///   它是标题，全书有两处以上即采用。计数词后面直接接字的（`第二部风云`）正文里也有
-///   （`第二部手机响了`），要编号接得上才认（[_dropGluedProse]、[_dropGluedVolumes]）；
+///   （`第二部手机响了`），要编号、位置、排版与句法都像标题才认
+///   （[_dropGluedProse]、[_dropGluedVolumes]）；
 /// - **只有编号 / 符号的**（`12`、`1、标题`、`一、标题`、`☆、标题`）：正文里的列表
 ///   长得一样，所以只在全书没有带计数词的标题时才看，并且编号必须基本连续、标题
 ///   之间要有成章的正文（[_isChapterSequence]）。
@@ -160,6 +161,7 @@ List<TextHeading> detectTextHeadings(
           _dropContentsPages(_strongHits(lines), lines),
           lines,
         ),
+        lines,
       );
       final int structural = kept
           .where((_Hit h) => h.kind != _Kind.named)
@@ -210,8 +212,11 @@ const String _sep = r'(?=$|[\s:：、，,.．·・\-—–_~～|(（【\[《「�
 /// 计数词后面隔开了：[_sep]，或收掉行首装饰的括号（`【第一章】`）。
 final RegExp _sepRe = RegExp('^(?:$_sep|[\\])）】〕〗」』〉］])');
 
-/// 卷名不拿逗号隔开：`第三集，他就死了` 是正文，与直接接字同等对待。
-final RegExp _volumeSepRe = RegExp('^(?![，,])(?:${_sepRe.pattern})');
+/// 卷名不拿逗号隔开：`第三集，他就死了` 是正文，与直接接字同等对待；
+/// 顿号后紧跟另一个带计数词的编号（`第一部、第二部他都买了`）也是正文并列。
+final RegExp _volumeSepRe = RegExp(
+  '^(?![，,]|、\\s*(?:第\\s*)?[$_num]{1,9}\\s*[卷巻部篇集编編])(?:${_sepRe.pattern})',
+);
 
 /// 编号后面只剩标点、括号：没有章名。
 final RegExp _emptyTitleRe = RegExp(r'^[\s:：、.．\])）】〕〗」』〉］]*$');
@@ -257,6 +262,143 @@ final RegExp _englishRe = RegExp(
   caseSensitive: false,
 );
 
+/// 英文标题编号后若没有冒号 / 破折号 / 句点等分隔符、直接接正文词（小写开头词、
+/// `I <小写词>`、或含小写限定动词/助动词），或是小写关键词后还跟着词（折行正文
+/// `part one of the...`、`chapter 1 of...`），一律按正文过滤。
+final RegExp _englishSepPrefixRe = RegExp(r'^\s*[:：.\-—–|]');
+final RegExp _englishProseRestRe = RegExp(
+  r'^(?:[a-z]|I\s+[a-z])'
+  r'|\b(?:was|were|is|are|am|had|has|have|did|does|will|would|could|should'
+  r'|must|might|cannot)\b',
+);
+final RegExp _asciiLowerStartRe = RegExp(r'^[a-z]');
+
+bool _isEnglishProse(String core, String rest) {
+  final String tail = rest.trim();
+  if (tail.isEmpty) return false;
+  if (_englishSepPrefixRe.hasMatch(rest)) return false;
+  if (_asciiLowerStartRe.hasMatch(core)) return true;
+  return _englishProseRestRe.hasMatch(tail);
+}
+
+/// 粘连标题的后缀最多多少个 UTF-16 码元；无分隔符却拖得很长通常是折行正文。
+const int _kMaxGluedRestUnits = 18;
+
+/// 粘连后缀里出现句中标点（逗号、分号、省略号、句中感叹/问号、全角句点）或并列续号
+/// （`第一部、第二部…`），说明是正文句子而不是紧跟计数词的卷/章名。
+final RegExp _gluedPunctRe = RegExp(
+  '([，,；;…！？!?．]|\\.{2,}|^、\\s*(?:第\\s*)?[$_num]{1,9}\\s*[卷巻部篇集编編])',
+);
+
+/// 紧跟计数词的汉语/日语虚词开头（不会是紧跟计数词的卷/章名开头）。
+final RegExp _gluedProsePrefixRe = RegExp(
+  r'^(?:的|[里裏](?!世界)|[是就也又却卻便竟已没沒被]'
+  r'|[还還](?!珠)|都(?![市城会會])|才(?![子华華干幹艺藝])'
+  r'|只(?![身手影])|[刚剛](?![烈毅强強])|[并並](?![蒂肩行])'
+  r'|把(?!酒)|比(?![武赛賽试試])|得(?![失意道胜勝])'
+  r'|我(?![的们們])|你(?![的们們])|他(?![乡鄉山人日])|[她它](?!的)'
+  r'|を)',
+);
+
+/// 粘连后缀里的汉语谓语句标记：句末动态/语气助词、句中动态 `了`、程度补语、常见双字
+/// 副词/连词/否定词、人称代词+谓语。
+final RegExp _zhGluedClauseRe = RegExp(
+  r'(?:(?<![终終])了|[吗嗎呢吧啊呀哦喔嘛呐吶啦呗唄]|(?<![目标准標])的)$'
+  r'|(?<![终終未])了(?![断斷结結解无無然却卻不望情事])'
+  r'|得[很太挺好坏壞不真极極非常十分特别特別]'
+  r'|(?:没有|沒有|还没|還沒|也没|也沒|都没|都沒|并没|並沒|并不|並不'
+  r'|还不|還不|也不|都不|却不|卻不|却没|卻沒|不能|不会|不會|不是|不敢'
+  r'|不够|不夠|不行|不错|不錯|已经|已經|早已|刚刚|剛剛|刚才|剛才'
+  r'|刚好|剛好|恰好|正好|正在|马上|馬上|立刻|终于|終於|居然|竟然'
+  r'|其实|其實|本来|本來|原来|原來|果然|当然|當然|还是|還是|就是'
+  r'|也是|都是|只是|才是|倒是|不过|不過|可是|但是|然而|虽然|雖然'
+  r'|尽管|儘管|因为|因為|所以|如果|要是|哪怕|即使|只要|除非|而且'
+  r'|并且|並且|简直|簡直|根本|实在|實在|确实|確實|的确|的確|似乎'
+  r'|好像|大概|也许|也許|应该|應該|必须|必須|只好|只能|赶紧|趕緊'
+  r'|连忙|連忙|依然|仍然|照样|照樣|一直|从来|從來|早就|差点|差點'
+  r'|几乎|幾乎|差不多|什么时候|什麼時候|怎么|怎麼|为什么|為什麼'
+  r'|尚未|亦不|略嫌|竟是|却是|卻是|便是|仍是|皆已|俱已)'
+  r'|(?:我|你|他|她|它|他们|他們|我们|我們)'
+  r'[也还還就都又只才刚剛已便却卻早没沒不把被让讓给給看写寫说說听聽'
+  r'买買卖賣打拿放开開来來去到送读讀翻接拍播做]',
+);
+
+/// 日语格助词开头配谓语，或句末为日语活用谓语（`終わった`、`買った` 等）。
+final RegExp _jaGluedParticlePrefixRe = RegExp(
+  r'^(?:が|は|の|に|で|も|と|から|まで|より|って)',
+);
+final RegExp _jaGluedPredicateEndRe = RegExp(
+  r'(?:ました|でした|ません|ですか|ます|です|ている|ていた|てる|てた'
+  r'|なかった|ない|だった|である|だろう|でしょう|らしい|ようだ|そうだ'
+  r'|った|んだ|(?<!あ)した|かった)$'
+  r'|(?:が|を|は|に|で|も|と).*(?:いた|えた|きた|みた|れた|せた|けた'
+  r'|げた|べた|めた|ねた|てた)$',
+);
+final RegExp _jaGluedParticleEndRe = RegExp(r'(?:て|た|だ|る|か|ね|よ|ぞ|わ|さ)$');
+
+/// 行尾粘连引号或装饰右括号。
+final RegExp _trailingCloseBracketRe = RegExp(r'[」』】〕〗〉］\])）]+$');
+
+/// 上一行以逗号、顿号或分号收尾时，这一行是折行续句，不是独立标题。
+final RegExp _midSentenceEndRe = RegExp(r'[，,、；;]$');
+
+/// 行首空白（用于比较标题缩进与正文段落缩进）。
+final RegExp _leadingSpaceRe = RegExp(r'^[ \t\u3000]+');
+
+/// 只有右引号、缺少对应左引号（多行对白的尾行）。
+bool _hasUnmatchedCloseQuote(String title) =>
+    (title.endsWith('”') && !title.contains('“')) ||
+    (title.endsWith('’') && !title.contains('‘')) ||
+    (title.endsWith('」') && !title.contains('「')) ||
+    (title.endsWith('』') && !title.contains('『'));
+
+/// 粘连的计数词后缀 [rest] 像不像正文句子（而不是紧跟计数词的卷/章名）。
+bool _looksLikeGluedProse(String rest, String title) {
+  if (_hasUnmatchedCloseQuote(title)) return true;
+  final String trimmed = rest.replaceFirst(_trailingCloseBracketRe, '');
+  if (trimmed.isEmpty) return false;
+  if (trimmed.length > _kMaxGluedRestUnits) return true;
+  if (_gluedPunctRe.hasMatch(trimmed)) return true;
+  if (_gluedProsePrefixRe.hasMatch(trimmed)) return true;
+  if (_zhGluedClauseRe.hasMatch(trimmed)) return true;
+  if (_jaGluedPredicateEndRe.hasMatch(trimmed)) return true;
+  if (_jaGluedParticlePrefixRe.hasMatch(trimmed) &&
+      _jaGluedParticleEndRe.hasMatch(trimmed)) {
+    return true;
+  }
+  return false;
+}
+
+String _leadingSpace(String line) => _leadingSpaceRe.stringMatch(line) ?? '';
+
+bool _continuesPreviousLine(List<String> lines, int line) {
+  if (line <= 0) return false;
+  final String prev = lines[line - 1].trimRight();
+  return prev.isNotEmpty && _midSentenceEndRe.hasMatch(prev);
+}
+
+/// 紧邻 [line] 的非标题正文行里，是否有与 [indent] 完全一致的段落缩进。
+bool _nearbyBodyHasIndent(
+  List<String> lines,
+  Set<int> headingLines,
+  int line,
+  String indent,
+) {
+  for (final int step in const <int>[-1, 1]) {
+    int i = line + step;
+    while (i >= 0 && i < lines.length && !_isBody(lines[i])) {
+      i += step;
+    }
+    if (i >= 0 &&
+        i < lines.length &&
+        !headingLines.contains(i) &&
+        _leadingSpace(lines[i]) == indent) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /// 成句的行是正文：含句号，或以逗号 / 冒号 / 分号收尾，或是对白。
 final RegExp _sentenceRe = RegExp(r'。|[，,；;：:]$|^[“”"‘]');
 
@@ -275,6 +417,7 @@ class _Hit {
     this.kind, {
     this.unit = '',
     this.number,
+    this.rest = '',
     this.glued = false,
     this.bare = false,
   });
@@ -288,8 +431,11 @@ class _Hit {
   final String unit;
   final int? number;
 
+  /// 计数词之后剩余的原文（去掉行首装饰之后）；粘连命中时用于区分标题与正文句子。
+  final String rest;
+
   /// 计数词后面直接接字、没有空白或标点（`第九章大團圓`，也可能是正文 `第四回中既將…`）；
-  /// 卷名只隔个逗号的也算（[_volumeSepRe]）。
+  /// 卷名只隔逗号或顿号并列续号的也算（[_volumeSepRe]）。
   final bool glued;
 
   /// 只有编号、没有章名。
@@ -301,6 +447,7 @@ class _Hit {
     kind,
     unit: unit,
     number: number,
+    rest: rest,
     glued: glued,
     bare: false,
   );
@@ -355,8 +502,9 @@ List<_Hit> _strongHits(List<String> lines) {
   ]);
 }
 
-/// 折行的正文也会以 `第四回中既將…` 开头。书里多数章名在计数词后有分隔时，没有分隔、
-/// 编号又接不上前一章的那几行是正文；只是漏了空格的章编号接得上，照认。
+/// 折行的正文也会以 `第四回中既將…`、`第二章写得真不错` 开头。书里多数章名在计数词后有
+/// 分隔时，没有分隔且编号接不上、后文同编号有隔开的正牌章名、或后缀明显成句的那几行是
+/// 正文；只是漏了空格的章编号接得上，照认。
 List<_Hit> _dropGluedProse(List<_Hit> hits) {
   final int chapters = hits.where((_Hit h) => h.kind == _Kind.chapter).length;
   final int glued = hits
@@ -365,15 +513,20 @@ List<_Hit> _dropGluedProse(List<_Hit> hits) {
   if (glued * 2 >= chapters) return hits;
   final List<_Hit> kept = <_Hit>[];
   int? previous;
-  for (final _Hit h in hits) {
+  for (int i = 0; i < hits.length; i++) {
+    final _Hit h = hits[i];
     final int? number = h.number;
-    if (h.kind == _Kind.chapter &&
-        h.glued &&
-        number != null &&
-        previous != null &&
-        number != 1 &&
-        number != previous + 1) {
-      continue;
+    if (h.kind == _Kind.chapter && h.glued) {
+      final bool outOfOrder =
+          number != null &&
+          previous != null &&
+          number != 1 &&
+          number != previous + 1;
+      if (outOfOrder ||
+          _separatedLater(hits, i) ||
+          _looksLikeGluedProse(h.rest, h.title)) {
+        continue;
+      }
     }
     kept.add(h);
     if (h.kind == _Kind.chapter) previous = number ?? previous;
@@ -382,38 +535,106 @@ List<_Hit> _dropGluedProse(List<_Hit> hits) {
 }
 
 /// 正文也会以 `第二部手机响了`、`第三集，他就死了` 开头，而一处误认的卷会把后面所有的章
-/// 都收到自己名下。计数词后面隔开了的卷名照认；直接接字（或只隔个逗号）的只在自己这种
-/// 计数词的编号里接得上时才认：
+/// 都收到自己名下。计数词后面隔开了的卷名照认；直接接字（或只隔逗号 / 顿号并列续号）的
+/// 只有同时满足以下条件才认：
 ///
+/// - 后缀与上下文版式不像正文（不含句法虚词/标点、非折行续句、不带与标题不符的正文
+///   缩进、不夹在正文段中而本书标题均空行独立）；
 /// - 从 1 起、逐一递增（更大的一级换了之后可以重新从 1 起：`第二部` 下面的 `第一卷`）；
-/// - 有章的书里，与上一卷之间隔着章；
+/// - 有章的书里，起点 1 必须位于章边界（首章之前或紧跟上一级大卷且未过章），后续卷与
+///   上一卷之间隔着章；
 /// - 后面没有同编号、隔开了的卷名——有的话那一处才是真的；
 /// - 这种计数词全书不止这一处卷名。
-List<_Hit> _dropGluedVolumes(List<_Hit> hits) {
-  final bool hasChapters = hits.any((_Hit h) => h.kind == _Kind.chapter);
+List<_Hit> _dropGluedVolumes(List<_Hit> hits, List<String> lines) {
+  final bool hasChapters = hits.any(
+    (_Hit h) => h.kind == _Kind.chapter && h.number != 0,
+  );
+  final List<_Hit> anchors = <_Hit>[
+    for (final _Hit h in hits)
+      if (!h.glued && (h.kind == _Kind.chapter || h.kind == _Kind.volume)) h,
+  ];
+  final Set<int> anchorLines = <int>{for (final _Hit h in anchors) h.line};
+  final bool anchorsUnindented =
+      anchors.length >= 2 &&
+      anchors.where((_Hit h) => _leadingSpace(lines[h.line]).isEmpty).length *
+              10 >=
+          anchors.length * 9;
+  final List<_Hit> nonFirstAnchors = <_Hit>[
+    for (final _Hit h in anchors)
+      if (h.line > 0) h,
+  ];
+  final bool anchorsHaveBreakBefore =
+      anchors.length >= 2 &&
+      nonFirstAnchors.isNotEmpty &&
+      nonFirstAnchors
+                  .where(
+                    (_Hit h) =>
+                        !_isBody(lines[h.line - 1]) ||
+                        anchorLines.contains(h.line - 1),
+                  )
+                  .length *
+              10 >=
+          nonFirstAnchors.length * 9;
+
+  bool looksLikeBodyLayout(int line) {
+    if (_continuesPreviousLine(lines, line)) return true;
+    final bool bodyBefore =
+        line > 0 && _isBody(lines[line - 1]) && !anchorLines.contains(line - 1);
+    final bool bodyAfter =
+        line + 1 < lines.length &&
+        _isBody(lines[line + 1]) &&
+        !anchorLines.contains(line + 1);
+    if (anchorsHaveBreakBefore && bodyBefore && bodyAfter) return true;
+    final String indent = _leadingSpace(lines[line]);
+    if (indent.isEmpty) return false;
+    if (anchorsUnindented &&
+        (indent.startsWith('\u3000') ||
+            indent.startsWith('\t') ||
+            _nearbyBodyHasIndent(lines, anchorLines, line, indent))) {
+      return true;
+    }
+    if (anchors.length < 2 &&
+        bodyBefore &&
+        bodyAfter &&
+        _leadingSpace(lines[line - 1]) == indent &&
+        _leadingSpace(lines[line + 1]) == indent) {
+      return true;
+    }
+    return false;
+  }
+
   final Map<String, ({int? number, int volumes, int chapters})> previous =
       <String, ({int? number, int volumes, int chapters})>{};
   final Map<String, int> count = <String, int>{};
   final List<_Hit> kept = <_Hit>[];
   int volumes = 0;
   int chapters = 0;
+  int lastVolumeChapters = 0;
   for (int i = 0; i < hits.length; i++) {
     final _Hit h = hits[i];
-    if (h.kind == _Kind.chapter) chapters++;
+    if (h.kind == _Kind.chapter && h.number != 0) chapters++;
     if (h.kind == _Kind.volume) {
       final ({int? number, int volumes, int chapters})? last = previous[h.unit];
       if (h.glued) {
+        if (_looksLikeGluedProse(h.rest, h.title) ||
+            looksLikeBodyLayout(h.line)) {
+          continue;
+        }
         // 上一卷之后又认了别的计数词的卷：可能换了更大的一级，编号重新起。
         final bool restarted = last == null || volumes > last.volumes;
         final int? number = h.number;
-        final bool follows =
-            number != null &&
-            ((restarted && number == 1) || number == (last?.number ?? 0) + 1);
+        final bool startsNew = restarted && number == 1;
+        final bool continues = last != null && number == (last.number ?? 0) + 1;
+        final bool follows = number != null && (startsNew || continues);
+        final bool atStartBoundary =
+            !hasChapters || chapters == (volumes == 0 ? 0 : lastVolumeChapters);
         final bool apart =
             last == null || !hasChapters || chapters > last.chapters;
-        if (!follows || !apart || _separatedLater(hits, i)) continue;
+        final bool validPosition = startsNew ? atStartBoundary : apart;
+        if (!follows || !validPosition || _separatedLater(hits, i)) continue;
       }
       volumes++;
+      lastVolumeChapters = chapters;
       count[h.unit] = (count[h.unit] ?? 0) + 1;
       previous[h.unit] = (
         number: h.number ?? last?.number,
@@ -430,14 +651,16 @@ List<_Hit> _dropGluedVolumes(List<_Hit> hits) {
   // 去掉的那一处可能让后面的编号误以为换了更大的一级：没有它再判一遍。
   return confirmed.length == kept.length
       ? confirmed
-      : _dropGluedVolumes(confirmed);
+      : _dropGluedVolumes(confirmed, lines);
 }
 
-/// [hits] 的第 [index] 处之后，同一计数词的下一个隔开了的卷名是不是同一编号。
+/// [hits] 的第 [index] 处之后，同一层级、同一计数词的下一个隔开了的标题是不是同一编号。
+/// 查章名时遇到卷边界即止（不同卷可以各自重新从第一章编号）。
 bool _separatedLater(List<_Hit> hits, int index) {
   final _Hit glued = hits[index];
   for (final _Hit h in hits.skip(index + 1)) {
-    if (h.kind == _Kind.volume && h.unit == glued.unit && !h.glued) {
+    if (glued.kind == _Kind.chapter && h.kind == _Kind.volume) return false;
+    if (h.kind == glued.kind && h.unit == glued.unit && !h.glued) {
       return h.number == glued.number;
     }
   }
@@ -460,6 +683,7 @@ _Hit? _strongHit(int line, String text) {
         final String unit => unit,
       },
       number: parseChapterNumber(chapter.group(1)!),
+      rest: rest,
       glued: !_sepRe.hasMatch(rest),
       bare: _emptyTitleRe.hasMatch(rest),
     );
@@ -470,6 +694,7 @@ _Hit? _strongHit(int line, String text) {
       return _Hit(line, text, _Kind.chapter, unit: '章');
     }
     final String? number = volume.group(1) ?? volume.group(3);
+    final String rest = core.substring(volume.end);
     return _Hit(
       line,
       text,
@@ -480,13 +705,16 @@ _Hit? _strongHit(int line, String text) {
         final String unit => unit,
       },
       number: number == null ? null : parseChapterNumber(number),
-      glued: !_volumeSepRe.hasMatch(core.substring(volume.end)),
+      rest: rest,
+      glued: !_volumeSepRe.hasMatch(rest),
     );
   }
   if (_namedRe.hasMatch(core)) return _Hit(line, text, _Kind.named);
 
   final RegExpMatch? english = _englishRe.firstMatch(core);
   if (english == null) return null;
+  final String rest = core.substring(english.end);
+  if (_isEnglishProse(core, rest)) return null;
   if (english.group(3) != null) {
     return english.end == core.length || english.group(4) == null
         ? _Hit(line, text, _Kind.named)
@@ -501,7 +729,7 @@ _Hit? _strongHit(int line, String text) {
           _Kind.chapter,
           unit: 'chapter',
           number: _englishNumber(number),
-          bare: _emptyTitleRe.hasMatch(core.substring(english.end)),
+          bare: _emptyTitleRe.hasMatch(rest),
         )
       : _Hit(
           line,
