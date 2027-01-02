@@ -235,8 +235,8 @@ function Write-NativeStamp {
     $dir = Split-Path -Parent $stamp
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
     if (-not $Tree) {
-        # [IO.File]::Delete 对不存在的文件不报错：并发的另一个调用先删掉了也一样。
-        [IO.File]::Delete($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($stamp))
+        # POSIX 语义删除（不存在直接返回），并发的另一个调用先删掉或正在共享删除读时都不报错。
+        Remove-NativeFile -Path $stamp
         return
     }
     $json = $r.Lines[1]
@@ -248,16 +248,19 @@ function Write-NativeStamp {
         Move-NativeFileIntoPlace -Temp $tmp -Destination $stamp
     }
     finally {
-        if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force }
+        if (Test-Path -LiteralPath $tmp) {
+            try { Remove-Item -LiteralPath $tmp -Force -ErrorAction Stop } catch { }
+        }
     }
 }
 
-# 临时名与原子改名（New-NativeTempPath / Move-NativeFileIntoPlace）在 tool/native_atomic.ps1：各 crate 的构建脚本落产物也用它。
+# 临时名、共享删除拷贝与原子改名（New-NativeTempPath / Copy-NativeFile / Move-NativeFileIntoPlace / Remove-NativeFile / Test-SameNativePath）
+# 在 tool/native_atomic.ps1：各 crate 的构建脚本落产物也用它。
 . (Join-Path $PSScriptRoot 'native_atomic.ps1')
 
-# 把 $Source 拷成 $Lib：先拷到唯一的临时名，再一步换上去。给了 $SourceTree 时，拷完、换上去之前再核一次来源的
-# 戳记仍是这棵树（Test-NativeStamp）：对不上就丢掉这份拷贝并返回 $false。临时文件放戳记所在的目录——Android 的
-# prebuilt/android/ 整个是 gradle 的 jniLibs 源目录，里面不能出现别的文件（见 Get-NativeStampPath）。
+# 把 $Source 拷成 $Lib：先以共享删除打开 $Source 拷到唯一的临时名，再一步换上去。给了 $SourceTree 时，拷完、换上去
+# 之前再核一次来源的戳记仍是这棵树（Test-NativeStamp）：对不上就丢掉这份拷贝并返回 $false。临时文件放戳记所在的
+# 目录——Android 的 prebuilt/android/ 整个是 gradle 的 jniLibs 源目录，里面不能出现别的文件（见 Get-NativeStampPath）。
 # 判据是数据（来源路径 + 树）而不是调用方传进来的脚本块：脚本块要靠 GetNewClosure 才带得走调用方的局部变量，
 # 而 GetNewClosure 把它绑到一个新的动态模块上，命令查找只走「模块 → 全局」，本脚本被 `& native_libs.ps1` 调用
 # （tool/bootstrap.ps1）时函数都在脚本作用域，闭包里一个也找不到。本脚本不跨函数传脚本块。
@@ -269,13 +272,15 @@ function Copy-NativeFileIntoPlace {
     $tmp = New-NativeTempPath -Directory (Split-Path -Parent (Get-NativeStampPath -Lib $Lib)) `
         -Name (Split-Path -Leaf $Lib)
     try {
-        Copy-Item -LiteralPath $Source -Destination $tmp -Force
+        Copy-NativeFile -Source $Source -Destination $tmp
         if ($SourceTree -and -not (Test-NativeStamp -Lib $Source -Tree $SourceTree)) { return $false }
         Move-NativeFileIntoPlace -Temp $tmp -Destination $Lib
         return $true
     }
     finally {
-        if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force }
+        if (Test-Path -LiteralPath $tmp) {
+            try { Remove-Item -LiteralPath $tmp -Force -ErrorAction Stop } catch { }
+        }
     }
 }
 
@@ -284,12 +289,14 @@ function Copy-NativeFromSibling {
     [OutputType([string])]
     param([string]$RepoRoot, [string]$Crate, [string]$RelLib, [string]$Lib, [string]$Tree)
 
-    $selfN = ($RepoRoot -replace '\\', '/').TrimEnd('/')
     $lines = & git -C $RepoRoot worktree list --porcelain | Select-String '^worktree '
     $candidates = [ordered]@{}
     foreach ($line in $lines) {
         $wt = ($line.Line -replace '^worktree ', '').Trim()
-        if ((($wt -replace '\\', '/').TrimEnd('/')) -ieq $selfN) { continue }
+        # 按文件系统真实标识（卷号 + 文件索引）排除自身：8.3 短路径（如托管 Windows 上的 RUNNER~1 vs
+        # runneradmin）、NTFS junction / 符号链接或 subst 盘符下直接比字符串会漏掉自身，把自己当成兄弟
+        # worktree 反复读自己的戳记并自拷。
+        if (Test-SameNativePath -PathA $wt -PathB $RepoRoot) { continue }
         $src = Join-Path $wt $RelLib
         if (Test-Path -LiteralPath $src) { $candidates[$src] = $wt }
     }
@@ -697,11 +704,13 @@ function Save-NativeToCache {
     # 先写临时名再改名：别的 worktree 不会拷到写了一半的库。
     $tmp = New-NativeTempPath -Directory $treeDir -Name (Split-Path -Leaf $dst)
     try {
-        Copy-Item -LiteralPath $Lib -Destination $tmp -Force
+        Copy-NativeFile -Source $Lib -Destination $tmp
         Move-NativeFileIntoPlace -Temp $tmp -Destination $dst
     }
     finally {
-        if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force }
+        if (Test-Path -LiteralPath $tmp) {
+            try { Remove-Item -LiteralPath $tmp -Force -ErrorAction Stop } catch { }
+        }
     }
     $old = @(Get-ChildItem -LiteralPath (Split-Path -Parent $treeDir) -Directory |
             Sort-Object LastWriteTimeUtc -Descending | Select-Object -Skip $NativeCacheKeepTrees)
