@@ -107,6 +107,7 @@ Future<void> _pumpReview(
   addTearDown(tester.view.reset);
   final AppModel app = AppModel(testPlatformServices());
   await ensureMemoryDictionaries(app, tester: tester);
+  app.forwardPreferenceChangesForTesting();
   await tester.pumpWidget(
     ProviderScope(
       overrides: <Override>[
@@ -283,6 +284,10 @@ void main() {
       'com.pichillilorenzo/custom_platform_view_$textureId',
     );
 
+    const MethodChannel events = MethodChannel(
+      'com.pichillilorenzo/custom_platform_view_${textureId}_events',
+    );
+
     double zoomOf(WidgetTester tester) => ProviderScope.containerOf(
       tester.element(find.byType(SrsReviewPage)),
     ).read(srsReviewZoomProvider);
@@ -309,6 +314,7 @@ void main() {
         (MethodCall call) async =>
             call.method == 'createInAppWebView' ? textureId : null,
       );
+      messenger.setMockMethodCallHandler(events, (_) async => null);
       // 页面：DOM 的 ctrlKey 取自事件自带的虚拟键位（MK_CONTROL = 8，真 WebView2 探针
       // 实测），[srsCardMetricsScript] 只把 ctrlKey 的滚轮转给宿主。
       messenger.setMockMethodCallHandler(view, (MethodCall call) async {
@@ -324,6 +330,7 @@ void main() {
       addTearDown(() {
         messenger.setMockMethodCallHandler(manager, null);
         messenger.setMockMethodCallHandler(view, null);
+        messenger.setMockMethodCallHandler(events, null);
       });
 
       final SrsDbStore store = await _openStore(tester);
