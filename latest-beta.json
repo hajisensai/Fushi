@@ -18,13 +18,13 @@
       "dbSchemaVersion": 195
     },
     {
-      "name": "fushi-3.5.0-beta.42325-windows-setup.exe",
-      "browser_download_url": "https://github.com/hajisensai/Fushi/releases/download/v3.5.0-beta.42325/fushi-3.5.0-beta.42325-windows-setup.exe",
-      "releaseSequence": 42325,
-      "tag": "v3.5.0-beta.42325",
-      "version": "3.5.0-beta.42325",
-      "size": 318918872,
-      "sha256": "e986847f0fc1f264578bca959d4f3cfa9e435a3ae97639fa27ba5c85fdd90efb",
+      "name": "fushi-3.5.0-beta.42336-windows-setup.exe",
+      "browser_download_url": "https://github.com/hajisensai/Fushi/releases/download/v3.5.0-beta.42336/fushi-3.5.0-beta.42336-windows-setup.exe",
+      "releaseSequence": 42336,
+      "tag": "v3.5.0-beta.42336",
+      "version": "3.5.0-beta.42336",
+      "size": 319506464,
+      "sha256": "577f602b1b2a1706f04a240adcaec1ec4787e62f77dd223dafc83de8cb05a2b6",
       "dbSchemaVersion": 195
     },
     {
