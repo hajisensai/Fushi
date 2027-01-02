@@ -303,6 +303,12 @@ class SuiteMemory {
   final Set<String> _red = <String>{};
   Map<String, SuiteGreen>? _found;
   String? _dropped;
+  bool _sawStaleBundle = false;
+
+  /// Whether [remember] rejected at least one passing suite because the asset
+  /// bundle manifests (`AssetManifest.bin` / `FontManifest.json`) disagreed
+  /// with the current tree.
+  bool get sawStaleBundle => _sawStaleBundle;
 
   /// Set when the run came to its verdict: one that was ended on the way is
   /// not remembered, not even in part.
@@ -314,7 +320,10 @@ class SuiteMemory {
       .convert(
         utf8.encode(
           jsonEncode(<String, Object?>{
-            'v': 3,
+            // 4 (2027-01-02): verifies disk/captured AssetManifest.bin and
+            // FontManifest.json against the planned bundle and includes
+            // variants in `c:<pkg>`; v3 entries may come from a stale bundle.
+            'v': 4,
             'suite': '$package/${unit.path}',
             'compiled': of.compiled(of.rootsOf(package, unit.path)),
             'common': of.common,
@@ -449,6 +458,7 @@ class SuiteMemory {
   /// between is left out. [before]: those it started on, opened again, for a
   /// [SuiteMemory.recalled]. Never throws: a run's result does not depend on it.
   void remember({SuiteInputs? before, SuiteInputs? after, DateTime? now}) {
+    _sawStaleBundle = false;
     if (!complete || _dropped != null) {
       if (_dropped case final String why when _passed.isNotEmpty) {
         log?.call('no green suite is remembered: $why');
@@ -494,6 +504,7 @@ class SuiteMemory {
         );
         kept++;
       } on SuiteUnkeyed catch (u) {
+        if (u.kind == kSuiteUnkeyedStaleBundle) _sawStaleBundle = true;
         (not[u.kind] ??= <String>[]).add('${unit.path}: ${u.what}');
       } on Object catch (x) {
         (not['error'] ??= <String>[]).add('${unit.path}: $x');

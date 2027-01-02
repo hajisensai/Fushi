@@ -164,7 +164,12 @@ import 'test_flow/light_client.dart';
 import 'test_flow/step_processes.dart';
 import 'test_flow/suite_load_stall.dart';
 import 'test_flow/dist_plan.dart' show DistUnit;
-import 'test_flow/suite_inputs.dart' show SuiteInputs, kSuiteEdgesFile;
+import 'test_flow/suite_inputs.dart'
+    show
+        SuiteInputs,
+        checkoutBundleMismatch,
+        checkoutHasUnitTestBundle,
+        kSuiteEdgesFile;
 import 'test_flow/suite_results.dart';
 import 'test_flow/test_entry.dart';
 import 'worktree_seed/hook_needs.dart';
@@ -1039,20 +1044,48 @@ class _Heavy {
       case HeavyTreeAfterRun.unchecked:
         break;
     }
-    final HeavyCachedResult? green = _green;
-    final String? key = cacheKey;
-    if (green != null && key != null && heavyMayRemember(t)) {
-      writeHeavyResult(heavyStateDir(), key, green, now: DateTime.now());
+    SuiteInputs? settledInputs = _memory?.inputs;
+    Future<SuiteInputs?> of(String tree) async {
+      if (settledInputs?.content.tree == tree) return settledInputs;
+      return settledInputs = await SuiteInputs.openCheckout(
+        root,
+        tree,
+        edgeCache: _suiteEdges,
+      );
     }
+
+    bool staleBundle = false;
     if (_memory case final SuiteMemory memory) {
-      Future<SuiteInputs?> of(String tree) =>
-          SuiteInputs.openCheckout(root, tree, edgeCache: _suiteEdges);
       final bool same = t == HeavyTreeAfterRun.same;
       if (same || (t == HeavyTreeAfterRun.changed && after != null)) {
         final SuiteInputs? started = memory.inputs ?? await of(memory.tree);
         // Each suite whose own inputs are what they were.
         final SuiteInputs? now = same ? null : await of(after!);
         if (same || now != null) memory.remember(before: started, after: now);
+        staleBundle = memory.sawStaleBundle;
+      }
+    }
+    final HeavyCachedResult? green = _green;
+    final String? key = cacheKey;
+    if (green != null && key != null && heavyMayRemember(t)) {
+      String? bundleWhy = staleBundle
+          ? 'a suite ran against a stale asset bundle'
+          : null;
+      if (bundleWhy == null &&
+          classified.kind == HeavyKind.test &&
+          before != null) {
+        final String? pkg = _memory?.package ?? heavyCwdInCheckout(_cwd, root);
+        if (pkg != null && checkoutHasUnitTestBundle(root, pkg)) {
+          bundleWhy = checkoutBundleMismatch(await of(before), pkg);
+        }
+      }
+      if (bundleWhy != null) {
+        stderr.writeln(
+          'heavy: green result not cached ($bundleWhy); clean or rebuild '
+          'build/unit_test_assets before caching',
+        );
+      } else {
+        writeHeavyResult(heavyStateDir(), key, green, now: DateTime.now());
       }
     }
     return settled;

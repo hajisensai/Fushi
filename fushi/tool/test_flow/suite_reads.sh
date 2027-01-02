@@ -71,38 +71,57 @@ case "$1" in
       printf 'L\tcount\n!\t%s log(s) of %s run(s)\n' "$#" "$runs" >> "$dir/index"
     fi
     printf '{"type":"fushiReads","data":"'
-    LC_ALL=C awk -F '\t' -v repo="$repo" '
-      function rel(p) {
-        p = substr(p, length(repo) + 2)
-        return p == "" ? "." : p
-      }
-      function flush_op() {
-        if (op == "") return
-        out = out (from == last ? from : from "-" last)
-        print out
-        op = ""
-      }
-      NR == FNR {
-        if ($1 ~ /^[RASNDMWF]$/) all[rel($2)] = 1
-        next
-      }
-      FNR == 1 {
-        cmd = "LC_ALL=C sort > " sorted
-        for (p in all) print p | cmd
-        close(cmd)
-        while ((getline p < sorted) > 0) { id[p] = ++n; print "P\t" n "\t" p }
-      }
-      $1 ~ /^[RASNDMWF]$/ {
-        i = id[rel($2)]
-        if (op == $1 && i == last + 1) { last = i; next }
-        if (op == $1) out = out (from == last ? from : from "-" last) " "
-        else { flush_op(); op = $1; out = op "\t" }
-        from = last = i
-        next
-      }
-      { flush_op(); print }
-      END { flush_op() }
-    ' sorted="$dir/sorted" "$dir/index" "$dir/index" | gzip -6 | base64 | tr -d '\n'
+    {
+      LC_ALL=C awk -F '\t' -v repo="$repo" '
+        function rel(p) {
+          p = substr(p, length(repo) + 2)
+          return p == "" ? "." : p
+        }
+        function flush_op() {
+          if (op == "") return
+          out = out (from == last ? from : from "-" last)
+          print out
+          op = ""
+        }
+        NR == FNR {
+          if ($1 ~ /^[RASNDMWF]$/) all[rel($2)] = 1
+          next
+        }
+        FNR == 1 {
+          cmd = "LC_ALL=C sort > " sorted
+          for (p in all) print p | cmd
+          close(cmd)
+          while ((getline p < sorted) > 0) { id[p] = ++n; print "P\t" n "\t" p }
+        }
+        $1 ~ /^[RASNDMWF]$/ {
+          i = id[rel($2)]
+          if (op == $1 && i == last + 1) { last = i; next }
+          if (op == $1) out = out (from == last ? from : from "-" last) " "
+          else { flush_op(); op = $1; out = op "\t" }
+          from = last = i
+          next
+        }
+        { flush_op(); print }
+        END { flush_op() }
+      ' sorted="$dir/sorted" "$dir/index" "$dir/index"
+      if [ -f "$dir/sorted" ]; then
+        LC_ALL=C awk 'match($0, /^(fushi|packages\/[^\/]+)\/build\/unit_test_assets(\/|$)/) {
+          pkg = substr($0, 1, RLENGTH)
+          sub(/\/build\/unit_test_assets\/?$/, "", pkg)
+          if (!seen[pkg]++) print pkg
+        }' "$dir/sorted" | while IFS= read -r pkg; do
+          [ -n "$pkg" ] || continue
+          for name in AssetManifest.bin FontManifest.json; do
+            f="$repo/$pkg/build/unit_test_assets/$name"
+            if [ -f "$f" ] && [ -r "$f" ]; then
+              printf 'B\t%s\t%s\t%s\n' "$pkg" "$name" "$(base64 < "$f" | tr -d '\n')"
+            else
+              printf 'B\t%s\t%s\t-\n' "$pkg" "$name"
+            fi
+          done
+        done
+      fi
+    } | gzip -6 | base64 | tr -d '\n'
     printf '"}\n'
     ;;
   *) echo "usage: suite_reads.sh begin|collect ..." >&2; exit 2 ;;
