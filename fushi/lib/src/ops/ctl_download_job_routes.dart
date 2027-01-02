@@ -131,14 +131,17 @@ class _LocalDownloadFacade implements DownloadOpFacade {
   Future<Map<String, Object?>> capability() => _pipeline.capability();
 
   /// 上锁（未解锁）作品的下载照列、照样能管，只遮掉是哪部（[CtlLockedDownloads]）。
+  /// 只按已记录的作品归属判定（`matchContent: false`），不拿任务标题猜。
   Future<Map<String, Object?> Function(Map<String, Object?> wire)>
   _mask() async {
     final CtlLockedDownloads locked = await CtlLockedDownloads.load(
       _appModel.database,
+      directTasks: _appModel.discoveryHost.discoveryDownloadQueue.tasks,
     );
     return (Map<String, Object?> wire) => locked.works.row(
       wire,
       hidden: locked.hidesJob('${wire['jobId']}'),
+      matchContent: false,
       keep: const <String>{'mediaKind'},
     );
   }

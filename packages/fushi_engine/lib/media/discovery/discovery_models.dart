@@ -168,6 +168,7 @@ final class DiscoveryResourceItem extends DiscoveryEntry {
     this.remake = false,
     this.contentHint = DiscoveryContentHint.none,
     this.mangaOption = DiscoveryMangaOption.unavailable,
+    this.ownerWorkKey,
   });
 
   /// 同一份资源，下完当漫画导入。只对给得出这个选择的条目有意义。
@@ -205,8 +206,12 @@ final class DiscoveryResourceItem extends DiscoveryEntry {
       remake: remake,
       contentHint: contentHint,
       mangaOption: mangaOption,
+      ownerWorkKey: ownerWorkKey,
     );
   }
+
+  /// 已知归属的作品键（如从作品入口创建的直链下载）；null 表示入队时尚未绑定作品。
+  final String? ownerWorkKey;
 
   /// 源内稳定 id（去重/防重复入队的身份键；语义源自定义：文件路径、种子页 URL 等）。
   final String id;

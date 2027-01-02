@@ -64,6 +64,7 @@ class DiscoveryImportOutcome {
     this.importedCount = 0,
     this.summary,
     this.deferred = false,
+    this.importedKeys = const <String>[],
   });
 
   /// 实际新建的库条目数（0 = 已在库被跳过等）。
@@ -71,6 +72,9 @@ class DiscoveryImportOutcome {
 
   /// 给任务行展示的一句话结果（入库标题等）。
   final String? summary;
+
+  /// 此次导入产出（或确认归属）的作品键列表，供下载任务记录作品归属（#6293）。
+  final List<String> importedKeys;
 
   /// 入库被移交给后台后续步骤（有声书：排进转录后入库队列），此刻还没有条目
   /// 落库。与「0 条新增 = 已在库被跳过」区分开，任务行据此说「转录中」而不是
@@ -102,7 +106,9 @@ class DiscoveryDownloadTask {
     required this.taskId,
     required DiscoveryResourceItem item,
     required this.destinationDir,
+    String? ownerWorkKey,
   }) : _item = item,
+       _ownerWorkKey = ownerWorkKey,
        createdAt = DateTime.now().millisecondsSinceEpoch;
 
   /// Unique queue entry identity, including repeated downloads of one resource.
@@ -119,6 +125,7 @@ class DiscoveryDownloadTask {
   factory DiscoveryDownloadTask.forTesting({
     required DiscoveryResourceItem item,
     String destinationDir = '',
+    String? ownerWorkKey,
     DiscoveryDownloadStatus status = DiscoveryDownloadStatus.queued,
     int receivedBytes = 0,
     int? totalBytes,
@@ -131,6 +138,7 @@ class DiscoveryDownloadTask {
           taskId: id,
           item: item,
           destinationDir: destinationDir,
+          ownerWorkKey: ownerWorkKey,
         ),
       )
       ..status = status
@@ -146,6 +154,10 @@ class DiscoveryDownloadTask {
   /// 保留，只有 [DiscoveryDownloadQueue.retryAsBook] 换掉它。
   DiscoveryResourceItem get item => _item;
   DiscoveryResourceItem _item;
+
+  /// 任务入队时显式记录的作品归属键（#6293）；为空时回退读条目自带的归属键。
+  String? get ownerWorkKey => _ownerWorkKey ?? _item.ownerWorkKey;
+  final String? _ownerWorkKey;
 
   /// 落盘目录（按媒体域由组装点决定）。
   final String destinationDir;
@@ -285,7 +297,11 @@ class DiscoveryDownloadQueue extends EngineChangeNotifier {
   }
 
   /// 入队一个条目；同源同 id 的未完成任务去重。返回是否真的新增。
-  bool enqueue(DiscoveryResourceItem item, {required String destinationDir}) {
+  bool enqueue(
+    DiscoveryResourceItem item, {
+    required String destinationDir,
+    String? ownerWorkKey,
+  }) {
     assert(
       item.payloadKind == DiscoveryPayloadKind.httpFile,
       'torrent 条目走 torrent 后端，不进 HTTP 队列',
@@ -296,6 +312,7 @@ class DiscoveryDownloadQueue extends EngineChangeNotifier {
         taskId: id,
         item: item,
         destinationDir: destinationDir,
+        ownerWorkKey: ownerWorkKey,
       ),
     );
     notifyListeners();

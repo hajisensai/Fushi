@@ -245,6 +245,23 @@ final class _DiscoveryImportStages extends _DiscoveryPackStages {
       'as ${kind.name}${outcome.summary == null ? '' : ': ${outcome.summary}'}',
     );
     final int now = _pipeline._now().millisecondsSinceEpoch;
+    // 非视频任务导入落库后把新建的作品键回写进 identityJson（#6293），
+    // 让隐私锁在后续下载列表查询里能按归属而非标题认出它。
+    if (outcome.importedKeys.isNotEmpty) {
+      final String? updatedIdentity = withDownloadWorkOwnership(
+        job.identityJson,
+        outcome.importedKeys,
+      );
+      if (updatedIdentity != job.identityJson) {
+        await _pipeline.database.updateVideoDownloadJob(
+          job.jobId,
+          VideoDownloadJobsCompanion(
+            identityJson: Value<String?>(updatedIdentity),
+            updatedAt: Value<int>(now),
+          ),
+        );
+      }
+    }
     // importedCount == 0（库里已有同一本）也算完成：文件就位、库里可见，用户
     // 无事可做。真正的失败在上面以异常表达。
     await _pipeline.database.writeVideoDownloadJobFiles(

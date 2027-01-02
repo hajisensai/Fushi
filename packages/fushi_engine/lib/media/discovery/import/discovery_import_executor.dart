@@ -231,6 +231,7 @@ class DiscoveryImportExecutor {
         int imported = 0;
         bool deferred = false;
         final List<String> keys = <String>[];
+        final List<String> importedKeys = <String>[];
         (Object, StackTrace)? firstFailure;
         for (final DiscoveryImportPlan child in plan.children) {
           final DiscoveryImportOutcome outcome;
@@ -248,6 +249,7 @@ class DiscoveryImportExecutor {
           deferred = deferred || outcome.deferred;
           final String? summary = outcome.summary;
           if (summary != null) keys.add(summary);
+          importedKeys.addAll(outcome.importedKeys);
         }
         if (firstFailure case (final Object e, final StackTrace stack)) {
           Error.throwWithStackTrace(e, stack);
@@ -256,6 +258,7 @@ class DiscoveryImportExecutor {
           importedCount: imported,
           summary: keys.isEmpty ? null : keys.join(' / '),
           deferred: deferred,
+          importedKeys: List<String>.unmodifiable(importedKeys),
         );
       case UnsupportedPlan():
         throw DiscoveryImportBlockedException(plan.blocker);
@@ -274,8 +277,11 @@ class DiscoveryImportExecutor {
     _ => throw InvariantError('unexpected plan in a pack: $plan'),
   };
 
-  static DiscoveryImportOutcome _single(String? key) =>
-      DiscoveryImportOutcome(importedCount: key == null ? 0 : 1, summary: key);
+  static DiscoveryImportOutcome _single(String? key) => DiscoveryImportOutcome(
+    importedCount: key == null ? 0 : 1,
+    summary: key,
+    importedKeys: key == null ? const <String>[] : <String>[key],
+  );
 
   static String _stemOf(String path) {
     // 分卷第一卷 `book.7z.001` 的解压目录叫 `book`，不叫 `book.7z`。

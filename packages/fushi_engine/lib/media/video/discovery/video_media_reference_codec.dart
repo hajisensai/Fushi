@@ -97,3 +97,72 @@ VideoMediaReference? decodeVideoMediaReference(String? json) {
     },
   );
 }
+
+const String _kOwnerWorkKeysField = 'ownerWorkKeys';
+
+/// 把显式记录的作品归属键编码进 `VideoDownloadJobs.identityJson`（#6293）。
+///
+/// 手动磁力 / 种子任务与非视频发现导入任务没有 `VideoMediaReference` 时，
+/// `decodeVideoMediaReference` 仍安全返回 null；已有 `VideoMediaReference` 的任务
+/// 通过 [withDownloadWorkOwnership] 合并同一字段，互不干扰。
+String? encodeDownloadWorkOwnership(Iterable<String> ownerWorkKeys) {
+  final List<String> normalized = _normalizeOwnerWorkKeys(ownerWorkKeys);
+  if (normalized.isEmpty) return null;
+  return jsonEncode(<String, Object?>{_kOwnerWorkKeysField: normalized});
+}
+
+/// 从 `VideoDownloadJobs.identityJson` 读出显式记录的作品归属键列表。
+List<String> decodeDownloadWorkOwnership(String? json) {
+  if (json == null || json.trim().isEmpty) return const <String>[];
+  Object? decoded;
+  try {
+    decoded = jsonDecode(json);
+  } on FormatException {
+    return const <String>[];
+  }
+  if (decoded is! Map<String, Object?>) return const <String>[];
+  final Object? raw = decoded[_kOwnerWorkKeysField];
+  if (raw is! List<Object?>) return const <String>[];
+  return _normalizeOwnerWorkKeys(<String>[
+    for (final Object? item in raw)
+      if (item is String) item,
+  ]);
+}
+
+/// 把新的作品归属键合并进已有 `identityJson`（保留原有的 `VideoMediaReference`
+/// 字段以及此前记录的归属键）。
+String? withDownloadWorkOwnership(
+  String? existingJson,
+  Iterable<String> ownerWorkKeys,
+) {
+  final List<String> incoming = _normalizeOwnerWorkKeys(ownerWorkKeys);
+  if (incoming.isEmpty) return existingJson;
+  Map<String, Object?> map = <String, Object?>{};
+  if (existingJson != null && existingJson.trim().isNotEmpty) {
+    try {
+      final Object? decoded = jsonDecode(existingJson);
+      if (decoded is Map<String, Object?>) {
+        map = <String, Object?>{...decoded};
+      }
+    } on FormatException {
+      // 损坏的旧 JSON 按空对象覆盖，只保留新写入的归属键。
+    }
+  }
+  final List<String> merged = _normalizeOwnerWorkKeys(<String>[
+    ...decodeDownloadWorkOwnership(existingJson),
+    ...incoming,
+  ]);
+  map[_kOwnerWorkKeysField] = merged;
+  return jsonEncode(map);
+}
+
+List<String> _normalizeOwnerWorkKeys(Iterable<String> keys) {
+  final List<String> out = <String>[];
+  final Set<String> seen = <String>{};
+  for (final String raw in keys) {
+    final String key = raw.trim();
+    if (key.isEmpty || !seen.add(key)) continue;
+    out.add(key);
+  }
+  return out;
+}

@@ -28,6 +28,7 @@ DiscoveryResourceItem buildDirectLinkDiscoveryItem({
   required String url,
   required DiscoveryMediaKind kind,
   String? title,
+  String? ownerWorkKey,
 }) {
   final Uri? uri = Uri.tryParse(url.trim());
   if (uri == null ||
@@ -44,6 +45,7 @@ DiscoveryResourceItem buildDirectLinkDiscoveryItem({
     kind: kind,
     payloadKind: DiscoveryPayloadKind.httpFile,
     payload: DiscoveryHttpPayload(url: normalized),
+    ownerWorkKey: ownerWorkKey,
   );
 }
 
