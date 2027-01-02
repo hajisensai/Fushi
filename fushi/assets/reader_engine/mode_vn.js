@@ -2958,6 +2958,9 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
     if (selection && typeof selection.clearSelection === 'function') {
       selection.clearSelection();
     }
+    if (typeof window.__fushiInvalidateHoverPointer === 'function') {
+      window.__fushiInvalidateHoverPointer();
+    }
     this.clearRevealTimer();
     this.clearRevealRange();
     // 屏盒是同一个滚动容器：换到另一屏要从头看，不能沿用上一屏的滚动量；同屏重排保留。

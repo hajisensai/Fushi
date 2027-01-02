@@ -820,6 +820,9 @@ R.sharedMethods = function(C) {
   // 连续滚动保留活动拖选；显式翻页 / 分页程序化换页则结束旧拖选会话。
   // shell 决定失效语义，selection 模块负责完整清理及 Flutter 通知。
   _clearSelectionOnViewportChange: function(force) {
+    if (typeof window.__fushiInvalidateHoverPointer === 'function') {
+      window.__fushiInvalidateHoverPointer();
+    }
     var s = window.fushiSelection;
     if (force && s && typeof s.clearSelection === 'function') {
       s.clearSelection();

@@ -1153,16 +1153,66 @@ $kFushiTouchTrackerJs
     abort();
   });
   var hx = -1, hy = -1;
+  var px = -1, py = -1;
+  function hoverKeyFlag(){ return window.__fushiHoverKey || 'shiftKey'; }
+  function hoverKeyName(){
+    if (window.__fushiHoverKeyName) return window.__fushiHoverKeyName;
+    var f = hoverKeyFlag();
+    if (f === 'ctrlKey') return 'Control';
+    if (f === 'altKey') return 'Alt';
+    if (f === 'metaKey') return 'Meta';
+    return 'Shift';
+  }
+  function editableNode(node){
+    for (var n = node && node.nodeType === 1 ? node : node && node.parentElement;
+         n && n.nodeType === 1; n = n.parentElement) {
+      var tag = n.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || n.isContentEditable) return true;
+    }
+    return false;
+  }
+  function invalidateHover(){ px = -1; py = -1; hx = -1; hy = -1; }
+  function triggerStationaryHover(){
+    var g = gate();
+    if (g.hostHover || g.open) return false;
+    if (px < 0 || py < 0) return false;
+    var dx = px - hx, dy = py - hy;
+    if (hx >= 0 && dx * dx + dy * dy < 64) return false;
+    hx = px; hy = py;
+    selectAt(px, py, true);
+    return true;
+  }
   document.addEventListener('mousemove', function(e){
     if (!real(e)) return;
     var g = gate();
     if (g.hostHover || g.open) return;
-    if (!e.shiftKey && !g.hover) { hx = -1; hy = -1; return; }
+    if (e.clientX >= 0 && e.clientY >= 0) { px = e.clientX; py = e.clientY; }
+    else { invalidateHover(); return; }
+    if (!e[hoverKeyFlag()] && !g.hover) { hx = -1; hy = -1; return; }
     var dx = e.clientX - hx, dy = e.clientY - hy;
-    if (dx * dx + dy * dy < 64) return;
+    if (hx >= 0 && dx * dx + dy * dy < 64) return;
     hx = e.clientX; hy = e.clientY;
     selectAt(e.clientX, e.clientY, true);
   }, {passive: true});
+  document.addEventListener('keydown', function(e){
+    if (!real(e) || e.repeat || e.isComposing) return;
+    var f = hoverKeyFlag();
+    if (e.key !== hoverKeyName()) return;
+    if (f !== 'shiftKey' && e.shiftKey) return;
+    if (f !== 'ctrlKey' && e.ctrlKey) return;
+    if (f !== 'altKey' && e.altKey) return;
+    if (f !== 'metaKey' && e.metaKey) return;
+    if (editableNode(e.target) || editableNode(document.activeElement)) return;
+    triggerStationaryHover();
+  }, true);
+  document.addEventListener('mouseleave', invalidateHover);
+  document.addEventListener('mouseout', function(e){
+    if (!e || (!e.relatedTarget && !e.toElement)) invalidateHover();
+  });
+  document.addEventListener('scroll', invalidateHover, {passive: true, capture: true});
+  if (typeof window.addEventListener === 'function') {
+    window.addEventListener('blur', invalidateHover);
+  }
 })();
 ''';
 

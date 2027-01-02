@@ -3210,6 +3210,9 @@ window.fushiSelection = {
     return ruby;
   },
   selectText: function(x, y, maxLength, fromHover) {
+    if (fromHover && typeof window.__fushiSyncHoverAnchor === 'function') {
+      window.__fushiSyncHoverAnchor(x, y);
+    }
     if (document.elementFromPoint(x, y)?.closest('a')) {
       return null;
     }
@@ -4600,6 +4603,11 @@ window.__fushiInstallHoverLookup = function() {
   if (window.__fushiHoverLookupInstalled) return;
   window.__fushiHoverLookupInstalled = true;
   var _shiftHoverLastX = -1, _shiftHoverLastY = -1;
+  // Issue #6274：持续记住视口内最后的鼠标位置，按下查词修饰键时就地查一次；
+  // 同一位置（8px 节流锚内）重复按 / 连按不重复查；移出视口 / 失焦 / 滚动翻页 / VN 切屏
+  // 时失效，避免在旧坐标误查；键盘光标模式（window.fushiCaret.active）激活时不触发，
+  // 保证 Shift+方向键扩选不受影响。
+  var _hoverPointerX = -1, _hoverPointerY = -1;
   // 查词卡顿（P0-2）：悬停查词原先三跳——mousemove → onShiftHover 进 Dart → Dart
   // evaluateJavascript(selectText) 回 JS → 选中后 onTextSelected 再进 Dart。宿主那一跳
   // 没有任何门控（onShiftHover 回调只是原样转发 selectText(x, y, 400, true)），所以与
@@ -4620,6 +4628,35 @@ window.__fushiInstallHoverLookup = function() {
   var _fushiHoverLookupFrame = false;
   // 正在等的 onTextSelected 序号；0 = 没有在飞的悬停查词。
   var _fushiHoverLookupAwaitSeq = 0;
+  function _fushiHoverKeyFlag() {
+    return window.__fushiHoverKey || 'shiftKey';
+  }
+  function _fushiHoverKeyName() {
+    if (window.__fushiHoverKeyName) return window.__fushiHoverKeyName;
+    var flag = _fushiHoverKeyFlag();
+    if (flag === 'ctrlKey') return 'Control';
+    if (flag === 'altKey') return 'Alt';
+    if (flag === 'metaKey') return 'Meta';
+    return 'Shift';
+  }
+  function _fushiIsEditableNode(node) {
+    for (var n = node && node.nodeType === 1 ? node : node && node.parentElement;
+         n && n.nodeType === 1; n = n.parentElement) {
+      var tag = n.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || n.isContentEditable) return true;
+    }
+    return false;
+  }
+  function _fushiIsPureHoverModifierKeydown(e) {
+    if (!e || e.repeat || e.isComposing) return false;
+    var flag = _fushiHoverKeyFlag();
+    if (e.key !== _fushiHoverKeyName()) return false;
+    if (flag !== 'shiftKey' && e.shiftKey) return false;
+    if (flag !== 'ctrlKey' && e.ctrlKey) return false;
+    if (flag !== 'altKey' && e.altKey) return false;
+    if (flag !== 'metaKey' && e.metaKey) return false;
+    return true;
+  }
   function _fushiHoverLookupSchedule() {
     if (_fushiHoverLookupFrame || _fushiHoverLookupAwaitSeq !== 0 || !_fushiHoverLookupPending) return;
     _fushiHoverLookupFrame = true;
@@ -4649,22 +4686,69 @@ window.__fushiInstallHoverLookup = function() {
     var settle = function() { _fushiHoverLookupRelease(fired); };
     ack.then(settle, settle);
   }
-  document.addEventListener('mousemove', function(e) {
-    // BUG-2508：宿主腿活着的平台上本腿让路（macOS 上这里本来也收不到事件）。
-    if (window.__fushiHostHoverLookup) return;
-    // TODO-756b：开了 window.__hoverAutoLookup 则纯悬停即查词（不要求 Shift）；
-    // 否则退回 756a 的 Shift 门控。未触发分支仍复位节流锚，使下次进入即触发。
-    if (!e[window.__fushiHoverKey || 'shiftKey'] && !window.__hoverAutoLookup) { _shiftHoverLastX = -1; _shiftHoverLastY = -1; return; }
-    var dx = e.clientX - _shiftHoverLastX, dy = e.clientY - _shiftHoverLastY;
-    if (dx * dx + dy * dy < 64) return;
-    _shiftHoverLastX = e.clientX; _shiftHoverLastY = e.clientY;
+  function _fushiEnqueueHoverLookup(x, y) {
     if (window.fushiSelection && typeof window.fushiSelection.selectText === 'function') {
-      _fushiHoverLookupX = e.clientX; _fushiHoverLookupY = e.clientY;
+      _fushiHoverLookupX = x; _fushiHoverLookupY = y;
       _fushiHoverLookupPending = true;
       _fushiHoverLookupSchedule();
       return;
     }
     // 选区脚本未就绪：退回宿主转发链，行为与旧实现一致。
-    window.fushiBridge.emit('onShiftHover', e.clientX, e.clientY);
+    window.fushiBridge.emit('onShiftHover', x, y);
+  }
+  function _fushiInvalidateHoverPointer() {
+    _hoverPointerX = -1; _hoverPointerY = -1;
+    _shiftHoverLastX = -1; _shiftHoverLastY = -1;
+    _fushiHoverLookupPending = false;
+  }
+  function _fushiTriggerHoverLookup() {
+    if (window.__fushiHostHoverLookup) return false;
+    if (window.fushiCaret && window.fushiCaret.active) return false;
+    if (_hoverPointerX < 0 || _hoverPointerY < 0) return false;
+    var dx = _hoverPointerX - _shiftHoverLastX, dy = _hoverPointerY - _shiftHoverLastY;
+    if (_shiftHoverLastX >= 0 && dx * dx + dy * dy < 64) return false;
+    _shiftHoverLastX = _hoverPointerX; _shiftHoverLastY = _hoverPointerY;
+    _fushiEnqueueHoverLookup(_hoverPointerX, _hoverPointerY);
+    return true;
+  }
+  window.__fushiTriggerHoverLookup = _fushiTriggerHoverLookup;
+  window.__fushiInvalidateHoverPointer = _fushiInvalidateHoverPointer;
+  window.__fushiSyncHoverAnchor = function(x, y) {
+    if (window.__fushiHostHoverLookup) return;
+    if (typeof x !== 'number' || typeof y !== 'number' || x < 0 || y < 0) return;
+    _hoverPointerX = x; _hoverPointerY = y;
+    _shiftHoverLastX = x; _shiftHoverLastY = y;
+  };
+  document.addEventListener('mousemove', function(e) {
+    // BUG-2508：宿主腿活着的平台上本腿让路（macOS 上这里本来也收不到事件）。
+    if (window.__fushiHostHoverLookup) return;
+    if (e.clientX >= 0 && e.clientY >= 0) {
+      _hoverPointerX = e.clientX;
+      _hoverPointerY = e.clientY;
+    } else {
+      _fushiInvalidateHoverPointer();
+      return;
+    }
+    // TODO-756b：开了 window.__hoverAutoLookup 则纯悬停即查词（不要求 Shift）；
+    // 否则退回 756a 的 Shift 门控。未触发分支仍复位节流锚，使下次进入即触发。
+    if (!e[window.__fushiHoverKey || 'shiftKey'] && !window.__hoverAutoLookup) { _shiftHoverLastX = -1; _shiftHoverLastY = -1; return; }
+    var dx = e.clientX - _shiftHoverLastX, dy = e.clientY - _shiftHoverLastY;
+    if (_shiftHoverLastX >= 0 && dx * dx + dy * dy < 64) return;
+    _shiftHoverLastX = e.clientX; _shiftHoverLastY = e.clientY;
+    _fushiEnqueueHoverLookup(e.clientX, e.clientY);
   }, {passive: true});
+  document.addEventListener('keydown', function(e) {
+    if (window.__fushiHostHoverLookup) return;
+    if (!_fushiIsPureHoverModifierKeydown(e)) return;
+    if (_fushiIsEditableNode(e.target) || _fushiIsEditableNode(document.activeElement)) return;
+    _fushiTriggerHoverLookup();
+  }, true);
+  document.addEventListener('mouseleave', _fushiInvalidateHoverPointer);
+  document.addEventListener('mouseout', function(e) {
+    if (!e || (!e.relatedTarget && !e.toElement)) _fushiInvalidateHoverPointer();
+  });
+  document.addEventListener('scroll', _fushiInvalidateHoverPointer, {passive: true, capture: true});
+  if (typeof window.addEventListener === 'function') {
+    window.addEventListener('blur', _fushiInvalidateHoverPointer);
+  }
 };

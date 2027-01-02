@@ -5148,6 +5148,11 @@ $liveConfigJs
     // clearDictionaryResult()，在此同口径收尾查词会话选区与锚点句（幂等）。
     _audiobook.lookupCue = null;
     _selection.clear();
+    // 非宿主悬停腿平台（Windows / Linux / Android / iOS）只在弹窗 barrier 期间经
+    // onDismissBarrierHover 写 _selection.lastHoverLocal；关栈后清掉，避免残留。
+    if (!hostOwnsWebViewHoverLookup) {
+      _selection.clearHover();
+    }
     _mining.currentSentenceFavorited = false;
     appModel.currentMediaSource?.clearCurrentCueSentence();
     // TODO-270 F/G：整条查词浮层栈关闭 = 一次「查词会话」结束，丢弃未制卡的多句
@@ -5538,24 +5543,45 @@ $liveConfigJs
     _selection.clearHover();
   }
 
-  /// BUG-2508（对齐视频页 BUG-880）：Shift 按下瞬间在最后指针位置直接查词，不必
-  /// 抖鼠标。hover 只在指针**移动**时派发，光标停在词上再按 Shift 没有任何 hover
-  /// 事件，两条腿都不会触发。锚点同步推进，紧随的微小抖动不会再查一次同一处；
-  /// 命中同词由 JS `selectText` 的 fromHover 短路兜底。
+  /// BUG-2508 / Issue #6274（对齐视频页 BUG-880）：查词修饰键按下瞬间在最后指针
+  /// 位置就地查词，不必抖鼠标。
   ///
-  /// 两道门，缺一条都会把用户现有选区抹掉（JS `selectText` 命中空白 `clearSelection`、
-  /// 命中别的词换词）：
-  /// * 只在宿主腿平台（[hostOwnsWebViewHoverLookup]）——Windows 的 JS 腿自有语义，
-  ///   宿主不该在按 Shift+方向 / Shift+滚轮 / 任何含 Shift 的快捷键时替它查词；
   /// * 光标模式激活时不查（[_caretActive]）——那里 Shift+方向键是**键盘扩选**
   ///   （[ReaderCaretRouter.decideKeyboard] 的 `shift:`），按下 Shift 的那一瞬正是
-  ///   扩选的起点，视频页 BUG-880 没有光标选区，「对齐」到这里不能无条件。
+  ///   扩选的起点，不得被查词抹掉。
+  /// * 宿主腿平台（[hostOwnsWebViewHoverLookup]，macOS）或弹窗打开且 barrier 接管了
+  ///   悬停坐标时，由宿主 [_selection.takeShiftLookupPoint] 去重后调 [_selectTextAt]；
+  /// * 其余平台（Windows / Linux / Android / iOS）焦点在 Flutter 时，DOM 收不到
+  ///   keydown，由宿主经 `window.__fushiTriggerHoverLookup()` 触发页内同一状态机就地查
+  ///   一次（共用最后指针位置、离开/滚动失效、caret 保护与 8px 去重锚）。
   void _triggerShiftLookupAtLastPointer() {
-    if (!hostOwnsWebViewHoverLookup) return;
     if (_focusNavEnabled && _caretActive) return;
-    final Offset? local = _selection.takeShiftLookupPoint();
-    if (local == null) return;
-    _selectTextAt(local.dx, local.dy, fromHover: true);
+    if (hostOwnsWebViewHoverLookup ||
+        (isDictionaryShown && _selection.lastHoverLocal != null)) {
+      final Offset? local = _selection.takeShiftLookupPoint();
+      if (local != null) {
+        _selectTextAt(local.dx, local.dy, fromHover: true);
+      }
+      return;
+    }
+    final InAppWebViewController? surface = _surfaceController;
+    if (surface == null) return;
+    unawaited(
+      surface
+          .evaluateJavascript(
+            source:
+                'window.__fushiTriggerHoverLookup && '
+                'window.__fushiTriggerHoverLookup();',
+          )
+          .catchError((Object e, StackTrace stack) {
+            ErrorLogService.instance.log(
+              'ReaderFushi.triggerHoverLookup.eval',
+              e,
+              stack,
+            );
+            return null;
+          }),
+    );
   }
 
   // ── Tap dismiss barrier → 连续查词（TODO-1027）─────────

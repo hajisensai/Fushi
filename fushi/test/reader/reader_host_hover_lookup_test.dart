@@ -179,6 +179,8 @@ void main() {
       );
       expect(config.hostHoverLookup, isFalse);
       expect(config.toJson()['hostHoverLookup'], isFalse);
+      expect(config.hoverKeyName, 'Shift');
+      expect(config.toJson()['hoverKeyName'], 'Shift');
     });
   });
 
@@ -332,48 +334,44 @@ void main() {
       );
     });
 
-    test('Shift 按下在最后指针位置直接查词（静止光标，对齐视频页 BUG-880）', () {
+    test('查词修饰键按下在最后指针位置直接查词（全平台统一，caret 扩选不受影响）', () {
       expect(
         RegExp(
           r'KeyEventResult _handleKeyEvent\(FocusNode node, KeyEvent event\) \{'
-          r'[\s\S]{0,900}?event is KeyDownEvent[\s\S]*?'
-          r'LogicalKeyboardKey\.shiftLeft[\s\S]*?'
-          r'LogicalKeyboardKey\.shiftRight[\s\S]*?'
-          r'focusedEditableText\(\) == null[\s\S]*?'
+          r'[\s\S]{0,900}?hoverLookupModifier\.isPurePressEvent\([\s\S]*?event[\s\S]*?\)'
+          r'[\s\S]*?focusedEditableText\(\) == null[\s\S]*?'
           r'_triggerShiftLookupAtLastPointer\(\);',
         ).hasMatch(src),
         isTrue,
         reason:
-            'Shift keydown 必须在按键处理入口处（任何 handled 分支之前）触发反查、'
-            '不消费按键，且文本框聚焦时放行（打大写字母不是查词）',
+            '修饰键 keydown 必须在按键处理入口处按 hoverLookupModifier.isPurePressEvent 触发反查、'
+            '不消费按键，且文本框聚焦时放行（打字不是查词）',
       );
       expect(
         RegExp(
           r'void _triggerShiftLookupAtLastPointer\(\) \{\s*'
-          r'if \(!hostOwnsWebViewHoverLookup\) return;\s*'
-          r'if \(_focusNavEnabled && _caretActive\) return;\s*'
-          r'final Offset\? local = _selection\.takeShiftLookupPoint\(\);\s*'
-          r'if \(local == null\) return;\s*'
-          r'_selectTextAt\(local\.dx, local\.dy, fromHover: true\);',
+          r'if \(_focusNavEnabled && _caretActive\) return;[\s\S]*?'
+          r'final Offset\? local = _selection\.takeShiftLookupPoint\(\);[\s\S]*?'
+          r'_selectTextAt\(local\.dx, local\.dy, fromHover: true\);[\s\S]*?'
+          r'window\.__fushiTriggerHoverLookup\(\);',
         ).hasMatch(src),
         isTrue,
         reason:
-            'Shift 反查两道门缺一不可：非宿主腿平台（Windows）按 Shift+方向 / '
-            'Shift+滚轮 / 任何含 Shift 的快捷键不得被宿主抹掉现有选区（JS selectText '
-            '命中空白 clearSelection、命中别的词换词）；光标模式下 Shift+方向是键盘'
-            '扩选，按下沿正是扩选起点。反查后必须推进节流锚，否则紧随的微小抖动会'
-            '再查一次同一处',
+            '全平台焦点在 Flutter 时都能静止反查：光标模式下必须早退保护 Shift+方向键扩选；'
+            'macOS 与 barrier 接管时走宿主 _selection.takeShiftLookupPoint，其余平台走 '
+            'window.__fushiTriggerHoverLookup() 共用页内状态机',
       );
       expect(
         RegExp(
           r'Offset\? takeShiftLookupPoint\(\) \{\s*'
           r'final Offset\? local = _lastHoverLocal;\s*'
           r'if \(local == null\) return null;\s*'
-          r'_hoverGate\.markLookedUp\(local\);\s*'
+          r'if \(!_hoverGate\.shouldLookup\([\s\S]*?return null;\s*'
+          r'\}\s*'
           r'return local;',
         ).hasMatch(src),
         isTrue,
-        reason: '取出反查位置的同时推进节流锚',
+        reason: '取出反查位置的同时按节流锚去重，同一位置重复按 / 连按不重复查',
       );
     });
 
