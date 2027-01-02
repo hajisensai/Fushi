@@ -9,6 +9,12 @@
 // 发布任务会再次崩。
 //
 // 纯 dart:io，不依赖 Flutter 运行时；从 fushi/ 向上找仓库根。
+//
+// flock(1) 那条递归列下面四棵树：
+// tests-for-changes: fushi/test/tools/**
+// tests-for-changes: fushi/tool/dist_test/**
+// tests-for-changes: fushi/tool/sched/**
+// tests-for-changes: fushi/tool/test_flow/**
 
 import 'dart:io';
 
