@@ -1767,15 +1767,164 @@ function constructFuriganaPlain(expression, reading) {
 }
 
 
-function applyTableStyles(html) {
-    const tableStyle = 'table-layout:auto;border-collapse:collapse;';
-    const cellStyle = 'border-style:solid;padding:0.25em;vertical-align:top;border-width:1px;border-color:currentColor;';
-    const thStyle = 'font-weight:bold;' + cellStyle;
-    
-    return html
-    .replace(/<table(?=[>\s])/g, `<table style="${tableStyle}"`)
-    .replace(/<th(?=[>\s])/g, `<th style="${thStyle}"`)
-    .replace(/<td(?=[>\s])/g, `<td style="${cellStyle}"`);
+// 制卡导出表格的统一约束（Issue #6284 / BUG-1676）：
+//   * 外层容器承担横向滚动与宽度上限（display:block;max-width:100%;overflow-x:auto），
+//     表格本体保持原生 table 布局（绝不对 <table> 设 display:block，否则 thead/tbody 脱列导致表头错位）；
+//   * 单元格启用 border-box 与 break-word 折行，在 Anki 桌面与 AnkiDroid 窄屏上都不撑爆卡片；
+//   * 默认规则一律前置在元素已有内联 style 之前合并成单个 style 属性，绝不产生重复 style 属性，
+//     也不对单元格写 display，避免压掉词典 CSS 的 display:none 隐藏列。
+const EXPORT_TABLE_CONTAINER_STYLE =
+    'display:block;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch;box-sizing:border-box;';
+const EXPORT_TABLE_GUARD_STYLE = 'max-width:100%;box-sizing:border-box;';
+const EXPORT_TABLE_CELL_GUARD_STYLE = 'box-sizing:border-box;overflow-wrap:break-word;';
+const EXPORT_TABLE_STYLE = `table-layout:auto;border-collapse:collapse;${EXPORT_TABLE_GUARD_STYLE}`;
+const EXPORT_TABLE_SECTION_BOLD_STYLE = 'font-weight:bold;';
+const EXPORT_TABLE_TD_STYLE =
+    `border-style:solid;padding:0.25em;vertical-align:top;border-width:1px;border-color:currentColor;${EXPORT_TABLE_CELL_GUARD_STYLE}`;
+const EXPORT_TABLE_TH_STYLE = `${EXPORT_TABLE_SECTION_BOLD_STYLE}${EXPORT_TABLE_TD_STYLE}`;
+
+const ORPHAN_TABLE_SECTION_TAGS = new Set(['THEAD', 'TBODY', 'TFOOT', 'CAPTION', 'COLGROUP', 'COL']);
+const ORPHAN_TABLE_ROW_TAGS = new Set(['TR']);
+const ORPHAN_TABLE_CELL_TAGS = new Set(['TH', 'TD']);
+
+function readElementInlineStyle(element) {
+    const attr = typeof element.getAttribute === 'function' ? element.getAttribute('style') : null;
+    if (attr && attr.trim()) return attr.trim();
+    const cssText = element.style?.cssText;
+    return cssText ? cssText.trim() : '';
+}
+
+function writeElementInlineStyle(element, cssText) {
+    if (typeof element.setAttribute === 'function') {
+        element.setAttribute('style', cssText);
+        // 真 DOM（CSSStyleDeclaration.item 为函数）的 setAttribute('style') 会自动同步到
+        // style.cssText 且保留属性原文里的厂商前缀；极简假 DOM（_popup_dom_host.js）两边
+        // 分存，只在假 DOM 上同步 style.cssText。
+        if (element.style && typeof element.style.item !== 'function') {
+            element.style.cssText = cssText;
+        }
+    } else if (element.style) {
+        element.style.cssText = cssText;
+    }
+}
+
+function prependElementInlineStyle(element, prefix) {
+    const existing = readElementInlineStyle(element);
+    const merged = existing ? `${prefix}${existing}` : prefix;
+    writeElementInlineStyle(element, merged);
+}
+
+function elementHasClass(element, className) {
+    if (!element) return false;
+    if (element.classList && typeof element.classList.contains === 'function') {
+        return element.classList.contains(className);
+    }
+    const attr = typeof element.getAttribute === 'function' ? (element.getAttribute('class') || '') : '';
+    return attr.split(/\s+/).includes(className);
+}
+
+function findAncestorElement(node, predicate) {
+    for (let cur = node && node.parentNode; cur && cur.nodeType === 1; cur = cur.parentNode) {
+        if (predicate(cur)) return cur;
+    }
+    return null;
+}
+
+// 选区落在单个 <table> 内部时（如从表头拖到正文单元格），Range.cloneContents() 返回的是没有
+// 外层 <table> 的裸 <thead>/<tbody>/<tr>/<th>/<td>；Anki 的 HTML5 解析器会静默丢弃脱离
+// <table> 的表格标签。按连续段补回 <table>（及裸单元格的 <tr>），再统一走表格导出规范化。
+function wrapOrphanTableParts(container) {
+    if (!container || !container.childNodes || !container.childNodes.length) return;
+    const isTablePart = (node) => {
+        if (!node || node.nodeType !== 1) return false;
+        const tag = node.tagName.toUpperCase();
+        return ORPHAN_TABLE_SECTION_TAGS.has(tag) ||
+            ORPHAN_TABLE_ROW_TAGS.has(tag) ||
+            ORPHAN_TABLE_CELL_TAGS.has(tag);
+    };
+    const isBlankText = (node) => node && node.nodeType === 3 &&
+        !String(node.nodeValue ?? node.textContent ?? '').trim();
+
+    let i = 0;
+    while (i < container.childNodes.length) {
+        if (!isTablePart(container.childNodes[i])) {
+            i++;
+            continue;
+        }
+        const table = document.createElement('table');
+        let openRow = null;
+        const anchor = container.childNodes[i];
+        container.insertBefore(table, anchor);
+        i++;
+        while (i < container.childNodes.length) {
+            const cur = container.childNodes[i];
+            if (isTablePart(cur)) {
+                const tag = cur.tagName.toUpperCase();
+                if (ORPHAN_TABLE_CELL_TAGS.has(tag)) {
+                    if (!openRow) {
+                        openRow = document.createElement('tr');
+                        table.appendChild(openRow);
+                    }
+                    openRow.appendChild(cur);
+                } else {
+                    openRow = null;
+                    table.appendChild(cur);
+                }
+            } else if (isBlankText(cur)) {
+                let next = i + 1;
+                while (next < container.childNodes.length && isBlankText(container.childNodes[next])) next++;
+                if (next < container.childNodes.length && isTablePart(container.childNodes[next])) {
+                    table.appendChild(cur);
+                } else {
+                    break;
+                }
+            } else {
+                break;
+            }
+        }
+    }
+}
+
+// 统一规范化导出 DOM 树里的 HTML 表格（HTML/MDX 词典导出与 {popup-selection-html} 共用）：
+//   1. 最外层 <table> 补齐横向滚动容器（已有 .gloss-sc-table-container 的原地补内联样式，
+//      嵌套在另一个 <table> 里的子表不套第二层滚动容器）；
+//   2. 在 DOM 层把默认表格 / 表头 / 单元格样式前置合并进单个 style 属性，保留词典已有内联
+//      样式（width / table-layout / text-align / display:none 等），绝不再用正则拼第二个 style。
+function normalizeExportedHtmlTables(root) {
+    if (!root || typeof root.querySelectorAll !== 'function') return;
+    const styledContainers = new Set();
+    const tables = [...root.querySelectorAll('table')];
+    for (const table of tables) {
+        if (!table.parentNode) continue;
+        const existingContainer = findAncestorElement(
+            table,
+            (el) => elementHasClass(el, 'gloss-sc-table-container'),
+        );
+        if (existingContainer) {
+            if (!styledContainers.has(existingContainer)) {
+                styledContainers.add(existingContainer);
+                if (!/overflow-x\s*:/i.test(readElementInlineStyle(existingContainer))) {
+                    prependElementInlineStyle(existingContainer, EXPORT_TABLE_CONTAINER_STYLE);
+                }
+            }
+        } else if (!findAncestorElement(table, (el) => el.tagName.toUpperCase() === 'TABLE')) {
+            const wrapper = document.createElement('div');
+            writeElementInlineStyle(wrapper, EXPORT_TABLE_CONTAINER_STYLE);
+            table.parentNode.insertBefore(wrapper, table);
+            wrapper.appendChild(table);
+            styledContainers.add(wrapper);
+        }
+        prependElementInlineStyle(table, EXPORT_TABLE_STYLE);
+    }
+    for (const el of root.querySelectorAll('thead,tfoot')) {
+        prependElementInlineStyle(el, EXPORT_TABLE_SECTION_BOLD_STYLE);
+    }
+    for (const el of root.querySelectorAll('th')) {
+        prependElementInlineStyle(el, EXPORT_TABLE_TH_STYLE);
+    }
+    for (const el of root.querySelectorAll('td')) {
+        prependElementInlineStyle(el, EXPORT_TABLE_TD_STYLE);
+    }
 }
 
 // BUG-2825：Yomitan 导出到 Anki 时（anki-template-renderer.js `_getStructuredContentHtml`
@@ -1864,7 +2013,19 @@ function inlineStructuredContentExportStyles(root) {
                 // 伪元素等选择器在 matches() 上抛 SyntaxError；上游同样跳过。
             }
         }
-        return { element, tokens, cssText: cssText + (element.style?.cssText || '') };
+        // Issue #6284：表格宽度上限与单元格折行护栏前置在词典内联样式之前，词典自有样式照旧优先。
+        if (tokens.includes('gloss-sc-table')) {
+            cssText += EXPORT_TABLE_GUARD_STYLE;
+        } else if (tokens.includes('gloss-sc-th') || tokens.includes('gloss-sc-td')) {
+            cssText += EXPORT_TABLE_CELL_GUARD_STYLE;
+        }
+        const existing = readElementInlineStyle(element);
+        // .gloss-sc-table-container 在导出建树时已写入完整容器护栏（含 display:block），
+        // 不再前置重复的 display:block;。
+        if (tokens.includes('gloss-sc-table-container') && /^display\s*:/i.test(existing)) {
+            cssText = '';
+        }
+        return { element, tokens, cssText: cssText + existing };
     });
     for (const entry of styled) {
         if (!entry) continue;
@@ -1876,7 +2037,7 @@ function inlineStructuredContentExportStyles(root) {
             element.removeAttribute('class');
         }
         if (cssText.length > 0) {
-            element.setAttribute('style', cssText);
+            writeElementInlineStyle(element, cssText);
         } else {
             element.removeAttribute('style');
         }
@@ -1890,13 +2051,13 @@ function inlineStructuredContentExportStyles(root) {
     }
 }
 
-// 一条义项导出树的最终序列化。structured-content 走 Yomitan 的规范化（表格样式也在那张表里，
-// 再跑 applyTableStyles 会给已带 style 的 <td> 塞第二个 style 属性，浏览器只认第一个，
-// 词典自己的单元格样式就丢了）；HTML 型词典（sanitizeHtml 那条路）不是 structured-content，
-// 它的 class 是词典 CSS 的命中目标，保持原样。
+// 一条义项导出树的最终序列化。structured-content 走 Yomitan 的规范化（剥 gloss-* 类并
+// 内联规则样式 + 表格宽度/折行护栏）；HTML 型词典（sanitizeHtml 那条路）保留词典自己的
+// class（styles.css 靠它命中），并在 DOM 层包横向滚动容器、合并默认表格样式到单个 style。
 function serializeExportedGlossary(root, structured) {
     if (!structured) {
-        return applyTableStyles(root.innerHTML);
+        normalizeExportedHtmlTables(root);
+        return root.innerHTML;
     }
     inlineStructuredContentExportStyles(root);
     return root.innerHTML;
@@ -2302,6 +2463,12 @@ function serializeSelectionHtml(parts) {
     }
     sanitizeSelectionHtmlTree(body);
     if (!(body.textContent || '').trim()) return '';
+    for (const wrapper of Array.from(body.childNodes || [])) {
+        if (wrapper && wrapper.nodeType === 1) {
+            wrapOrphanTableParts(wrapper);
+        }
+    }
+    normalizeExportedHtmlTables(body);
 
     const dictNames = [];
     body.querySelectorAll('[data-dictionary]').forEach(node => {
@@ -7716,13 +7883,13 @@ function renderStructuredContent(parent, node, language = null, dictName = null,
         const container = document.createElement('div');
         container.classList.add('gloss-sc-table-container');
         if (exporting) {
-            // BUG-1676：弹窗有 popup.css 的
+            // BUG-1676 / Issue #6284：弹窗有 popup.css 的
             // `.gloss-sc-table-container{display:block;overflow-x:auto}`（上游 Yomitan 同款）
             // 兜住超宽表格，Anki 卡片上没有那份 CSS。`table-layout:auto` 的 td 首选宽度
             // 不理会百分比 max-width（循环依赖，浏览器直接忽略），所以卡片上任何一张超宽
             // structured-content 表格都会连带把整张卡撑出屏幕，而不只是自己变宽。
-            // 把护栏放在容器上：表格保留自己的列宽算法，溢出改为容器内横向滚动。
-            container.style.cssText += 'display:block;max-width:100%;overflow-x:auto;';
+            // 把护栏放在容器上：表格保留原生 table 布局与列宽算法，溢出改为容器内横向滚动。
+            writeElementInlineStyle(container, EXPORT_TABLE_CONTAINER_STYLE);
         }
         container.appendChild(element);
         parent.appendChild(container);
