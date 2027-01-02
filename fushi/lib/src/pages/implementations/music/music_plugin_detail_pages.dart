@@ -472,12 +472,13 @@ class _MusicPluginCollectionPageState
     );
   }
 
-  /// 一段曲目（[shown] 是曲目下标）的 sliver：色块或懒建的行。
+  /// 一段曲目（[shown] 是曲目下标）的 sliver：色块或懒建的行，行排 [columns] 列。
   Widget _trackSliver(
     _Collection c,
     List<int> shown,
     void Function({int? start, bool shuffle}) play, {
-    required bool blocks,
+    bool blocks = false,
+    int columns = 1,
     Key? listKey,
   }) {
     if (blocks) {
@@ -501,22 +502,33 @@ class _MusicPluginCollectionPageState
     final bool hasMv = _anyMv(widget.page.manifest, c.tracks);
     return MusicDetailRows(
       child: FushiSliverWidthBuilder(
-        builder: (BuildContext context, double width) => SliverList(
-          key: listKey,
-          delegate: SliverChildBuilderDelegate(
-            fushiStaggeredItemBuilder(
-              (BuildContext context, int i) => _trackRow(
-                c,
-                shown[i],
-                play,
-                index: i,
-                count: shown.length,
-                detail: _TrackRowDetail.forWidth(context, width, hasMv: hasMv),
+        builder: (BuildContext context, double width) {
+          Widget row(BuildContext context, int i) => _trackRow(
+            c,
+            shown[i],
+            play,
+            index: i,
+            count: shown.length,
+            detail: _TrackRowDetail.forWidth(context, width, hasMv: hasMv),
+          );
+          return SliverList(
+            key: listKey,
+            delegate: SliverChildBuilderDelegate(
+              fushiStaggeredItemBuilder(
+                columns == 1
+                    ? row
+                    : (BuildContext context, int r) => musicTrackGridRow(
+                        context: context,
+                        row: r,
+                        cols: columns,
+                        itemCount: shown.length,
+                        itemBuilder: row,
+                      ),
               ),
+              childCount: (shown.length / columns).ceil(),
             ),
-            childCount: shown.length,
-          ),
-        ),
+          );
+        },
       ),
     );
   }
@@ -669,7 +681,10 @@ class _MusicPluginCollectionPageState
 
   @override
   Widget build(BuildContext context) => MusicViewStyleBuilder(
-    kind: MusicViewKind.tracks,
+    // 专辑里每首封面都一样：同本地专辑页，只分单列 / 双列。
+    kind: widget.page.playlist == null
+        ? MusicViewKind.albumTracks
+        : MusicViewKind.tracks,
     fallback: MusicViewStyle.list,
     builder: _buildPage,
   );
@@ -852,9 +867,16 @@ class _MusicPluginCollectionPageState
     MusicPluginCollectionIndex index,
     void Function({int? start, bool shuffle}) play,
   ) {
+    if (c.playlist == null) {
+      return <Widget>[
+        FushiSliverWidthBuilder(
+          builder: (BuildContext context, double width) =>
+              _albumTracks(context, style, c, play, width),
+        ),
+      ];
+    }
     final bool blocks = musicCoverBlocksActive(context, style);
-    final bool isPlaylist = c.playlist != null;
-    final String query = isPlaylist ? _find.text.trim() : '';
+    final String query = _find.text.trim();
     final List<int> shown = index.find(query);
     final Widget heading = SliverToBoxAdapter(
       child: MusicDetailTracksHeading(
@@ -872,14 +894,10 @@ class _MusicPluginCollectionPageState
               ].join(' · '),
         kind: MusicViewKind.tracks,
         current: style,
-        styles: <MusicViewStyle>[
-          if (c.tracks.isNotEmpty &&
-              musicViewStyleSwitchable(context)) ...<MusicViewStyle>[
-            MusicViewStyle.list,
-            MusicViewStyle.blocks,
-          ],
-        ],
-        find: isPlaylist && c.tracks.isNotEmpty
+        styles: c.tracks.isEmpty
+            ? const <MusicViewStyle>[]
+            : musicBlockViewStyles(context, gridCards: false),
+        find: c.tracks.isNotEmpty
             ? MusicDetailFind(
                 controller: _find,
                 focusNode: _findFocus,
@@ -902,26 +920,60 @@ class _MusicPluginCollectionPageState
         ),
       ];
     }
-    if (isPlaylist) {
-      return <Widget>[
-        heading,
-        _trackSliver(c, shown, play, blocks: blocks, listKey: _rows),
-      ];
-    }
     return <Widget>[
       heading,
-      for (final ({String? title, List<int> indices}) group
-          in _pluginTrackGroups(c.tracks, isAlbum: true)) ...<Widget>[
-        if (group.title case final String title)
+      _trackSliver(c, shown, play, blocks: blocks, listKey: _rows),
+    ];
+  }
+
+  /// 专辑的「曲目」标题 + 各组曲目；[width] 是中栏宽，够宽才有双列。
+  Widget _albumTracks(
+    BuildContext context,
+    MusicViewStyle style,
+    _Collection c,
+    void Function({int? start, bool shuffle}) play,
+    double width,
+  ) {
+    final bool roomy =
+        c.tracks.isNotEmpty &&
+        musicTrackRowSurfaceActive(context) &&
+        width >= kMusicDetailTwoColumnMinWidth;
+    final int columns = roomy && style == MusicViewStyle.columns ? 2 : 1;
+    return SliverMainAxisGroup(
+      slivers: <Widget>[
+        SliverToBoxAdapter(
+          child: MusicDetailTracksHeading(
+            count: c.tracks.length,
+            kind: MusicViewKind.albumTracks,
+            current: style,
+            styles: roomy
+                ? const <MusicViewStyle>[
+                    MusicViewStyle.list,
+                    MusicViewStyle.columns,
+                  ]
+                : const <MusicViewStyle>[],
+          ),
+        ),
+        if (c.tracks.isEmpty)
           SliverToBoxAdapter(
-            child: FushiSectionTitle.group(
-              title,
-              key: ValueKey<String>('music-plugin-track-group-$title'),
+            child: FushiPlaceholderMessage(
+              icon: FushiIcons.playlist,
+              message: t.music_server_playlist_empty,
             ),
           ),
-        _trackSliver(c, group.indices, play, blocks: blocks),
+        for (final ({String? title, List<int> indices}) group
+            in _pluginTrackGroups(c.tracks, isAlbum: true)) ...<Widget>[
+          if (group.title case final String title)
+            SliverToBoxAdapter(
+              child: FushiSectionTitle.group(
+                title,
+                key: ValueKey<String>('music-plugin-track-group-$title'),
+              ),
+            ),
+          _trackSliver(c, group.indices, play, columns: columns),
+        ],
       ],
-    ];
+    );
   }
 }
 
@@ -1535,8 +1587,13 @@ class _MusicPluginArtistPageState
 
   /// 页签 + 右侧的排法切换。只有一个页签时写成区块标题。
   Widget _tabHeader(BuildContext context, _ArtistTab tab) {
-    final (MusicViewKind, MusicViewStyle)? view =
-        musicViewStyleSwitchable(context) ? _tabViewKind(tab) : null;
+    final (MusicViewKind, MusicViewStyle)? view = _tabViewKind(tab);
+    final List<MusicViewStyle> styles = view == null
+        ? const <MusicViewStyle>[]
+        : musicBlockViewStyles(
+            context,
+            gridCards: view.$1 == MusicViewKind.albums,
+          );
     return Padding(
       key: _tabRow,
       padding: const EdgeInsets.only(top: 28, bottom: 12),
@@ -1565,15 +1622,12 @@ class _MusicPluginArtistPageState
                     : BookDetailSectionTitle(_tabLabel(tab), top: 0),
               ),
             ),
-            if (view != null) ...<Widget>[
+            if (view != null && styles.isNotEmpty) ...<Widget>[
               const SizedBox(width: 12),
               MusicDetailStylePicker(
                 kind: view.$1,
                 current: _tabStyle(context, tab),
-                styles: const <MusicViewStyle>[
-                  MusicViewStyle.list,
-                  MusicViewStyle.blocks,
-                ],
+                styles: styles,
                 compact: box.maxWidth < kMusicDetailHeadingNarrowWidth,
               ),
             ],

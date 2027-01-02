@@ -343,6 +343,13 @@ enum _BrowseSection {
       _BrowseSection.favorites => null,
     };
 
+/// 专辑与服务器歌单有封面网格卡；艺人与歌曲没有。
+bool _sectionHasGridCards(MusicViewKind kind) =>
+    kind == MusicViewKind.albums || kind == MusicViewKind.playlists;
+
+/// 歌曲之外的分区在 Apple 外观下是固定的封面网格，不看样式。
+bool _sectionHasAppleLayout(MusicViewKind kind) => kind != MusicViewKind.tracks;
+
 /// [s] 分区在本页生效的样式（主页恒为色块，不用）。
 MusicViewStyle _sectionStyle(BuildContext context, _BrowseSection s) {
   final (MusicViewKind, MusicViewStyle)? view = _sectionViewKind(s);
@@ -608,8 +615,7 @@ class _MusicServerBrowsePageState
   Widget _buildPage(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     // 当前分区的样式切换键（色块 / 列表）；主页与墨水屏不给。
-    final (MusicViewKind, MusicViewStyle)? view =
-        musicViewStyleSwitchable(context) ? _sectionViewKind(_section) : null;
+    final (MusicViewKind, MusicViewStyle)? view = _sectionViewKind(_section);
     final Widget segmented = adaptiveSegmentedButton<_BrowseSection>(
       context: context,
       segments: <ButtonSegment<_BrowseSection>>[
@@ -768,9 +774,12 @@ class _MusicServerBrowsePageState
                     ?widget.trailing,
                     ?_hostLockButton,
                     if (view != null)
-                      musicViewStyleToggleButton(
+                      ?musicViewStyleToggleButton(
+                        context,
                         view.$1,
                         _sectionStyle(context, _section),
+                        gridCards: _sectionHasGridCards(view.$1),
+                        appleFixed: _sectionHasAppleLayout(view.$1),
                         padTouchTarget: true,
                       ),
                     FushiIconButton(
@@ -796,7 +805,13 @@ class _MusicServerBrowsePageState
             onPressed: openSearch,
           ),
           if (view != null)
-            musicViewStyleToggle(view.$1, _sectionStyle(context, _section)),
+            ?musicViewStyleToggle(
+              context,
+              view.$1,
+              _sectionStyle(context, _section),
+              gridCards: _sectionHasGridCards(view.$1),
+              appleFixed: _sectionHasAppleLayout(view.$1),
+            ),
         ];
         // 重设计外壳（页头大字）：分区页签进页名下一行，与库页二级页签同一组件
         // （[LibrarySectionTabs] 在页头下方一行里画成连体按钮组）；正文只剩内容。
@@ -1557,8 +1572,13 @@ class _MusicServerArtistPageState extends State<MusicServerArtistPage>
         title: widget.artist.name,
         actions: <FushiToolbarItem>[
           ..._artistActions(context),
-          if (musicViewStyleSwitchable(context))
-            musicViewStyleToggle(MusicViewKind.albums, style),
+          ?musicViewStyleToggle(
+            context,
+            MusicViewKind.albums,
+            style,
+            gridCards: true,
+            appleFixed: true,
+          ),
         ],
         body: (BuildContext context) => FutureBuilder<List<MusicServerAlbum>>(
           future: _albums,
@@ -1709,8 +1729,12 @@ class _MusicServerAlbumPageState extends ConsumerState<MusicServerAlbumPage>
       title: album.title,
       titleInBody: true,
       actions: <FushiToolbarItem>[
-        if (musicTrackRowSurfaceActive(context))
-          musicViewStyleToggle(MusicViewKind.tracks, style),
+        ?musicViewStyleToggle(
+          context,
+          MusicViewKind.tracks,
+          style,
+          gridCards: false,
+        ),
       ],
       body: (BuildContext context) => FutureBuilder<List<MusicServerTrack>>(
         future: _tracks,
@@ -3267,7 +3291,13 @@ class _MusicServerPlaylistPageState
       title: _title,
       titleInBody: tracks != null,
       actions: <FushiToolbarItem>[
-        if (switchable) musicViewStyleToggle(MusicViewKind.tracks, layout),
+        if (switchable)
+          ?musicViewStyleToggle(
+            context,
+            MusicViewKind.tracks,
+            layout,
+            gridCards: false,
+          ),
       ],
       body: body,
     );

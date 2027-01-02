@@ -1113,8 +1113,12 @@ class AppleMusicTrackListPage extends StatelessWidget {
       context,
       title: title,
       actions: <FushiToolbarItem>[
-        if (musicTrackRowSurfaceActive(context))
-          musicViewStyleToggle(MusicViewKind.tracks, style),
+        ?musicViewStyleToggle(
+          context,
+          MusicViewKind.tracks,
+          style,
+          gridCards: false,
+        ),
       ],
       body: (BuildContext context) =>
           musicCoverBlocksActive(context, style) &&
@@ -1565,8 +1569,13 @@ class _AppleMusicArtistPageState extends State<AppleMusicArtistPage> {
       title: widget.artist.name,
       titleInBody: true,
       actions: <FushiToolbarItem>[
-        if (musicViewStyleSwitchable(context))
-          musicViewStyleToggle(MusicViewKind.albums, albumStyle),
+        ?musicViewStyleToggle(
+          context,
+          MusicViewKind.albums,
+          albumStyle,
+          gridCards: true,
+          appleFixed: true,
+        ),
       ],
       body: (BuildContext context) => FushiEntranceScope(
         child: ListView.builder(

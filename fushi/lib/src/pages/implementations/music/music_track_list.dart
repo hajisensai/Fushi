@@ -1370,8 +1370,12 @@ class MusicTrackListPage extends StatelessWidget {
       title: title,
       titleInBody: redesign,
       actions: <FushiToolbarItem>[
-        if (musicViewStyleSwitchable(context))
-          musicViewStyleToggle(MusicViewKind.tracks, style),
+        ?musicViewStyleToggle(
+          context,
+          MusicViewKind.tracks,
+          style,
+          gridCards: false,
+        ),
       ],
       body: (BuildContext context) {
         final List<MusicTrackRow>? tracks = _tracks;

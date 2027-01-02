@@ -861,8 +861,7 @@ class _MusicPluginBrowsePageState
       context,
       title: widget.page.manifest.name,
       actions: <FushiToolbarItem>[
-        if (musicViewStyleSwitchable(context))
-          musicViewStyleToggle(viewKind, style),
+        ?musicViewStyleToggle(context, viewKind, style, gridCards: false),
       ],
       mastheadBottom: masthead ? header : null,
       body: (BuildContext context) => Padding(
@@ -1684,8 +1683,7 @@ class MusicPluginHomeSectionPage extends ConsumerWidget {
                 context,
                 title: section.title,
                 actions: <FushiToolbarItem>[
-                  if (musicViewStyleSwitchable(context))
-                    musicViewStyleToggle(kind, style),
+                  ?musicViewStyleToggle(context, kind, style, gridCards: true),
                 ],
                 body: (BuildContext context) {
                   final FushiDesignTokens tokens = FushiDesignTokens.of(

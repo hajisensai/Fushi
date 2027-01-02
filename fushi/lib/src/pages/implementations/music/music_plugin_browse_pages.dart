@@ -706,7 +706,13 @@ class _MusicPluginBrowseListPageState
         if (musicViewStyleSwitchable(context)) ...<FushiToolbarItem>[
           // 色块 / 行切换键永远作用于共用的 [viewKind]；宽卡片开着时它没有可见效果，
           // 隐藏（文案与动作才不会不一致）。
-          if (!wideOn) musicViewStyleToggle(viewKind, baseStyle),
+          if (!wideOn)
+            ?musicViewStyleToggle(
+              context,
+              viewKind,
+              baseStyle,
+              gridCards: viewKind != MusicViewKind.tracks,
+            ),
           if (wideCapable) _wideCardsToggle(wideOn),
         ],
       ]),

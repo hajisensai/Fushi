@@ -34,6 +34,8 @@ import 'package:fushi/src/pages/implementations/music/music_cover.dart'
         musicMaterialCover;
 import 'package:fushi/src/pages/implementations/music/music_track_row_surface.dart'
     show MusicTrackRowSurface;
+import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
+    show isGlassDesign;
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
     show ShellContentLayout, shellContentLayoutOf, shellRedesignActive;
 import 'package:fushi/src/utils/components/fushi_cover_block.dart'
@@ -59,7 +61,8 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 export 'package:fushi/src/media/music/music_view_style.dart'
     show MusicViewKind, MusicViewStyle, MusicViewStyleStore;
 
-/// 这一页能不能切样式：重设计外壳生效（非墨水屏）。墨水屏保持原有画法、不出切换键。
+/// 这一页画不画重设计外壳的样式（非墨水屏）。墨水屏保持原有画法。要不要出切换键另看
+/// [musicViewStyleToggleOffered]。
 bool musicViewStyleSwitchable(BuildContext context) =>
     shellRedesignActive(context);
 
@@ -86,6 +89,30 @@ bool musicCoverBlocksActive(BuildContext context, MusicViewStyle style) =>
     style == MusicViewStyle.blocks &&
     musicViewStyleSwitchable(context) &&
     shellContentLayoutOf(context) != ShellContentLayout.grid;
+
+/// 本页的「色块」与「列表」此刻是不是两种画法——只有是，才出切换键。切换键
+/// （[musicViewStyleToggle] / [musicViewStyleToggleButton] / [musicBlockViewStyles]）都从
+/// 这里过，不会出现按了没反应的键。
+///
+/// [gridCards]：封面网格布局下本页有没有自己的网格卡。没有的（曲目、艺人、
+/// 本地歌单）在那个布局下两种样式都排单列行（[musicCoverBlocksActive]）。
+/// [appleFixed]：Apple 外观下本页是固定画法，不看样式。
+bool musicViewStyleToggleOffered(
+  BuildContext context, {
+  required bool gridCards,
+  bool appleFixed = false,
+}) =>
+    musicViewStyleSwitchable(context) &&
+    !(appleFixed && isGlassDesign(context)) &&
+    (gridCards || shellContentLayoutOf(context) != ShellContentLayout.grid);
+
+/// 详情页标题行的分段切换（`MusicDetailStylePicker`）可选的样式；没有两种画法时为空。
+List<MusicViewStyle> musicBlockViewStyles(
+  BuildContext context, {
+  required bool gridCards,
+}) => musicViewStyleToggleOffered(context, gridCards: gridCards)
+    ? const <MusicViewStyle>[MusicViewStyle.list, MusicViewStyle.blocks]
+    : const <MusicViewStyle>[];
 
 /// 读 [kind] 当前的样式并跟着切换重建。[fallback] 是调用页的原有画法：用户没选过
 /// 时用它；墨水屏恒用它。
@@ -125,31 +152,52 @@ void _toggle(MusicViewKind kind, MusicViewStyle current) =>
     unawaited(MusicViewStyleStore.instance.set(kind, current.other));
 
 /// 页头动作组（[FushiToolbarItem]）里的样式切换键：图标与文案是「点了会换成的那
-/// 一种」。[current] 是本页生效的样式（[MusicViewStyleBuilder] 给的）。
-FushiToolbarItem musicViewStyleToggle(
+/// 一种」。[current] 是本页生效的样式（[MusicViewStyleBuilder] 给的）。null = 本页没有
+/// 第二种画法（[musicViewStyleToggleOffered]）。
+FushiToolbarItem? musicViewStyleToggle(
+  BuildContext context,
   MusicViewKind kind,
-  MusicViewStyle current,
-) => FushiToolbarItem(
-  key: musicViewStyleToggleKey(kind),
-  icon: _toggleIcon(current),
-  label: _toggleLabel(current),
-  onPressed: () => _toggle(kind, current),
-);
+  MusicViewStyle current, {
+  required bool gridCards,
+  bool appleFixed = false,
+}) =>
+    !musicViewStyleToggleOffered(
+      context,
+      gridCards: gridCards,
+      appleFixed: appleFixed,
+    )
+    ? null
+    : FushiToolbarItem(
+        key: musicViewStyleToggleKey(kind),
+        icon: _toggleIcon(current),
+        label: _toggleLabel(current),
+        onPressed: () => _toggle(kind, current),
+      );
 
 /// 同一个切换键的图标按钮形（页头动作组是 widget 列表的页面用，如曲库页的
 /// `FushiShellHeaderActions`）。
-Widget musicViewStyleToggleButton(
+Widget? musicViewStyleToggleButton(
+  BuildContext context,
   MusicViewKind kind,
   MusicViewStyle current, {
+  required bool gridCards,
+  bool appleFixed = false,
   bool padTouchTarget = false,
-}) => FushiIconButton(
-  key: musicViewStyleToggleKey(kind),
-  icon: _toggleIcon(current),
-  tooltip: _toggleLabel(current),
-  label: _toggleLabel(current),
-  padTouchTarget: padTouchTarget,
-  onTap: () => _toggle(kind, current),
-);
+}) =>
+    !musicViewStyleToggleOffered(
+      context,
+      gridCards: gridCards,
+      appleFixed: appleFixed,
+    )
+    ? null
+    : FushiIconButton(
+        key: musicViewStyleToggleKey(kind),
+        icon: _toggleIcon(current),
+        tooltip: _toggleLabel(current),
+        label: _toggleLabel(current),
+        padTouchTarget: padTouchTarget,
+        onTap: () => _toggle(kind, current),
+      );
 
 /// 圆形头像（艺人）：有封面（或内嵌封面）裁成圆，都没有画人像图标占位。
 class MusicAvatar extends StatelessWidget {

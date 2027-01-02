@@ -344,13 +344,9 @@ class _MusicLocalPlaylistPageState extends ConsumerState<MusicLocalPlaylistPage>
             count: items.length,
             kind: MusicViewKind.tracks,
             current: style,
-            styles: <MusicViewStyle>[
-              if (items.isNotEmpty &&
-                  musicViewStyleSwitchable(context)) ...<MusicViewStyle>[
-                MusicViewStyle.list,
-                MusicViewStyle.blocks,
-              ],
-            ],
+            styles: items.isEmpty
+                ? const <MusicViewStyle>[]
+                : musicBlockViewStyles(context, gridCards: false),
           ),
         ),
         SliverToBoxAdapter(
