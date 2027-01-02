@@ -46,7 +46,7 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 6103 条。点号进各自文件。
+> 共 6104 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
@@ -66,6 +66,7 @@
 | [BUG-7123](bugs/BUG-7123-dist-batch-overhead-never-measured-on-linux.md) | ✅ | ✅ | dist-batch-overhead-never-measured-on-linux |
 | [BUG-7122](bugs/BUG-7122-dart-test-green-never-remembered.md) | ✅ | ✅ | `dart test` 的包整批跑绿也从不进逐份缓存 |
 | [BUG-7121](bugs/BUG-7121-command-rewrite-hooks-refuse-each-other.md) | ✅ | ✅ | 改写命令的几个钩子互相拒绝，会话要把重活重发一遍 |
+| [BUG-7120](bugs/BUG-7120-popup-crumb-late-reflow.md) | ✅ | ✅ | 查词标题行的位置条晚到，词典名从一行折成两行、正文下移 |
 | [BUG-7119](bugs/BUG-7119-stationary-hover-lookup-pointer-vs-anchor.md) | ✅ | ✅ | 鼠标停在字上再按查词键没有反应；滚动 / 翻页 / 关弹窗后原地再按也没有 |
 | [BUG-7118](bugs/BUG-7118-popup-hover-wheel-shortcut-lost-modifiers.md) | ✅ | ✅ | Windows 网页区滚轮丢修饰键：弹窗内 Alt+滚轮只滚动、WebView 先认领后复习页 Ctrl+滚轮失效 |
 | [BUG-7117](bugs/BUG-7117-cloud-box-concurrent-object-writes.md) | ✅ | ✅ | 同一信箱仓库并发取件在 Windows 上偶发写对象失败 |
