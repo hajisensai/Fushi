@@ -453,6 +453,8 @@ void main() {
     );
     expect(lease.worktree, isNotNull);
     expect(lease.worktree, job.worktree);
+    // As another scheduler reads it from a grant's record.
+    expect(SchedWorktree.fromKey(lease.worktree!.key), lease.worktree);
     // The daemon compares checkouts only as SchedWorktree, and only the
     // wire decoder (and the history replay) makes one from a path.
     final List<String> makers = <String>[

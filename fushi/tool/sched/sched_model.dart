@@ -60,8 +60,10 @@ const String kSchedLocalNode = 'local';
 extension type const SchedWorktree._(String key) {
   SchedWorktree.of(String root) : this._(heavyWorktreeKey(root));
 
-  /// Restores a canonical worktree key recorded in a grant or slot file.
-  SchedWorktree.fromKey(String key) : this._(heavyWorktreeKey(key));
+  /// One that another scheduler wrote down ([key], in a grant or slot file). As
+  /// it stands: a key is no path (`/d:/a` on Windows), and made one again it
+  /// kept the next scheduler from starting there.
+  const SchedWorktree.fromKey(String key) : this._(key);
 }
 
 /// What a job is. [test] and [itest] split into units that run in batches on
