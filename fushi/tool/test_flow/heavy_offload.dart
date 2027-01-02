@@ -24,7 +24,7 @@ import 'dart:io';
 import '../sched/sched_work.dart';
 import 'dist_plan.dart';
 import 'heavy_budget.dart' show kDartTestBareFlags;
-import 'heavy_commands.dart' show heavyScriptOperand;
+import 'heavy_commands.dart' show heavyScriptOperand, kHeavyDartClients;
 import 'heavy_result_cache.dart' show heavyProjectEnvironment;
 
 /// What an offloadable command is ([HeavyOffload.kind], history `kind`).
@@ -428,6 +428,254 @@ DistTestArgsParse parseDistTestArgs(List<String> args, {required bool dart}) {
   );
 }
 
+/// Result of peeling off scheduler wrappers (`node heavy_exec.mjs`,
+/// `dart tool/heavy.dart --`, `node heavy_client.mjs heavy --`, compiled
+/// `client-heavy-* --`) around a command.
+class HeavyUnwrappedCommand {
+  const HeavyUnwrappedCommand({
+    required this.command,
+    this.wrappers = const <String>[],
+    this.ownOptions = const <String>[],
+    this.projectLocal = false,
+    this.workspace = false,
+  });
+
+  /// The inner command once every recognized scheduler wrapper is peeled off.
+  final List<String> command;
+
+  /// Names of the peeled wrapper layers, outermost first.
+  final List<String> wrappers;
+
+  /// Scheduler options carried by the peeled wrappers (`--check-only`,
+  /// `--no-cache`, `--wait-max-min=...`, ...).
+  final List<String> ownOptions;
+
+  /// A `heavy_exec.mjs --project-local` wrapper pinned the run to this machine.
+  final bool projectLocal;
+
+  /// A peeled wrapper carried `--workspace`.
+  final bool workspace;
+
+  bool get unwrapped => wrappers.isNotEmpty;
+  bool get checkOnly => ownOptions.contains('--check-only');
+}
+
+const Set<String> _knownWrapperBoolOptions = <String>{
+  '--check-only',
+  '--no-cache',
+  '--session-env',
+  '--review-project',
+  '--project-local',
+  '--workspace',
+  '--here',
+};
+
+const List<String> _knownWrapperValuePrefixes = <String>[
+  '--wait-max-min=',
+  '--max-minutes=',
+  '--cap-mb=',
+  '--urgent=',
+  '--broad=',
+  '--here=',
+];
+
+bool _isKnownWrapperOption(String a) =>
+    _knownWrapperBoolOptions.contains(a) ||
+    _knownWrapperValuePrefixes.any(a.startsWith);
+
+/// Harmless `node` flags that do not preload code or change script execution.
+bool _isSafeNodeFlag(String a) =>
+    a == '--no-warnings' ||
+    a == '--no-deprecation' ||
+    a == '--trace-warnings' ||
+    a.startsWith('--max-old-space-size=') ||
+    a.startsWith('--dns-result-order=');
+
+final RegExp _compiledHeavyClient = RegExp(
+  r'^client-heavy-[0-9a-f]{24}(?:\.exe)?$',
+);
+
+String _fileName(String path) =>
+    path.replaceAll(r'\', '/').split('/').last.toLowerCase();
+
+/// Index of the script after `node` and harmless node flags, or -1 if [argv]
+/// uses unknown / side-effecting node flags (e.g. `-r`, `-e`, `--test`).
+int _safeNodeScriptIndex(List<String> argv) {
+  if (argv.isEmpty) return -1;
+  if (_base(argv.first) != 'node') return 0;
+  int i = 1;
+  while (i < argv.length && argv[i].startsWith('-')) {
+    final String opt = argv[i];
+    if (opt == '--') return i + 1;
+    if (!_isSafeNodeFlag(opt)) return -1;
+    i++;
+  }
+  return i;
+}
+
+({
+  List<String> inner,
+  String wrapper,
+  List<String> own,
+  bool projectLocal,
+  bool workspace,
+})?
+_peelOneWrapper(List<String> argv) {
+  if (argv.length < 2) return null;
+
+  // 1. `node [safe-opts...] <path/>heavy_exec.mjs [own...] <inner...>`
+  //    or direct `<path/>heavy_exec.mjs [own...] <inner...>`.
+  final int nodeIdx = _safeNodeScriptIndex(argv);
+  if (nodeIdx >= 0 &&
+      nodeIdx < argv.length &&
+      _fileName(argv[nodeIdx]) == 'heavy_exec.mjs') {
+    int i = nodeIdx + 1;
+    if (i >= argv.length || argv[i] == '--projects') return null;
+    final List<String> own = <String>[];
+    bool projectLocal = false;
+    bool workspace = false;
+    while (i < argv.length && argv[i].startsWith('--')) {
+      final String opt = argv[i];
+      if (!_isKnownWrapperOption(opt)) return null;
+      if (opt == '--project-local') {
+        projectLocal = true;
+      } else if (opt == '--workspace') {
+        workspace = true;
+      } else if (opt != '--session-env' && opt != '--review-project') {
+        own.add(opt);
+      }
+      i++;
+    }
+    // heavy_exec.mjs does not start a PowerShell script as it is: it says which
+    // PowerShell runs it, and only it knows.
+    if (i >= argv.length || argv[i].toLowerCase().endsWith('.ps1')) return null;
+    return (
+      inner: argv.sublist(i),
+      wrapper: 'heavy_exec.mjs',
+      own: own,
+      projectLocal: projectLocal,
+      workspace: workspace,
+    );
+  }
+
+  // 2. `node [safe-opts...] <path/>heavy_client.mjs heavy [own...] -- <inner...>`
+  if (nodeIdx > 0 &&
+      nodeIdx + 1 < argv.length &&
+      _fileName(argv[nodeIdx]) == 'heavy_client.mjs' &&
+      argv[nodeIdx + 1] == 'heavy') {
+    final List<String> rest = argv.sublist(nodeIdx + 2);
+    final int sep = rest.indexOf('--');
+    if (sep < 0 || sep >= rest.length - 1) return null;
+    final List<String> opts = rest.sublist(0, sep);
+    if (!opts.every(_isKnownWrapperOption)) return null;
+    return (
+      inner: rest.sublist(sep + 1),
+      wrapper: 'heavy_client.mjs',
+      own: opts
+          .where((String o) => o != '--workspace' && o != '--project-local')
+          .toList(),
+      projectLocal: opts.contains('--project-local'),
+      workspace: opts.contains('--workspace'),
+    );
+  }
+
+  // 3. `<path/>client-heavy-<24hex>[.exe] [own...] -- <inner...>`
+  if (_compiledHeavyClient.hasMatch(_fileName(argv.first))) {
+    final List<String> rest = argv.sublist(1);
+    final int sep = rest.indexOf('--');
+    if (sep < 0 || sep >= rest.length - 1) return null;
+    final List<String> opts = rest.sublist(0, sep);
+    if (!opts.every(_isKnownWrapperOption)) return null;
+    return (
+      inner: rest.sublist(sep + 1),
+      wrapper: 'client-heavy',
+      own: opts
+          .where((String o) => o != '--workspace' && o != '--project-local')
+          .toList(),
+      projectLocal: opts.contains('--project-local'),
+      workspace: opts.contains('--workspace'),
+    );
+  }
+
+  // 4. `[fvm] dart [safe-opts...] [run] <path/>heavy.dart [own...] -- <inner...>`
+  int i = _base(argv.first) == 'fvm' ? 1 : 0;
+  if (i >= argv.length || _base(argv[i]) != 'dart') return null;
+  i++;
+  while (i < argv.length &&
+      const <String>{
+        '--suppress-analytics',
+        '--disable-analytics',
+      }.contains(argv[i])) {
+    i++;
+  }
+  if (i < argv.length && argv[i] == 'run') i++;
+  if (i >= argv.length || _fileName(argv[i]) != 'heavy.dart') return null;
+  final List<String> rest = argv.sublist(i + 1);
+  final int sep = rest.indexOf('--');
+  if (sep < 0 || sep >= rest.length - 1) return null;
+  final List<String> opts = rest.sublist(0, sep);
+  if (!opts.every(_isKnownWrapperOption)) return null;
+  return (
+    inner: rest.sublist(sep + 1),
+    wrapper: 'heavy.dart',
+    own: opts
+        .where((String o) => o != '--workspace' && o != '--project-local')
+        .toList(),
+    projectLocal: opts.contains('--project-local'),
+    workspace: opts.contains('--workspace'),
+  );
+}
+
+/// Peels off nested scheduler wrappers (`node heavy_exec.mjs`,
+/// `dart tool/heavy.dart --`, `node heavy_client.mjs heavy --`, compiled
+/// `client-heavy-* --`) around [command], collecting any options they carried.
+HeavyUnwrappedCommand unwrapHeavyCommand(List<String> command) {
+  List<String> cur = command;
+  final List<String> wrappers = <String>[];
+  final List<String> own = <String>[];
+  bool projectLocal = false;
+  bool workspace = false;
+  while (true) {
+    final peeled = _peelOneWrapper(cur);
+    if (peeled == null) break;
+    wrappers.add(peeled.wrapper);
+    own.addAll(peeled.own);
+    projectLocal = projectLocal || peeled.projectLocal;
+    workspace = workspace || peeled.workspace;
+    cur = peeled.inner;
+  }
+  if (wrappers.isEmpty) return HeavyUnwrappedCommand(command: command);
+  return HeavyUnwrappedCommand(
+    command: cur,
+    wrappers: wrappers,
+    ownOptions: own,
+    projectLocal: projectLocal,
+    workspace: workspace,
+  );
+}
+
+/// Merges scheduler options recovered from a peeled inner wrapper into
+/// heavy.dart's own options. Explicit options on the outer invocation win.
+List<String> mergeHeavyOwnOptions(List<String> outer, List<String> inner) {
+  if (inner.isEmpty) return outer;
+  final List<String> out = List<String>.of(outer);
+  for (final String opt in inner) {
+    if (opt == '--session-env' ||
+        opt == '--review-project' ||
+        opt == '--project-local' ||
+        opt == '--workspace') {
+      continue;
+    }
+    final int eq = opt.indexOf('=');
+    final String name = eq < 0 ? opt : opt.substring(0, eq);
+    final bool already = out.any(
+      (String a) => a == name || a.startsWith('$name='),
+    );
+    if (!already) out.add(opt);
+  }
+  return out;
+}
+
 /// The memory scope of the analyze [command] (resolved: the executable
 /// first) run in [cwd] (absolute), [where] relative to the checkout root
 /// when it is in one: what it analyzes (dist_plan.dart distAnalyzeScope),
@@ -440,12 +688,13 @@ String heavyAnalyzeScope(
   required String cwd,
   required bool Function(String path) exists,
 }) {
-  final List<String> rest = command.length < 2
+  final List<String> inner = unwrapHeavyCommand(command).command;
+  final List<String> rest = inner.length < 2
       ? const <String>[]
-      : command.sublist(2);
-  if (where != null && command.length >= 2) {
+      : inner.sublist(2);
+  if (where != null && inner.length >= 2) {
     final DistAnalyzeParse p = parseDistAnalyze(
-      tool: _base(command.first),
+      tool: _base(inner.first),
       dir: where,
       args: rest,
       exists: exists,
@@ -478,13 +727,25 @@ HeavyOffload? planHeavyOffload(
   List<String> Function()? envReadHere,
 }) {
   if (command.length < 2) return null;
-  final String exe = _base(command.first);
-  final bool flutter = exe == 'flutter';
-  final bool dart = exe == 'dart';
   HeavyOffload? here(String reason) {
     whyHere?.call(reason);
     return null;
   }
+
+  final HeavyUnwrappedCommand unwrapped = unwrapHeavyCommand(command);
+  if (unwrapped.projectLocal) {
+    return here('--project-local keeps this run on this machine');
+  }
+  if (unwrapped.workspace) {
+    return here('--workspace runs stay on this machine');
+  }
+  final List<String> inner = unwrapped.command;
+  if (inner.length < 2) return null;
+  final bool effectiveCheckOnly = checkOnly || unwrapped.checkOnly;
+
+  final String exe = _base(inner.first);
+  final bool flutter = exe == 'flutter';
+  final bool dart = exe == 'dart';
 
   HeavyOffload? unlessEnv(HeavyOffload? test) {
     if (test == null) return null;
@@ -494,10 +755,10 @@ HeavyOffload? planHeavyOffload(
         : here('${names.join(', ')} set: it goes by files of this machine');
   }
 
-  if (checkOnly &&
-      ((where == kDistAppPackage && flutter && command[1] == 'build') ||
+  if (effectiveCheckOnly &&
+      ((where == kDistAppPackage && flutter && inner[1] == 'build') ||
           (where == '$kDistAppPackage/android' && exe == 'gradlew'))) {
-    final DistBuild? build = distBuildOf(command);
+    final DistBuild? build = distBuildOf(inner);
     if (build == null) {
       return here(
         'these build arguments are not a compile check a worker runs',
@@ -506,11 +767,19 @@ HeavyOffload? planHeavyOffload(
     return HeavyOffloadBuild(build);
   }
   if (!flutter && !dart) {
-    final SchedNativeWork? native = nativeSuiteOf(command, where: where);
-    return unlessEnv(native == null ? null : HeavyOffloadNative(native));
+    final SchedNativeWork? native = nativeSuiteOf(inner, where: where);
+    if (native != null) {
+      return unlessEnv(HeavyOffloadNative(native));
+    }
+    final String? why = _unrecognizedWrapperReason(
+      inner,
+      where: where,
+      checkOnly: effectiveCheckOnly,
+    );
+    return why == null ? null : here(why);
   }
-  final List<String> rest = command.sublist(2);
-  switch (command[1]) {
+  final List<String> rest = inner.sublist(2);
+  switch (inner[1]) {
     case 'analyze':
       return switch (parseDistAnalyze(
         tool: exe,
@@ -541,6 +810,181 @@ HeavyOffload? planHeavyOffload(
           missing: missing,
         ),
       );
+  }
+  final String? why = _unrecognizedDartFlutterReason(
+    exe,
+    inner,
+    where: where,
+    checkOnly: effectiveCheckOnly,
+  );
+  return why == null ? null : here(why);
+}
+
+const Set<String> _nonWrapperExes = <String>{
+  'echo',
+  'printf',
+  'grep',
+  'egrep',
+  'fgrep',
+  'rg',
+  'git',
+  'cat',
+  'head',
+  'tail',
+  'wc',
+  'sed',
+  'awk',
+  'true',
+  'false',
+};
+
+const Set<String> _shellExes = <String>{
+  'bash',
+  'sh',
+  'zsh',
+  'dash',
+  'powershell',
+  'pwsh',
+  'cmd',
+};
+
+const Set<String> _dartFlutterValueOptions = <String>{
+  '--packages',
+  '--define',
+  '-D',
+  '--enable-experiment',
+  '--verbosity',
+  '--device-id',
+  '-d',
+};
+
+/// Finds an embedded `flutter test|analyze|build` or `dart test|analyze`
+/// inside a command started through an unrecognized wrapper or shell.
+String? _embeddedOffloadHint(List<String> command, {required bool checkOnly}) {
+  bool isTargetVerb(String tool, String verb) =>
+      verb == 'test' ||
+      verb == 'analyze' ||
+      (checkOnly && tool == 'flutter' && verb == 'build');
+
+  for (int i = 1; i < command.length; i++) {
+    final String tool = _base(command[i]);
+    if (tool != 'flutter' && tool != 'dart') continue;
+    int j = i + 1;
+    while (j < command.length && command[j].startsWith('-')) {
+      j += _dartFlutterValueOptions.contains(command[j]) ? 2 : 1;
+    }
+    if (j < command.length && isTargetVerb(tool, command[j].toLowerCase())) {
+      return '$tool ${command[j].toLowerCase()}';
+    }
+  }
+  if (_shellExes.contains(_base(command.first))) {
+    final RegExp pattern = RegExp(
+      checkOnly
+          ? r'\b(flutter|dart)\s+(test|analyze|build)\b'
+          : r'\b(flutter|dart)\s+(test|analyze)\b',
+      caseSensitive: false,
+    );
+    for (int i = 1; i < command.length; i++) {
+      final RegExpMatch? m = pattern.firstMatch(command[i]);
+      if (m != null) {
+        final String tool = m.group(1)!.toLowerCase();
+        final String verb = m.group(2)!.toLowerCase();
+        if (isTargetVerb(tool, verb)) return '$tool $verb';
+      }
+    }
+  }
+  return null;
+}
+
+/// Explains why a non-flutter/dart command that wraps a test, analyze or
+/// compile check cannot be offloaded, or returns null for unrelated commands.
+String? _unrecognizedWrapperReason(
+  List<String> command, {
+  required String where,
+  required bool checkOnly,
+}) {
+  final String exe = _base(command.first);
+  if (_nonWrapperExes.contains(exe)) return null;
+  if (checkOnly && exe == 'gradlew') {
+    return 'gradlew compile checks run from $kDistAppPackage/android/, '
+        'not ${where.isEmpty ? 'the repo root' : where}';
+  }
+  if (exe == 'fvm') {
+    final String? hint = _embeddedOffloadHint(command, checkOnly: checkOnly);
+    if (hint != null) {
+      return 'wrapped with fvm ($hint); remote nodes run the pinned SDK '
+          'directly';
+    }
+    return null;
+  }
+  final String? hint = _embeddedOffloadHint(command, checkOnly: checkOnly);
+  if (hint == null) return null;
+  final bool mentionsKnownWrapper = command
+      .skip(1)
+      .any(
+        (String a) =>
+            _fileName(a) == 'heavy_exec.mjs' ||
+            _fileName(a) == 'heavy_client.mjs' ||
+            _fileName(a) == 'heavy.dart',
+      );
+  if (mentionsKnownWrapper) {
+    return 'executable $exe wraps $hint with unsupported wrapper options; '
+        'pass $hint directly to heavy.dart';
+  }
+  return 'executable $exe wraps $hint; pass $hint directly to heavy.dart';
+}
+
+/// Explains why a `flutter` / `dart` command that was not matched by the
+/// direct `test` / `analyze` / `--check-only build` branches stays here, or
+/// returns null when it is not a test / analyze / compile check.
+String? _unrecognizedDartFlutterReason(
+  String exe,
+  List<String> command, {
+  required String where,
+  required bool checkOnly,
+}) {
+  if (command[1].startsWith('-')) {
+    int i = 1;
+    while (i < command.length && command[i].startsWith('-')) {
+      i += _dartFlutterValueOptions.contains(command[i]) ? 2 : 1;
+    }
+    if (i < command.length) {
+      final String verb = command[i].toLowerCase();
+      if (verb == 'test' ||
+          verb == 'analyze' ||
+          (checkOnly && exe == 'flutter' && verb == 'build')) {
+        return 'options before $exe $verb '
+            '(${command.sublist(1, i).join(' ')}) are not forwarded to '
+            'remote nodes';
+      }
+    }
+  }
+  if (checkOnly && exe == 'flutter' && command[1] == 'build') {
+    return 'flutter build compile checks run from $kDistAppPackage/, '
+        'not ${where.isEmpty ? 'the repo root' : where}';
+  }
+  if (exe == 'dart') {
+    int i = 1;
+    while (i < command.length && command[i].startsWith('-')) {
+      i += _dartFlutterValueOptions.contains(command[i]) ? 2 : 1;
+    }
+    if (i < command.length && command[i] == 'run') {
+      i++;
+      while (i < command.length && command[i].startsWith('-')) {
+        i += _dartFlutterValueOptions.contains(command[i]) ? 2 : 1;
+      }
+    }
+    if (i < command.length) {
+      final String target = _fileName(command[i].split('?').first);
+      if (target.endsWith('_test.dart') &&
+          !kHeavyDartClients.contains(target)) {
+        return 'direct dart test file runs without the test runner';
+      }
+      if (target == 'test' || target == 'test:test') {
+        return 'custom options around dart test invocation are not forwarded '
+            'to remote nodes';
+      }
+    }
   }
   return null;
 }

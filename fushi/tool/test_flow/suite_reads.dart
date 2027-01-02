@@ -10,6 +10,7 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 /// The event type a batch's records come under.
 const String kSuiteReadsEvent = 'fushiReads';
@@ -73,16 +74,37 @@ class SuiteReads {
   /// What could not be followed: with one of these the record is not whole.
   final Set<String> lost = <String>{};
 
+  /// Captured bundle manifest files from the checkout where the batch ran:
+  /// `<package>/AssetManifest.bin` or `<package>/FontManifest.json` -> raw
+  /// bytes (null when absent, unreadable, or conflicting across records).
+  final Map<String, Uint8List?> bundleFiles = <String, Uint8List?>{};
+
   Set<String> of(SuiteLook look) => looks[look] ?? const <String>{};
 
   void addAll(SuiteReads o) {
     suites.addAll(o.suites);
+    for (final MapEntry<String, Uint8List?> e in o.bundleFiles.entries) {
+      if (!bundleFiles.containsKey(e.key)) {
+        bundleFiles[e.key] = e.value;
+      } else if (!_sameBytes(bundleFiles[e.key], e.value)) {
+        bundleFiles[e.key] = null;
+      }
+    }
     for (final MapEntry<SuiteLook, Set<String>> e in o.looks.entries) {
       (looks[e.key] ??= <String>{}).addAll(e.value);
     }
     git.addAll(o.git);
     lost.addAll(o.lost);
   }
+}
+
+bool _sameBytes(Uint8List? a, Uint8List? b) {
+  if (a == null || b == null) return false;
+  if (a.length != b.length) return false;
+  for (int i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
 }
 
 /// [lines] without the record lines, and what those carried. A record line
@@ -112,6 +134,7 @@ class SuiteReads {
 /// The logs of suite_reads.sh `collect`'s text.
 List<SuiteReads> parseSuiteReads(String text) {
   final Map<int, String> paths = <int, String>{};
+  final Map<String, Uint8List?> bundles = <String, Uint8List?>{};
   final List<SuiteReads> out = <SuiteReads>[];
   for (final String line in const LineSplitter().convert(text)) {
     final int tab = line.indexOf('\t');
@@ -122,6 +145,24 @@ List<SuiteReads> parseSuiteReads(String text) {
       case 'P':
         final int at = rest.indexOf('\t');
         paths[int.parse(rest.substring(0, at))] = rest.substring(at + 1);
+      case 'B':
+        final int first = rest.indexOf('\t');
+        final int second = first < 0 ? -1 : rest.indexOf('\t', first + 1);
+        if (first < 0 || second < 0) {
+          throw FormatException('bad bundle line: $line');
+        }
+        final String key =
+            '${rest.substring(0, first)}/${rest.substring(first + 1, second)}';
+        final String encoded = rest.substring(second + 1);
+        if (encoded == '-') {
+          bundles[key] = null;
+        } else {
+          try {
+            bundles[key] = Uint8List.fromList(base64.decode(encoded));
+          } on FormatException {
+            bundles[key] = null;
+          }
+        }
       case 'L':
         out.add(SuiteReads());
       case 'T':
@@ -142,6 +183,11 @@ List<SuiteReads> parseSuiteReads(String text) {
             into.add(paths[i]!);
           }
         }
+    }
+  }
+  if (bundles.isNotEmpty) {
+    for (final SuiteReads r in out) {
+      r.bundleFiles.addAll(bundles);
     }
   }
   return out;

@@ -700,4 +700,288 @@ void main() {
     expect(b.work, isA<SchedBuildWork>());
     expect(b.work.build.label, 'gradle :app:assembleRelease');
   });
+
+  group('nested scheduler wrappers and unrecognized commands (issue #6335)', () {
+    test(
+      'unwraps nested heavy_exec.mjs, heavy.dart and light client wrappers',
+      () {
+        expect(
+          planIn('fushi', <String>[
+            'node',
+            '/repo/tool/claude_hooks/heavy_exec.mjs',
+            _flutter,
+            'test',
+            'test/b_test.dart',
+            '--no-pub',
+          ])?.distArgs,
+          <String>['test/b_test.dart'],
+        );
+        expect(
+          planIn('fushi', <String>[
+            'node',
+            '--no-warnings',
+            r'D:\repo\tool\claude_hooks\heavy_exec.mjs',
+            '--wait-max-min=10',
+            _flutter,
+            'test',
+            'test/b_test.dart',
+          ])?.distArgs,
+          <String>['test/b_test.dart'],
+        );
+        expect(
+          planIn('packages/fushi_engine', <String>[
+            '/repo/tool/claude_hooks/heavy_exec.mjs',
+            _dart,
+            'test',
+            'test/reader',
+          ])?.distArgs,
+          <String>['--package=packages/fushi_engine', 'test/reader'],
+        );
+        expect(
+          planIn('fushi', <String>[
+            'node',
+            '/repo/tool/claude_hooks/heavy_exec.mjs',
+            _flutter,
+            'analyze',
+            'lib/src/x.dart',
+          ])?.kind,
+          HeavyOffloadKind.analyze,
+        );
+        expect(
+          planIn('fushi', <String>[
+            'node',
+            '/repo/tool/claude_hooks/heavy_exec.mjs',
+            '--check-only',
+            _flutter,
+            'build',
+            'apk',
+            '--release',
+          ])?.kind,
+          HeavyOffloadKind.build,
+        );
+        expect(
+          planIn('fushi', <String>[
+            _dart,
+            'tool/heavy.dart',
+            '--no-cache',
+            '--',
+            _flutter,
+            'test',
+            'test/b_test.dart',
+          ])?.distArgs,
+          <String>['test/b_test.dart'],
+        );
+        expect(
+          planIn('fushi', <String>[
+            'node',
+            '/repo/tool/claude_hooks/heavy_client.mjs',
+            'heavy',
+            '--',
+            _flutter,
+            'test',
+            'test/b_test.dart',
+          ])?.distArgs,
+          <String>['test/b_test.dart'],
+        );
+        expect(
+          planIn('fushi', <String>[
+            '/repo/fushi/.dart_tool/client-heavy-0123456789abcdef01234567',
+            '--',
+            _flutter,
+            'test',
+            'test/b_test.dart',
+          ])?.distArgs,
+          <String>['test/b_test.dart'],
+        );
+        expect(
+          planIn('fushi', <String>[
+            'node',
+            '/repo/tool/claude_hooks/heavy_exec.mjs',
+            _dart,
+            'tool/heavy.dart',
+            '--',
+            'node',
+            '/repo/tool/claude_hooks/heavy_exec.mjs',
+            _flutter,
+            'test',
+            'test/b_test.dart',
+          ])?.distArgs,
+          <String>['test/b_test.dart'],
+        );
+        expect(
+          planIn('', <String>[
+            'node',
+            '/repo/tool/claude_hooks/heavy_exec.mjs',
+            'bash',
+            'tool/rust_test.sh',
+            'fushi_fsrs',
+          ])?.kind,
+          HeavyOffloadKind.native,
+        );
+      },
+    );
+
+    test(
+      'a PowerShell script stays with the layer that says how to start it',
+      () {
+        const String exec = '/repo/tool/claude_hooks/heavy_exec.mjs';
+        for (final String script in <String>[
+          'tool/x.ps1',
+          r'D:\r\tool\X.PS1',
+        ]) {
+          final List<String> typed = <String>['node', exec, script, '-All'];
+          expect(unwrapHeavyCommand(typed).command, typed);
+          // The layers around that one go.
+          final HeavyUnwrappedCommand outer = unwrapHeavyCommand(<String>[
+            _dart,
+            'tool/heavy.dart',
+            '--',
+            ...typed,
+          ]);
+          expect(outer.command, typed);
+          expect(outer.wrappers, <String>['heavy.dart']);
+        }
+        expect(
+          unwrapHeavyCommand(<String>['node', exec, 'bash', 'x.sh']).command,
+          <String>['bash', 'x.sh'],
+        );
+      },
+    );
+
+    test('mergeHeavyOwnOptions keeps outer options ahead of inner ones', () {
+      expect(
+        mergeHeavyOwnOptions(
+          <String>['--wait-max-min=5'],
+          <String>[
+            '--wait-max-min=10',
+            '--no-cache',
+            '--check-only',
+            '--session-env',
+            '--project-local',
+            '--workspace',
+          ],
+        ),
+        <String>['--wait-max-min=5', '--no-cache', '--check-only'],
+      );
+    });
+
+    test(
+      'unrecognized wrappers and pinned/unsupported test shapes say why they stay here',
+      () {
+        for (final (List<String> cmd, String expected)
+            in <(List<String>, String)>[
+              (
+                <String>[
+                  'node',
+                  '/repo/tool/claude_hooks/heavy_exec.mjs',
+                  '--project-local',
+                  _flutter,
+                  'test',
+                  'test/b_test.dart',
+                ],
+                '--project-local',
+              ),
+              (
+                <String>[
+                  'node',
+                  '/repo/tool/claude_hooks/heavy_exec.mjs',
+                  '--workspace',
+                  _flutter,
+                  'test',
+                  'test/b_test.dart',
+                ],
+                '--workspace',
+              ),
+              (
+                <String>[
+                  'node',
+                  '/repo/tool/claude_hooks/heavy_exec.mjs',
+                  '--unknown-opt',
+                  _flutter,
+                  'test',
+                  'test/b_test.dart',
+                ],
+                'node',
+              ),
+              (
+                <String>[
+                  'node',
+                  '-r',
+                  './preload.cjs',
+                  '/repo/tool/claude_hooks/heavy_exec.mjs',
+                  _flutter,
+                  'test',
+                  'test/b_test.dart',
+                ],
+                'node',
+              ),
+              (
+                <String>[
+                  'node',
+                  'tool/other_wrapper.mjs',
+                  _flutter,
+                  'test',
+                  'test/b_test.dart',
+                ],
+                'node',
+              ),
+              (<String>['bash', '-c', 'flutter test test/b_test.dart'], 'bash'),
+              (
+                <String>['timeout', '60', _flutter, 'test', 'test/b_test.dart'],
+                'timeout',
+              ),
+              (<String>['fvm', _flutter, 'test', 'test/b_test.dart'], 'fvm'),
+              (
+                <String>[_flutter, '--no-color', 'test', 'test/b_test.dart'],
+                '--no-color',
+              ),
+              (<String>[_dart, 'test/b_test.dart'], 'test runner'),
+            ]) {
+          final List<String> why = <String>[];
+          expect(
+            planHeavyOffload(
+              cmd,
+              where: 'fushi',
+              cwd: 'D:/r/fushi',
+              checkOnly: false,
+              exists: exists,
+              whyHere: why.add,
+            ),
+            isNull,
+            reason: cmd.join(' '),
+          );
+          expect(why, hasLength(1), reason: cmd.join(' '));
+          expect(why.single, contains(expected), reason: cmd.join(' '));
+        }
+
+        // Unrelated non-test / non-analyze commands still stay silent.
+        for (final List<String> quiet in <List<String>>[
+          <String>[
+            'node',
+            '/repo/tool/claude_hooks/heavy_exec.mjs',
+            '--projects',
+            'list',
+          ],
+          <String>['node', 'tool/other.mjs', '--version'],
+          <String>['echo', 'flutter', 'test'],
+          <String>[_dart, 'tool/heavy.dart', '--status'],
+        ]) {
+          final List<String> why = <String>[];
+          expect(
+            planHeavyOffload(
+              quiet,
+              where: 'fushi',
+              cwd: 'D:/r/fushi',
+              checkOnly: false,
+              exists: exists,
+              whyHere: why.add,
+            ),
+            isNull,
+            reason: quiet.join(' '),
+          );
+          expect(why, isEmpty, reason: quiet.join(' '));
+        }
+      },
+    );
+  });
 }

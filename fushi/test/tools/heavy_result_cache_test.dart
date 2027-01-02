@@ -165,6 +165,25 @@ void main() {
     });
   });
 
+  test('heavyReadsAssetBundle: every test run but `dart test`', () {
+    for (final List<String> argv in <List<String>>[
+      <String>['dart', 'test', 'a_test.dart'],
+      <String>[r'D:\sdk\bin\dart.exe', 'test'],
+      <String>['/sdk/bin/dart', 'test'],
+    ]) {
+      expect(heavyReadsAssetBundle(argv), isFalse, reason: '$argv');
+    }
+    for (final List<String> argv in <List<String>>[
+      <String>['flutter', 'test', 'a_test.dart'],
+      <String>[r'D:\sdk\bin\flutter.bat', 'test'],
+      // It may start `flutter test` itself.
+      <String>['dart', 'run', 'tool/x.dart'],
+      <String>['bash', 'x.sh'],
+    ]) {
+      expect(heavyReadsAssetBundle(argv), isTrue, reason: '$argv');
+    }
+  });
+
   group('heavyResultKey', () {
     test('differs by tree, argv and directory; stable otherwise', () {
       String key({

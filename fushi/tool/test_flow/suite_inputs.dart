@@ -54,6 +54,99 @@ const String kSuiteEdgesFile = 'suite-edges-v3.json';
 /// [kSuiteEdgesFile].
 const String kSuiteCratesFile = 'suite-crates-v1.json';
 
+/// [SuiteUnkeyed.kind] when the asset bundle a suite ran against is not known to
+/// be the one its tree makes.
+const String kSuiteUnkeyedStaleBundle = 'stale bundle';
+
+const String _assetManifestFile = 'AssetManifest.bin';
+const String _fontManifestFile = 'FontManifest.json';
+
+File _bundleFile(String checkout, String package, String name) =>
+    File('$checkout/$package/build/unit_test_assets/$name');
+
+/// Whether the disk of [checkout] has a bundle `flutter test` made for
+/// [package].
+bool checkoutHasUnitTestBundle(String checkout, String package) =>
+    _bundleFile(checkout, package, _assetManifestFile).existsSync() ||
+    _bundleFile(checkout, package, _fontManifestFile).existsSync();
+
+/// Why the bundle [package] has on the disk of [inputs]' checkout is not known
+/// to be the one that tree makes, or null (also when there is none). Of a run
+/// on that very disk only: what another machine ran against, its record says
+/// ([SuiteReads.bundleFiles]), and its checkout was got ready for the snapshot
+/// (dist_test/worker_cache.sh `bundles`).
+String? checkoutBundleMismatch(SuiteInputs? inputs, String package) {
+  if (inputs == null) return 'the bundle of $package cannot be checked';
+  final String root = inputs.content.root;
+  if (!checkoutHasUnitTestBundle(root, package)) return null;
+  try {
+    final Map<String, Uint8List?> files = <String, Uint8List?>{
+      for (final String name in const <String>[
+        _assetManifestFile,
+        _fontManifestFile,
+      ])
+        if (_bundleFile(root, package, name) case final File f)
+          '$package/$name': f.existsSync() ? f.readAsBytesSync() : null,
+    };
+    if (inputs.bundleMismatch(package, files) case final String why) return why;
+    // What a package of the pub cache puts there is not compared: the lock file
+    // says which it is, and a file of it is no younger for being of another
+    // version.
+    final File lock = File('$root/pubspec.lock');
+    return lock.existsSync() &&
+            lock.lastModifiedSync().isAfter(
+              _bundleFile(root, package, _assetManifestFile).lastModifiedSync(),
+            )
+        ? '$_assetManifestFile of $package is older than pubspec.lock'
+        : null;
+  } on SuiteUnkeyed catch (e) {
+    return '$e';
+  } on FileSystemException catch (e) {
+    return '$e';
+  }
+}
+
+/// [checkoutBundleMismatch], and the next `flutter test` of [package] in that
+/// checkout makes the bundle anew when it says something: flutter_tools
+/// (`_needsRebuild`) takes one older than the package's pubspec for outdated,
+/// but not one that has a file too many. The bundle stays readable until then.
+String? renewStaleBundle(SuiteInputs? inputs, String package) {
+  final String? why = checkoutBundleMismatch(inputs, package);
+  if (why == null || inputs == null) return why;
+  final File manifest = _bundleFile(
+    inputs.content.root,
+    package,
+    _assetManifestFile,
+  );
+  try {
+    // Without one it makes the bundle anew by itself.
+    if (manifest.existsSync()) manifest.setLastModifiedSync(DateTime.utc(1980));
+  } on FileSystemException catch (e) {
+    return '$why; it stays: $e';
+  }
+  return why;
+}
+
+/// Why the bundle a green run of [package] (null: of none) went by keeps the
+/// run as a whole from being remembered, or null. [recordedStale]: a record of
+/// its suites says so. [ranHere]: some of it ran on this machine: only then
+/// does the bundle on the disk of [root] say anything about it. [inputs] opens
+/// those of the tree it ran on.
+Future<String?> greenBundleProblem({
+  required String root,
+  required String? package,
+  required bool ranHere,
+  required bool recordedStale,
+  required Future<SuiteInputs?> Function() inputs,
+}) async {
+  if (package != null && ranHere && checkoutHasUnitTestBundle(root, package)) {
+    if (renewStaleBundle(await inputs(), package) case final String why) {
+      return why;
+    }
+  }
+  return recordedStale ? 'a suite ran against a stale asset bundle' : null;
+}
+
 /// Why a suite's green cannot be remembered, or asked for.
 class SuiteUnkeyed implements Exception {
   const SuiteUnkeyed(this.kind, this.what);
@@ -1304,6 +1397,17 @@ class SuiteInputs {
     }
   }
 
+  /// What the package in [root] puts into `FontManifest.json`.
+  List<PlannedFont> placedFonts(String root, {String? dependency}) {
+    final DeclaredAssets? d = _assets[root];
+    if (d == null) throw SuiteUnkeyed('pubspec', '$root/pubspec.yaml: assets');
+    try {
+      return _rules.placeFonts(root, d, dependency: dependency);
+    } on FormatException catch (e) {
+      throw SuiteUnkeyed('pubspec', '$root/pubspec.yaml: ${e.message}');
+    }
+  }
+
   final Map<String, PlannedBundle> _bundles = <String, PlannedBundle>{};
 
   /// The bundle `flutter test` makes for the package in [root]: of what it
@@ -1324,13 +1428,56 @@ class SuiteInputs {
       final String p = todo.removeLast();
       if (needs.add(p)) todo.addAll(_dependencies![p]?.all ?? <String>[]);
     }
-    return PlannedBundle(<PlacedAsset>[
-      ...placedAssets(root),
-      for (final String p in needs)
-        if (p != name && _assets.containsKey(at[p]))
-          ...placedAssets(at[p]!, dependency: p),
-    ]);
+    return PlannedBundle(
+      <PlacedAsset>[
+        ...placedAssets(root),
+        for (final String p in needs)
+          if (p != name && _assets.containsKey(at[p]))
+            ...placedAssets(at[p]!, dependency: p),
+      ],
+      fonts: <PlannedFont>[
+        ...placedFonts(root),
+        for (final String p in needs)
+          if (p != name && _assets.containsKey(at[p]))
+            ...placedFonts(at[p]!, dependency: p),
+      ],
+    );
   }();
+
+  /// Why [files], the manifests of the bundle [package] ran with
+  /// (`<package>/AssetManifest.bin`, `<package>/FontManifest.json` -> bytes,
+  /// null for one that was not there), are not those this tree makes
+  /// ([bundleOf]); null when they are. A manifest [files] does not speak of is
+  /// not known to be right.
+  ///
+  /// flutter_tools (`_needsRebuild`) leaves the bundle as it is when a file of a
+  /// declared directory or a resolution variant goes, or a dependency's pubspec
+  /// changes: a suite that passed against that one says nothing about this tree.
+  String? bundleMismatch(String package, Map<String, Uint8List?> files) {
+    final PlannedBundle planned = bundleOf(package);
+    final Uint8List? manifest = files['$package/$_assetManifestFile'];
+    if (manifest == null) return 'no $_assetManifestFile of $package on record';
+    final Map<String, List<String>> made;
+    try {
+      made = decodeAssetManifestBin(manifest);
+    } on FormatException catch (e) {
+      return '$package/$_assetManifestFile: ${e.message}';
+    }
+    if (planned.manifestMismatch(made, isOutside: _outside.contains)
+        case final String why) {
+      return why;
+    }
+    final Uint8List? fonts = files['$package/$_fontManifestFile'];
+    if (fonts == null) return 'no $_fontManifestFile of $package on record';
+    try {
+      return planned.fontManifestMismatch(
+        utf8.decode(fonts),
+        isOutside: _outside.contains,
+      );
+    } on FormatException catch (e) {
+      return '$package/$_fontManifestFile: ${e.message}';
+    }
+  }
 
   /// What the bundle of the package in [root] has under [name], as it is
   /// spelled there; empty for the bundle itself.
@@ -1443,6 +1590,14 @@ class SuiteInputs {
     }
     final Set<String> q = <String>{};
     final Set<String> made = reads.of(SuiteLook.made);
+    // The packages whose bundle it looked into.
+    final Set<String> bundles = <String>{};
+    void noteBundle(String path) {
+      if (_bundle.firstMatch(path)?.group(1) case final String package) {
+        bundles.add(package);
+      }
+    }
+
     // What the suite made, and what is inside such a directory.
     bool own(String path) {
       if (content.has(path)) return false;
@@ -1467,6 +1622,7 @@ class SuiteInputs {
       if (content.dirs.containsKey(path)) {
         q.add('t:$path');
       } else if (!own(path)) {
+        noteBundle(path);
         q.addAll(_derived(path));
       }
     }
@@ -1495,6 +1651,7 @@ class SuiteInputs {
         // Opened as a file is, by something that lists it afterwards.
         q.add('l:$path');
       } else if (!own(path)) {
+        noteBundle(path);
         q.addAll(_derived(path));
       }
     }
@@ -1536,6 +1693,7 @@ class SuiteInputs {
       if (content.dirs.containsKey(path)) {
         q.add('e:$path');
       } else if (!own(path)) {
+        noteBundle(path);
         q.addAll(_derived(path));
       }
     }
@@ -1546,7 +1704,15 @@ class SuiteInputs {
       if (content.dirs.containsKey(path)) {
         q.add('l:$path');
       } else if (!own(path)) {
+        noteBundle(path);
         q.addAll(_derived(path));
+      }
+    }
+    // By what was recorded where it ran, never by this disk: that may be
+    // another machine's, and has been written to since.
+    for (final String package in bundles) {
+      if (bundleMismatch(package, reads.bundleFiles) case final String why) {
+        throw SuiteUnkeyed(kSuiteUnkeyedStaleBundle, why);
       }
     }
     for (final String path in reads.of(SuiteLook.missing)) {

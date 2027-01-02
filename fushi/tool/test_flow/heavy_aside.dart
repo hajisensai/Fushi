@@ -15,7 +15,7 @@ import 'dist_plan.dart' show DistPlatform, DistUnit;
 import 'heavy_test_closure.dart' show testClosureFiles;
 import 'self_program.dart' show kLightClient, selfCommand;
 import 'step_processes.dart' show inStepProcesses, StepProcesses;
-import 'suite_inputs.dart' show SuiteInputs;
+import 'suite_inputs.dart' show SuiteInputs, renewStaleBundle;
 import 'suite_results.dart' show SuiteMemory, SuiteRecall, SuiteResultStore;
 
 /// The first argument of such a process.
@@ -45,7 +45,9 @@ int? closureFilesAside(List<String> targets, {required File edgeCache}) {
 }
 
 /// What [store] has of [units] on [tree], the working tree of [root], as a
-/// memory for the run that follows; null: [root] cannot be asked.
+/// memory for the run that follows; null: [root] cannot be asked. Should that
+/// run be here, it does not start on a bundle of another tree
+/// ([renewStaleBundle]).
 Future<SuiteMemory?> recallAside({
   required String root,
   required String tree,
@@ -64,6 +66,7 @@ Future<SuiteMemory?> recallAside({
       edgeCache: edgeCache,
     );
     if (inputs == null) return null;
+    renewStaleBundle(inputs, package);
     return SuiteMemory(
       inputs: inputs,
       store: SuiteResultStore(store),
@@ -226,6 +229,7 @@ Future<void> runHeavyAside(List<String> args) async {
         stdout.writeln('null');
         break;
       }
+      renewStaleBundle(inputs, j['package']! as String);
       final SuiteMemory memory = SuiteMemory(
         inputs: inputs,
         store: SuiteResultStore(Directory(j['store']! as String)),
