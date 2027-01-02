@@ -9,11 +9,16 @@
 ///   不再静默。
 library;
 
+import 'package:fushi_engine/models/content_language.dart'
+    show phoneticScriptLanguageOf;
 import 'package:fushi_engine/tts/tts_types.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/content_language_picker.dart'
     show contentLanguageLabelOf;
+
+export 'package:fushi_engine/models/content_language.dart'
+    show phoneticScriptLanguageOf;
 
 /// 系统语音失败的原因。
 enum SystemTtsFailureReason {
@@ -133,27 +138,4 @@ String primaryLanguageSubtag(String tag) =>
 String? _normalizedTag(String? raw) {
   final String trimmed = raw?.trim().replaceAll('_', '-') ?? '';
   return trimmed.isEmpty ? null : trimmed;
-}
-
-/// [text] 里有没有「只属于一种语言的表音文字」：含假名 = `ja`、含谚文 = `ko`，
-/// 都没有 = null。汉字（中 / 日 / 韩共用）、拉丁字母（拼音 / 粤拼 / 罗马字 / IPA
-/// 与多数语言共用）、注音符号都不算。
-///
-/// 两处共用这一个判据：系统语音选语言（[resolveSystemTtsLanguageTag] 第 2 级），与
-/// 单词音频 TTS 念读音还是词头（`wordAudioTtsText`：读音是假名 / 谚文才念读音）。
-String? phoneticScriptLanguageOf(String text) {
-  for (final int rune in text.runes) {
-    final bool kana =
-        (rune >= 0x3041 && rune <= 0x309F) || // 平假名
-        (rune >= 0x30A0 && rune <= 0x30FF) || // 片假名
-        (rune >= 0x31F0 && rune <= 0x31FF) || // 片假名音标扩展
-        (rune >= 0xFF66 && rune <= 0xFF9D); // 半角片假名
-    if (kana) return 'ja';
-    final bool hangul =
-        (rune >= 0xAC00 && rune <= 0xD7A3) || // 谚文音节
-        (rune >= 0x1100 && rune <= 0x11FF) || // 谚文字母
-        (rune >= 0x3130 && rune <= 0x318F); // 谚文兼容字母
-    if (hangul) return 'ko';
-  }
-  return null;
 }

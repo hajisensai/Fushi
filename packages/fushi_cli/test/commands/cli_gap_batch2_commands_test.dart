@@ -34,11 +34,141 @@ void main() {
     );
   });
 
-  test('srs import-mined 要 --yes', () {
-    expect(() => _build('srs', 'import-mined', <String>[]), _usageError());
-    final CtlRequestSpec r = _build('srs', 'import-mined', <String>['--yes']);
-    expect(r.path, '/api/admin/srs/import-mined');
-    expect(r.body, <String, Object?>{'confirm': true});
+  test('srs import-mined：不带 --yes 先预览，--yes 不带筛选保持既有请求体', () {
+    final CtlRequestSpec preview = _build('srs', 'import-mined', <String>[]);
+    expect(preview.path, '/api/admin/srs/import-mined');
+    expect(preview.body, <String, Object?>{'dryRun': true});
+
+    final CtlRequestSpec explicitDry = _build('srs', 'import-mined', <String>[
+      '--dry-run',
+    ]);
+    expect(explicitDry.body, <String, Object?>{'dryRun': true});
+
+    final CtlRequestSpec confirmed = _build('srs', 'import-mined', <String>[
+      '--yes',
+    ]);
+    expect(confirmed.path, '/api/admin/srs/import-mined');
+    expect(confirmed.body, <String, Object?>{'confirm': true});
+  });
+
+  test('srs import-mined：按语言 / 起止时间 / 来源筛选，并拦截冲突与非法参数', () {
+    final CtlRequestSpec filteredPreview =
+        _build('srs', 'import-mined', <String>[
+          '--language',
+          'ja-JP',
+          '--language',
+          'ko',
+          '--since',
+          '2026-09-01',
+          '--until',
+          '2026-09-05',
+          '--source',
+          'book',
+          '--source',
+          'video',
+        ]);
+    expect(filteredPreview.path, '/api/admin/srs/import-mined');
+    expect(filteredPreview.body, <String, Object?>{
+      'dryRun': true,
+      'languages': <String>['ja', 'ko'],
+      'since': '2026-09-01',
+      'until': '2026-09-05',
+      'sources': <String>['book', 'video'],
+    });
+
+    final CtlRequestSpec filteredConfirm = _build(
+      'srs',
+      'import-mined',
+      <String>[
+        '--language',
+        'zh-Hans',
+        '--since',
+        '2026-09-01T12:00:00Z',
+        '--yes',
+      ],
+    );
+    expect(filteredConfirm.body, <String, Object?>{
+      'confirm': true,
+      'languages': <String>['zh-Hans'],
+      'since': '2026-09-01T12:00:00Z',
+    });
+
+    expect(
+      () => _build('srs', 'import-mined', <String>['--dry-run', '--yes']),
+      _usageError(),
+    );
+    expect(
+      () => _build('srs', 'import-mined', <String>['--since', 'not-a-date']),
+      _usageError(),
+    );
+    expect(
+      () => _build('srs', 'import-mined', <String>['--since', '2026-02-30']),
+      _usageError(),
+    );
+    expect(
+      () => _build('srs', 'import-mined', <String>[
+        '--since',
+        '2026-09-10',
+        '--until',
+        '2026-09-01',
+      ]),
+      _usageError(),
+    );
+    expect(
+      () => _build('srs', 'import-mined', <String>['--language', 'und']),
+      _usageError(),
+    );
+    expect(
+      () => _build('srs', 'import-mined', <String>['--language', '']),
+      _usageError(),
+    );
+    expect(
+      () => _build('srs', 'import-mined', <String>['--since', '']),
+      _usageError(),
+    );
+
+    final CtlCommandSpec spec = kCtlCommandGroups
+        .singleWhere((CtlCommandGroup g) => g.name == 'srs')
+        .find('import-mined')!;
+    expect(
+      spec.render!(const <String, Object?>{
+        'dryRun': true,
+        'wouldImport': 3,
+        'imported': 0,
+        'skipped': 1,
+        'matched': 4,
+        'total': 10,
+        'excluded': 6,
+      }),
+      allOf(
+        contains('预览'),
+        contains('将导入 3 条'),
+        contains('排除 6 条'),
+        contains('--yes'),
+      ),
+    );
+    expect(
+      spec.render!(const <String, Object?>{
+        'dryRun': false,
+        'imported': 3,
+        'skipped': 1,
+        'matched': 4,
+        'total': 10,
+        'excluded': 6,
+      }),
+      '已导入 3 条，跳过 1 条（已导入过 / 词形为空），筛选排除 6 条',
+    );
+    expect(
+      spec.render!(const <String, Object?>{
+        'dryRun': false,
+        'imported': 2,
+        'skipped': 0,
+        'matched': 2,
+        'total': 2,
+        'excluded': 0,
+      }),
+      '已导入 2 条，跳过 0 条（已导入过 / 词形为空）',
+    );
   });
 
   test('leaderboard：status；recovery-import 从环境变量读恢复码、不收命令行明文', () {
