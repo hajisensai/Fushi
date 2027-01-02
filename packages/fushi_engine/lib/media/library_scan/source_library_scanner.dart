@@ -112,6 +112,7 @@ import 'package:fushi_engine/media/video/metadata/video_scrape_operation_gate.da
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/media/collections/book_series_grouper.dart';
 import 'package:fushi_engine/media/video/video_folder_group_coordinator.dart';
+import 'package:fushi_engine/media/video/metadata/nfo_path.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_metadata_indexer.dart';
 import 'package:meta/meta.dart' show immutable, visibleForTesting;
 import 'package:fushi_engine/foundation/engine_log.dart';
@@ -1608,6 +1609,7 @@ class _KindScanRun {
     required this.prune,
     required this.restoreDissolvedGroups,
     required this.oneShot,
+    this.hasUnreadableDirectories = false,
   });
 
   final SourceLibraryRow source;
@@ -1629,6 +1631,9 @@ class _KindScanRun {
   final bool prune;
   final bool restoreDissolvedGroups;
   final bool oneShot;
+
+  /// 列目录期间是否跳过过读不了的子目录（为 true 时 `entries` 不能证明子目录里没有 NFO）。
+  final bool hasUnreadableDirectories;
 }
 
 /// 一次按种类分派的扫描的产出，收尾时汇成 [SourceScanSummary]。
@@ -3179,6 +3184,7 @@ class SourceLibraryScanner {
               files.isLocal,
           restoreDissolvedGroups: restoreDissolvedGroups,
           oneShot: oneShot,
+          hasUnreadableDirectories: unreadableDirs.isNotEmpty,
         ),
         out,
       );
@@ -3530,7 +3536,19 @@ class SourceLibraryScanner {
       fingerprintOf: (String path) => remoteFingerprints[path],
     );
     if (run.source.videoGroupingMode != 'folder') {
-      await VideoSourceMetadataIndexer(_db).index(run.source);
+      final List<String>? scannedNfoPaths =
+          run.files.isLocal &&
+              run.source.recursive &&
+              run.scanRoot == run.source.rootPath &&
+              !run.hasUnreadableDirectories
+          ? <String>[
+              for (final SourceFileEntry entry in run.entries)
+                if (!entry.isDirectory && isNfoPath(entry.path)) entry.path,
+            ]
+          : null;
+      await VideoSourceMetadataIndexer(
+        _db,
+      ).index(run.source, scannedNfoPaths: scannedNfoPaths);
     }
     // 纯音频交给音乐库（反馈 QAondMh4M5）：本地登记本地音乐来源，网络来源登记同一台
     // 服务器上的网络音乐来源（条目与视频行同一命名空间，路径按 `p.url` 语义）。登记

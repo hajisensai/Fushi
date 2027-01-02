@@ -15,6 +15,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:fushi_core/fushi_core.dart' show sourceContentFingerprint;
+import 'package:fushi_engine/media/video/metadata/nfo_path.dart';
 import 'package:path/path.dart' as p;
 
 /// 来源文件系统列目录返回的单个条目（文件或子目录）。
@@ -209,7 +210,9 @@ class LocalSourceFileSystem implements SourceFileSystem {
           await for (final FileSystemEntity e in Directory(
             current,
           ).list(followLinks: false)) {
-            if (e is File) {
+            // 符号链接不跟随、不当媒体导入；NFO 例外：读资料的一侧跟随链接，清单里
+            // 少了它，链接形式的 NFO 改了也没人知道。
+            if (e is File || (e is Link && isNfoPath(e.path))) {
               // 本地传输不 stat 每个文件取大小：扫描链路（扫描器 / 规划器）不读
               // sizeBytes，远端传输由列目录响应顺带给出零成本；而递归枚举一棵几万
               // 文件的漫画/视频树时每文件一次 `length()` 是几万次额外系统调用。唯一

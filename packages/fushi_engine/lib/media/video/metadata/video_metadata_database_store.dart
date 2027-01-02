@@ -1348,8 +1348,9 @@ class VideoMetadataDatabaseStore {
   /// 只有「归属与成员此刻都没有作品行」的才走批量；要升格 / 清理成员作品的、同一集有几个
   /// 文件的、与本批别的作品共用成员的，照走 [apply]。
   Future<List<int>> applyPlaceholders(
-    List<({VideoSourceScrapeWork work, VideoMetadataWork metadata})> works,
-  ) => database.transaction(() async {
+    List<({VideoSourceScrapeWork work, VideoMetadataWork metadata})> works, {
+    Map<String, (int, int)?>? precomputedLocalKeys,
+  }) => database.transaction(() async {
     final int now = DateTime.now().millisecondsSinceEpoch;
     final Set<int> collectionIds = <int>{
       for (final (:work, metadata: _) in works) ?work.collection?.id,
@@ -1412,6 +1413,7 @@ class VideoMetadataDatabaseStore {
             const <String, (int, int)>{},
             const <String, Map<(int, int), AnidbEpisodeXref>>{},
             directorySeasons: directorySeasons,
+            precomputedLocalKeys: precomputedLocalKeys,
           ),
         ),
       );
@@ -2535,6 +2537,7 @@ class VideoMetadataDatabaseStore {
     Map<String, (int, int)> episodeOverrides,
     AnidbAdditionalEpisodeBindings additionalEpisodeBindings, {
     required AssignedDirectorySeasons directorySeasons,
+    Map<String, (int, int)?>? precomputedLocalKeys,
     Set<String> userVerifiedBooks = const <String>{},
     Set<String> verifiedBooks = const <String>{},
     Set<String> tentativeBooks = const <String>{},
@@ -2545,8 +2548,17 @@ class VideoMetadataDatabaseStore {
     final List<List<VideoBookRow>> ranks = <List<VideoBookRow>>[
       for (int rank = 0; rank < 5; rank++) <VideoBookRow>[],
     ];
-    (int, int)? keyOf(VideoBookRow book) =>
-        localEpisodeKeyFor(book, episodeOverrides, directorySeasons)?.key;
+    (int, int)? keyOf(VideoBookRow book) {
+      if (episodeOverrides.containsKey(book.bookUid)) {
+        return episodeOverrides[book.bookUid];
+      }
+      if (precomputedLocalKeys != null &&
+          precomputedLocalKeys.containsKey(book.bookUid)) {
+        return precomputedLocalKeys[book.bookUid];
+      }
+      return localEpisodeKeyFor(book, episodeOverrides, directorySeasons)?.key;
+    }
+
     bool holds(VideoBookRow book) => incumbents[keyOf(book)] == book.bookUid;
     for (final VideoBookRow book in books) {
       if (unplacedBooks.contains(book.bookUid)) continue;

@@ -154,4 +154,84 @@ void main() {
     expect(await index(), isTrue);
     expect(await index(), isFalse);
   });
+
+  /// [show] 外加两条特典：片头与预告。
+  Future<int> showWithExtras() async {
+    final int collection = await show();
+    for (final String name in <String>['NCOP', 'Show PV']) {
+      final File video = File(p.join(root.path, 'Show', '$name.mkv'));
+      await video.writeAsBytes(const <int>[0]);
+      await db.upsertVideoBook(
+        VideoBooksCompanion(
+          bookUid: Value<String>(name),
+          title: Value<String>(name),
+          videoPath: Value<StoredPath?>(rootRegistry.toStored(video.path)),
+          sourceId: Value<int?>(sourceId),
+        ),
+      );
+    }
+    return collection;
+  }
+
+  Future<Map<String?, String>> extraTitles() async => <String?, String>{
+    for (final VideoMetadataExtraRow row
+        in await db.getAllVideoMetadataExtras())
+      row.bookUid: row.title,
+  };
+
+  test('索引途中特典视频被删 / 改名：不撞外键，其余特典照绑，标题取现读的', () async {
+    await showWithExtras();
+    reads.hook = () async {
+      await db.deleteVideoBooks(<String>['NCOP']);
+      await (db.update(db.videoBooks)
+            ..where((t) => t.bookUid.equals('Show PV')))
+          .write(const VideoBooksCompanion(title: Value<String>('Renamed')));
+    };
+    expect(await index(), isTrue);
+    expect(reads.hook, isNull, reason: '钩子没触发');
+    expect(await extraTitles(), <String, String>{'Show PV': 'Renamed'});
+  });
+
+  test('索引途中特典的父作品被删：不撞外键，下一轮重建后绑上', () async {
+    final int collection = await showWithExtras();
+    await index();
+    await db.delete(db.videoMetadataExtras).go();
+    reads.hook = () async {
+      await (db.delete(
+        db.videoMetadataWorks,
+      )..where((t) => t.collectionId.equals(collection))).go();
+    };
+    await index();
+    expect(reads.hook, isNull, reason: '钩子没触发');
+    expect(await extraTitles(), isEmpty);
+    expect(await index(), isTrue);
+    expect(
+      (await extraTitles()).keys,
+      unorderedEquals(<String>['NCOP', 'Show PV']),
+    );
+  });
+
+  test('索引途中正片视频、合集被删：不为它们建档，其余作品照建', () async {
+    final int collection = await show();
+    reads.hook = () async {
+      await db.deleteVideoBooks(<String>['Gamma', 'Show - 01']);
+    };
+    expect(await index(), isTrue);
+    expect(reads.hook, isNull, reason: '钩子没触发');
+    expect(await db.getVideoMetadataWorkByBook('Alpha'), isNotNull);
+    expect(await db.getVideoMetadataWorkByBook('Beta'), isNotNull);
+    expect(await db.getVideoMetadataWorkByBook('Gamma'), isNull);
+    expect(await db.getVideoMetadataWorkByCollection(collection), isNotNull);
+
+    await db.delete(db.videoMetadataWorks).go();
+    reads.hook = () async {
+      await (db.delete(
+        db.mediaCollections,
+      )..where((t) => t.id.equals(collection))).go();
+    };
+    expect(await index(), isTrue);
+    expect(reads.hook, isNull, reason: '钩子没触发');
+    expect(await db.getVideoMetadataWorkByBook('Alpha'), isNotNull);
+    expect(await db.getVideoMetadataWorkByCollection(collection), isNull);
+  });
 }
