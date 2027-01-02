@@ -782,17 +782,16 @@ void main() {
       expect(
         checkout.condition,
         contains(
-          "steps.decide.outputs.full == 'true' || (steps.relevant.outputs.relevant == 'true' && github.event.pull_request.head.repo.fork != true)",
+          "steps.decide.outputs.full == 'true' || steps.relevant.outputs.relevant == 'true'",
         ),
       );
       expect(
         warm.condition,
         contains("steps.relevant.outputs.relevant == 'true'"),
       );
-      expect(
-        warm.condition,
-        contains('github.event.pull_request.head.repo.fork != true'),
-      );
+      // 几乎所有 PR 都来自 fork：这里跳过它们，每个 PR 就多排一次队（中位 34 分钟）去还原同一份缓存。
+      expect(warm.condition, isNot(contains('fork')));
+      expect(checkout.condition, isNot(contains('fork')));
       final YamlMap producer = workflowJob('main.yml', 'host-test-libs');
       expect(producer['strategy']['fail-fast'], isFalse);
       expect(

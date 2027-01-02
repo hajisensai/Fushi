@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -15,8 +16,16 @@ COMMON = (
     ".github/actions/host-test-libs", ".github/actions/setup-fushi-rust",
     ".cargo", "rust-toolchain.toml", "tool/vendored_binaries.json",
 )
-ENV = ("ImageOS", "ImageVersion", "RUNNER_ARCH", "CC", "CXX", "CFLAGS",
+ENV = ("ImageOS", "RUNNER_ARCH", "CC", "CXX", "CFLAGS",
        "CXXFLAGS", "RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS")
+# What a library built on a Linux image takes from that image. The image's own version number is
+# not in the key there: hosted runners hand out two versions side by side for days during a
+# rollout, so the job that looks for the libraries and the one that saved them disagreed about
+# half the time although their compilers were the same, and every pull request then queued one
+# more job just to restore them. (The jobs of one run already share these libraries across
+# images.) gcc-14 is not listed: apt installs it on top of every image, whatever its version.
+LINUX_TOOLS = (("gcc", "--version"), ("g++", "--version"), ("ld", "--version"),
+               ("ldd", "--version"), ("cmake", "--version"), ("clang", "--version"))
 RECEIPT = ".host-libraries.json"
 
 
@@ -24,12 +33,30 @@ def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
 
-def plan(root, platform, pin, env):
+def host_tools(platform, env):
+    """What identifies the host's compilers: on Linux their own versions, elsewhere (Xcode,
+    Visual Studio) the image version."""
+    if platform != "linux":
+        return {"ImageVersion": env.get("ImageVersion", "")}
+    found = {}
+    for command in LINUX_TOOLS:
+        try:
+            out = subprocess.run(command, capture_output=True, text=True, check=True).stdout
+        except (OSError, subprocess.CalledProcessError):
+            out = ""  # Not on this image: part of its identity too.
+        found[command[0]] = out.partition("\n")[0].strip()
+    if not found["gcc"] or not found["ldd"]:
+        raise ValueError("cannot read the host compiler and C library versions")
+    return found
+
+
+def plan(root, platform, pin, env, tools=None):
     if not pin or not all(env.get(k) for k in ("ImageOS", "ImageVersion", "RUNNER_ARCH")):
         raise ValueError("missing host toolchain identity")
     common = registry.tree_key(root, COMMON, strict=True)
-    identity = digest([platform, pin, common, {k: env.get(k, "") for k in ENV}])
-    prefix = f"host-test-build-v2-{platform}-{identity}-"
+    tools = host_tools(platform, env) if tools is None else tools
+    identity = digest([platform, pin, common, {k: env.get(k, "") for k in ENV}, tools])
+    prefix = f"host-test-build-v3-{platform}-{identity}-"
     crates = registry.load(root)
     entries = {}
     for crate, plain, loaded in registry.host_test_libs(crates, platform, server=False):
