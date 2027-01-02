@@ -715,6 +715,189 @@ void main() {
       );
     });
 
+    test('同一份信箱仓库的并发写入必须互斥（同进程与跨进程），不同仓库互不阻塞（#6336）', () async {
+      final CloudBox cloud = end('cloud');
+      final String out = cloudBranch(1, CloudLeg.outbox);
+      final String wanted = cloudWantedBranch(1);
+      await cloud.publish(out, <String, String>{
+        'beat': await cloud.store('v1'),
+      });
+      await cloud.publish(wanted, <String, String>{
+        kCloudStateFile: await cloud.store(
+          const CloudWanted(
+            wake: '0123456789abcdef',
+            desk: null,
+            atMs: 1,
+          ).encode(),
+        ),
+      });
+
+      // 1. Same repo: concurrent fetch / wanted / open / store / publish
+      // must never overlap mutating git operations on the same objects/.
+      final _OverlapTracker tracker = _OverlapTracker();
+      final List<_OverlapBox> shared = <_OverlapBox>[
+        for (int i = 0; i < 4; i++)
+          _OverlapBox(
+            repo: '${tmp.path}/pc.git',
+            remote: mailbox(),
+            scratch: tmp,
+            tracker: tracker,
+          ),
+      ];
+      final List<String> fetched = await Future.wait(<Future<String>>[
+        for (final _OverlapBox b in shared)
+          b.fetch(out).then((Map<String, String> f) => b.read(f['beat']!)),
+      ]);
+      expect(fetched, everyElement('v1'));
+      expect(tracker.maxActive, 1, reason: '同一仓库并发 fetch 不能同时写 objects/');
+
+      tracker.reset();
+      await Future.wait(<Future<Object?>>[
+        shared[0].fetch(out),
+        shared[1].wanted(),
+        shared[2].open(nowMs: DateTime.now().millisecondsSinceEpoch),
+        shared[3].store('same-blob-content'),
+        shared[0].store('same-blob-content'),
+      ]);
+      expect(
+        tracker.maxActive,
+        1,
+        reason: '同一仓库的 fetch / wanted / open / store 必须共用同一把锁',
+      );
+
+      // 2. Distinct repos: must not serialize behind a global lock.
+      final Completer<void> firstEntered = Completer<void>();
+      final Completer<void> secondEntered = Completer<void>();
+      final _BarrierBox boxA = _BarrierBox(
+        repo: '${tmp.path}/pc-a.git',
+        remote: mailbox(),
+        scratch: tmp,
+        onFetchEnter: () async {
+          if (!firstEntered.isCompleted) firstEntered.complete();
+          await secondEntered.future.timeout(const Duration(seconds: 5));
+        },
+      );
+      final _BarrierBox boxB = _BarrierBox(
+        repo: '${tmp.path}/pc-b.git',
+        remote: mailbox(),
+        scratch: tmp,
+        onFetchEnter: () async {
+          if (!secondEntered.isCompleted) secondEntered.complete();
+          await firstEntered.future.timeout(const Duration(seconds: 5));
+        },
+      );
+      await Future.wait(<Future<Map<String, String>>>[
+        boxA.fetch(out),
+        boxB.fetch(out),
+      ]);
+
+      // 3. Cross-process OS file lock: another process holding the repo lock
+      // delays this process's fetch until released, and respects timeout/stop.
+      await cloud.publish(out, <String, String>{
+        'beat': await cloud.store('v2'),
+      });
+      final File lockScript = File('${tmp.path}/hold_lock.dart')
+        ..writeAsStringSync(_holdRepoLockScript);
+      final Process holder = await Process.start(_dartExecutable(), <String>[
+        lockScript.path,
+        '${tmp.path}/pc.git/$kCloudBoxRepoLockName',
+      ]);
+      addTearDown(() {
+        holder.kill();
+      });
+      final String ready = await holder.stdout
+          .transform(utf8.decoder)
+          .transform(const LineSplitter())
+          .first
+          .timeout(const Duration(seconds: 10));
+      expect(ready.trim(), 'locked');
+
+      bool done = false;
+      final Future<String> waiting = end('pc').fetch(out).then((
+        Map<String, String> f,
+      ) async {
+        done = true;
+        return end('pc').read(f['beat']!);
+      });
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      expect(done, isFalse, reason: '另一进程持有仓库锁期间，fetch 不应越锁写 objects/');
+
+      // Ceiling expires cleanly while waiting on another process's lock.
+      final CloudBox shortBox = CloudBox(
+        repo: '${tmp.path}/pc.git',
+        remote: mailbox(),
+        scratch: tmp,
+        ceiling: const Duration(milliseconds: 100),
+      );
+      await expectLater(
+        shortBox.fetch(out),
+        throwsA(
+          isA<CloudBoxGaveUp>().having(
+            (CloudBoxGaveUp e) => e.ranOut,
+            'ranOut',
+            isTrue,
+          ),
+        ),
+      );
+
+      // Stop cancels a lock wait immediately.
+      final Completer<void> stop = Completer<void>();
+      final Future<String> cancelled = end('pc').git(
+        <String>['hash-object', '-w', '--stdin'],
+        input: 'cancelled',
+        stop: stop.future,
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      stop.complete();
+      await expectLater(
+        cancelled,
+        throwsA(
+          isA<CloudBoxGaveUp>().having(
+            (CloudBoxGaveUp e) => e.ranOut,
+            'ranOut',
+            isFalse,
+          ),
+        ),
+      );
+
+      // Once the other process lets go, the waiting fetch finishes cleanly.
+      await holder.stdin.close();
+      expect(await holder.exitCode.timeout(const Duration(seconds: 10)), 0);
+      expect(await waiting.timeout(const Duration(seconds: 10)), 'v2');
+    });
+
+    test('同一份信箱仓库几个调度器同时取连跑 50 轮不失败（#6336）', () async {
+      final CloudBox cloud = end('cloud');
+      final String out = cloudBranch(1, CloudLeg.outbox);
+      final List<CloudBox> boxes = <CloudBox>[
+        for (int i = 0; i < 4; i++) end('pc'),
+      ];
+      for (int round = 0; round < 50; round++) {
+        final String blob = await cloud.store('round-$round');
+        await cloud.publish(out, <String, String>{'beat': blob});
+        final List<Map<String, String>> fetched = await Future.wait(
+          <Future<Map<String, String>>>[
+            for (final CloudBox b in boxes) b.fetch(out),
+          ],
+        );
+        for (final Map<String, String> files in fetched) {
+          expect(files['beat'], blob, reason: 'round $round');
+        }
+        expect(
+          await boxes[round % boxes.length].read(blob),
+          'round-$round',
+          reason: 'round $round',
+        );
+      }
+      expect(
+        gitAt(<String>[
+          'for-each-ref',
+          '--format=%(refname)',
+        ], at: '${tmp.path}/pc.git'),
+        'refs/cloud/$out',
+      );
+    }, timeout: const Timeout(Duration(minutes: 5)));
+
     test('它又说了话、只是本机读不出来：机器还在，进行中的步骤不断（BUG-7016）', () async {
       final CloudBox cloud = end('cloud');
       await say(cloud, machine());
@@ -2874,3 +3057,152 @@ class _WakeLink extends CloudLink {
     void Function(Map<int, CloudWanted> others)? asked,
   }) async => true;
 }
+
+class _OverlapTracker {
+  int active = 0;
+  int maxActive = 0;
+
+  void reset() {
+    active = 0;
+    maxActive = 0;
+  }
+}
+
+/// Records overlapping repository-mutating git calls on one shared repo.
+class _OverlapBox extends CloudBox {
+  _OverlapBox({
+    required super.repo,
+    required super.remote,
+    required super.scratch,
+    required this.tracker,
+  });
+
+  final _OverlapTracker tracker;
+
+  static bool _isMutating(List<String> args) {
+    final String cmd = args.first;
+    return cmd == 'fetch' ||
+        cmd == 'update-ref' ||
+        cmd == 'write-tree' ||
+        cmd == 'commit-tree' ||
+        cmd == 'mktree' ||
+        (cmd == 'hash-object' && args.contains('-w'));
+  }
+
+  @override
+  Future<String> git(
+    List<String> args, {
+    String? input,
+    String? index,
+    String? at,
+    String? objects,
+    String? lent,
+    Duration? within,
+    Future<void>? stop,
+    void Function()? heard,
+  }) async {
+    if (!_isMutating(args)) {
+      return super.git(
+        args,
+        input: input,
+        index: index,
+        at: at,
+        objects: objects,
+        lent: lent,
+        within: within,
+        stop: stop,
+        heard: heard,
+      );
+    }
+    tracker.active++;
+    if (tracker.active > tracker.maxActive) {
+      tracker.maxActive = tracker.active;
+    }
+    try {
+      await Future<void>.delayed(const Duration(milliseconds: 25));
+      return await super.git(
+        args,
+        input: input,
+        index: index,
+        at: at,
+        objects: objects,
+        lent: lent,
+        within: within,
+        stop: stop,
+        heard: heard,
+      );
+    } finally {
+      tracker.active--;
+    }
+  }
+}
+
+/// Synchronizes entering `git fetch` across two independent repositories to
+/// prove they do not block each other on a global lock.
+class _BarrierBox extends CloudBox {
+  _BarrierBox({
+    required super.repo,
+    required super.remote,
+    required super.scratch,
+    required this.onFetchEnter,
+  });
+
+  final Future<void> Function() onFetchEnter;
+
+  @override
+  Future<String> git(
+    List<String> args, {
+    String? input,
+    String? index,
+    String? at,
+    String? objects,
+    String? lent,
+    Duration? within,
+    Future<void>? stop,
+    void Function()? heard,
+  }) async {
+    if (args.first == 'fetch') await onFetchEnter();
+    return super.git(
+      args,
+      input: input,
+      index: index,
+      at: at,
+      objects: objects,
+      lent: lent,
+      within: within,
+      stop: stop,
+      heard: heard,
+    );
+  }
+}
+
+String _dartExecutable() {
+  final String resolved = Platform.resolvedExecutable;
+  final String base = resolved
+      .replaceAll(r'\', '/')
+      .split('/')
+      .last
+      .toLowerCase();
+  if (base == 'dart' || base == 'dart.exe') return resolved;
+  final String? root = Platform.environment['FLUTTER_ROOT'];
+  final String exe = Platform.isWindows ? 'dart.exe' : 'dart';
+  final File f = File('$root/bin/cache/dart-sdk/bin/$exe');
+  if (root == null || !f.existsSync()) {
+    fail('no dart next to FLUTTER_ROOT ($root) to hold a lock in a child');
+  }
+  return f.path;
+}
+
+const String _holdRepoLockScript = '''
+import 'dart:io';
+
+void main(List<String> args) {
+  final RandomAccessFile f = File(args[0]).openSync(mode: FileMode.append);
+  f.lockSync(FileLock.exclusive);
+  stdout.writeln('locked');
+  stdin.listen((_) {}, onDone: () {
+    f.closeSync();
+    exit(0);
+  });
+}
+''';
