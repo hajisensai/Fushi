@@ -89,10 +89,17 @@ class PopupJumpScope extends InheritedWidget {
 
 /// 一个弹窗网页：它报的状态、读到的选项，以及往回发的命令。
 class PopupJumpSource {
-  PopupJumpSource({required this.runJs, required this.savePosition});
+  PopupJumpSource({
+    required this.runJs,
+    required this.evalJs,
+    required this.savePosition,
+  });
 
   /// 在这个网页里执行脚本；页面没就绪时由实现方忽略。
   final void Function(String source) runJs;
+
+  /// 执行脚本并取回结果；页面没就绪时是 null。
+  final Future<Object?> Function(String source) evalJs;
 
   /// 把拖出来的上下位置存进偏好。
   final Future<void> Function(int percent) savePosition;
@@ -165,6 +172,18 @@ class PopupJumpSource {
   void jumpToDictionary(int index) => runJs(
     'window.fushiPopupJumpToDictionary && '
     'window.fushiPopupJumpToDictionary($index);',
+  );
+
+  void jumpToEntry(int index) => runJs(
+    'window.fushiPopupJumpToEntry && window.fushiPopupJumpToEntry($index);',
+  );
+
+  /// 全部词条，按屏上顺序。
+  Future<List<PopupJumpEntry>> entries() async => PopupJumpEntry.parseList(
+    await evalJs(
+      'JSON.stringify(window.fushiPopupJumpEntries '
+      '? window.fushiPopupJumpEntries() : [])',
+    ),
   );
 
   /// 松手：立刻按新位置画，不等偏好绕一圈回来。

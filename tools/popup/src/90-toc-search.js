@@ -1495,6 +1495,7 @@ function __fushiTocCloseMenu() {
     document.removeEventListener('pointerdown', state.onDocPointerDown, true);
     window.__fushiPopupModalDepth = Math.max(0, (window.__fushiPopupModalDepth || 1) - 1);
     if (state.anchor && state.anchor.setAttribute) state.anchor.setAttribute('aria-expanded', 'false');
+    if (state.onClose) state.onClose();
     const menu = state.menu;
     menu.classList.remove('visible');
     setTimeout(() => { if (menu.parentNode) menu.parentNode.removeChild(menu); }, 180);
@@ -1570,7 +1571,7 @@ function __fushiTocMenuKeyDown(e) {
 }
 
 // 菜单行：{ kind: 'header' | 'item' | 'action' | 'sep', label, level, meta, chip, chipGuess,
-//          ctx, current, expandable, expanded, onActivate, onToggle, kbd, children }
+//          note, detail（第二行）, lang, ctx, current, expandable, expanded, onActivate, onToggle, kbd, children }
 function __fushiTocRenderRows(list, rows, parentRow) {
     for (const spec of rows) {
         if (spec.kind === 'sep') {
@@ -1593,11 +1594,17 @@ function __fushiTocRenderRows(list, rows, parentRow) {
         if (spec.icon) row.appendChild(el('span', { className: 'fushi-toc-icon', innerHTML: iconSvg(spec.icon) }));
         if (spec.kind !== 'header') row.appendChild(el('span', { className: 'fushi-toc-dot', 'aria-hidden': 'true' }));
         row.appendChild(el('span', { className: 'fushi-toc-label', textContent: spec.label }));
+        if (spec.note) row.appendChild(el('span', { className: 'fushi-toc-note', textContent: spec.note }));
+        if (spec.lang) row.querySelectorAll('.fushi-toc-label, .fushi-toc-note').forEach((n) => n.setAttribute('lang', spec.lang));
         if (spec.chip) {
             const chip = el('span', { className: 'fushi-toc-chip' + (spec.chipGuess ? ' is-guess' : ''), textContent: spec.chip });
             row.appendChild(chip);
         }
         if (spec.meta) row.appendChild(el('span', { className: 'fushi-toc-meta', textContent: spec.meta }));
+        if (spec.detail) {
+            row.classList.add('has-detail');
+            row.appendChild(el('span', { className: 'fushi-toc-detail', textContent: spec.detail }));
+        }
         if (spec.kbd && !document.documentElement.classList.contains('fushi-touch')) {
             row.appendChild(el('kbd', { className: 'fushi-toc-kbd', textContent: spec.kbd }));
         }
@@ -1902,8 +1909,10 @@ window.fushiPopupToggleToc = function (anchor) {
     let a = anchor || null;
     if (!a) {
         const container = __fushiContainer();
-        const button = container && container.querySelector
-            ? container.querySelector('.entry-header.is-active .toc-button') : null;
+        const header = container && container.querySelector
+            ? container.querySelector('.entry-header.is-active') : null;
+        const button = header && header.__fushiHead
+            ? __fushiHeadSlotNodes(header.__fushiHead).find((n) => n.classList.contains('toc-button')) : null;
         a = button ? __fushiHeadAnchorOf(button) : null;
         if (a && typeof a.getBoundingClientRect === 'function') {
             const r = a.getBoundingClientRect();

@@ -682,5 +682,11 @@
   "popup_nav_dictionary_filter": "Поиск по названию словаря",
   "popup_nav_choose_dictionary": "Выбрать словарь",
   "popup_nav_next_dictionary_named": "Далее: {name}",
-  "popup_nav_prev_dictionary_named": "Назад: {name}"
+  "popup_nav_prev_dictionary_named": "Назад: {name}",
+  "popup_nav_caption_dictionary": "Слов.",
+  "popup_nav_caption_entry": "Статья",
+  "popup_nav_choose_entry": "Choose entry",
+  "popup_nav_entry_filter": "Search entries",
+  "popup_nav_entry_dictionaries": "{count} dict.",
+  "popup_header_button_audio": "Аудио слова"
 }

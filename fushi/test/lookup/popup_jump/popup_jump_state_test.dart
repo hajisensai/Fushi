@@ -47,6 +47,7 @@ void main() {
     );
     final PopupJumpSource source = PopupJumpSource(
       runJs: sent.add,
+      evalJs: (String _) async => null,
       savePosition: (int _) async {},
     );
     final PopupJumpController shell = PopupJumpController();

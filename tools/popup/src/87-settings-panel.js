@@ -165,6 +165,7 @@ function __fushiCloseSettings() {
     if (container) container.classList.remove('fushi-settings-open');
     window.fushiRelayoutDictionaries();
     __fushiNavUpdate();
+    __fushiSettleEntryHeads();
     __fushiPopupScroller().scrollTop = state.scrollTop;
     // 改完设置的词条还没全画出来，此刻可能不够高：画够了再回到这里。
     if (window._renderInProgress) window.__fushiPendingScrollTop = state.scrollTop;

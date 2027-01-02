@@ -682,5 +682,11 @@
   "popup_nav_dictionary_filter": "ค้นหาชื่อพจนานุกรม",
   "popup_nav_choose_dictionary": "เลือกพจนานุกรม",
   "popup_nav_next_dictionary_named": "ถัดไป: {name}",
-  "popup_nav_prev_dictionary_named": "ก่อนหน้า: {name}"
+  "popup_nav_prev_dictionary_named": "ก่อนหน้า: {name}",
+  "popup_nav_caption_dictionary": "พจนานุกรม",
+  "popup_nav_caption_entry": "รายการ",
+  "popup_nav_choose_entry": "Choose entry",
+  "popup_nav_entry_filter": "Search entries",
+  "popup_nav_entry_dictionaries": "{count} dict.",
+  "popup_header_button_audio": "เสียงคำศัพท์"
 }

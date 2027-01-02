@@ -682,5 +682,11 @@
   "popup_nav_dictionary_filter": "搜尋詞典名",
   "popup_nav_choose_dictionary": "選擇詞典",
   "popup_nav_next_dictionary_named": "下一本：{name}",
-  "popup_nav_prev_dictionary_named": "上一本：{name}"
+  "popup_nav_prev_dictionary_named": "上一本：{name}",
+  "popup_nav_caption_dictionary": "詞典",
+  "popup_nav_caption_entry": "詞條",
+  "popup_nav_choose_entry": "选词条",
+  "popup_nav_entry_filter": "搜词条",
+  "popup_nav_entry_dictionaries": "{count} 本",
+  "popup_header_button_audio": "單詞音訊"
 }

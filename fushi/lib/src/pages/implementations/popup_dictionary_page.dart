@@ -955,11 +955,9 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
     safe: popupJumpSafeArea(context, screen),
     selection: selection,
     visible: !lookupPopupHiddenByDialog,
-    child: KeyboardAvoidingPositioned(
-      rect: rect,
-      screen: screen,
-      child: content,
-    ),
+    // [card] 已让过键盘，再让一次不变。
+    builder: (BuildContext context, Rect card) =>
+        KeyboardAvoidingPositioned(rect: card, screen: screen, child: content),
   );
 
   /// 整张查词卡的不透明底色：外层卡片与基础层盖板（[DictionaryPopupLayer.coverFillColor]）

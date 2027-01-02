@@ -682,5 +682,11 @@
   "popup_nav_dictionary_filter": "Sözlük adlarında ara",
   "popup_nav_choose_dictionary": "Sözlük seç",
   "popup_nav_next_dictionary_named": "Sonraki: {name}",
-  "popup_nav_prev_dictionary_named": "Önceki: {name}"
+  "popup_nav_prev_dictionary_named": "Önceki: {name}",
+  "popup_nav_caption_dictionary": "Sözlük",
+  "popup_nav_caption_entry": "Madde",
+  "popup_nav_choose_entry": "Choose entry",
+  "popup_nav_entry_filter": "Search entries",
+  "popup_nav_entry_dictionaries": "{count} dict.",
+  "popup_header_button_audio": "Kelime sesi"
 }
