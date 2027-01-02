@@ -585,6 +585,85 @@ void main() {
     expect(local.jobs, isEmpty);
   });
 
+  test('开发机换调度器时已有批次跑完：保留已完结果，只把剩余未跑单元移交给新代', () async {
+    await queue.beat();
+    final SessionJob a = start(request(units: <int>[1, 2, 3]));
+    await until(() => shared.jobs.isNotEmpty);
+    final _Client old = shared;
+    final DateTime since = old.since!;
+    // Unit 1 finishes on the retiring daemon before handover.
+    old.jobs.single.ran(<int>[1]);
+    await until(() => said[a]!.whereType<SchedRemoteDone>().isNotEmpty);
+    shared = _Client();
+    old.handedOver = true;
+    old.jobs.single.stream.add(
+      const SchedJobEnded(SchedFailed('retiring', retiring: true)),
+    );
+    await until(() => shared.jobs.isNotEmpty);
+    expect(shared.since, since);
+    expect(old.closed, isTrue);
+    expect(
+      shared.jobs.single.request.units.map((SchedUnit u) => u.id).toList(),
+      <int>[2, 3],
+      reason: 'unit 1 already completed on old daemon; only [2, 3] hand over',
+    );
+    shared.jobs.single
+      ..ran(<int>[2, 3], node: 'cloud-1')
+      ..stream.add(const SchedJobDone());
+    await until(() => over(a));
+    expect(endOf(a), isNull);
+    final List<SchedRemoteDone> dones = said[a]!
+        .whereType<SchedRemoteDone>()
+        .toList();
+    expect(dones, hasLength(2));
+    expect(
+      dones.map((SchedRemoteDone d) => d.task).toSet(),
+      hasLength(2),
+      reason: 'task IDs from old and new generations do not collide',
+    );
+    expect(local.jobs, isEmpty);
+  });
+
+  test('开发机换调度器前有批次中途丢失：丢失的单元仍随剩余单元移交新代，不丢不漏', () async {
+    await queue.beat();
+    final SessionJob a = start(request(units: <int>[1, 2]));
+    await until(() => shared.jobs.isNotEmpty);
+    final _Client old = shared;
+    // Unit 1 starts on old daemon and is lost (no verdict); unit 2 never ran.
+    old.jobs.single.stream
+      ..add(
+        const SchedRemoteStarted(
+          task: 't1',
+          node: 'codex-1',
+          slot: 0,
+          units: <int>[1],
+        ),
+      )
+      ..add(
+        const SchedRemoteLost(task: 't1', node: 'codex-1', why: 'node reset'),
+      );
+    await until(() => said[a]!.whereType<SchedRemoteLost>().isNotEmpty);
+    shared = _Client();
+    old.handedOver = true;
+    old.jobs.single.stream.add(
+      const SchedJobEnded(SchedFailed('retiring', retiring: true)),
+    );
+    await until(() => shared.jobs.isNotEmpty);
+    expect(
+      shared.jobs.single.request.units.map((SchedUnit u) => u.id).toList(),
+      <int>[1, 2],
+      reason: 'lost unit 1 had no verdict so both [1, 2] go to the new daemon',
+    );
+    shared.jobs.single
+      ..ran(<int>[1, 2], node: 'cloud-1')
+      ..stream.add(const SchedJobDone());
+    await until(() => over(a));
+    expect(endOf(a), isNull);
+    expect(said[a]!.whereType<SchedRemoteLost>(), hasLength(1));
+    expect(said[a]!.whereType<SchedRemoteDone>(), hasLength(1));
+    expect(local.jobs, isEmpty);
+  });
+
   test('好几个作业同时有话说：合着按一个间隔推，结果不等轮到它', () async {
     queue = SessionQueue(
       box,

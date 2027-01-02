@@ -140,6 +140,7 @@ void main() {
       'kSchedScopeGeneration': kSchedScopeGeneration,
       'kSchedLocalCopiesGeneration': kSchedLocalCopiesGeneration,
       'kSchedTimedOutDone': kSchedTimedOutDone,
+      'kSchedPartialHandOver': kSchedPartialHandOver,
     };
     final Map<String, int> ahead = <String, int>{
       for (final MapEntry<String, int> e in since.entries)

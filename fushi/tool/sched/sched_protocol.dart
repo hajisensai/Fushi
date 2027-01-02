@@ -27,6 +27,7 @@ import 'dart:io';
 import '../test_flow/dist_plan.dart'
     show DistHostExecutable, DistPlatform, kDistHostExecutables;
 import '../test_flow/heavy_budget.dart' show HeavyCompile, HeavyKind;
+import '../test_flow/sched_since_this.dart';
 import 'sched_model.dart';
 import 'sched_work.dart';
 
@@ -919,6 +920,13 @@ const Map<String, Set<String>> kSchedDelegateOptional = <String, Set<String>>{
 /// (`remoteDone` with `infra`): an older one is told it was lost, and its units
 /// go to another machine.
 const int kSchedTimedOutDone = 120;
+
+/// From this client generation on, a retiring daemon stops placing remaining
+/// unstarted units of an already-started job (unless they carry client-side
+/// `avoid` constraints), drains in-flight tasks, and ends with `failed`
+/// (`retiring: true`) so the client hands only the remaining units to the next
+/// scheduler without re-running completed batches.
+const int kSchedPartialHandOver = kSchedSinceThis;
 
 /// The oldest client generation a daemon serves ([kSchedGeneration] is the
 /// newest). Raise it -- with a new [kSchedGeneration] -- when the daemon
