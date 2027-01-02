@@ -479,6 +479,8 @@ function testBlocksAndButton() {
   const toc = api.tocOf(blocks[1]);
   assert.strictEqual(toc.source, 'layout');
   assert.ok(blocks[1].summaryEl.querySelector('.fushi-toc-button'), 'contents button is added to the dictionary title row');
+  // 切设计系统时 __fushiRefreshIcons 只重画带 data-icon 的按钮。
+  assert.strictEqual(blocks[1].summaryEl.querySelector('.fushi-toc-button').dataset.icon, 'toc');
   assert.strictEqual(api.tocOf(blocks[1]), toc, 'built once per block');
   // 推不出结构的那本不加目录按钮。
   const toc2 = api.tocOf(blocks[2]);

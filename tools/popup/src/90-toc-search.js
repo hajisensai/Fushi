@@ -1247,7 +1247,8 @@ function __fushiTocReset() {
 // 才扫出来的：那时才往标题行里插东西，词典名会当着用户的面从一行折成两行、正文整体下移。按钮
 // 尺寸固定、不带文字，显形与否都不影响排版；「现在读到哪一节」在打开的菜单里标出来。
 function __fushiTocAddButton(groupEl, summary, displayName) {
-    const button = el('span', { className: 'fushi-toc-button is-reserved', innerHTML: iconSvg('toc') });
+    const button = el('span', { className: 'fushi-toc-button is-reserved' });
+    setButtonIcon(button, 'toc');
     const label = __fushiTocText('DictMenuTitle', 'Contents of {name}', { name: displayName });
     button.setAttribute('role', 'button');
     button.setAttribute('aria-haspopup', 'menu');
