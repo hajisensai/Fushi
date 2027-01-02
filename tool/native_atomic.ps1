@@ -1,7 +1,8 @@
 ﻿<#
 .SYNOPSIS
-  原生库产物落位的唯一写法：唯一临时名 + 一次原子改名（POSIX 语义）。tool/native_libs.ps1 与各 crate 的
-  build_windows_dll.ps1 都 dot-source 本文件：
+  构建脚本把产物放进 prebuilt/ 的唯一写法：唯一临时名 + 一次原子改名（POSIX 语义）。各 crate 的
+  build_windows_dll.ps1 都 dot-source 本文件（tool/native_libs.ps1 拷现成的库连同戳记走
+  tool/native_crates.py `place`，只用这里的路径判等与临时名）：
     . (Join-Path <仓库根> 'tool/native_atomic.ps1')
     Install-NativeArtifact -Source <编出的产物> -Destination <prebuilt 下的目标>
 
@@ -23,10 +24,18 @@ function New-NativeTempPath {
     $stale = [DateTime]::UtcNow.AddHours(-1)
     $left = @(Get-ChildItem -LiteralPath $Directory -File -Filter "$Name.*.tmp" |
             Where-Object { $_.CreationTimeUtc -lt $stale })
-    foreach ($f in $left) {
-        try { Remove-Item -LiteralPath $f.FullName -Force -ErrorAction Stop } catch { }
-    }
+    foreach ($f in $left) { Remove-NativeTemp -Path $f.FullName }
     return (Join-Path $Directory ("$Name." + [Guid]::NewGuid().ToString('N') + '.tmp'))
+}
+
+# 删掉可能还在的临时文件。删不掉就说出残留在哪，不抛：在 finally 里抛会盖住真正的错误，而落位成功也不该因它算失败。
+function Remove-NativeTemp {
+    [OutputType([void])]
+    param([string]$Path)
+
+    if (-not [IO.File]::Exists($Path)) { return }
+    try { [IO.File]::Delete($Path) }
+    catch { Write-Warning "临时文件删不掉，留在 ${Path}：$($_.Exception.GetBaseException().Message)" }
 }
 
 # 惰性加载 Win32 原子文件辅助类（仅在 Windows 上首次需要时编译，保证在非 Windows 的 pwsh 上 dot-source 不报错）。
@@ -247,43 +256,27 @@ namespace Fushi.NativeLibs
             return MoveFileExW(from, to, 0x9) ? 0 : Marshal.GetLastWin32Error();
         }
 
-        // POSIX-semantics unlink so a file held by a FILE_SHARE_DELETE reader disappears from the
-        // directory immediately instead of lingering as delete-pending.
-        public static int PosixDeleteIfExists(string path)
-        {
-            using (SafeFileHandle file = CreateFileW(
-                path, DELETE_ACCESS | SYNCHRONIZE_ACCESS, SHARE_ALL, IntPtr.Zero, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, IntPtr.Zero))
-            {
-                if (file.IsInvalid)
-                {
-                    int err = Marshal.GetLastWin32Error();
-                    if (err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND) return 0;
-                    return err;
-                }
-                int code = SetPosixDelete(file);
-                if (code == ERROR_INVALID_FUNCTION || code == ERROR_NOT_SUPPORTED || code == ERROR_INVALID_PARAMETER)
-                {
-                    file.Dispose();
-                    if (DeleteFileW(path)) return 0;
-                    int err = Marshal.GetLastWin32Error();
-                    return (err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND) ? 0 : err;
-                }
-                return code;
-            }
-        }
-
-        // Open source with FileShare.ReadWrite | FileShare.Delete so copying a live sibling library
-        // or cache entry never blocks a concurrent POSIX rename of the source with error 32.
+        // Open source with FileShare.ReadWrite | FileShare.Delete so copying a live library never blocks a
+        // concurrent POSIX rename of the source with error 32. The copy gets the source's modification time,
+        // read off the handle the bytes came from: a stamp names a library by size and time, so every copy of
+        // one library must have one time.
         public static void CopyFileSharingDelete(string source, string destination)
         {
             const int bufferSize = 131072;
+            BY_HANDLE_FILE_INFORMATION info;
             using (FileStream src = new FileStream(
                 source, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, bufferSize, FileOptions.SequentialScan))
             using (FileStream dst = new FileStream(
                 destination, FileMode.Create, FileAccess.Write, FileShare.None, bufferSize))
             {
                 src.CopyTo(dst, bufferSize);
+                if (!GetFileInformationByHandle(src.SafeFileHandle, out info))
+                {
+                    throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+                }
             }
+            File.SetLastWriteTimeUtc(destination, DateTime.FromFileTimeUtc(
+                ((long)info.LastWriteTimeHigh << 32) | info.LastWriteTimeLow));
         }
 
         // True when paths a and b refer to the same directory or file on disk, across 8.3 short
@@ -429,25 +422,6 @@ function Copy-NativeFile {
     [IO.File]::Copy($src, $dst, $true)
 }
 
-# 删除已存在的文件（不存在直接成功）：Windows 上优先走 POSIX 语义删除，避免共享删除的读者还开着句柄时留下 delete pending。
-function Remove-NativeFile {
-    [OutputType([void])]
-    param([string]$Path)
-
-    $full = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
-    if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) {
-        Initialize-NativeAtomicType
-        $code = [Fushi.NativeLibs.AtomicFile]::PosixDeleteIfExists($full)
-        if ($code -ne 0) {
-            $why = (New-Object System.ComponentModel.Win32Exception -ArgumentList $code).Message
-            $diag = Format-NativeFileDiagnostic -Path $full
-            throw "删除 $full 失败（Win32 错误 ${code}：$why；target: $diag）"
-        }
-        return
-    }
-    if ([IO.File]::Exists($full)) { [IO.File]::Delete($full) }
-}
-
 # 把写好的临时文件换到目标名上：一次系统调用的同卷改名，目标在不在都一样，读的一方要么看到旧文件，要么看到
 # 完整的新文件。用 POSIX 语义的改名（SetFileInformationByHandle + FileRenameInfoEx，NTFS / Windows 10 1709 起）：
 # 两个进程同时换同一个目标、或目标正被共享删除的读者打开着，都照样成功，后到的覆盖先到的。下面三个都不行（2026-11-28
@@ -482,12 +456,9 @@ function Move-NativeFileIntoPlace {
         }
     }
     finally {
-        if ([IO.File]::Exists($from)) {
-            try { [IO.File]::Delete($from) } catch { }
-        }
+        Remove-NativeTemp -Path $from
     }
 }
-
 
 # 把 $Source 拷成 $Destination：拷到同目录的唯一临时名，再一步换上去；失败不留临时文件。
 function Install-NativeArtifact {
@@ -501,8 +472,6 @@ function Install-NativeArtifact {
         Move-NativeFileIntoPlace -Temp $tmp -Destination $Destination
     }
     finally {
-        if (Test-Path -LiteralPath $tmp) {
-            try { Remove-Item -LiteralPath $tmp -Force -ErrorAction Stop } catch { }
-        }
+        Remove-NativeTemp -Path $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($tmp)
     }
 }

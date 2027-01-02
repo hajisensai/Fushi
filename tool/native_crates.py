@@ -5,8 +5,8 @@ Every script that needs "which native libraries exist / which ones a platform ne
 an artifact was built from" calls this file instead of keeping its own list:
 
   tool/native_libs.ps1                 list --host-local <platform> / --android-local, key --require-clean,
-                                       host-local-libs, stamp-check / stamp-json, host-stale (-Check)
-  tool/native_libs.sh (bootstrap.sh)   the same on Linux / macOS (stamp-write; --release: list --host-build)
+                                       host-local-libs, stamp-check / stamp-write / place, host-stale (-Check)
+  tool/native_libs.sh (bootstrap.sh)   the same on Linux / macOS (--release: list --host-build)
   .github/actions/host-test-libs       host-test-libs / host-test-checks / host-test-env, build-env (CI test jobs)
   .github/actions/android-native-libs  list --android-local
   fushi/tool/dist_test/worker_*.sh     list ..., key
@@ -82,13 +82,17 @@ Commands (cwd anywhere inside the repo):
   stamp-check <tree> <library>...
       prints each library whose stamp (`<library>.source`, see STAMP_SUFFIX) holds for <tree>; exit 0
       when all of them do, 1 otherwise. The one implementation of the stamp rule.
-  stamp-json <library> [<tree>]
-      the stamp's path, and with <tree> a second line: the stamp to write for <library> now. For
-      native_libs.ps1, which writes it with its own atomic rename (Win32 POSIX-semantics rename).
+  place <tree> <source> <library> [--from-store | --to-store]
+      copies <source> into place as <library> (share-delete read, a temp name of its own, the source's
+      modification time, one atomic rename) together with the stamp that says it was built from <tree>:
+      library and stamp change as one, whoever else is placing or stamping the same library. The source is
+      another checkout's library, or this checkout's with --to-store: what was copied must be what its
+      stamp names, otherwise nothing is placed and the exit code is 3. A file of the machine's store has its
+      tree in its path and no stamp: --from-store does not ask for one, --to-store does not write one.
   lock <file> <command>...
                          runs the command holding the file's lock (one build per source key on a machine)
   stamp-write <library> [<tree>]
-      writes the stamp (temp file + os.replace), or deletes it without <tree>. For native_libs.sh.
+      stamps a library that was built in place, or deletes the stamp without <tree>.
   route-paths <windows|macos|ios|server> [<path>...]
   route-regex <windows|macos|ios|server> [<path>...]
       the committed native inputs a build-multiplatform.yml platform job reads (its PR path gate,
@@ -142,8 +146,10 @@ artifact store (names.sh folds runner identity on top of it). Markdown is left o
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
+import stat
 import sys
 
 
@@ -163,8 +169,8 @@ _EPOCH_TICKS = 621355968000000000
 
 # Win32 constants for share-delete reads and NTFS POSIX-semantics rename/delete on Windows.
 # Plain CPython open() uses MSVCRT _wsopen_s(..., _SH_DENYNO) = FILE_SHARE_READ | FILE_SHARE_WRITE
-# (without FILE_SHARE_DELETE), which blocks concurrent Move-NativeFileIntoPlace / FileRenameInfoEx
-# on the same `.source` stamp with ERROR_SHARING_VIOLATION (32) and fails with 32 in the reverse order.
+# (without FILE_SHARE_DELETE), which blocks a concurrent rename onto the same library or `.source` stamp
+# with ERROR_SHARING_VIOLATION (32) and fails with 32 in the reverse order.
 # Plain os.replace() uses MoveFileExW(MOVEFILE_REPLACE_EXISTING) (classic semantics), which fails with
 # ERROR_ACCESS_DENIED (5) whenever any reader holds the target even with FILE_SHARE_DELETE.
 _WIN32_GENERIC_READ = 0x80000000
@@ -181,6 +187,7 @@ _WIN32_FILE_DISPOSITION_INFO_EX = 21
 _WIN32_FILE_RENAME_INFO_EX = 22
 _WIN32_FILE_RENAME_POSIX = 0x1 | 0x2
 _WIN32_FILE_DISPOSITION_POSIX = 0x1 | 0x2
+_WIN32_LOCKFILE_EXCLUSIVE = 0x2
 _WIN32_ERR_INVALID_FUNCTION = 1
 _WIN32_ERR_FILE_NOT_FOUND = 2
 _WIN32_ERR_PATH_NOT_FOUND = 3
@@ -214,14 +221,6 @@ def _win32_kernel32():
         wintypes.HANDLE,
     ]
     k32.CreateFileW.restype = wintypes.HANDLE
-    k32.ReadFile.argtypes = [
-        wintypes.HANDLE,
-        wintypes.LPVOID,
-        wintypes.DWORD,
-        ctypes.POINTER(wintypes.DWORD),
-        wintypes.LPVOID,
-    ]
-    k32.ReadFile.restype = wintypes.BOOL
     k32.CloseHandle.argtypes = [wintypes.HANDLE]
     k32.CloseHandle.restype = wintypes.BOOL
     k32.SetFileInformationByHandle.argtypes = [
@@ -237,6 +236,15 @@ def _win32_kernel32():
     k32.CreateHardLinkW.restype = wintypes.BOOL
     k32.DeleteFileW.argtypes = [wintypes.LPCWSTR]
     k32.DeleteFileW.restype = wintypes.BOOL
+    k32.LockFileEx.argtypes = [
+        wintypes.HANDLE,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.LPVOID,
+    ]
+    k32.LockFileEx.restype = wintypes.BOOL
     _WIN32_K32 = (k32, ctypes.c_void_p(-1).value)
     return _WIN32_K32
 
@@ -255,16 +263,16 @@ def _win32_error(code: int) -> OSError:
     return OSError(code, f"Win32 error {code}")
 
 
-def _read_text_sharing_delete(path: str, encoding: str = "utf-8-sig") -> str:
-    """Read a text file, sharing FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE on Windows."""
+def _open_sharing_delete(path: str) -> BinaryIO:
+    """`path` open for reading without standing in the way of whoever renames another file onto it: on
+    Windows FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE. The reader keeps the file it opened."""
     if os.name != "nt":
-        with open(path, encoding=encoding) as f:
-            return f.read()
-    import ctypes
+        return open(path, "rb")
+    import msvcrt
 
     k32, invalid = _win32_kernel32()
     handle = k32.CreateFileW(
-        os.fsdecode(path),
+        os.path.abspath(path),
         _WIN32_GENERIC_READ,
         _WIN32_FILE_SHARE_ALL,
         None,
@@ -274,19 +282,7 @@ def _read_text_sharing_delete(path: str, encoding: str = "utf-8-sig") -> str:
     )
     if handle is None or handle == invalid:
         raise _win32_error(_win32_last_error())
-    try:
-        chunks = []
-        buf = ctypes.create_string_buffer(4096)
-        read = ctypes.c_uint32(0)
-        while True:
-            if not k32.ReadFile(handle, buf, len(buf), ctypes.byref(read), None):
-                raise _win32_error(_win32_last_error())
-            if read.value == 0:
-                break
-            chunks.append(buf.raw[: read.value])
-        return b"".join(chunks).decode(encoding)
-    finally:
-        k32.CloseHandle(handle)
+    return os.fdopen(msvcrt.open_osfhandle(handle, os.O_RDONLY | os.O_BINARY), "rb")
 
 
 def _win32_set_posix_rename(k32, handle, dst_abs: str) -> int:
@@ -444,18 +440,12 @@ def _mtime_ticks(st: "os.stat_result") -> int:
     return st.st_mtime_ns // 100 + _EPOCH_TICKS
 
 
-def stamp_json(lib: str, tree: str) -> str:
-    st = os.stat(lib)
-    return json.dumps({"tree": tree, "length": st.st_size, "mtimeUtcTicks": _mtime_ticks(st)}, separators=(",", ":"))
-
-
-def stamp_holds(lib: str, tree: str) -> bool:
-    """`lib` exists and its stamp says it was built from `tree` and has not changed since."""
-    if not tree:
-        return False
+def _stamp_agrees(lib: str, tree: str, measured: str) -> bool:
+    """The stamp of `lib` says `tree`, and the size and time of the file `measured`."""
     try:
-        st = os.stat(lib)
-        stamp = json.loads(_read_text_sharing_delete(stamp_path(lib), encoding="utf-8-sig"))
+        st = os.stat(measured)
+        with _open_sharing_delete(stamp_path(lib)) as f:
+            stamp = json.loads(f.read().decode("utf-8-sig"))
         return (
             stamp.get("tree") == tree
             and int(stamp.get("length", -1)) == st.st_size
@@ -465,27 +455,137 @@ def stamp_holds(lib: str, tree: str) -> bool:
         return False
 
 
-def stamp_write(lib: str, tree: Optional[str]) -> None:
-    path = stamp_path(lib)
+def stamp_holds(lib: str, tree: str, copied_to: Optional[str] = None) -> bool:
+    """`lib` exists and its stamp says it was built from `tree` and has not changed since. With `copied_to`,
+    a copy of `lib` (which has its time): the stamp describes what was copied, not what `lib` is by now."""
     if not tree:
-        _remove_file_if_exists(path)
-        return
-    text = stamp_json(lib, tree)
-    directory = os.path.dirname(path) or "."
-    os.makedirs(directory, exist_ok=True)
-    import tempfile
+        return False
+    measured = lib if copied_to is None else copied_to
+    if _stamp_agrees(lib, tree, measured):
+        return True
+    # Library and stamp are two files: this may have read one of them before and the other after a `place`.
+    # Ask once more with nobody in between. Who never placed anything there left no lock to take.
+    if not os.path.isfile(_placing_lock_path(lib)):
+        return False
+    with _placing(lib):
+        return _stamp_agrees(lib, tree, measured)
 
-    fd, tmp = tempfile.mkstemp(prefix=os.path.basename(path) + ".", suffix=".tmp", dir=directory)
+
+def _placing_lock_path(lib: str) -> str:
+    """One lock for all libraries of a crate in a checkout: native/<crate>/prebuilt/.placing.lock, outside the
+    directories whose files get packaged. It stays there; only holding it means anything."""
+    norm = os.path.abspath(lib).replace("\\", "/")
+    at = norm.rfind("/prebuilt/")
+    return (norm[:at] + "/prebuilt" if at >= 0 else os.path.dirname(norm)) + "/.placing.lock"
+
+
+@contextlib.contextmanager
+def _placing(lib: str) -> Iterator[None]:
+    """Whoever changes `lib` or its stamp holds this from the first of the two files to the last. The system
+    wakes the next one, and lets go for a process that is gone."""
+    path = _placing_lock_path(lib)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "a+b") as f:
+        if os.name == "nt":
+            import ctypes
+            import msvcrt
+
+            k32, _ = _win32_kernel32()
+            overlapped = ctypes.create_string_buffer(32)
+            if not k32.LockFileEx(msvcrt.get_osfhandle(f.fileno()), _WIN32_LOCKFILE_EXCLUSIVE, 0, 1, 0, overlapped):
+                raise _win32_error(_win32_last_error())
+        else:
+            import fcntl
+
+            fcntl.flock(f, fcntl.LOCK_EX)
+        yield
+
+
+def _temp_path(directory: str, name: str) -> str:
+    """A name of its own in `directory`, the one the file is renamed from. Two at once with one name wrote into
+    each other. What a killed call left for the same name goes after an hour: no live one takes that long."""
+    import time
+
+    os.makedirs(directory, exist_ok=True)
+    for left in os.listdir(directory):
+        if left.startswith(name + ".") and left.endswith(".tmp"):
+            path = os.path.join(directory, left)
+            try:
+                age = time.time() - os.stat(path).st_ctime
+            except FileNotFoundError:
+                continue  # A live one, renamed into place since the listing.
+            if age > 3600:
+                _drop_temp(path)
+    return os.path.join(directory, f"{name}.{os.urandom(16).hex()}.tmp")
+
+
+def _drop_temp(path: str) -> None:
+    """Deletes what is left of a temp file. Failing that is said, not raised: the caller's own outcome stands."""
     try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+        _remove_file_if_exists(path)
+    except OSError as e:
+        print(f"warning: a temp file stays behind: {path} ({e})", file=sys.stderr)
+
+
+def _stamp_text(measured: str, tree: str) -> str:
+    st = os.stat(measured)
+    return json.dumps({"tree": tree, "length": st.st_size, "mtimeUtcTicks": _mtime_ticks(st)}, separators=(",", ":"))
+
+
+def _put_stamp(lib: str, text: str) -> None:
+    """Under `_placing(lib)`."""
+    path = stamp_path(lib)
+    tmp = _temp_path(os.path.dirname(path) or ".", os.path.basename(path))
+    try:
+        with open(tmp, "x", encoding="utf-8", newline="") as f:
             f.write(text)
         _replace_file_atomic(tmp, path)
     finally:
-        if os.path.exists(tmp):
-            try:
-                os.remove(tmp)
-            except OSError:
-                pass
+        _drop_temp(tmp)
+
+
+def stamp_write(lib: str, tree: Optional[str]) -> None:
+    if not tree and not os.path.exists(stamp_path(lib)):
+        return
+    with _placing(lib):
+        if tree:
+            _put_stamp(lib, _stamp_text(lib, tree))
+        else:
+            _remove_file_if_exists(stamp_path(lib))
+
+
+def place(tree: str, source: str, lib: str, *, source_stamped: bool = True, stamp: bool = True) -> bool:
+    """Puts a copy of `source`, built from `tree`, in place as `lib`, and its stamp with it. False, and nothing
+    changed, when `source` is gone, or `source_stamped` and its stamp does not describe what was copied."""
+    import shutil
+
+    # A temp file goes where the stamp goes: gradle packages every file of prebuilt/android/.
+    os.makedirs(os.path.dirname(lib) or ".", exist_ok=True)
+    tmp = _temp_path(os.path.dirname(stamp_path(lib) if stamp else lib) or ".", os.path.basename(lib))
+    try:
+        src = _open_sharing_delete(source)
+    except FileNotFoundError:
+        return False
+    try:
+        with src, open(tmp, "xb") as out:
+            shutil.copyfileobj(src, out, 1 << 20)
+            st = os.fstat(src.fileno())
+        os.chmod(tmp, stat.S_IMODE(st.st_mode) | stat.S_IWRITE)
+        # The stamp goes by it: every copy of one library has one time, whoever made it.
+        os.utime(tmp, ns=(st.st_atime_ns, st.st_mtime_ns))
+        if source_stamped and not stamp_holds(source, tree, copied_to=tmp):
+            return False
+        if not stamp:
+            _replace_file_atomic(tmp, lib)
+            return True
+        # Of this copy: a build script that puts its own library there meanwhile leaves one that does not match.
+        text = _stamp_text(tmp, tree)
+        with _placing(lib):
+            _replace_file_atomic(tmp, lib)
+            _put_stamp(lib, text)
+        return True
+    finally:
+        _drop_temp(tmp)
 
 
 def _run_locked(args: Sequence[str]) -> int:
@@ -518,9 +618,6 @@ def _run_locked(args: Sequence[str]) -> int:
         return subprocess.call(list(args[1:]))
 
 
-_STAMP_COMMANDS = ("stamp-check", "stamp-json", "stamp-write", "lock")
-
-
 def main(argv: Sequence[str]) -> int:
     # Plain \n on every OS: the shell callers split / compare the output (Git Bash would keep the \r).
     # UTF-8 on every OS too: library paths come back through stamp-check / host-stale, and native_libs.ps1
@@ -541,17 +638,19 @@ def main(argv: Sequence[str]) -> int:
         for lib in holding:
             print(lib)
         return 0 if len(holding) == len(libs) else 1
-    if cmd in _STAMP_COMMANDS:
+    if cmd == "stamp-write":
         if len(args) not in (1, 2):
-            raise RegistryError(f"usage: {cmd} <library> [<tree>]")
-        lib, tree = args[0], (args[1] if len(args) == 2 else None)
-        if cmd == "stamp-write":
-            stamp_write(lib, tree)
-            return 0
-        print(stamp_path(lib))
-        if tree:
-            print(stamp_json(lib, tree))
+            raise RegistryError("usage: stamp-write <library> [<tree>]")
+        stamp_write(args[0], args[1] if len(args) == 2 else None)
         return 0
+    if cmd == "place":
+        store = args[3] if len(args) == 4 else None
+        if len(args) not in (3, 4) or not args[0] or store not in (None, "--from-store", "--to-store"):
+            raise RegistryError("usage: place <tree> <source> <library> [--from-store | --to-store]")
+        placed = place(
+            args[0], args[1], args[2], source_stamped=store != "--from-store", stamp=store != "--to-store"
+        )
+        return 0 if placed else 3
     return _registry_command(cmd, args)
 
 
@@ -566,7 +665,7 @@ def _cli() -> None:
 # Native installers invoke these commands repeatedly, including during concurrent
 # copies. They never need a registry, a Git process or the source scanners.
 # Keep this tool self-contained: sparse checkouts and fixtures copy it alone.
-if __name__ == "__main__" and len(sys.argv) > 1 and sys.argv[1] in _STAMP_COMMANDS:
+if __name__ == "__main__" and len(sys.argv) > 1 and sys.argv[1] in ("stamp-check", "stamp-write", "place", "lock"):
     _cli()
 
 
@@ -575,7 +674,7 @@ import re
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import BinaryIO, Dict, Iterator, List, Optional, Sequence, Tuple
 
 # platforms.<p>.required -- what a missing artifact means. THE definition; every consumer (CMake module,
 # macOS / iOS Xcode phases, Android gradle, bootstrap, native_libs.ps1, dist worker, CI guard) derives

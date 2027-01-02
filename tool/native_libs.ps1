@@ -81,8 +81,6 @@ $root = Split-Path -Parent $PSScriptRoot
 # 登记表读取与源码键的唯一实现（tool/native_crates.py）；缺 Python 时 Resolve-Python3 直接抛错，不静默降级。
 $NativePython = Resolve-Python3
 $NativeCratesPy = Join-Path $PSScriptRoot 'native_crates.py'
-# 只记路径映射，不缓存文件状态。每次复制前后仍由 Python 按当前文件核对树、大小和时间。
-$NativeStampPaths = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
 
 # 跑一次 tool/native_crates.py，返回退出码与 stdout 各行。stderr 原样转给用户（PS 5.1 在
 # ErrorActionPreference=Stop 下会把原生命令的 stderr 变成终止性错误，所以本函数内放宽到 Continue）。
@@ -94,9 +92,9 @@ function Invoke-NativeCrates {
     $global:LASTEXITCODE = 0
     $lines = @()
     $prefix = @($NativePython | Select-Object -Skip 1)
-    # stamp-* commands are stdlib-only; avoid importing the user's site packages
-    # for every source check and every stamp written by a concurrent installer.
-    if ($Arguments[0] -in @('stamp-json', 'stamp-check')) { $prefix += '-S' }
+    # These commands are stdlib-only; avoid importing the user's site packages
+    # for every source check and every library placed by a concurrent installer.
+    if ($Arguments[0] -in @('stamp-check', 'stamp-write', 'place')) { $prefix += '-S' }
     & $NativePython[0] @prefix $NativeCratesPy @Arguments 2>&1 | ForEach-Object {
         if ($_ -is [System.Management.Automation.ErrorRecord]) {
             Write-Host $_.Exception.Message -ForegroundColor Yellow
@@ -191,18 +189,8 @@ function Get-NativeSourceTree {
 # merged_jni_libs 里），所以戳记放到旁边的 prebuilt/android-stamps/<abi>/。
 #
 # 戳记的位置、格式与判定（tree / length / mtimeUtcTicks 都要对上：有人手动重编或别的 worktree 正在覆盖后旧戳记
-# 自动失效）只在 tool/native_crates.py 实现一份（stamp-check / stamp-json / host-stale）：本脚本、tool/native_libs.sh
-# 与跑测试前的核对（fushi/tool/test_flow/host_native_libs.dart 经 -Check）都调它。本脚本只负责把戳记原子地换上去。
-function Get-NativeStampPath {
-    [OutputType([string])]
-    param([string]$Lib)
-
-    if ($NativeStampPaths.ContainsKey($Lib)) { return $NativeStampPaths[$Lib] }
-    $r = Invoke-NativeCrates -Arguments @('stamp-json', $Lib)
-    if ($r.Code -ne 0 -or $r.Lines.Count -lt 1) { throw "tool/native_crates.py stamp-json $Lib 失败（exit $($r.Code)）。" }
-    $NativeStampPaths[$Lib] = $r.Lines[0]
-    return $NativeStampPaths[$Lib]
-}
+# 自动失效）只在 tool/native_crates.py 实现一份（stamp-check / stamp-write / place / host-stale）：本脚本、
+# tool/native_libs.sh 与跑测试前的核对（fushi/tool/test_flow/host_native_libs.dart 经 -Check）都调它。
 
 # $Libs 里戳记对 $Tree 成立的那些（原样返回传入的路径）。一次 Python 调用核对一批。
 function Select-NativeStamped {
@@ -223,68 +211,47 @@ function Test-NativeStamp {
     return (@(Select-NativeStamped -Libs @($Lib) -Tree $Tree)).Count -eq 1
 }
 
+# 编完再算一次键：编的这几分钟里源码动过（切分支、提交、改文件），编出来的就不是 $Tree 的库，不能替它写戳记、更不能
+# 存进整台机器共用的本机仓。还是 $Tree 就原样返回，不是就返回空。
+function Confirm-NativeSourceTree {
+    [OutputType([string])]
+    param([string]$Crate, [string]$Tree, [switch]$WithFeatures)
+
+    if (-not $Tree -or (Get-NativeSourceTree -Crate $Crate -WithFeatures:$WithFeatures) -eq $Tree) { return $Tree }
+    Write-Host "native/$Crate 的源码在编译期间变了：这次编出的库不写戳记、不进本机仓，下次重编。" -ForegroundColor Yellow
+    return ''
+}
+
+# 给就地编出来的 $Lib 写戳记；没有 $Tree（有未提交改动）就删掉旧的。
 function Write-NativeStamp {
     [OutputType([void])]
     param([string]$Lib, [string]$Tree)
 
-    $jsonArgs = @('stamp-json', $Lib)
-    if ($Tree) { $jsonArgs += $Tree }
-    $r = Invoke-NativeCrates -Arguments $jsonArgs
-    if ($r.Code -ne 0 -or $r.Lines.Count -lt 1) { throw "tool/native_crates.py stamp-json $Lib 失败（exit $($r.Code)）。" }
-    $stamp = $r.Lines[0]
-    $dir = Split-Path -Parent $stamp
-    New-Item -ItemType Directory -Force -Path $dir | Out-Null
-    if (-not $Tree) {
-        # POSIX 语义删除（不存在直接返回），并发的另一个调用先删掉或正在共享删除读时都不报错。
-        Remove-NativeFile -Path $stamp
-        return
-    }
-    $json = $r.Lines[1]
-    # 与产物同一套写法（唯一临时名 + 一步改名）：两个并发的备库调用会几乎同时写同一个戳记，直接往固定名字里写时
-    # 后到的拿到共享冲突的 IOException，读的一方也可能读到写了一半的 JSON。
-    $tmp = New-NativeTempPath -Directory $dir -Name (Split-Path -Leaf $stamp)
-    try {
-        [IO.File]::WriteAllText($tmp, $json, (New-Object Text.UTF8Encoding($false)))
-        Move-NativeFileIntoPlace -Temp $tmp -Destination $stamp
-    }
-    finally {
-        if (Test-Path -LiteralPath $tmp) {
-            try { Remove-Item -LiteralPath $tmp -Force -ErrorAction Stop } catch { }
-        }
-    }
+    $stampArgs = @('stamp-write', $Lib)
+    if ($Tree) { $stampArgs += $Tree }
+    $r = Invoke-NativeCrates -Arguments $stampArgs
+    if ($r.Code -ne 0) { throw "tool/native_crates.py stamp-write $Lib 失败（exit $($r.Code)）。" }
 }
 
-# 临时名、共享删除拷贝与原子改名（New-NativeTempPath / Copy-NativeFile / Move-NativeFileIntoPlace / Remove-NativeFile / Test-SameNativePath）
-# 在 tool/native_atomic.ps1：各 crate 的构建脚本落产物也用它。
+# 路径判等、临时名与构建脚本的落位（Test-SameNativePath / New-NativeTempPath / Install-NativeArtifact）。
 . (Join-Path $PSScriptRoot 'native_atomic.ps1')
 
-# 把 $Source 拷成 $Lib：先以共享删除打开 $Source 拷到唯一的临时名，再一步换上去。给了 $SourceTree 时，拷完、换上去
-# 之前再核一次来源的戳记仍是这棵树（Test-NativeStamp）：对不上就丢掉这份拷贝并返回 $false。临时文件放戳记所在的
-# 目录——Android 的 prebuilt/android/ 整个是 gradle 的 jniLibs 源目录，里面不能出现别的文件（见 Get-NativeStampPath）。
-# 判据是数据（来源路径 + 树）而不是调用方传进来的脚本块：脚本块要靠 GetNewClosure 才带得走调用方的局部变量，
-# 而 GetNewClosure 把它绑到一个新的动态模块上，命令查找只走「模块 → 全局」，本脚本被 `& native_libs.ps1` 调用
-# （tool/bootstrap.ps1）时函数都在脚本作用域，闭包里一个也找不到。本脚本不跨函数传脚本块。
-function Copy-NativeFileIntoPlace {
+# 把 $Source（源码键 $Tree 编出的库）拷成 $Lib，连同戳记一起换上去。库和戳记是两个文件：分开换时两个进程交错，会
+# 留下一个的库配另一个的戳记，所以一次 `place` 在同一把锁里换完（tool/native_crates.py）。$Source 是别的 worktree 的
+# 库时，拷到的内容必须与它的戳记对得上（拷的过程中对方可能开始重编），对不上就什么都不换、返回 $false。
+# -Store From / To：本机仓里的库没有戳记，键在路径里。
+function Copy-NativeLibrary {
     [OutputType([bool])]
-    param([string]$Source, [string]$Lib, [string]$SourceTree)
+    param([string]$Source, [string]$Lib, [string]$Tree, [ValidateSet('', 'From', 'To')][string]$Store = '')
 
-    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Lib) | Out-Null
-    $tmp = New-NativeTempPath -Directory (Split-Path -Parent (Get-NativeStampPath -Lib $Lib)) `
-        -Name (Split-Path -Leaf $Lib)
-    try {
-        Copy-NativeFile -Source $Source -Destination $tmp
-        if ($SourceTree -and -not (Test-NativeStamp -Lib $Source -Tree $SourceTree)) { return $false }
-        Move-NativeFileIntoPlace -Temp $tmp -Destination $Lib
-        return $true
-    }
-    finally {
-        if (Test-Path -LiteralPath $tmp) {
-            try { Remove-Item -LiteralPath $tmp -Force -ErrorAction Stop } catch { }
-        }
-    }
+    $placeArgs = @('place', $Tree, $Source, $Lib)
+    if ($Store) { $placeArgs += "--$($Store.ToLowerInvariant())-store" }
+    $r = Invoke-NativeCrates -Arguments $placeArgs
+    if (@(0, 3) -notcontains $r.Code) { throw "tool/native_crates.py place $Source -> $Lib 失败（exit $($r.Code)）。" }
+    return ($r.Code -eq 0)
 }
 
-# 从兄弟 worktree（含主 checkout）找戳记与 $Tree 一致的产物，拷到 $Lib；拷成功返回来源目录。
+# 从兄弟 worktree（含主 checkout）找戳记与 $Tree 一致的产物，连戳记拷到 $Lib；拷成功返回来源目录。
 function Copy-NativeFromSibling {
     [OutputType([string])]
     param([string]$RepoRoot, [string]$Crate, [string]$RelLib, [string]$Lib, [string]$Tree)
@@ -303,9 +270,7 @@ function Copy-NativeFromSibling {
     if ($candidates.Count -eq 0) { return $null }
     # 所有兄弟的戳记一次核对完（一次 Python 调用），再按 worktree 顺序拷第一个能用的。
     foreach ($src in @(Select-NativeStamped -Libs @($candidates.Keys) -Tree $Tree)) {
-        # 先写临时名再改名：并发跑的测试不会读到拷了一半的库。拷完再核一次来源：拷的过程中对方若开始
-        # 重编，大小 / mtime 会变，这份拷贝不能用。
-        if (Copy-NativeFileIntoPlace -Source $src -Lib $Lib -SourceTree $Tree) { return $candidates[$src] }
+        if (Copy-NativeLibrary -Source $src -Lib $Lib -Tree $Tree) { return $candidates[$src] }
     }
     return $null
 }
@@ -512,6 +477,7 @@ function Install-NativeTestCrate {
         # 只要它的副作用：构建脚本往输出流里写的东西不能混进返回值。
         Invoke-NativeCrateBuild -RepoRoot $RepoRoot -GitBash $GitBash -Crate $Crate -ScriptName $scriptName -IdAudit $idAudit |
             ForEach-Object { Write-Host $_ }
+        $tree = Confirm-NativeSourceTree -Crate $Crate -Tree $tree -WithFeatures
         foreach ($rel in $relLibs) {
             $lib = Join-Path $RepoRoot $rel
             if (-not (Test-Path -LiteralPath $lib)) { throw "native/$Crate 构建后缺少产物 $lib" }
@@ -544,7 +510,6 @@ function Restore-NativeLibs {
             Save-NativeToCache -RelLib $rel -Lib $lib -Tree $Tree
             $from += $src
         }
-        Write-NativeStamp -Lib $lib -Tree $Tree
     }
     $where = (@($from | Select-Object -Unique)) -join '、'
     Write-Host "OK native/$Crate 复用 $where 的同源码产物（$($Tree.Substring(0, 10))），未编译。" -ForegroundColor Green
@@ -688,7 +653,7 @@ function Copy-NativeFromCache {
 
     $src = Get-NativeCachePath -RelLib $RelLib -Tree $Tree
     if (-not (Test-Path -LiteralPath $src) -or (Get-Item -LiteralPath $src).Length -le 0) { return $false }
-    Copy-NativeFileIntoPlace -Source $src -Lib $Lib | Out-Null
+    if (-not (Copy-NativeLibrary -Source $src -Lib $Lib -Tree $Tree -Store From)) { return $false }
     # 记一次「用过」：清理按目录的最后写入时间留最近的几棵树。
     (Get-Item -LiteralPath (Split-Path -Parent $src)).LastWriteTimeUtc = [DateTime]::UtcNow
     return $true
@@ -700,18 +665,8 @@ function Save-NativeToCache {
 
     $dst = Get-NativeCachePath -RelLib $RelLib -Tree $Tree
     $treeDir = Split-Path -Parent $dst
-    New-Item -ItemType Directory -Force -Path $treeDir | Out-Null
-    # 先写临时名再改名：别的 worktree 不会拷到写了一半的库。
-    $tmp = New-NativeTempPath -Directory $treeDir -Name (Split-Path -Leaf $dst)
-    try {
-        Copy-NativeFile -Source $Lib -Destination $tmp
-        Move-NativeFileIntoPlace -Temp $tmp -Destination $dst
-    }
-    finally {
-        if (Test-Path -LiteralPath $tmp) {
-            try { Remove-Item -LiteralPath $tmp -Force -ErrorAction Stop } catch { }
-        }
-    }
+    # $Lib 存进去之前若被别的调用换成了另一棵树的，就不存：仓里的库只凭路径里的键认，存错了每个 worktree 都跟着错。
+    if (-not (Copy-NativeLibrary -Source $Lib -Lib $dst -Tree $Tree -Store To)) { return }
     $old = @(Get-ChildItem -LiteralPath (Split-Path -Parent $treeDir) -Directory |
             Sort-Object LastWriteTimeUtc -Descending | Select-Object -Skip $NativeCacheKeepTrees)
     foreach ($d in $old) {
@@ -749,6 +704,7 @@ function Install-NativeAndroidCrate {
         $androidScript = Join-Path (Join-Path $RepoRoot "native/$Crate") 'build_android_so.ps1'
         Invoke-NativeBuildScript -Crate $Crate -IsRust $true -Script $androidScript -Tail "-Abis $($Abis -join ',')" |
             ForEach-Object { Write-Host $_ }
+        $tree = Confirm-NativeSourceTree -Crate $Crate -Tree $tree
         foreach ($rel in $relLibs) {
             $lib = Join-Path $RepoRoot $rel
             if (-not (Test-Path -LiteralPath $lib)) { throw "native/$Crate 构建后缺少产物 $lib" }

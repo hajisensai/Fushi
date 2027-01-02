@@ -24,7 +24,8 @@ What is pinned:
     missing / stale / dirty apart, and the stamp commands keep the format native_libs.ps1 has always
     written; tool/native_libs.sh builds, skips, and copies from a sibling by those stamps (fake build);
   * tool/native_libs.ps1 seeds a library and its stamp through a per-call temp name and one atomic
-    rename (replayed with concurrent processes through the sibling-worktree copy), and works the same
+    rename (replayed with concurrent processes through the sibling-worktree copy), library and stamp as one
+    (`place`, replayed from sources of different times while readers watch), and works the same
     whether it is called with `&` from another script (tool/bootstrap.ps1) or run with -File (gradle,
     the dist worker): the real script is run both ways in a throwaway repo with a sibling worktree.
 """
@@ -1217,11 +1218,12 @@ exit 0
 
 # Seeds the libraries of one worktree from its sibling, from several processes at once, with the functions
 # of tool/native_libs.ps1 (dot-sourced from its AST: the script's main part must not run). Every copy goes
-# through Copy-NativeFromSibling and is stamped with Write-NativeStamp, as Install-NativeTestCrate /
-# Install-NativeAndroidCrate do. Concurrent -Reader processes simultaneously hammer stamp-check and
-# Copy-NativeFile on the destination library + `.source` stamp (reproducing the exact Windows
-# ERROR_SHARING_VIOLATION / BUG-6898 collision if any reader lacks FILE_SHARE_DELETE or if
-# Copy-NativeFromSibling fails to skip itself across a path alias like 8.3 short paths / junctions).
+# through Copy-NativeFromSibling, and in turn from the machine's store, whose copy of the same library has
+# another time: whose stamp ends up beside whose library is what this is about. Concurrent -Reader processes
+# simultaneously hammer stamp-check and Copy-NativeFile on the destination library + `.source` stamp
+# (reproducing the exact Windows ERROR_SHARING_VIOLATION / BUG-6898 collision if any reader lacks
+# FILE_SHARE_DELETE or if Copy-NativeFromSibling fails to skip itself across a path alias like 8.3 short
+# paths / junctions); once a library is there, no reader may see it without its stamp.
 # With -Caller the workers are started through CALL_PS1 too.
 SEED_RACE_PS1 = r"""
 param([string]$Script, [string]$Work, [switch]$Worker, [switch]$Reader, [string]$Caller, [int]$Count = 6, [int]$Rounds = 15)
@@ -1229,8 +1231,8 @@ $ErrorActionPreference = 'Stop'
 $tokens = $null; $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($Script, [ref]$tokens, [ref]$errors)
 if ($errors.Count) { throw "parse errors: $($errors | Out-String)" }
-$wanted = 'Invoke-NativeCrates', 'Get-NativeStampPath', 'Select-NativeStamped', 'Test-NativeStamp', 'Write-NativeStamp',
-    'Copy-NativeFileIntoPlace', 'Copy-NativeFromSibling'
+$wanted = 'Invoke-NativeCrates', 'Select-NativeStamped', 'Test-NativeStamp', 'Write-NativeStamp',
+    'Copy-NativeLibrary', 'Copy-NativeFromSibling'
 $defs = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $false) |
         Where-Object { $wanted -contains $_.Name })
 if ($defs.Count -ne $wanted.Count) { throw "tool/native_libs.ps1 no longer defines: $($wanted -join ', ')" }
@@ -1238,17 +1240,17 @@ if ($defs.Count -ne $wanted.Count) { throw "tool/native_libs.ps1 no longer defin
 # The temp name + share-delete copy + atomic rename + path identity are tool/native_atomic.ps1's,
 # shared with every build_windows_dll.ps1; the script dot-sources it the same way.
 . (Join-Path (Split-Path -Parent $Script) 'native_atomic.ps1')
-# The stamp rule is tool/native_crates.py's (stamp-check / stamp-json); the functions reach it as the script does.
+# The stamp rule is tool/native_crates.py's (stamp-check / stamp-write / place); the functions reach it as the script does.
 . (Join-Path (Split-Path -Parent $Script) 'python3.ps1')
 $NativePython = Resolve-Python3
 $NativeCratesPy = Join-Path (Split-Path -Parent $Script) 'native_crates.py'
-$NativeStampPaths = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
 
 $tree = 'a-source-tree'
 $self = Join-Path $Work 'wt'
 $sibling = Join-Path $Work 'sibling'
 $doneFlag = Join-Path $Work 'done.flag'
 $rels = 'native\x\prebuilt\android\arm64-v8a\lib.so', 'native\x\prebuilt\windows-x64\lib.dll'
+$stored = Join-Path $Work 'store.lib'
 if ($Reader) {
     trap { Add-Content -LiteralPath (Join-Path $Work 'errors.log') -Value "$PID reader: $($_.Exception.Message)"; exit 1 }
     $probe = Join-Path $Work "reader-$PID.tmp"
@@ -1256,8 +1258,10 @@ if ($Reader) {
         while (-not (Test-Path -LiteralPath $doneFlag)) {
             foreach ($rel in $rels) {
                 $lib = Join-Path $self $rel
-                $null = Test-NativeStamp -Lib $lib -Tree $tree
-                if (Test-Path -LiteralPath $lib) {
+                $there = Test-Path -LiteralPath $lib
+                $holds = Test-NativeStamp -Lib $lib -Tree $tree
+                if ($there -and -not $holds) { throw "the stamp of $rel does not fit it" }
+                if ($there) {
                     Copy-NativeFile -Source $lib -Destination $probe
                 }
             }
@@ -1280,13 +1284,10 @@ if ($Worker) {
             if (-not (Test-SameNativePath -PathA $from -PathB $sibling)) {
                 throw "copied from wrong worktree: $from (expected $sibling)"
             }
-            Write-NativeStamp -Lib $lib -Tree $tree
+            if (-not (Copy-NativeLibrary -Source $stored -Lib $lib -Tree $tree -Store From)) {
+                throw "not taken from the store: $rel"
+            }
         }
-    }
-    if ($NativeStampPaths.Count -ne $rels.Count) { throw 'stamp paths must be cached once per destination' }
-    # Warming both paths must not cache the source verdict.
-    if (Test-NativeStamp -Lib (Join-Path $sibling $rels[0]) -Tree 'different-tree') {
-        throw 'cached stamp path leaked a stale verdict'
     }
     exit 0
 }
@@ -1308,6 +1309,8 @@ foreach ($rel in $rels) {
     [IO.File]::WriteAllBytes($src, $bytes)
     Write-NativeStamp -Lib $src -Tree $tree
 }
+[IO.File]::WriteAllBytes($stored, $bytes)
+[IO.File]::SetLastWriteTimeUtc($stored, [DateTime]::UtcNow.AddDays(-3))
 $jni = Join-Path $self $rels[0]
 $desktop = Join-Path $self $rels[1]
 # A sibling whose stamp is for another source tree is not copied, and a copy whose source stopped
@@ -1315,7 +1318,7 @@ $desktop = Join-Path $self $rels[1]
 if (Copy-NativeFromSibling -RepoRoot $self -Crate 'x' -RelLib $rels[0] -Lib $jni -Tree 'another-tree') {
     throw 'copied a library built from another source tree'
 }
-if (Copy-NativeFileIntoPlace -Source (Join-Path $sibling $rels[0]) -Lib $jni -SourceTree 'another-tree') {
+if (Copy-NativeLibrary -Source (Join-Path $sibling $rels[0]) -Lib $jni -Tree 'another-tree') {
     throw 'a copy whose source no longer matches was installed'
 }
 if (Test-Path -LiteralPath $jni) { throw 'destination exists after a rejected copy' }
@@ -1337,8 +1340,8 @@ try {
 }
 finally {
     if (Test-Path -LiteralPath $alias) { [IO.Directory]::Delete($alias, $false) }
-    Remove-NativeFile -Path $jni
-    Remove-NativeFile -Path (Get-NativeStampPath -Lib $jni)
+    Remove-Item -LiteralPath $jni
+    Write-NativeStamp -Lib $jni
 }
 $readers = 1..2 | ForEach-Object {
     $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File')
@@ -1368,7 +1371,7 @@ $want = (Get-FileHash -LiteralPath (Join-Path $sibling $rels[0])).Hash
 
 # Windows contract probe for tool/native_atomic.ps1: verifies share-delete POSIX rename,
 # ERROR_SHARING_VIOLATION diagnostics (step + holder PID), read-only protection, OpenFileById
-# (BUG-6407) hard-link replacement, junction path identity, and POSIX delete.
+# (BUG-6407) hard-link replacement, junction path identity, and that a copy has the source's time.
 ATOMIC_CONTRACT_PS1 = r"""
 param([string]$AtomicScript, [string]$Work)
 $ErrorActionPreference = 'Stop'
@@ -1539,19 +1542,27 @@ finally {
     if (Test-Path -LiteralPath $j1) { [IO.Directory]::Delete($j1, $false) }
 }
 
-# 6. Remove-NativeFile unlinks immediately while a FILE_SHARE_DELETE reader holds the file.
-$t6 = Join-Path $Work 'posix-del.source'
-[IO.File]::WriteAllText($t6, 'bye')
-$h6 = [IO.File]::Open($t6, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
-try {
-    Remove-NativeFile -Path $t6
-    if (Test-Path -LiteralPath $t6) { throw 'Remove-NativeFile left file visible while share-delete handle open' }
+# 6. A copy has the source's modification time (a stamp goes by it), and the installed artifact too.
+$s6 = Join-Path $Work 'old.dll'
+[IO.File]::WriteAllText($s6, 'built long ago')
+$long = [DateTime]::new(2026, 1, 1, 3, 4, 5, [DateTimeKind]::Utc).AddTicks(1234567)
+[IO.File]::SetLastWriteTimeUtc($s6, $long)
+Copy-NativeFile -Source $s6 -Destination (Join-Path $Work 'copied.dll')
+Install-NativeArtifact -Source $s6 -Destination (Join-Path $Work 'installed.dll')
+foreach ($copy in 'copied.dll', 'installed.dll') {
+    $at = [IO.File]::GetLastWriteTimeUtc((Join-Path $Work $copy))
+    if ($at -ne $long) { throw "$copy has the time $($at.ToString('o')), its source $($long.ToString('o'))" }
 }
-finally {
-    $h6.Dispose()
-}
-# Removing an already-absent file is a no-op.
-Remove-NativeFile -Path $t6
+
+# 7. A temp file that cannot be deleted is reported with its path, and the outcome stands.
+$t7 = Join-Path $Work 'stuck.tmp'
+[IO.File]::WriteAllText($t7, 'x')
+$h7 = [IO.File]::Open($t7, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+try { $said = @(Remove-NativeTemp -Path $t7 3>&1) }
+finally { $h7.Dispose() }
+if ($said.Count -ne 1 -or "$($said[0])" -notmatch [regex]::Escape($t7)) { throw "a stuck temp file was not reported: $said" }
+Remove-NativeTemp -Path $t7
+if (Test-Path -LiteralPath $t7) { throw 'Remove-NativeTemp left the file' }
 'ok'
 """
 
@@ -1590,9 +1601,8 @@ class NativeLibsSeedingTest(unittest.TestCase):
         self.assertNotIn("Move-Item", code)
         self.assertEqual(code.count("$PID"), 0)
         self.assertEqual(code.count("[Guid]::NewGuid()"), 1)
-        # The stamp goes the same way: no write straight onto its fixed name.
-        self.assertEqual(code.count("WriteAllText("), 1)
-        self.assertIn("[IO.File]::WriteAllText($tmp,", code)
+        # The stamp is never written here: library and stamp are changed by tool/native_crates.py, as one.
+        self.assertNotIn("WriteAllText(", code)
 
     def test_no_script_block_crosses_a_function(self) -> None:
         # A script block handed to another function needs GetNewClosure() to keep the caller's locals,
@@ -1660,8 +1670,13 @@ class NativeLibsSeedingTest(unittest.TestCase):
         self.assertIn("FileProcessIdsUsingFileInformation", atomic)
         self.assertIn("GetFileInformationByHandle", atomic)
         self.assertIn("Test-SameNativePath", libs)
-        self.assertIn("Copy-NativeFile", libs)
-        self.assertIn("Remove-NativeFile", libs)
+        # No copy and no rename of its own: whoever places a library places its stamp with it.
+        for own in ("Copy-NativeFile", "Move-NativeFileIntoPlace"):
+            self.assertNotIn(own, libs)
+        self.assertIn("'place'", libs)
+        self.assertNotIn("catch { }", atomic)
+        sh = (ROOT / "tool" / "native_libs.sh").read_text(encoding="utf-8")
+        self.assertEqual(re.findall(r"^\s*(?:cp|mv)\s.*$", sh, flags=re.M), [])
 
     def test_atomic_rename_diagnostics_and_share_delete_contract(self) -> None:
         if sys.platform != "win32":
@@ -1810,6 +1825,7 @@ if ($IdAudit) { [IO.File]::WriteAllText((Join-Path $out "id_audit/$crate.dll"), 
 "noise on the output stream"
 [IO.File]::WriteAllText((Join-Path $env:BUILDS "$crate-$PID.txt"), "$from $([DateTime]::UtcNow.Ticks)")
 if ($env:FAIL -eq $crate) { throw "no such luck" }
+if ($env:EDIT -eq $crate) { [IO.File]::WriteAllText((Join-Path $PSScriptRoot 'src/lib.rs'), 'edited meanwhile') }
 """
 
     def setUp(self) -> None:
@@ -1868,6 +1884,15 @@ if ($env:FAIL -eq $crate) { throw "no such luck" }
         self.assertIn("no such luck", out)
         self.assertFalse((self.store / "native/fushi_a").exists())
         self.assertTrue((self.store / "native/fushi_b").exists())
+
+    def test_source_that_changes_while_it_is_built_is_nobodys(self) -> None:
+        out = (one := self.start(self.tmp, EDIT="fushi_b")).communicate(timeout=120)[0].decode("utf-8", "replace")
+        self.assertEqual(one.returncode, 0, out)
+        self.assertTrue((self.store / "native/fushi_a").exists())
+        self.assertFalse((self.store / "native/fushi_b").exists(), out)
+        self.assertFalse((self.tmp / "native/fushi_b/prebuilt/windows-x64/fushi_b.dll.source").exists())
+        self.git("checkout", "--", "native/fushi_b/src/lib.rs")
+        self.assertEqual(self.tool("host-stale", "windows").stdout.decode().split()[1], "prepare")
 
 
 class FsrsVariantsTest(unittest.TestCase):
@@ -2126,11 +2151,17 @@ class HostStaleTest(FixtureTest):
                 return run([sys.executable, "-S", str(script), *args], root, check=False)
 
             self.assertEqual(stamp("stamp-write", str(lib), "tree").returncode, 0)
-            self.assertEqual(stamp("stamp-json", str(lib)).stdout, (str(lib) + ".source\n").encode())
             self.assertEqual(stamp("stamp-check", "tree", str(lib)).stdout, (str(lib) + "\n").encode())
             lib.write_bytes(b"changed size")
             self.assertEqual(stamp("stamp-check", "tree", str(lib)).returncode, 1)
-            for command in ("stamp-json", "stamp-write", "stamp-check"):
+            # What was copied is not what the stamp names: nothing placed, and not the exit code of an error.
+            other = root / "其 他.dll"
+            self.assertEqual(stamp("place", "tree", str(lib), str(other)).returncode, 3)
+            self.assertEqual(stamp("place", "tree", str(root / "gone.dll"), str(other), "--from-store").returncode, 3)
+            self.assertFalse(other.exists())
+            self.assertEqual(stamp("place", "tree", str(lib), str(other), "--from-store").returncode, 0)
+            self.assertEqual(stamp("stamp-check", "tree", str(other)).returncode, 0)
+            for command in ("place", "stamp-write", "stamp-check"):
                 bad = stamp(command)
                 self.assertEqual(bad.returncode, 1)
                 self.assertTrue(bad.stderr.startswith(f"error: usage: {command} ".encode()), bad.stderr)
@@ -2144,32 +2175,27 @@ class HostStaleTest(FixtureTest):
         self.assertEqual(stamp, {"tree": "tree+raw_sql", "length": 10, "mtimeUtcTicks": st.st_mtime_ns // 100 + _EPOCH_TICKS})
         self.assertEqual(self.tool("stamp-check", "tree+raw_sql", str(lib)).stdout.decode().split(), [str(lib)])
         self.assertEqual(self.tool("stamp-check", "other", str(lib), check=False).returncode, 1)
-        printed = self.tool("stamp-json", str(lib), "tree+raw_sql").stdout.decode().splitlines()
-        self.assertEqual(printed, [str(lib) + ".source", json.dumps(stamp, separators=(",", ":"))])
         # Android .so: the stamp lives outside gradle's jniLibs directory.
         jni = "native/x/prebuilt/android/arm64-v8a/libx.so"
+        self.assertEqual(native_crates.stamp_path(jni), "native/x/prebuilt/android-stamps/arm64-v8a/libx.so.source")
+        self.tool("place", "tree", str(lib), jni, "--from-store")
         self.assertEqual(
-            self.tool("stamp-json", jni).stdout.decode().strip(), "native/x/prebuilt/android-stamps/arm64-v8a/libx.so.source"
+            sorted(p.relative_to(self.tmp / "native/x").as_posix() for p in (self.tmp / "native/x").rglob("*") if p.is_file()),
+            ["prebuilt/.placing.lock", "prebuilt/android-stamps/arm64-v8a/libx.so.source", "prebuilt/android/arm64-v8a/libx.so"],
         )
         self.tool("stamp-write", str(lib))
         self.assertFalse(Path(str(lib) + ".source").exists())
 
-    def test_stamp_reads_and_writes_use_win32_share_delete_and_posix_rename(self) -> None:
+    def test_stamp_writes_use_win32_posix_rename(self) -> None:
         # Cross-platform unit test for the Windows kernel32 path in tool/native_crates.py (BUG-6898):
-        # plain CPython open() lacks FILE_SHARE_DELETE and plain os.replace() uses classic MoveFileEx.
+        # plain os.replace() uses classic MoveFileEx. The real calls: test_an_open_reader_blocks_no_rename.
         import ctypes
 
-        # 1. _read_text_sharing_delete passes FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE
-        #    and decodes multi-chunk UTF-8 BOM payloads while closing the handle on both success & error.
-        payload = ("\ufeff" + '{"tree":"abc","length":1,"mtimeUtcTicks":2}').encode("utf-8")
-        chunks = [payload[:13], payload[13:], b""]
         opened = []
         closed = []
 
         class FakeK32:
-            def __init__(self, fail_read: bool = False) -> None:
-                self.fail_read = fail_read
-                self.idx = 0
+            def __init__(self) -> None:
                 self.rename_calls: List[Any] = []
                 self.disp_calls: List[Any] = []
                 self.hardlinks: List[Any] = []
@@ -2182,16 +2208,6 @@ class HostStaleTest(FixtureTest):
             def CreateFileW(self, path, access, share, sec, disp, flags, template):
                 opened.append((path, access, share, disp, flags))
                 return 100 + len(opened)
-
-            def ReadFile(self, handle, buf, size, out_read, overlapped):
-                if self.fail_read:
-                    self.last_error = 5
-                    return 0
-                data = chunks[self.idx]
-                self.idx += 1
-                ctypes.memmove(buf, data, len(data))
-                out_read._obj.value = len(data)
-                return 1
 
             def CloseHandle(self, handle):
                 closed.append(handle)
@@ -2227,23 +2243,7 @@ class HostStaleTest(FixtureTest):
             mock.patch.object(native_crates, "_win32_kernel32", return_value=(k32, -1)),
             mock.patch.object(native_crates, "_win32_last_error", side_effect=lambda: k32.last_error),
         ):
-            text = native_crates._read_text_sharing_delete("C:/wt/a.dll.source")
-            self.assertEqual(json.loads(text), {"tree": "abc", "length": 1, "mtimeUtcTicks": 2})
-            self.assertEqual(opened[-1][1], native_crates._WIN32_GENERIC_READ)
-            self.assertEqual(opened[-1][2], 0x7)
-            self.assertEqual(len(closed), len(opened))
-
-            # Handle still closes when ReadFile fails.
-            k32_err = FakeK32(fail_read=True)
-            with (
-                mock.patch.object(native_crates, "_win32_kernel32", return_value=(k32_err, -1)),
-                mock.patch.object(native_crates, "_win32_last_error", side_effect=lambda: k32_err.last_error),
-            ):
-                with self.assertRaises(OSError):
-                    native_crates._read_text_sharing_delete("C:/wt/a.dll.source")
-            self.assertEqual(len(closed), len(opened))
-
-            # 2. _replace_file_atomic encodes FILE_RENAME_INFO with REPLACE_IF_EXISTS | POSIX_SEMANTICS.
+            # 1. _replace_file_atomic encodes FILE_RENAME_INFO with REPLACE_IF_EXISTS | POSIX_SEMANTICS.
             k32.rename_results = [0]
             native_crates._replace_file_atomic("tmp.source", "dst.source")
             self.assertEqual(opened[-1][1], native_crates._WIN32_DELETE | native_crates._WIN32_SYNCHRONIZE)
@@ -2286,7 +2286,7 @@ class HostStaleTest(FixtureTest):
                 native_crates._replace_file_atomic("tmp.source", "dst.source")
             self.assertEqual(k32.hardlinks, [])
 
-            # 3. _remove_file_if_exists uses FileDispositionInfoEx and falls back on non-NTFS.
+            # 2. _remove_file_if_exists uses FileDispositionInfoEx and falls back on non-NTFS.
             k32.disp_calls.clear()
             k32.disp_result = 0
             native_crates._remove_file_if_exists("dst.source")
@@ -2296,6 +2296,122 @@ class HostStaleTest(FixtureTest):
                 native_crates._remove_file_if_exists("dst.source")
                 rm_fallback.assert_called_once()
             self.assertEqual(len(closed), len(opened))
+
+    def test_an_open_reader_blocks_no_rename(self) -> None:
+        # Plain CPython open() lacks FILE_SHARE_DELETE: a reader of the library or the stamp made the rename fail.
+        target, new = self.tmp / "a.dll.source", self.tmp / "new.tmp"
+        target.write_bytes(b"old")
+        new.write_bytes(b"new")
+        with native_crates._open_sharing_delete(str(target)) as reader:
+            native_crates._replace_file_atomic(str(new), str(target))
+            self.assertEqual(target.read_bytes(), b"new")
+            native_crates._remove_file_if_exists(str(target))
+            self.assertFalse(target.exists())
+            self.assertEqual(reader.read(), b"old")
+        with self.assertRaises(FileNotFoundError):
+            native_crates._open_sharing_delete(str(target))
+
+    def test_library_and_stamp_are_placed_as_one(self) -> None:
+        # Sources of one tree, and of two, with different times and sizes, placed from threads (each open of the lock
+        # is its own, as from processes), another one stamping what it finds, and readers that must never
+        # see a library beside another one's stamp.
+        import threading
+
+        lib = str(self.tmp / "native/x/prebuilt/windows-x64/x.dll")
+        sources = {}
+        for i, tree in enumerate(("one", "one", "two")):
+            source = self.tmp / f"source{i}.dll"
+            source.write_bytes(str(i).encode() * (64 if tree == "one" else 65))
+            os.utime(source, ns=(0, (1_700_000_000 + i * 1000) * 10**9 + 123_456_700))
+            sources[str(source)] = tree
+        self.assertTrue(native_crates.place("one", next(iter(sources)), lib, source_stamped=False))
+        self.assertEqual(os.stat(lib).st_mtime_ns, 1_700_000_000 * 10**9 + 123_456_700)
+        stop = threading.Event()
+        errors: List[BaseException] = []
+
+        def each(body) -> threading.Thread:
+            def run_it() -> None:
+                try:
+                    body()
+                except BaseException as exc:
+                    errors.append(exc)
+
+            return threading.Thread(target=run_it)
+
+        def placer(source: str, tree: str) -> None:
+            for _ in range(60):
+                self.assertTrue(native_crates.place(tree, source, lib, source_stamped=False))
+
+        def reader() -> None:
+            seen = self.tmp / f"seen-{threading.get_ident()}.dll"
+            while not stop.is_set():
+                # A copy taken only when its stamp describes it: the bytes are that tree's.
+                for tree, size in (("one", 64), ("two", 65)):
+                    if native_crates.place(tree, lib, str(seen), stamp=False):
+                        self.assertEqual(seen.stat().st_size, size)
+
+        readers = [each(reader) for _ in range(3)]
+        writers = [each(lambda s=s, t=t: placer(s, t)) for s, t in sources.items()]
+        for t in readers + writers:
+            t.start()
+        for t in writers:
+            t.join()
+        stop.set()
+        for t in readers:
+            t.join()
+        self.assertEqual(errors, [])
+        self.assertTrue(native_crates.stamp_holds(lib, {64: "one", 65: "two"}[os.stat(lib).st_size]))
+
+    def test_a_reader_waits_for_the_stamp_of_a_library_that_is_being_placed(self) -> None:
+        # Between the two renames the new library is beside the old stamp. Asked then, the answer is the one after.
+        import threading
+
+        lib = str(self.tmp / "native/x/prebuilt/windows-x64/x.dll")
+        for i, name in enumerate(("a", "b")):
+            (self.tmp / name).write_bytes(b"same size")
+            os.utime(self.tmp / name, ns=(0, (i + 1) * 10**18))
+        self.assertTrue(native_crates.place("tree", str(self.tmp / "a"), lib, source_stamped=False))
+        between, go_on = threading.Event(), threading.Event()
+        put_stamp = native_crates._put_stamp
+
+        def slowly(*args: str) -> None:
+            between.set()
+            go_on.wait(30)
+            put_stamp(*args)
+
+        answers: List[bool] = []
+        with mock.patch.object(native_crates, "_put_stamp", slowly):
+            placer = threading.Thread(
+                target=native_crates.place, args=("tree", str(self.tmp / "b"), lib), kwargs={"source_stamped": False}
+            )
+            placer.start()
+            self.assertTrue(between.wait(30))
+            self.assertFalse(native_crates._stamp_agrees(lib, "tree", lib))
+            reader = threading.Thread(target=lambda: answers.append(native_crates.stamp_holds(lib, "tree")))
+            reader.start()
+            reader.join(0.5)
+            self.assertEqual(answers, [])
+            go_on.set()
+            placer.join()
+            reader.join()
+        self.assertEqual(answers, [True])
+
+    def test_a_copy_of_something_else_than_the_stamp_names_is_not_placed(self) -> None:
+        # The source is replaced after it was copied: its stamp is right again by then, about another library.
+        source, lib = self.tmp / "s.dll", self.tmp / "d.dll"
+        source.write_bytes(b"of another tree")
+        real = native_crates.stamp_holds
+
+        def replaced_meanwhile(*args: str, **kwargs: str) -> bool:
+            source.write_bytes(b"of the tree")
+            native_crates.stamp_write(str(source), "tree")
+            return real(*args, **kwargs)
+
+        with mock.patch.object(native_crates, "stamp_holds", replaced_meanwhile):
+            self.assertFalse(native_crates.place("tree", str(source), str(lib)))
+        self.assertFalse(lib.exists())
+        self.assertEqual(list(self.tmp.glob("*.tmp")), [])
+        self.assertTrue(native_crates.place("tree", str(source), str(lib)))
 
     def test_stamp_write_and_check_concurrent_workers(self) -> None:
         # Concurrent stamp-write and stamp-check against the exact same `.source` file must never
@@ -2466,6 +2582,17 @@ test -z "$FUSHI_B_FEATURES" && test -z "$FUSHI_B_ID_AUDIT_VARIANT" || exit 9
         self.assertFalse((outputs / "id_audit/libfushi_b.so").exists())
         self.assertFalse(any(stamp.exists() for stamp in stamps))
 
+    def test_source_that_changes_while_it_is_built_is_nobodys(self) -> None:
+        self.write("native/fushi_b/b.sh", self.BUILD_SH + 'echo "// edited meanwhile" > "$here/src/lib.rs"\n')
+        self.commit("edits its source")
+        done = self.sh(self.tmp)
+        self.assertEqual(done.returncode, 0, done.stdout.decode() + done.stderr.decode())
+        self.assertIn(b"changed while it was being built", done.stdout)
+        self.assertTrue((self.store / "native/fushi_a").exists())
+        self.assertFalse((self.store / "native/fushi_b").exists())
+        self.git("checkout", "--", "native/fushi_b/src/lib.rs")
+        self.assertEqual(self.check(self.tmp), "prepare")
+
     def test_build_failure_fails(self) -> None:
         self.write("native/fushi_a/b.sh", "#!/usr/bin/env bash\nexit 7\n")
         self.commit("broken build")
@@ -2523,7 +2650,7 @@ test -z "$FUSHI_B_FEATURES" && test -z "$FUSHI_B_ID_AUDIT_VARIANT" || exit 9
         probe = (
             f'ROOT_DIR="{alias}"; py="{sys.executable}"; '
             'nc() { "$py" "$ROOT_DIR/tool/native_crates.py" "$@"; }; '
-            'eval "$(sed -n \'/^copy_from_sibling()/,/^}/p\' "$ROOT_DIR/tool/native_libs.sh")"; '
+            'eval "$(sed -n -e \'/^placed()/,/^}/p\' -e \'/^copy_from_sibling()/,/^}/p\' "$ROOT_DIR/tool/native_libs.sh")"; '
             f'if copy_from_sibling "{rel}" "other-tree"; then echo SELF_COPIED; exit 1; fi'
         )
         done = run([self.bash, "-c", probe], alias, check=False)
