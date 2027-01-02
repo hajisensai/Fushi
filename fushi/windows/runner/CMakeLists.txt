@@ -236,6 +236,21 @@ add_custom_target(fushi_windows_startup_reveal_policy_gate
 )
 add_dependencies(${BINARY_NAME} fushi_windows_startup_reveal_policy_gate)
 
+# Main message loop (input_first_message_pump.h): hardware input alternates with
+# engine wake-ups instead of starving behind them while frames are produced.
+add_executable(fushi_windows_input_first_message_pump_test
+  "tests/input_first_message_pump_test.cpp"
+)
+apply_standard_settings(fushi_windows_input_first_message_pump_test)
+target_compile_definitions(fushi_windows_input_first_message_pump_test PRIVATE
+  "NOMINMAX")
+add_custom_target(fushi_windows_input_first_message_pump_gate
+  COMMAND "$<TARGET_FILE:fushi_windows_input_first_message_pump_test>"
+  DEPENDS fushi_windows_input_first_message_pump_test
+  VERBATIM
+)
+add_dependencies(${BINARY_NAME} fushi_windows_input_first_message_pump_gate)
+
 # BUG-5484: Smart App Control / WDAC block evidence (code_integrity_report.h) —
 # event XML parsing, the "is this a Fushi file" match, user-profile redaction and
 # the report-once record cursor stay executable on every Windows runner build.
