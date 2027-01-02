@@ -1157,6 +1157,7 @@ class _GlassTextFieldView extends StatefulWidget {
 
 class _GlassTextFieldViewState extends State<_GlassTextFieldView>
     with StateResourceScope<_GlassTextFieldView> {
+  final GlobalKey _inlineFieldKey = GlobalKey();
   TextEditingController? _ownController;
   FocusNode? _ownFocusNode;
 
@@ -1921,28 +1922,115 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView>
 
     if (formRow) {
       final String? rowHelper = rowScope.helper;
-      // 数值字段：右对齐的数字 + 单位 / 尾部钮。宽度要装得下「0 = 不限」这类占位。
-      late final Widget numericField = Row(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          SizedBox(width: desktop ? 120 * macScale : 140, child: buildField()),
-          if (suffix != null) ...<Widget>[
-            SizedBox(width: (desktop ? 6 * macScale : 6)),
-            suffix,
-          ],
-          if (suffixIcon != null) ...<Widget>[
-            SizedBox(width: (desktop ? 4 * macScale : 4)),
-            suffixIcon,
-          ],
-        ],
+      final TextScaler textScaler = MediaQuery.textScalerOf(context);
+      final TextDirection textDirection = Directionality.of(context);
+      final double suffixGap = suffix != null
+          ? (desktop ? 6 * macScale : 6)
+          : 0;
+      final double iconGap = suffixIcon != null
+          ? (desktop ? 4 * macScale : 4)
+          : 0;
+      final TextStyle suffixStyle = style
+          .copyWith(color: apple.secondaryLabel)
+          .merge(decoration.suffixStyle);
+      final double suffixWidth = decoration.suffixText != null
+          ? _measureSingleLineWidth(
+              decoration.suffixText!,
+              suffixStyle,
+              textScaler,
+              textDirection,
+            )
+          : (suffix != null ? (desktop ? 48 * macScale : 56) : 0);
+      // 尾部图标预留不随 focused 跳变：否则点进数值框出现清除/键盘钮时，
+      // 行会在「并排 ↔ 换行」之间突然跳动。
+      final double iconReserve = suffixIcon == null
+          ? 0
+          : (decoration.suffixIconConstraints?.minWidth ??
+                (desktop ? 80 * macScale : 96));
+      final double minDigitsWidth = _measureSingleLineWidth(
+        '0000',
+        style,
+        textScaler,
+        textDirection,
       );
+      final double caretMargin = desktop ? 14 * macScale : 16;
+      final double minInputFloor = desktop ? 44 * macScale : 48;
+      final String numericHint = fieldPlaceholder ?? decoration.hintText ?? '';
+
+      double numericInputWidthFor(String text) {
+        final String sample = text.isNotEmpty ? text : numericHint;
+        final double sampleWidth = _measureSingleLineWidth(
+          sample,
+          style,
+          textScaler,
+          textDirection,
+        );
+        return math.max(
+          minInputFloor,
+          math.max(sampleWidth, minDigitsWidth) + caretMargin,
+        );
+      }
+
+      // 数值字段：按当前文本/占位、字体与系统字号缩放动态算宽；窄屏或大字号下随
+      // 行内可用宽度自动换行，避免数字、单位、清除/键盘钮挤压或触发 RenderFlex 溢出。
+      Widget buildNumericControl(double maxControlWidth, String text) {
+        final double inputWidth = math.min(
+          numericInputWidthFor(text),
+          math.max(0.0, maxControlWidth),
+        );
+        final Widget sizedField = SizedBox(
+          width: inputWidth,
+          // 用稳定的 GlobalKey 保住 EditableTextState：当用户输入更长数字或缩窄窗口
+          // 导致数值行在「并排 Row ↔ 换行 Column / Wrap」之间切换时，不卸载编辑器、不丢焦点。
+          child: KeyedSubtree(key: _inlineFieldKey, child: buildField()),
+        );
+        final Widget? boundedSuffix = suffix == null
+            ? null
+            : ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: math.max(0.0, maxControlWidth),
+                ),
+                child: suffix,
+              );
+        final double singleLineEstimate =
+            inputWidth + suffixWidth + suffixGap + iconReserve + iconGap;
+        if (singleLineEstimate <= maxControlWidth + 0.5) {
+          return Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              sizedField,
+              if (boundedSuffix != null) ...<Widget>[
+                SizedBox(width: suffixGap),
+                boundedSuffix,
+              ],
+              if (suffixIcon != null) ...<Widget>[
+                SizedBox(width: iconGap),
+                suffixIcon,
+              ],
+            ],
+          );
+        }
+        return Wrap(
+          alignment: WrapAlignment.end,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: suffixGap > 0 ? suffixGap : iconGap,
+          runSpacing: 4,
+          children: <Widget>[
+            sizedField,
+            if (boundedSuffix != null) boundedSuffix,
+            if (suffixIcon != null) suffixIcon,
+          ],
+        );
+      }
+
       return _buildFormRow(
         context,
         field: numericFormRow
-            ? numericField
+            ? const SizedBox.shrink()
             : buildField(_FieldShell(prefix: shellPrefix, suffix: shellSuffix)),
         leading: rowScope.leading,
         label: formLabeled ? formLabel : null,
+        labelText: formLabeled ? formLabelText : null,
         labelColor: enabled && hasError ? apple.destructive : apple.label,
         helperOrError:
             helperOrError ??
@@ -1951,6 +2039,18 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView>
         multiline: multiline,
         focused: enabled && focused,
         inlineControl: numericFormRow,
+        inlineControlBuilder: numericFormRow
+            ? (double maxControlWidth, String text) =>
+                  buildNumericControl(maxControlWidth, text)
+            : null,
+        inlineControlNeededWidth: numericFormRow
+            ? (String text) =>
+                  numericInputWidthFor(text) +
+                  suffixWidth +
+                  suffixGap +
+                  iconReserve +
+                  iconGap
+            : null,
       );
     }
 
@@ -2018,9 +2118,27 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView>
     return Opacity(opacity: enabled ? 1 : 0.6, child: content);
   }
 
-  /// 数值行「标题 + 数字」并排所需的最小行内宽；更窄（侧面板、大界面缩放）时数字
-  /// 换到下一行。
+  /// 数值行「标题 + 数字」并排时作为 intrinsic 宽的基准值；实际是否换行由
+  /// [LayoutBuilder] 按当前文本、单位、系统字号缩放与标题最小可读宽动态判定。
   static const double _kInlineControlMinWidth = 340;
+
+  static double _measureSingleLineWidth(
+    String text,
+    TextStyle style,
+    TextScaler textScaler,
+    TextDirection textDirection,
+  ) {
+    if (text.isEmpty) return 0;
+    final TextPainter painter = TextPainter(
+      text: TextSpan(text: text, style: style),
+      textDirection: textDirection,
+      textScaler: textScaler,
+      maxLines: 1,
+    )..layout();
+    final double width = painter.width;
+    painter.dispose();
+    return width;
+  }
 
   /// inset grouped 分组里的一整行（[FushiAppleFormRowScope]）：[CupertinoFormRow]。
   ///
@@ -2036,17 +2154,44 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView>
     required Widget field,
     required Widget? leading,
     required Widget? label,
+    String? labelText,
     required Color labelColor,
     required Widget? helperOrError,
     required Widget? counter,
     required bool multiline,
     required bool focused,
     bool inlineControl = false,
+    Widget Function(double maxControlWidth, String text)? inlineControlBuilder,
+    double Function(String text)? inlineControlNeededWidth,
   }) {
     final FushiAppleMetrics metrics = FushiAppleMetrics.of(context);
     final FushiAppleColors apple = appleColorsOf(context);
     final bool desktop = metrics.desktop;
     final double scale = metrics.scale;
+    final TextScaler textScaler = MediaQuery.textScalerOf(context);
+    final TextDirection textDirection = Directionality.of(context);
+    final TextStyle titleStyle = metrics.titleStyle(context);
+    final double textScaleFactor = (textScaler.scale(14) / 14).clamp(1.0, 2.0);
+    final double labelNaturalWidth = label == null
+        ? 0
+        : (labelText != null
+              ? _measureSingleLineWidth(
+                  labelText,
+                  titleStyle,
+                  textScaler,
+                  textDirection,
+                )
+              : 140 * scale * textScaleFactor);
+    final double minReadableLabelWidth = label == null
+        ? 0
+        : math.min(
+            labelNaturalWidth,
+            (desktop ? 120 * scale : 132) * textScaleFactor,
+          );
+    final double leadingReserve = leading == null
+        ? 0
+        : (desktop ? 28 * scale : 36);
+    final double rowGap = (desktop ? 12 : 16) * scale;
     final Widget? note = helperOrError == null && counter == null
         ? null
         : Row(
@@ -2065,7 +2210,7 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView>
         : ConstrainedBox(
             constraints: BoxConstraints(maxWidth: desktop ? 180 * scale : 150),
             child: DefaultTextStyle.merge(
-              style: metrics.titleStyle(context).copyWith(color: labelColor),
+              style: titleStyle.copyWith(color: labelColor),
               child: label,
             ),
           );
@@ -2116,51 +2261,97 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView>
                 width: _kInlineControlMinWidth * scale,
                 height: metrics.rowMinHeight,
                 answersDryLayout: false,
-                child: LayoutBuilder(
-                  builder: (BuildContext context, BoxConstraints constraints) {
-                    final Widget text = Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: <Widget>[
-                        if (label != null)
-                          DefaultTextStyle.merge(
-                            style: metrics
-                                .titleStyle(context)
-                                .copyWith(color: labelColor),
-                            child: label,
-                          ),
-                        if (note != null) note,
-                      ],
-                    );
-                    // 并排放不下时数字换到标题下一行（靠右），不把标题挤成一字一行。
-                    if (constraints.maxWidth <
-                        _kInlineControlMinWidth * scale) {
-                      return Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: <Widget>[
-                          Row(
-                            children: <Widget>[
-                              if (leading != null) leading,
-                              Expanded(child: text),
-                            ],
-                          ),
-                          Align(
-                            alignment: AlignmentDirectional.centerEnd,
-                            child: field,
-                          ),
-                        ],
-                      );
-                    }
-                    return Row(
-                      children: <Widget>[
-                        if (leading != null) leading,
-                        Expanded(child: text),
-                        SizedBox(width: (desktop ? 12 : 16) * scale),
-                        field,
-                      ],
-                    );
-                  },
+                child: ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: _controller,
+                  builder:
+                      (
+                        BuildContext context,
+                        TextEditingValue value,
+                        Widget? _,
+                      ) => LayoutBuilder(
+                        builder:
+                            (BuildContext context, BoxConstraints constraints) {
+                              final Widget text = Column(
+                                mainAxisSize: MainAxisSize.min,
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: <Widget>[
+                                  if (label != null)
+                                    DefaultTextStyle.merge(
+                                      style: titleStyle.copyWith(
+                                        color: labelColor,
+                                      ),
+                                      child: label,
+                                    ),
+                                  if (note != null) note,
+                                ],
+                              );
+                              final double maxRowWidth = constraints.maxWidth;
+                              final double controlNeeded =
+                                  inlineControlNeededWidth?.call(value.text) ??
+                                  0;
+                              final double inlineThreshold = math.max(
+                                leadingReserve +
+                                    minReadableLabelWidth +
+                                    (label != null ? rowGap : 0) +
+                                    controlNeeded,
+                                label == null
+                                    ? 0
+                                    : leadingReserve +
+                                          minReadableLabelWidth +
+                                          rowGap,
+                              );
+                              // 并排放不下时数字换到标题下一行（靠右），不把标题挤成一字一行，
+                              // 也不让输入与单位被截断或溢出。
+                              if (label != null &&
+                                  maxRowWidth < inlineThreshold) {
+                                final Widget stackedField =
+                                    inlineControlBuilder?.call(
+                                      maxRowWidth,
+                                      value.text,
+                                    ) ??
+                                    field;
+                                return Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: <Widget>[
+                                    Row(
+                                      children: <Widget>[
+                                        if (leading != null) leading,
+                                        Expanded(child: text),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Align(
+                                      alignment: AlignmentDirectional.centerEnd,
+                                      child: stackedField,
+                                    ),
+                                  ],
+                                );
+                              }
+                              final double inlineControlBudget = math.max(
+                                0.0,
+                                maxRowWidth -
+                                    leadingReserve -
+                                    minReadableLabelWidth -
+                                    (label != null ? rowGap : 0),
+                              );
+                              final Widget inlineField =
+                                  inlineControlBuilder?.call(
+                                    inlineControlBudget,
+                                    value.text,
+                                  ) ??
+                                  field;
+                              return Row(
+                                children: <Widget>[
+                                  if (leading != null) leading,
+                                  Expanded(child: text),
+                                  SizedBox(width: rowGap),
+                                  inlineField,
+                                ],
+                              );
+                            },
+                      ),
                 ),
               )
             : field,
