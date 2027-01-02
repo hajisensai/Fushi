@@ -4126,14 +4126,19 @@ html.fushi-touch .header-buttons {
 }
 
 /* 不露出的按钮留在 DOM 里：「⋯」网格点的就是它们，排版也要量它们的宽。锚在右缘，免得把这一行撑宽。 */
-.entry-header:not(.is-active) .head-control,
-.entry-header:not(.is-active) .header-buttons > :not(.mine-button),
+.entry-header:not(.is-active) > .head-back,
 .header-buttons > .is-in-more,
 .header-buttons > .is-parked,
 .header-buttons > .is-unavailable {
     position: absolute;
     top: 0;
     right: 0;
+    visibility: hidden;
+    pointer-events: none;
+}
+
+/* 关闭管的是整个弹窗，只画在正在看的词条上；别的词条给它留着位置，各词条的按钮才上下对齐。 */
+.entry-header:not(.is-active) .head-close {
     visibility: hidden;
     pointer-events: none;
 }
@@ -4241,7 +4246,8 @@ html.fushi-touch .header-buttons {
     user-select: none;
 }
 
-/* 弹窗够宽：整行并进第一行；吸住之后收起。 */
+/* 弹窗够宽：整行并进第一行；吸住之后收起。这里不许改字号、字距、内边距这类影响内容宽的属性：
+   放不放得进第一行是按内容宽判的，里外宽度不同就会在临界宽度上来回翻（BUG-7091）。 */
 .entry-header > .entry-header-meta {
     flex: 0 0 auto;
     flex-wrap: nowrap;
@@ -4261,7 +4267,10 @@ html.fushi-touch .header-buttons {
 }
 
 .entry-header > .entry-header-meta .tag-row,
-.entry-header > .entry-header-meta .pitch-list,
+.entry-header > .entry-header-meta .pitch-list {
+    color: var(--text-color);
+}
+
 .entry-reading {
     font-size: 14px;
     color: var(--text-color);
