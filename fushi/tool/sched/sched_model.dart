@@ -375,6 +375,7 @@ class SchedNode {
     this.foreignSlots = 0,
     this.foreignLanes = const <int>{},
     this.foreignWorktrees = const <SchedWorktree>{},
+    this.lockedWorktrees = const <SchedWorktree>{},
     this.compileThreads,
     this.compileOthers = 0,
     this.busySlots = const <int>{},
@@ -441,6 +442,7 @@ class SchedNode {
     foreignSlots: foreignSlots,
     foreignLanes: foreignLanes,
     foreignWorktrees: foreignWorktrees,
+    lockedWorktrees: lockedWorktrees,
     busySlots: busySlots,
     measuredMb: measuredMb,
     trialOnly: trialOnly,
@@ -646,6 +648,15 @@ class SchedNode {
   /// grant / slot records): no worktree-exclusive run on the same checkout
   /// overlaps across generations.
   final Set<SchedWorktree> foreignWorktrees;
+
+  /// Worktrees whose lock somebody has who has no slot for it: not to be had by
+  /// a run that takes that lock ([SchedJob.locksWorktree]) before it is free.
+  final Set<SchedWorktree> lockedWorktrees;
+
+  /// The worktrees that nobody of this scheduler has and [job] cannot have.
+  Set<SchedWorktree> worktreesTakenFor(SchedJob job) => job.locksWorktree
+      ? <SchedWorktree>{...foreignWorktrees, ...lockedWorktrees}
+      : foreignWorktrees;
 
   /// Remote slots that answered busy (someone else's run holds the slot's
   /// lock) and are not asked again yet. Taken, and for a time nobody here
@@ -1068,6 +1079,7 @@ class SchedJob {
     this.threads = 1,
     this.worktreeExclusive,
     this.localCopies,
+    this.locksWorktree = false,
     this.copyPrepareMs = 0,
     this.flutterVersion,
     this.prepareKey,
@@ -1198,6 +1210,9 @@ class SchedJob {
   /// checkout of its own at the job's snapshot (sched_local_checkouts.dart).
   /// Null: [worktreeExclusive] says it all.
   final SchedWorktree? localCopies;
+
+  /// Its run takes the worktree's lock ([SchedNode.lockedWorktrees]).
+  final bool locksWorktree;
 
   /// How long the next such checkout takes to get ready.
   final int copyPrepareMs;

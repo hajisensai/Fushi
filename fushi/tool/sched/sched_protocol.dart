@@ -913,7 +913,7 @@ const Set<String> kSchedDelegateMessages = <String>{
 /// to so far is only said to, and by, one that knows of it
 /// ([kSchedPartialHandOver]).
 const Map<String, Set<String>> kSchedDelegateOptional = <String, Set<String>>{
-  'submit': <String>{'urgent', 'sinceMs', 'soFar'},
+  'submit': <String>{'urgent', 'locksWorktree', 'sinceMs', 'soFar'},
   'failed': <String>{'left', 'seq', 'soFar'},
   'cancel': <String>{'begun'},
   'remoteDone': <String>{'infra'},
@@ -929,6 +929,12 @@ const int kSchedTimedOutDone = 120;
 /// (`failed` with `retiring` and what is `left`), and the client has the next
 /// one do that. An older one would ask for the whole job again.
 const int kSchedPartialHandOver = kSchedSinceThis;
+
+/// From this generation on a scheduler gives a run no slot while its checkout's
+/// worktree lock is held by somebody it did not start, and takes a local task
+/// back that found it held all the same (`giveBack`). Of an older one the client
+/// keeps the slot and waits with it.
+const int kSchedGiveBackGeneration = kSchedSinceThis;
 
 /// The oldest client generation a daemon serves ([kSchedGeneration] is the
 /// newest). Raise it -- with a new [kSchedGeneration] -- when the daemon
@@ -978,6 +984,7 @@ const Map<String, List<String>> kSchedMessageFields = <String, List<String>>{
     'waitMaxMs',
     'via',
     'urgent',
+    'locksWorktree',
     'compile',
     'threads',
     'parent',
@@ -1007,10 +1014,12 @@ const Map<String, List<String>> kSchedMessageFields = <String, List<String>>{
     'maxRunMs',
     'priority',
     'urgent',
+    'locksWorktree',
     'sinceMs',
     'soFar',
   ],
   'localDone': <String>['id', 'task', 'exitCode', 'ranMs', 'peakMb', 'infra'],
+  'giveBack': <String>['id', 'task', 'noCopies'],
   'more': <String>['id', 'seq', 'units', 'avoid'],
   'cancel': <String>['id', 'begun'],
   'status': <String>['id'],
@@ -1158,6 +1167,7 @@ Map<String, Object?> schedLeaseMessage({
   required Duration? waitMax,
   required String? via,
   String? urgent,
+  bool locksWorktree = false,
   HeavyCompile? compile,
   int? threads,
   String? parent,
@@ -1177,6 +1187,7 @@ Map<String, Object?> schedLeaseMessage({
   'waitMaxMs': waitMax?.inMilliseconds,
   'via': via,
   'urgent': urgent,
+  'locksWorktree': locksWorktree ? true : null,
   'compile': compile?.name,
   'threads': threads,
   'parent': parent,
@@ -1200,6 +1211,7 @@ class SchedLeaseWire {
     required this.waitMax,
     required this.via,
     this.urgent,
+    this.locksWorktree = false,
     this.compile,
     this.threads = 1,
     this.parent,
@@ -1227,6 +1239,11 @@ class SchedLeaseWire {
 
   /// Why it goes first (sched_urgent.dart); null: it does not.
   final String? urgent;
+
+  /// It takes its checkout's worktree lock once it has a slot, and is given
+  /// none while somebody else holds that. An older client does not say: it may
+  /// be the child of who holds it.
+  final bool locksWorktree;
 
   /// How it compiles; null: not at all, or the client does not say
   /// (heavy_budget.dart heavyCompileUnsaid).
@@ -1265,6 +1282,7 @@ class SchedLeaseWire {
     waitMax: _ms(j['waitMaxMs']),
     via: j['via'] as String?,
     urgent: _reason(j['urgent']),
+    locksWorktree: j['locksWorktree'] == true,
     compile: switch (j['compile']) {
       final String name => HeavyCompile.values.asNameMap()[name],
       _ => null,
@@ -1348,6 +1366,7 @@ class SchedSubmitWire {
     required this.maxRun,
     this.priority = SchedPriority.normal,
     this.urgent,
+    this.locksWorktree = false,
     this.since,
     this.soFar,
   });
@@ -1384,6 +1403,9 @@ class SchedSubmitWire {
   /// daemon that does not know it would refuse the request.
   final String? urgent;
 
+  /// As [SchedLeaseWire.locksWorktree].
+  final bool locksWorktree;
+
   /// As [SchedLeaseWire.since].
   final DateTime? since;
 
@@ -1419,6 +1441,7 @@ class SchedSubmitWire {
     'maxRunMs': maxRun?.inMilliseconds,
     'priority': priority == SchedPriority.normal ? null : priority.name,
     'urgent': urgent,
+    'locksWorktree': locksWorktree ? true : null,
     'sinceMs': since?.millisecondsSinceEpoch,
     'soFar': soFar?.toJson(),
   });
@@ -1461,6 +1484,7 @@ class SchedSubmitWire {
     maxRun: _ms(j['maxRunMs']),
     priority: schedPriorityFromWire(j['priority']),
     urgent: _reason(j['urgent']),
+    locksWorktree: j['locksWorktree'] == true,
     since: _at(j['sinceMs']),
     soFar: SchedSoFar.of(j['soFar']),
   );

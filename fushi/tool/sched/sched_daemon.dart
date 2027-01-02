@@ -84,7 +84,12 @@ import '../test_flow/heavy_history.dart'
     show heavyPadMb, heavyTypicalRuns, kHeavyTypicalWindow, readHeavyHistory;
 import '../test_flow/step_processes.dart' show stepProcessesUnavailable;
 import '../test_flow/heavy_job.dart'
-    show heavyBudgetMb, heavySlotCount, processTreesMb, readMemorySnapshot;
+    show
+        heavyBudgetMb,
+        heavySlotCount,
+        heavyWorktreeLockHeld,
+        processTreesMb,
+        readMemorySnapshot;
 import 'sched_accounts.dart';
 import 'sched_claude_accounts.dart' show SchedClaudeAccounts;
 import 'sched_cloud_standing.dart';
@@ -437,13 +442,14 @@ class _Job {
     required this.prepareKey,
     required this.nodes,
     required this.light,
-    required this.worktreeExclusive,
+    required SchedWorktree? worktreeExclusive,
     required this.runKey,
     required this.waitMax,
     required this.maxRun,
     required this.submittedUs,
     required this.via,
-    this.localCopies,
+    SchedWorktree? localCopies,
+    required this.locksWorktree,
     this.copiesTree,
     this.compile,
     this.compileSaid = false,
@@ -455,7 +461,9 @@ class _Job {
     this.urgent,
     this.handsOver = false,
     int? requestedUs,
-  }) : priority = SchedPriority.of(priority, urgent),
+  }) : _exclusive = worktreeExclusive,
+       _copies = localCopies,
+       priority = SchedPriority.of(priority, urgent),
        requestedUs = requestedUs ?? submittedUs,
        pending = units.values.toList(),
        unresolved = units.keys.toSet(),
@@ -523,10 +531,26 @@ class _Job {
   final String? prepareKey;
   final Set<String>? nodes;
   final bool light;
-  final SchedWorktree? worktreeExclusive;
+  SchedWorktree? _exclusive;
+  SchedWorktree? _copies;
+
+  /// Its next batch waits for its worktree and runs in no checkout of its own:
+  /// one gave its slot back because it could not do without it
+  /// ([SchedDaemon._onGiveBack]).
+  bool waitsWorktree = false;
+
+  /// SchedJob.worktreeExclusive.
+  SchedWorktree? get worktreeExclusive =>
+      waitsWorktree ? _exclusive ?? _copies : _exclusive;
+
+  /// SchedLeaseWire.locksWorktree.
+  final bool locksWorktree;
 
   /// SchedJob.localCopies.
-  final SchedWorktree? localCopies;
+  SchedWorktree? get localCopies => waitsWorktree ? null : _copies;
+
+  /// Whichever it is: the worktree that a batch of it here takes the lock of.
+  SchedWorktree? get worktree => _exclusive ?? _copies;
 
   /// The tree those checkouts are of.
   final String? copiesTree;
@@ -563,6 +587,12 @@ class _Job {
 
   /// Its client asks the next scheduler when this one gives it back.
   final bool handsOver;
+
+  /// Its batches all run in its worktree from now on.
+  void dropCopies() {
+    _exclusive ??= _copies;
+    _copies = null;
+  }
 
   /// Nothing of it has begun, nor is anything of it on its way.
   bool get untouched =>
@@ -2386,6 +2416,8 @@ class SchedDaemon {
         _onSubmit(s, SchedSubmitWire.fromJson(m));
       case 'localDone':
         _onLocalDone(s, m);
+      case 'giveBack':
+        _onGiveBack(s, m);
       case 'more':
         _onMore(s, m);
       case 'cancel':
@@ -2663,6 +2695,7 @@ class SchedDaemon {
       nodes: null,
       light: r.light,
       worktreeExclusive: r.worktreeExclusive ? r.worktree : null,
+      locksWorktree: r.locksWorktree,
       runKey: r.runKey,
       waitMax: r.waitMax,
       maxRun: null,
@@ -2853,6 +2886,7 @@ class SchedDaemon {
       nodes: r.nodes,
       light: r.light,
       worktreeExclusive: r.worktreeExclusive ? r.worktree : null,
+      locksWorktree: r.locksWorktree,
       // A test job writes its checkout wherever it runs: one that does not
       // ask for the worktree to itself has checkouts of its own
       // (kSchedLocalCopiesGeneration).
@@ -3274,7 +3308,10 @@ class SchedDaemon {
     s.jobs.add(j.key);
     // With nothing here it was not looked at, and the round this one starts in
     // comes before the next scan.
-    if (j.localAllowed) _lookAtMemory();
+    if (j.localAllowed) {
+      _lookAtMemory();
+      _lookAtLocks();
+    }
     final Duration? waitMax = j.waitMax;
     if (waitMax != null && j.waiting) j.waitTimer = Timer(waitMax, _kick);
     _log(
@@ -3440,6 +3477,31 @@ class SchedDaemon {
     _prepared(j, kSchedLocalNode);
     _resolved(j, t);
     _maybeDone(j);
+    _kick();
+  }
+
+  /// A local task's client found its worktree's lock held: what it was given
+  /// waits for that without a slot ([_locked]).
+  void _onGiveBack(_Session s, Map<String, Object?> m) {
+    final _Job? j = _jobs['${s.id}/${m['id']}'];
+    final _Task? t = _tasks['${m['task']}'];
+    if (j == null || t == null || t.job != j.key || !t.local) {
+      _log('giveBack of unknown task ${m['task']} of ${s.id}/${m['id']}');
+      return;
+    }
+    final bool wanted = !j.ended && !t.killed;
+    _log(
+      '${schedSlotLabel(t.node, t.slot)} ${t.id} given back: '
+      '${j.worktree?.key} is locked',
+    );
+    t.stoppedAs ??= SchedTaskOutcome.cancelled;
+    _finishTask(t, infra: 'its worktree was taken');
+    if (m['noCopies'] == true) j.dropCopies();
+    if (wanted && !_handOverToCopy(j, t)) {
+      j.waitsWorktree = true;
+      _backToPending(j, t.units);
+    }
+    _lookAtLocks();
     _kick();
   }
 
@@ -4082,7 +4144,40 @@ class SchedDaemon {
       for (final _Foreign f in _foreign)
         if (f.worktree != null) f.worktree!,
     },
+    lockedWorktrees: _locked,
   );
+
+  /// The worktrees of waiting work whose lock somebody has who has no slot of
+  /// this scheduler for it: the native library build of a checkout
+  /// (host_native_libs.dart), a tool that does not ask (heavy_job.dart). Like
+  /// one that another scheduler's run has: nothing that needs it gets a slot,
+  /// to wait there for the lock (BUG-7129, a 3 minute test that had one for
+  /// an hour).
+  Set<SchedWorktree> _locked = const <SchedWorktree>{};
+
+  void _lookAtLocks() {
+    final Set<SchedWorktree> ours = <SchedWorktree>{
+      for (final _Task t in _tasks.values) ?t.worktreeExclusive,
+    };
+    final Set<SchedWorktree> now = <SchedWorktree>{
+      for (final SchedWorktree w in <SchedWorktree>{
+        for (final _Job j in _jobs.values)
+          if (!j.ended &&
+              j.localAllowed &&
+              j.locksWorktree &&
+              j.pending.isNotEmpty)
+            ?j.worktree,
+      })
+        if (!ours.contains(w) && heavyWorktreeLockHeld(w.key)) w,
+    };
+    if (now.length == _locked.length && now.containsAll(_locked)) return;
+    _log(
+      'worktrees locked by others: '
+      '${now.isEmpty ? 'none' : now.map((SchedWorktree w) => w.key).join(', ')}',
+    );
+    _locked = now;
+    _kick();
+  }
 
   List<SchedNode> _nodes(int now) {
     return <SchedNode>[
@@ -4499,6 +4594,7 @@ class SchedDaemon {
       light: j.light,
       worktreeExclusive: j.worktreeExclusive,
       localCopies: j.localCopies,
+      locksWorktree: j.locksWorktree,
       copyPrepareMs: _copyPrepareMs(j),
       flutterVersion: j.flutterVersion,
       prepareKey: j.prepareKey,
@@ -4974,6 +5070,7 @@ class SchedDaemon {
     if (p.ahead) _wentAhead.add(t);
     j.tasks.add(t.id);
     j.blockedSinceUs = null;
+    if (local) j.waitsWorktree = false;
     if (!j.started) _begins(j, DateTime.now());
     _log(
       'start ${t.id} ${j.key} on ${schedSlotLabel(t.node, t.slot)} units ${t.units}'
@@ -5045,6 +5142,11 @@ class SchedDaemon {
         );
         return null;
       }
+      _lookAtLocks();
+      if (j.locksWorktree && _locked.contains(j.worktreeExclusive)) {
+        _log('worktree locked by another run for $p; not starting it');
+        return null;
+      }
       if (!_fitsBudget(p)) {
         _log(
           'local budget no longer fits $p (others took memory since the '
@@ -5060,6 +5162,7 @@ class SchedDaemon {
         <SchedWorktree?>[
           for (final _Task t in _tasks.values) t.worktreeExclusive,
           for (final _Foreign f in _foreign) f.worktree,
+          if (j.locksWorktree) ..._locked,
         ],
       );
       if (!compat) {
@@ -5249,6 +5352,7 @@ class SchedDaemon {
     if (_stopped) return;
     _setForeign(_underAdmission(_readForeign));
     _lookAtMemory();
+    _lookAtLocks();
     _scanRemoteClaims();
   }
 

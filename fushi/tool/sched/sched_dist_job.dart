@@ -39,6 +39,7 @@ import '../test_flow/heavy_job.dart'
         heavySlotCount,
         heavyStateDir,
         heavyWorktreeLockSkipReason,
+        kHeavyWorktreeLockBrief,
         readMemorySnapshot,
         withHeavyWorktreeForRun;
 import '../test_flow/flutter_sdk_executables.dart';
@@ -1614,11 +1615,45 @@ class _TestJob {
       _localTasks.remove(g.task);
     }
 
+    /// Gives the slot back while somebody else has the worktree
+    /// ([SchedJobHandle.giveBack]); false: it cannot, and waits with it.
+    bool giveBack({bool noCopies = false}) {
+      if (!_handle.giveBack(g.task, noCopies: noCopies)) return false;
+      log.say(
+        '[local] batch $batch: this worktree is taken; its slot goes to '
+        'others until it is free',
+      );
+      retire();
+      _journalCancelled(batch, g.task, ids, files, start, null);
+      return true;
+    }
+
+    /// [SchedLocalExecutor.prepare], once for the job; null: what it needs the
+    /// worktree for waits, and the slot was given back.
+    Future<({String? cannot})?> prepared() async {
+      for (Duration? most = kHeavyWorktreeLockBrief; ; most = null) {
+        final Future<String?> p = _prepared ??= local
+            .prepare(log.say, lockWaitMax: most)
+            .catchError(
+              (Object e) => '$e',
+              test: (e) => e is! HeavyWaitTimeout,
+            );
+        try {
+          return (cannot: await p);
+        } on HeavyWaitTimeout {
+          if (identical(_prepared, p)) _prepared = null;
+          if (task.cancelled || _over) return (cannot: null);
+          if (giveBack()) return null;
+        }
+      }
+    }
+
     String? cannot;
     try {
       task.enter(SchedLocalPhase.preparing);
-      _prepared ??= local.prepare(log.say).catchError((Object e) => '$e');
-      cannot = await _prepared;
+      final ({String? cannot})? ready = await prepared();
+      if (ready == null) return;
+      cannot = ready.cannot;
       if (cannot == null && !_over) task.enter(SchedLocalPhase.waitingLock);
     } on SchedLocalCancelled {
       // Stopped before it ran: reported as cancelled below.
@@ -1729,32 +1764,42 @@ class _TestJob {
       }
     }
 
+    Future<SchedLocalRun?> tryWorktree(Duration waitMax) async {
+      try {
+        return await inWorktree(waitMax: waitMax);
+      } on HeavyWaitTimeout catch (e) {
+        if (waitMax > Duration.zero) log.say('$e');
+        return null;
+      }
+    }
+
     SchedLocalRun run;
     try {
       final SchedLocalCopies? apart = copies;
-      if (apart == null) {
-        run = await inWorktree();
-      } else {
-        // A checkout that has to be got ready first takes longer than a
-        // short hold of the worktree (a native library check) does.
-        Future<SchedLocalRun?> tryWorktree(Duration waitMax) async {
-          try {
-            return await inWorktree(waitMax: waitMax);
-          } on HeavyWaitTimeout catch (e) {
-            if (waitMax > Duration.zero) log.say('$e');
-            return null;
-          }
-        }
-
-        run =
+      SchedLocalRun? ended;
+      if (apart != null) {
+        ended =
             await tryWorktree(Duration.zero) ??
-            await inCheckout(apart, onlyReady: true) ??
-            await tryWorktree(
-              const Duration(milliseconds: kSchedColdPrepareMs),
-            ) ??
-            await inCheckout(apart, onlyReady: false) ??
-            await inWorktree();
+            await inCheckout(apart, onlyReady: true);
+        if (ended == null && copies != null) {
+          // A checkout that has to be got ready first takes longer than a
+          // short hold of the worktree (a native library check) does.
+          ended =
+              await tryWorktree(
+                const Duration(milliseconds: kSchedColdPrepareMs),
+              ) ??
+              await inCheckout(apart, onlyReady: false);
+        }
       }
+      ended ??= await tryWorktree(kHeavyWorktreeLockBrief);
+      if (ended == null &&
+          !task.cancelled &&
+          !_over &&
+          giveBack(noCopies: copies == null)) {
+        await stderrLog.close();
+        return;
+      }
+      run = ended ?? await inWorktree();
     } on Object catch (e) {
       run = task.cancelled
           ? const SchedLocalRun(
@@ -3003,31 +3048,51 @@ Future<_SingleOutcome> _singleRound(
     log.say('[local] $what: ${spec.label}');
     int code;
     String? infra;
+    bool began = false;
+    Future<int> inWorktree({Duration? waitMax}) => withHeavyWorktreeForRun(
+      schedJobWritesWorktree(spec.kind),
+      spec.repoRoot,
+      spec.label,
+      (Map<String, String> lockEnvironment) {
+        if (task.cancelled) throw SchedLocalCancelled(task.phase);
+        began = true;
+        return runHere(
+          SchedRunLocal(
+            task: g.task,
+            units: g.units,
+            slot: g.slot,
+            childEnvironment: <String, String>{
+              ...g.childEnvironment,
+              ...lockEnvironment,
+            },
+          ),
+          task,
+        );
+      },
+      waitMax: waitMax,
+      // The lock wait ends as soon as the task is stopped.
+      callerGone: () => task.cancelled,
+      log: log.say,
+    );
     try {
       task.enter(SchedLocalPhase.waitingLock);
-      code = await withHeavyWorktreeForRun(
-        schedJobWritesWorktree(spec.kind),
-        spec.repoRoot,
-        spec.label,
-        (Map<String, String> lockEnvironment) {
-          if (task.cancelled) throw SchedLocalCancelled(task.phase);
-          return runHere(
-            SchedRunLocal(
-              task: g.task,
-              units: g.units,
-              slot: g.slot,
-              childEnvironment: <String, String>{
-                ...g.childEnvironment,
-                ...lockEnvironment,
-              },
-            ),
-            task,
+      int? ended;
+      try {
+        ended = await inWorktree(waitMax: kHeavyWorktreeLockBrief);
+      } on HeavyWaitTimeout {
+        // Not of the lock: the command's own.
+        if (began) rethrow;
+        if (!task.cancelled && handle.giveBack(g.task)) {
+          log.say(
+            '[local] $what: this worktree is taken; its slot goes to others '
+            'until it is free',
           );
-        },
-        // The lock wait ends as soon as the task is stopped.
-        callerGone: () => task.cancelled,
-        log: log.say,
-      );
+          task.done();
+          if (identical(localTask, task)) localTask = null;
+          return;
+        }
+      }
+      code = ended ?? await inWorktree();
     } on Object catch (e) {
       if (!task.cancelled) log.err('[local] $what could not run: $e');
       code = kHeavyRedExit;

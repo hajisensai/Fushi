@@ -20,10 +20,12 @@ import 'dart:io';
 import '../test_flow/heavy_job.dart'
     show
         HeavyCallerGone,
+        HeavyWaitTimeout,
         HeavyWorktreeLock,
         heavyRemainingWait,
         holdHeavyWorktreeForRun,
-        kHeavyCallerCheckEvery;
+        kHeavyCallerCheckEvery,
+        kHeavyWorktreeLockBrief;
 import '../test_flow/heavy_budget.dart' show heavyLeaseSkipReason;
 import '../test_flow/step_processes.dart' show stepProcessesUnavailable;
 import 'sched_client.dart';
@@ -212,6 +214,10 @@ class SchedEntry {
   /// hold around a run here. Throws what [lease] throws, and
   /// [HeavyWaitTimeout] when the lock is not had within what is left of
   /// [SchedLeaseRequest.waitMax].
+  ///
+  /// The slot is not held while the lock is waited for: the scheduler gives
+  /// none while it is taken, and who finds it taken all the same gives the slot
+  /// back and asks again, in its old place (BUG-7129).
   Future<SchedHeld> holdHere(
     SchedLeaseRequest request, {
     void Function(SchedQueued update)? onQueue,
@@ -219,26 +225,39 @@ class SchedEntry {
     void Function(String line)? log,
   }) async {
     final Stopwatch sw = Stopwatch()..start();
-    final SchedLease lease = await this.lease(
-      request,
-      onQueue: onQueue,
-      callerGone: callerGone,
-    );
-    try {
-      return SchedHeld._(
-        lease,
-        await holdHeavyWorktreeForRun(
-          request.worktreeExclusive,
-          request.worktreeRoot,
-          request.label,
-          waitMax: heavyRemainingWait(request.waitMax, sw.elapsed),
-          callerGone: callerGone,
-          log: log,
-        ),
+    while (true) {
+      final Duration? left = heavyRemainingWait(request.waitMax, sw.elapsed);
+      final SchedLease lease = await this.lease(
+        request.waiting(left),
+        onQueue: onQueue,
+        callerGone: callerGone,
       );
-    } on Object {
-      await lease.release();
-      rethrow;
+      final bool brief =
+          lease.gatesWorktree &&
+          (left == null || left > kHeavyWorktreeLockBrief);
+      try {
+        return SchedHeld._(
+          lease,
+          await holdHeavyWorktreeForRun(
+            request.worktreeExclusive,
+            request.worktreeRoot,
+            request.label,
+            waitMax: brief
+                ? kHeavyWorktreeLockBrief
+                : heavyRemainingWait(request.waitMax, sw.elapsed),
+            callerGone: callerGone,
+            log: log,
+          ),
+        );
+      } on HeavyWaitTimeout {
+        await lease.release();
+        if (!brief) rethrow;
+        // As old as it is, like one that another scheduler takes over.
+        _client.since = _since;
+      } on Object {
+        await lease.release();
+        rethrow;
+      }
     }
   }
 
@@ -542,6 +561,12 @@ class _HandoverJobHandle implements SchedJobHandle {
       infra: infra,
     );
   }
+
+  @override
+  bool giveBack(String task, {bool noCopies = false}) => switch (_own(task)) {
+    null => false,
+    final String own => _inner?.giveBack(own, noCopies: noCopies) ?? false,
+  };
 
   @override
   void more(List<SchedUnit> units, {Map<int, String> avoid = const {}}) {

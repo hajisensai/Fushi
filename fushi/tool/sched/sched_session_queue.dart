@@ -921,6 +921,10 @@ class SessionJob implements SchedJobHandle {
   @override
   bool localBegan(String task) => _here?.localBegan(task) ?? false;
 
+  @override
+  bool giveBack(String task, {bool noCopies = false}) =>
+      _here?.giveBack(task, noCopies: noCopies) ?? false;
+
   SchedJobHandle _hereWith(
     List<SchedUnit> units, [
     Map<String, Object?> changes = const <String, Object?>{},

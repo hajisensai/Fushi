@@ -522,7 +522,7 @@ Duration? schedEta(
               w.nodes
                   .where((SchedNode n) => n.local)
                   .firstOrNull
-                  ?.foreignWorktrees ??
+                  ?.worktreesTakenFor(jobs[p.job]!) ??
               const <SchedWorktree>{},
         ),
       );
@@ -826,7 +826,7 @@ SchedCloudDemand schedCloudDemand(
             world.nodes
                 .where((SchedNode n) => n.local)
                 .firstOrNull
-                ?.foreignWorktrees ??
+                ?.worktreesTakenFor(j) ??
             const <SchedWorktree>{},
       ),
     );
@@ -2385,7 +2385,7 @@ bool _inCopy(SchedJob job, SchedNode node, List<_Run> runs) {
   final SchedWorktree? w = job.localCopies;
   return w != null &&
       node.local &&
-      (node.foreignWorktrees.contains(w) ||
+      (node.worktreesTakenFor(job).contains(w) ||
           runs.any(
             (_Run r) => r.node == node.name && r.worktreeExclusive == w,
           ));
@@ -2581,7 +2581,7 @@ typedef _Starts = ({_JobState job, bool light});
   }
   final SchedWorktree? wx = job.worktreeExclusive;
   if (node.local && wx != null) {
-    if (node.foreignWorktrees.contains(wx) ||
+    if (node.worktreesTakenFor(job).contains(wx) ||
         runs.any(
           (_Run r) => r.node == node.name && r.worktreeExclusive == wx,
         )) {
@@ -3297,7 +3297,9 @@ class _Round {
       final bool light = o.job.light && lanes > 0;
       if ((had[o] ?? 0) >= most ||
           (!light && slots <= 0) ||
-          (w != null && held.contains(w))) {
+          (w != null &&
+              (held.contains(w) ||
+                  node.worktreesTakenFor(o.job).contains(w)))) {
         return false;
       }
       final int mb = o.job.bookMbOn(node);
@@ -4085,7 +4087,7 @@ class _Round {
                 s.job.localCopies,
                 <SchedWorktree?>[
                   ...runs.map((_Run r) => r.worktreeExclusive),
-                  ...c.node.foreignWorktrees,
+                  ...c.node.worktreesTakenFor(s.job),
                 ],
               )
             : null,
@@ -4357,6 +4359,7 @@ SchedJob _jobWith(
   light: j.light,
   worktreeExclusive: j.worktreeExclusive,
   localCopies: j.localCopies,
+  locksWorktree: j.locksWorktree,
   copyPrepareMs: j.copyPrepareMs,
   flutterVersion: j.flutterVersion,
   prepareKey: j.prepareKey,

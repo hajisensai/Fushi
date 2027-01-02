@@ -176,7 +176,7 @@ void main() {
     // What a daemon of the same number may not know. Each is one more thing
     // that has to be right when it is dropped (the test below).
     expect(kSchedDelegateOptional, <String, Set<String>>{
-      'submit': <String>{'urgent', 'sinceMs', 'soFar'},
+      'submit': <String>{'urgent', 'locksWorktree', 'sinceMs', 'soFar'},
       'failed': <String>{'left', 'seq', 'soFar'},
       'cancel': <String>{'begun'},
       'remoteDone': <String>{'infra'},
@@ -246,6 +246,7 @@ void main() {
       maxRun: Duration(minutes: 30),
       priority: SchedPriority.gate,
       urgent: 'why',
+      locksWorktree: true,
       since: DateTime.fromMillisecondsSinceEpoch(1798720000000),
       soFar: SchedSoFar(
         begun: DateTime.fromMillisecondsSinceEpoch(1798720060000),
