@@ -143,6 +143,12 @@ abstract final class SeekLandingGuess {
         '剧集列表缓存的过期时间',
       ),
       Allowance(
+        'fushi/lib/src/media/video/subtitle/subtitle_check_report.dart',
+        intDistance,
+        1,
+        '字幕核对：前后两半各自测出的时间偏移差多少（离线比对文件，不涉及播放）',
+      ),
+      Allowance(
         'fushi/lib/src/media/video/subtitle/video_subtitle_studio_page.dart',
         elapsedLifetime,
         1,

@@ -3524,11 +3524,9 @@ SettingsSection _videoSubtitleBehaviorSection() => SettingsSection(
       ],
       defaultValue: 'ask',
       selected: (SettingsContext c) =>
-          SubtitleUserChoices.read(c.appModel.prefsRepo).format?.name ?? 'ask',
-      onChanged: (SettingsContext c, String v) => c.appModel.prefsRepo.set(
-        kSubtitleFormatChoicePref,
-        v == 'ask' ? '' : v,
-      ),
+          SubtitleUserChoices.read(c.prefs).format?.name ?? 'ask',
+      onChanged: (SettingsContext c, String v) =>
+          c.prefs.set(kSubtitleFormatChoicePref, v == 'ask' ? '' : v),
     ),
     // 只管外部 AI 与命令行，界面上的按钮照旧。
     SettingsSegmentedItem<String>(
@@ -3554,11 +3552,9 @@ SettingsSection _videoSubtitleBehaviorSection() => SettingsSection(
       ],
       defaultValue: 'ask',
       selected: (SettingsContext c) =>
-          SubtitleUserChoices.read(c.appModel.prefsRepo).missing?.name ?? 'ask',
-      onChanged: (SettingsContext c, String v) => c.appModel.prefsRepo.set(
-        kSubtitleMissingChoicePref,
-        v == 'ask' ? '' : v,
-      ),
+          SubtitleUserChoices.read(c.prefs).missing?.name ?? 'ask',
+      onChanged: (SettingsContext c, String v) =>
+          c.prefs.set(kSubtitleMissingChoicePref, v == 'ask' ? '' : v),
     ),
     // BUG-2728 的自动上传：远端（互联 host）视频上导入 / 重定时的字幕上传到
     // host 并设为该集默认——会改掉所有 peer 看到的默认字幕，所以要能关。

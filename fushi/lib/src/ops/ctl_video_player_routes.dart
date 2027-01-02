@@ -368,7 +368,7 @@ class _VideoPlayerCtl {
     if (!retime) {
       final String uid = control.activeBookUid;
       // 不在库里的（远端 / 流）搜不了：不要求先搜，但仍要用户来定。
-      if (await appModel.database.getVideoBookByBookUid(uid) == null &&
+      if (await CtlLibraryLookup(appModel.database).video(uid) == null &&
           subtitleSearchLedger.finding(uid, language) == null) {
         subtitleSearchLedger.recordSearch(
           uid,

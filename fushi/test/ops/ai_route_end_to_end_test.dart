@@ -36,6 +36,7 @@ import 'package:fushi_engine/media/video/metadata/video_source_scrape_config.dar
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_coordinator.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_language.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_recognizer_factory.dart';
+import 'package:fushi_engine/media/video/subtitle/subtitle_user_choices.dart';
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_backfill.dart';
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_provider.dart';
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_registry.dart';
@@ -423,6 +424,9 @@ final Map<String, _Case> _cases = <String, _Case>{
   'video.subtitle.generate': _Case(
     setUp: (AiRouteE2eEnv env) async {
       await _video(env, 'a', 'K-ON 01');
+      // 「先找现成的字幕、再问用户」在问 AI 之前，这里不测它：当用户说过不用先找。
+      subtitleSearchLedger.skipSearch(<String>['a']);
+      env.onDispose(() => subtitleSearchLedger.undoSkipSearch(<String>['a']));
       final AppVideoSubtitleService service = AppVideoSubtitleService(
         database: env.db,
         settings: PrefsVideoSubtitleSettings(env.prefs),
