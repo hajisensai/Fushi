@@ -9,6 +9,7 @@
 //   --base：服务地址，默认环境变量 LEADERBOARD_URL，再默认 https://rank.fushi.moe。
 
 import { pathToFileURL } from 'node:url';
+import { enableEnvProxy, envFetch } from './env_proxy.mjs';
 
 const DEFAULT_BASE = 'https://rank.fushi.moe';
 
@@ -70,7 +71,7 @@ async function main() {
     process.exit(2);
   }
   const { url, init } = requestOf(args);
-  const res = await fetch(url, {
+  const res = await envFetch()(url, {
     ...init,
     headers: { ...(init.headers || {}), Authorization: `Basic ${Buffer.from(`${user}:${pass}`).toString('base64')}` },
   });
@@ -89,7 +90,10 @@ async function main() {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  main().catch((e) => {
+  Promise.resolve().then(() => {
+    enableEnvProxy();
+    return main();
+  }).catch((e) => {
     console.error(e && e.message ? e.message : e);
     process.exit(1);
   });

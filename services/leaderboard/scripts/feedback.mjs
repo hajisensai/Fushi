@@ -50,6 +50,7 @@ import { randomId } from '../src/util.js';
 import { DEVELOPER_ROLES_SQL } from '../src/roles.js';
 import { LOG_UNTRUSTED_HEADER } from '../src/feedback_guard.js';
 import { parseArgv } from './cli_args.mjs';
+import { wranglerProxyEnv } from './env_proxy.mjs';
 
 const SERVICE_DIR = fileURLToPath(new URL('..', import.meta.url));
 const DATABASE = 'fushi-leaderboard';
@@ -384,6 +385,7 @@ export function wrangler(args, { binary = false } = {}) {
   const bin = wranglerBin();
   const res = spawnSync(process.execPath, [bin, ...args, '--config', join(SERVICE_DIR, 'wrangler.toml')], {
     cwd: SERVICE_DIR,
+    env: wranglerProxyEnv(process.env),
     encoding: binary ? 'buffer' : 'utf8',
     maxBuffer: 64 * 1024 * 1024,
   });

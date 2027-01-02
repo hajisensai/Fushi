@@ -17,6 +17,7 @@
 import { spawnSync } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { enableEnvProxy, envFetch, wranglerProxyEnv } from './env_proxy.mjs';
 
 const DATABASE = 'fushi-leaderboard';
 const CONFIG = fileURLToPath(new URL('../wrangler.toml', import.meta.url));
@@ -71,7 +72,11 @@ export function regressions({ applied, files, message, compareStatus }) {
  * @returns {any}
  */
 function wranglerJson(args) {
-  const res = spawnSync(process.execPath, [WRANGLER, ...args], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
+  const res = spawnSync(process.execPath, [WRANGLER, ...args], {
+    env: wranglerProxyEnv(process.env),
+    encoding: 'utf8',
+    maxBuffer: 16 * 1024 * 1024,
+  });
   if (res.error) throw res.error;
   if (res.status !== 0) throw new Error(`wrangler ${args.slice(0, 2).join(' ')} 失败：${res.stderr.slice(-500)}`);
   const at = res.stdout.search(/^[[{]/m);
@@ -87,7 +92,7 @@ function wranglerJson(args) {
 async function compareCommits(base, head) {
   const { GITHUB_REPOSITORY: repo, GITHUB_TOKEN: token } = process.env;
   if (!repo) throw new Error('缺 GITHUB_REPOSITORY');
-  const res = await fetch(`https://api.github.com/repos/${repo}/compare/${base}...${head}?per_page=1`, {
+  const res = await envFetch()(`https://api.github.com/repos/${repo}/compare/${base}...${head}?per_page=1`, {
     headers: { Accept: 'application/vnd.github+json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
   });
   return res.ok ? (await res.json()).status : null;
@@ -122,6 +127,7 @@ async function main(argv) {
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   try {
+    enableEnvProxy();
     process.exitCode = await main(process.argv);
   } catch (e) {
     console.log(`::error::部署前置核对失败：${e instanceof Error ? e.message : String(e)}`);
