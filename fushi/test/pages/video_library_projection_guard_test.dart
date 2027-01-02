@@ -137,7 +137,7 @@ void main() {
     // 把基线调小，多了少了都红。
     // 按目录指定季号的两处留着整表读：assigned_directory_seasons.dart 在写事务里比对改动
     // 前后的季号，video_metadata_pull_ledger.dart 给同步台账算指纹，都要与写入一致。
-    const int baseline = 54;
+    const int baseline = 53;
     int count = 0;
     for (final SourceFile file in dartSources()) {
       final String path = normalized(file.path);

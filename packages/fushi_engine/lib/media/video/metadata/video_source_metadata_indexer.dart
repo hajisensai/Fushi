@@ -7,7 +7,7 @@ import 'dart:io' show Platform;
 import 'dart:math' show min;
 
 import 'package:drift/drift.dart'
-    show ResultSetImplementation, TableUpdate, TableUpdateQuery, Value;
+    show ResultSetImplementation, TableUpdate, Value;
 import 'package:fushi_engine/foundation/isolating_commit.dart';
 import 'package:fushi_engine/media/collections/shelf_sort.dart'
     show naturalCompare;
@@ -20,6 +20,7 @@ import 'package:fushi_engine/media/video/disc/disc_format.dart'
 import 'package:fushi_engine/media/video/external_video.dart'
     show normalizeVideoPath;
 import 'package:fushi_engine/media/source_library/source_library_row.dart';
+import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/media/video/metadata/assigned_directory_seasons.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_database_store.dart';
 import 'package:fushi_engine/media/video/metadata/video_local_extra_classifier.dart';
@@ -174,27 +175,23 @@ class _SettledVideoIndexScope {
 ///   结果无关）；`rootPath` 与 `videoGroupingMode` 直接同传入的 `source` 核对。
 class _VideoMetadataIndexTracker {
   _VideoMetadataIndexTracker._(this._database) {
-    _database
-        .tableUpdates(
-          TableUpdateQuery.onAllTables(
-            <ResultSetImplementation<dynamic, dynamic>>[
-              _database.videoBooks,
-              _database.mediaCollections,
-              _database.mediaCollectionItems,
-              _database.videoMetadataWorks,
-              _database.videoMetadataSeasons,
-              _database.videoMetadataEpisodes,
-              _database.videoMetadataProviderIdentities,
-              _database.videoMetadataExtras,
-              _database.videoScrapeMeta,
-              _database.collectionScrapeMeta,
-              _database.videoDirectorySeasons,
-              _database.videoEpisodeBindingOverrides,
-              _database.videoSidecarArtifacts,
-            ],
-          ),
-        )
-        .listen((Set<TableUpdate> _) => _dbGeneration++);
+    VideoLibraryProjection.rowsTouched(
+      _database,
+      alsoTables: <ResultSetImplementation<dynamic, dynamic>>[
+        _database.mediaCollections,
+        _database.mediaCollectionItems,
+        _database.videoMetadataWorks,
+        _database.videoMetadataSeasons,
+        _database.videoMetadataEpisodes,
+        _database.videoMetadataProviderIdentities,
+        _database.videoMetadataExtras,
+        _database.videoScrapeMeta,
+        _database.collectionScrapeMeta,
+        _database.videoDirectorySeasons,
+        _database.videoEpisodeBindingOverrides,
+        _database.videoSidecarArtifacts,
+      ],
+    ).listen((Set<TableUpdate> _) => _dbGeneration++);
   }
 
   static final Expando<_VideoMetadataIndexTracker> _byDatabase =
