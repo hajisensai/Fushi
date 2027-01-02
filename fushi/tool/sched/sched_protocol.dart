@@ -807,7 +807,15 @@ const int kSchedProtocol = 1;
 ///
 /// 122: building the desktop mihon sidecar is heavy work of its own
 /// (test_flow/heavy_commands.dart). Message fields unchanged.
-const int kSchedGeneration = 122;
+///
+/// 123: a retiring scheduler stops placing remaining unstarted batches of an
+/// already-started job for clients of [kSchedPartialHandOver] and hands those
+/// remaining units to the successor once in-flight tasks drain (SchedEntry,
+/// SessionQueue); local admission writes its grant record, refreshes live
+/// memory and checks cross-daemon worktree exclusivity atomically under
+/// admission.lock without collapsing distinct foreign grants on one slot.
+/// Message fields unchanged.
+const int kSchedGeneration = 123;
 
 /// What the shared scheduler tells a checkout of an older [generation] that
 /// hands it jobs from a private scheduler: before 117 the tools there take
@@ -915,6 +923,13 @@ const Map<String, Set<String>> kSchedDelegateOptional = <String, Set<String>>{
 /// (`remoteDone` with `infra`): an older one is told it was lost, and its units
 /// go to another machine.
 const int kSchedTimedOutDone = 120;
+
+/// From this client generation on, a retiring daemon stops placing remaining
+/// unstarted units of an already-started job (unless they carry client-side
+/// `avoid` constraints), drains in-flight tasks, and ends with `failed`
+/// (`retiring: true`) so the client hands only the remaining units to the next
+/// scheduler without re-running completed batches.
+const int kSchedPartialHandOver = 123;
 
 /// The oldest client generation a daemon serves ([kSchedGeneration] is the
 /// newest). Raise it -- with a new [kSchedGeneration] -- when the daemon

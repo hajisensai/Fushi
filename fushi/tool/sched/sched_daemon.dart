@@ -591,6 +591,11 @@ class _Job {
   ({int ms, int atUs})? told;
   final Map<String, Set<int>> avoid = <String, Set<int>>{};
 
+  /// Unit IDs carrying client-specified `avoid` constraints from `more()`:
+  /// `submit` has no per-unit `avoid` field, so a retiring daemon finishes
+  /// these itself instead of handing them over without their exclusions.
+  final Set<int> clientAvoid = <int>{};
+
   /// Why, as the job reads it (SchedJob.avoidWhy).
   final Map<String, Map<int, String>> avoidWhy = <String, Map<int, String>>{};
 
@@ -997,6 +1002,7 @@ class SchedSlotHolder {
     required this.cwd,
     this.capMb,
     this.kind,
+    this.worktree,
   });
 
   final int slot;
@@ -1011,6 +1017,9 @@ class SchedSlotHolder {
   /// The [HeavyKind] name of the run; null when an older tool wrote none.
   final String? kind;
 
+  /// Canonical key of the worktree held exclusively, if any.
+  final String? worktree;
+
   /// What this holder counts against the budget.
   int get bookedMb => capMb ?? kUnknownHolderCapMb;
 
@@ -1021,6 +1030,7 @@ class SchedSlotHolder {
     'cwd': cwd,
     if (capMb != null) 'capMb': capMb!,
     if (kind != null) 'kind': kind!,
+    if (worktree != null) 'worktree': worktree!,
   };
 
   static SchedSlotHolder? fromJson(int slot, Object? json) {
@@ -1036,6 +1046,7 @@ class SchedSlotHolder {
       cwd: '${json['cwd'] ?? ''}',
       capMb: json['capMb'] is int ? json['capMb'] as int : null,
       kind: json['kind'] is String ? json['kind'] as String : null,
+      worktree: json['worktree'] is String ? json['worktree'] as String : null,
     );
   }
 }
@@ -1048,11 +1059,12 @@ typedef SchedMemoryProbe = SchedMemory? Function(Set<int> holders);
 const int kSchedMemoryFloorMb = 512;
 
 class _Foreign {
-  const _Foreign(this.slot, this.mb, this.label, this.pid);
+  const _Foreign(this.slot, this.mb, this.label, this.pid, {this.worktree});
   final int slot;
   final int mb;
   final String label;
   final int pid;
+  final SchedWorktree? worktree;
 }
 
 class SchedDaemon {
@@ -1173,7 +1185,7 @@ class SchedDaemon {
   /// compiler of the run that was let in on them, five times.
   int _othersMb = 0;
 
-  void _lookAtMemory() {
+  void _lookAtMemory({bool kick = true}) {
     final int? budget = budgetMb;
     final SchedMemoryProbe? probe = _memoryProbe;
     if (budget == null || probe == null) return;
@@ -1181,7 +1193,8 @@ class SchedDaemon {
     final SchedMemory? m = probe(<int>{
       for (final _Task t in _tasks.values)
         if (t.local) ?_jobs[t.job]?.session.pid,
-      for (final _Foreign f in _foreign) f.pid,
+      for (final _Foreign f in _foreign)
+        if (f.pid > 0) f.pid,
     });
     if (m == null) return;
     // In steps: a few MB more or less are no news.
@@ -1199,7 +1212,7 @@ class SchedDaemon {
             '(${m.freeMb} free, ${m.heldMb} in runs)',
       );
     }
-    if (more) _kick();
+    if (more && kick) _kick();
   }
 
   /// One line of daemon.log for whoever looks for trouble there: `event <kind>
@@ -3453,6 +3466,7 @@ class SchedDaemon {
             !j.given.contains((node, path))) {
           _health?.phantom(node);
         }
+        j.clientAvoid.add(id);
         j.avoidOn(node, <int>[id], 'red or cut short there');
       }
     }
@@ -3855,7 +3869,7 @@ class SchedDaemon {
     if (_compileWaits) _compile.look();
     final SchedWorldExtras extras = _extras();
     final List<SchedPlacement> placements = _anyUnbegun
-        ? place(_world(now), extras: extras)
+        ? place(_world(now, forPlacement: true), extras: extras)
         : const <SchedPlacement>[];
     for (final SchedPlacement p in placements) {
       _start(p, now);
@@ -3925,9 +3939,18 @@ class SchedDaemon {
   /// Whether anything waits for a slot to begin: pending, or booked on one
   /// that is still getting ready.
   bool get _anyUnbegun =>
-      _tasks.values.any((_Task t) => t.preparing && !t.givenUp) ||
+      _tasks.values.any(
+        (_Task t) =>
+            t.preparing &&
+            !t.givenUp &&
+            !(_jobs[t.job] != null && _drainingForHandOver(_jobs[t.job]!)),
+      ) ||
       _jobs.values.any(
-        (_Job j) => !j.ended && !j.doneSent && j.pending.isNotEmpty,
+        (_Job j) =>
+            !j.ended &&
+            !j.doneSent &&
+            j.pending.isNotEmpty &&
+            !_drainingForHandOver(j),
       );
 
   void _expire(int now) {
@@ -4005,13 +4028,14 @@ class SchedDaemon {
       _othersMb,
       (int s, _Foreign f) => s + f.mb,
     ),
-    foreignSlots: <int>{
-      for (final _Foreign f in _foreign)
-        if (f.slot < slots) f.slot,
-    }.length,
+    foreignSlots: _foreign.where((_Foreign f) => f.slot < slots).length,
     foreignLanes: <int>{
       for (final _Foreign f in _foreign)
         if (f.slot >= kLightSlotBase) f.slot,
+    },
+    foreignWorktrees: <SchedWorktree>{
+      for (final _Foreign f in _foreign)
+        if (f.worktree != null) f.worktree!,
     },
   );
 
@@ -4525,7 +4549,7 @@ class SchedDaemon {
     return (why: why, units: units);
   }
 
-  SchedWorld _world(int now) {
+  SchedWorld _world(int now, {bool forPlacement = false}) {
     final List<SchedRunning> running = <SchedRunning>[
       for (final _Task t in _tasks.values)
         SchedRunning(
@@ -4543,7 +4567,12 @@ class SchedDaemon {
           duplicateOf: t.duplicateOf,
           guest: t.kind == SchedJobKind.guest,
           threads: t.local ? _compile.ownOf(t.id) : 0,
-          preparing: t.preparing && t.duplicateOf == null
+          preparing:
+              t.preparing &&
+                  t.duplicateOf == null &&
+                  (!forPlacement ||
+                      _jobs[t.job] == null ||
+                      !_drainingForHandOver(_jobs[t.job]!))
               ? (
                   estMs: t.prepareEstMs,
                   units: _jobs[t.job] == null
@@ -4562,7 +4591,8 @@ class SchedDaemon {
         for (final _Job j in _jobs.values)
           if (!j.ended &&
               !j.doneSent &&
-              (j.pending.isNotEmpty || j.tasks.isNotEmpty))
+              (j.pending.isNotEmpty || j.tasks.isNotEmpty) &&
+              (!forPlacement || !_drainingForHandOver(j)))
             _jobView(j, spare: wary.isEmpty ? null : nodes),
       ],
       running: running,
@@ -4617,7 +4647,10 @@ class SchedDaemon {
     ];
 
     for (final _Job j in _jobs.values.toList()) {
-      if (j.ended || j.doneSent || j.pending.isEmpty) {
+      if (j.ended ||
+          j.doneSent ||
+          j.pending.isEmpty ||
+          _drainingForHandOver(j)) {
         j.stalledSeenUs.clear();
         j.congestedSeenUs.clear();
         continue;
@@ -4719,6 +4752,7 @@ class SchedDaemon {
       _log('policy placed $p for a job that is gone; skipped');
       return;
     }
+    if (_drainingForHandOver(j)) return;
     final bool local = p.node == kSchedLocalNode;
     final _RemoteNode? remote = _remotes[p.node];
     if (!local && remote == null) {
@@ -4766,14 +4800,26 @@ class SchedDaemon {
     }
     int slot = p.slot;
     RandomAccessFile? lock;
+    String? hold;
+    SchedWorktree? holds;
+    final String taskId = 't${++_taskSeq}';
     if (local) {
-      final (int, RandomAccessFile?)? got = _takeLocalSlot(p, j);
+      final ({
+        int slot,
+        RandomAccessFile? lock,
+        String? hold,
+        SchedWorktree? holds,
+      })?
+      got = _takeLocalSlot(p, j, taskId);
       if (got == null) {
         _log('no slot file free for $p (an older tool took one); rescanning');
         _scanForeign();
         return;
       }
-      (slot, lock) = got;
+      slot = got.slot;
+      lock = got.lock;
+      hold = got.hold;
+      holds = got.holds;
     } else if (_tasks.values.any(
       (_Task t) => t.node == p.node && t.slot == p.slot,
     )) {
@@ -4817,16 +4863,9 @@ class SchedDaemon {
         if (h.units.isEmpty) _stopTask(h, SchedTaskOutcome.reclaimed);
       }
     }
-    final SchedWorktree? holds = local
-        ? schedWorktreeHeld(
-            j.worktreeExclusive,
-            j.localCopies,
-            _tasks.values.map((_Task t) => t.worktreeExclusive),
-          )
-        : null;
     final _Task t =
         _Task(
-            id: 't${++_taskSeq}',
+            id: taskId,
             job: j.key,
             node: p.node,
             slot: slot,
@@ -4846,6 +4885,7 @@ class SchedDaemon {
             memKey: j.memKey,
             slotLock: lock,
           )
+          ..grant = hold
           ..trial = trial
           ..prepareEstMs = p.prepareMs
           ..commit = local || j.snapshot!.guest ? null : j.snapshot!.commit;
@@ -4899,7 +4939,6 @@ class SchedDaemon {
       // The next thread that is free is news to who still waits.
       _compileFree = false;
       _tendCompiles();
-      final String? hold = t.grant = _writeGrant(t, j);
       if (j.isLease) {
         _send(j, 'granted', <String, Object?>{
           'slot': slot,
@@ -4924,17 +4963,27 @@ class SchedDaemon {
 
   /// The local slot for [p]: its slot when free, else another free one of
   /// the same lane, taken under admission.lock against what others hold at
-  /// that moment; with the transition layer, the one whose slot-N.lock this
-  /// daemon could take (like the old tool) with slot-N.json written in the
-  /// old format. Null when every slot of the lane is taken or the budget no
-  /// longer fits.
-  (int, RandomAccessFile?)? _takeLocalSlot(SchedPlacement p, _Job j) {
+  /// that moment (foreign grants, live memory, worktree exclusivity) and
+  /// recorded as a grant file (plus slot-N.lock/json with the transition
+  /// layer) before releasing admission.lock. Null when every slot of the
+  /// lane is taken, the worktree is exclusively held elsewhere, or the
+  /// budget no longer fits.
+  ({int slot, RandomAccessFile? lock, String? hold, SchedWorktree? holds})?
+  _takeLocalSlot(SchedPlacement p, _Job j, String taskId) {
     return _underAdmission(() {
       // What others hold now, not up to kSchedForeignScanEvery ago: one may
-      // have taken a slot since the policy looked, and the slot and the
-      // budget are checked again against that (2026-11-30: a stale view
-      // let both admit past the budget).
+      // have taken a slot since the policy looked, and the slot, worktree
+      // exclusivity, live OS memory and budget are checked again against that
+      // before recording this grant atomically under admission.lock.
       _setForeign(_readForeign());
+      _lookAtMemory(kick: false);
+      if (j.worktreeExclusive != null &&
+          _foreign.any((_Foreign f) => f.worktree == j.worktreeExclusive)) {
+        _log(
+          'worktree already held by another scheduler for $p; not starting it',
+        );
+        return null;
+      }
       if (!_fitsBudget(p)) {
         _log(
           'local budget no longer fits $p (others took memory since the '
@@ -4943,7 +4992,26 @@ class SchedDaemon {
         return null;
       }
       final List<int> free = _freeLocalSlots(p);
-      if (!compat) return free.isEmpty ? null : (free.first, null);
+      if (free.isEmpty) return null;
+      final SchedWorktree? holds = schedWorktreeHeld(
+        j.worktreeExclusive,
+        j.localCopies,
+        <SchedWorktree?>[
+          for (final _Task t in _tasks.values) t.worktreeExclusive,
+          for (final _Foreign f in _foreign) f.worktree,
+        ],
+      );
+      if (!compat) {
+        final int slot = free.first;
+        final String? hold = _writeGrant(
+          taskId,
+          slot,
+          p.memMb,
+          j,
+          worktree: holds?.key,
+        );
+        return (slot: slot, lock: null, hold: hold, holds: holds);
+      }
       for (final int i in free) {
         final File f = File('${heavyDir.path}/slot-$i.lock');
         final String key = schedLockKey(f);
@@ -4963,13 +5031,21 @@ class SchedDaemon {
                 cwd: j.cwd,
                 capMb: p.memMb,
                 kind: _holderKind(j.kind),
+                worktree: holds?.key,
               ).toJson(),
             ),
           );
         } on FileSystemException catch (e) {
           _log('slot-$i.json: $e');
         }
-        return (i, lock);
+        final String? hold = _writeGrant(
+          taskId,
+          i,
+          p.memMb,
+          j,
+          worktree: holds?.key,
+        );
+        return (slot: i, lock: lock, hold: hold, holds: holds);
       }
       return null;
     });
@@ -5006,25 +5082,33 @@ class SchedDaemon {
   /// This daemon in the names of its files.
   late final String _issuer = '${pid}x${token.substring(0, 8)}';
 
-  /// Writes local task [t]'s grant record and returns the lock file its
-  /// holder takes ([SchedGrantHold]); null when it cannot be written (the
-  /// grant then has no record beyond this daemon, as before generation 8).
-  String? _writeGrant(_Task t, _Job j) {
-    final File lock = File('${heavyDir.path}/$_grantTag${t.id}.lock').absolute;
+  /// Writes local task [taskId]'s grant record under admission.lock and
+  /// returns the lock file its holder takes ([SchedGrantHold]); null when it
+  /// cannot be written (the grant then has no record beyond this daemon, as
+  /// before generation 8).
+  String? _writeGrant(
+    String taskId,
+    int slot,
+    int memMb,
+    _Job j, {
+    String? worktree,
+  }) {
+    final File lock = File('${heavyDir.path}/$_grantTag$taskId.lock').absolute;
     try {
       heavyDir.createSync(recursive: true);
       schedGrantJson(lock).writeAsStringSync(
         jsonEncode(<String, Object>{
           ...SchedSlotHolder(
-            slot: t.slot,
+            slot: slot,
             pid: j.session.pid,
             startedAtMs: DateTime.now().millisecondsSinceEpoch,
             label: '$kSchedSlotLabelPrefix${j.label}',
             cwd: j.cwd,
-            capMb: t.memMb,
+            capMb: memMb,
             kind: _holderKind(j.kind),
+            worktree: worktree,
           ).toJson(),
-          'slot': t.slot,
+          'slot': slot,
         }),
       );
       // There from now on, not once its holder has it: the other schedulers
@@ -5133,7 +5217,14 @@ class SchedDaemon {
 
   void _setForeign(List<_Foreign> found) {
     String sig(List<_Foreign> l) =>
-        (l.map((_Foreign f) => '${f.slot}:${f.mb}').toList()..sort()).join(',');
+        (l
+                .map(
+                  (_Foreign f) =>
+                      '${f.slot}:${f.mb}:${f.pid}:${f.worktree?.key ?? ''}',
+                )
+                .toList()
+              ..sort())
+            .join(',');
     if (sig(found) != sig(_foreign)) {
       _log(
         'foreign slot holders: '
@@ -5175,21 +5266,16 @@ class SchedDaemon {
     }
   }
 
-  /// What anyone but this daemon holds here, one entry per slot (a
-  /// retiring daemon's grant shows as its slot file and its holder's grant
-  /// file); the caller holds admission.lock ([_underAdmission]).
+  /// What anyone but this daemon holds here: every active `grant-*.lock` is
+  /// counted on its own (never collapsed by slot index), and a compat
+  /// `slot-N.lock` written by a scheduler is skipped only when a matching
+  /// grant already covers that slot; the caller holds admission.lock
+  /// ([_underAdmission]).
   List<_Foreign> _readForeign() {
     final RegExp slotFile = RegExp(r'^slot-(\d+)\.lock$');
-    final Map<int, _Foreign> bySlot = <int, _Foreign>{};
-    final List<_Foreign> unslotted = <_Foreign>[];
-    void add(_Foreign f) {
-      if (f.slot < 0) {
-        unslotted.add(f);
-        return;
-      }
-      final _Foreign? had = bySlot[f.slot];
-      if (had == null || had.mb < f.mb) bySlot[f.slot] = f;
-    }
+    final List<_Foreign> grants = <_Foreign>[];
+    final Set<int> grantSlots = <int>{};
+    final List<_Foreign> slotHolders = <_Foreign>[];
 
     final List<FileSystemEntity> entries;
     try {
@@ -5221,30 +5307,9 @@ class SchedDaemon {
         }
       }
     }
+    // Pass 1: every active grant file is a distinct local authorization.
     for (final FileSystemEntity e in entries) {
       final String name = e.path.replaceAll(r'\', '/').split('/').last;
-      final File f = File(e.path);
-      final RegExpMatch? m = slotFile.firstMatch(name);
-      if (m != null) {
-        if (!compat || !_heldByAnother(f)) continue;
-        final int slot = int.parse(m.group(1)!);
-        final SchedSlotHolder? h = _readHolder(
-          File('${heavyDir.path}/slot-$slot.json'),
-          slot,
-        );
-        add(
-          _Foreign(
-            slot,
-            h?.bookedMb ?? kUnknownHolderCapMb,
-            h?.label ?? '?',
-            h?.pid ?? 0,
-          ),
-        );
-        if (!(h?.label.startsWith(kSchedSlotLabelPrefix) ?? false)) {
-          _notePreSchedulerHolder(slot, h);
-        }
-        continue;
-      }
       if (!name.startsWith(kSchedGrantFilePrefix) || !name.endsWith('.lock')) {
         continue;
       }
@@ -5254,6 +5319,7 @@ class SchedDaemon {
           )) {
         continue; // Counted as this daemon's own task.
       }
+      final File f = File(e.path);
       final bool onItsWay = aliveIssuers.any(name.startsWith);
       if (!onItsWay && !_heldByAnother(f)) {
         // Nobody holds it and its issuer is gone or done with it (this
@@ -5271,16 +5337,52 @@ class SchedDaemon {
         continue;
       }
       final SchedSlotHolder? h = _readHolder(schedGrantJson(f), null);
-      add(
+      final int slot = h?.slot ?? -1;
+      if (slot >= 0) grantSlots.add(slot);
+      grants.add(
         _Foreign(
-          h?.slot ?? -1,
+          slot,
           h?.bookedMb ?? kUnknownHolderCapMb,
           h?.label ?? '?',
           h?.pid ?? 0,
+          worktree: h?.worktree == null
+              ? null
+              : SchedWorktree.fromKey(h!.worktree!),
         ),
       );
     }
-    return <_Foreign>[...bySlot.values, ...unslotted];
+    // Pass 2: transition-layer slot-N.lock files. Skip a scheduler's compat
+    // lock when its grant file already accounted for that slot.
+    if (compat) {
+      for (final FileSystemEntity e in entries) {
+        final String name = e.path.replaceAll(r'\', '/').split('/').last;
+        final RegExpMatch? m = slotFile.firstMatch(name);
+        if (m == null) continue;
+        final File f = File(e.path);
+        if (!_heldByAnother(f)) continue;
+        final int slot = int.parse(m.group(1)!);
+        final SchedSlotHolder? h = _readHolder(
+          File('${heavyDir.path}/slot-$slot.json'),
+          slot,
+        );
+        final bool fromSched =
+            h?.label.startsWith(kSchedSlotLabelPrefix) ?? false;
+        if (fromSched && grantSlots.contains(slot)) continue;
+        slotHolders.add(
+          _Foreign(
+            slot,
+            h?.bookedMb ?? kUnknownHolderCapMb,
+            h?.label ?? '?',
+            h?.pid ?? 0,
+            worktree: h?.worktree == null
+                ? null
+                : SchedWorktree.fromKey(h!.worktree!),
+          ),
+        );
+        if (!fromSched) _notePreSchedulerHolder(slot, h);
+      }
+    }
+    return <_Foreign>[...grants, ...slotHolders];
   }
 
   /// Whether someone other than this daemon holds lock file [f] now;
@@ -5902,7 +6004,12 @@ class SchedDaemon {
   /// (sched_policy.dart schedUnitsWhenReady). The rest of what it had booked
   /// is pending again.
   void _chooseUnits(_Task t, _Job j) {
-    if (t.trial || t.duplicateOf != null || j.ended) return;
+    if (t.trial ||
+        t.duplicateOf != null ||
+        j.ended ||
+        _drainingForHandOver(j)) {
+      return;
+    }
     // A copy: the world's running tasks may name [t]'s own list.
     final List<int> run = List<int>.of(
       unitsWhenReady(_world(_nowUs), t.id, extras: _extras()),
@@ -7180,20 +7287,43 @@ class SchedDaemon {
     _kick();
   }
 
-  /// Gives back what nothing of has begun: the next scheduler has it wait with
-  /// everything else, in its place. Two queues for the same machines know
-  /// nothing of each other, and the one of 2026-12-31 went on for 40 minutes,
-  /// once with 17 suites on a machine that five younger ones waited for. The
-  /// steps of what runs here stay (kSchedCompilePurpose), and so does what an
-  /// older client asked for: it would not ask again, or once only.
+  /// Whether [j] supports handing its remaining unstarted units to the next
+  /// scheduler once in-flight tasks drain (generation [kSchedPartialHandOver]+).
+  bool _handsOverRemaining(_Job j) =>
+      !j.ended &&
+      !j.doneSent &&
+      !j.isLease &&
+      !j.step &&
+      j.handsOver &&
+      j.session.generation >= kSchedPartialHandOver &&
+      !j.pending.any((SchedUnit u) => j.clientAvoid.contains(u.id));
+
+  /// Retiring and holding [j]'s remaining unstarted units back from new
+  /// placements until its in-flight tasks drain so they go to the next
+  /// scheduler.
+  bool _drainingForHandOver(_Job j) =>
+      _retiring && _handsOverRemaining(j) && j.pending.isNotEmpty;
+
+  /// Gives back what nothing of has begun, and -- for clients of generation
+  /// [kSchedPartialHandOver]+ -- any job whose in-flight tasks have drained
+  /// with remaining unstarted units still pending: the next scheduler runs
+  /// them with everything else, in their place. The steps of what runs here
+  /// stay (kSchedCompilePurpose), and so does what an older client asked for
+  /// once started.
   void _handOver() {
     final List<_Job> give = <_Job>[
       for (final _Job j in _jobs.values)
-        if (j.handsOver && !j.step && j.untouched) j,
+        if (j.handsOver &&
+            !j.step &&
+            !j.ended &&
+            !j.doneSent &&
+            j.tasks.isEmpty &&
+            (j.untouched || (_handsOverRemaining(j) && j.pending.isNotEmpty)))
+          j,
     ];
     if (give.isEmpty) return;
     _log(
-      'handing over ${give.length} request(s) that nothing of has begun: '
+      'handing over ${give.length} request(s) to the next scheduler: '
       '${give.map((_Job j) => j.key).join(', ')}',
     );
     for (final _Job j in give) {
