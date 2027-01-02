@@ -1,18 +1,24 @@
 #!/usr/bin/env bash
-# Cancel the still-queued / running CI of closed PRs, then delete the Actions caches
-# scoped to their merge refs. Two callers:
-#   * .github/workflows/cache-cleanup.yml     -- `pull_request: closed`, same-repo PRs
-#   * .github/workflows/supersede-develop-releases.yml -- push to develop: everything whose PR is
-#                                                no longer open, fork PRs included
+# Cancel the still-queued / running CI of closed PRs and superseded develop pushes, then
+# delete the Actions caches scoped to closed PRs' merge refs. Two callers:
+#   * .github/workflows/cache-cleanup.yml              -- `pull_request: closed`, same-repo PRs
+#   * .github/workflows/supersede-develop-releases.yml -- push to develop, `workflow_run` after
+#                                                         cache-cleanup completes for a closed fork PR,
+#                                                         and schedule (catches conflicted closed PRs):
+#                                                         everything whose PR is no longer open (fork
+#                                                         PRs included) plus superseded non-release
+#                                                         develop push runs
 #
 # Most runs of a closed PR are gone before this starts: the PR workflows listen to
 # `closed` themselves and GitHub cancels by concurrency group, without a runner
 # (docs/agent/ci.md). This takes what that cannot: jobs that ignore a plain cancel, PRs
-# closed while they conflict with their base (GitHub sends no event), and the caches.
+# closed while they conflict with their base (GitHub sends no event), fork PRs closed
+# without merging, superseded develop runs, and the caches.
 #
 # Why not `pull_request_target` for fork PRs (their `pull_request` token is read-only):
-# GitHub blocks it for public repositories by default. A push to develop runs develop's
-# own workflow file with a writable token, and merging a PR IS a push to develop.
+# GitHub blocks it for public repositories by default. `push` to develop, `workflow_run`
+# and `schedule` all run develop's own workflow file with a writable token without ever
+# checking out fork code.
 #
 # Modes (env):
 #   single PR  : REPO, PR_NUMBER, HEAD_REPO, HEAD_BRANCH
@@ -68,11 +74,12 @@ cancel_runs() {
     sleep 10
     still=""
     for id in $pending; do
-      [ "$(gh api "repos/$REPO/actions/runs/$id" --jq .status)" = "completed" ] || still="$still $id"
+      [ "$(gh api "repos/$REPO/actions/runs/$id" --jq .status 2>/dev/null || true)" = "completed" ] || still="$still $id"
     done
     pending="$still"
   done
   for id in $pending; do
+    [ "$(gh api "repos/$REPO/actions/runs/$id" --jq .status 2>/dev/null || true)" = "completed" ] && continue
     gh api -X POST "repos/$REPO/actions/runs/$id/force-cancel" >/dev/null 2>&1 \
       && echo "Force-cancelled run $id (ignored the plain cancel for ${force_after}s)" \
       || echo "::warning title=Force-cancel failed::run $id"

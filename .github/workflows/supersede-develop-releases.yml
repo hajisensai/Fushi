@@ -14,15 +14,18 @@
 # 普通 cancel 停不下 always() job 的，等 90 秒后 force-cancel。原理、数值与推导见
 # tool/cancel_superseded_runs.sh。守卫：fushi/test/build/release_workflow_supersede_guard_test.dart。
 #
-# 同一个 job 再收「PR 已经关了」的残留（原 merged-pr-cleanup.yml，2026-12-31 并进来，不再各占一台）：
-# 取消没人要的 run（判据在 tool/ci_queue.mjs，主人电脑上每 10 分钟也按它撤一遍），删掉已关 PR ref 下的缓存。
+# 同一个 job 再收「PR 已经关了」与「develop 非发版旧运行」的残留（原 merged-pr-cleanup.yml，
+# 2026-12-31 并进来，不再各占一台）：取消没人要的 run（判据在 tool/ci_queue.mjs，主人电脑上每 10 分钟
+# 也按它撤一遍，绝不碰最新提交与发版 workflow），删掉已关 PR ref 下的缓存。
 # * 主力不是这里：各 PR workflow 自己监听 closed，GitHub 建 run 时就按并发组撤掉旧的，不用等机器
 #   （docs/agent/ci.md「过期 run」）。这里兜它撤不到的：忽略普通 cancel 的 always() job、有冲突时
-#   关掉的 PR（GitHub 不发事件）、fork PR 的缓存。
+#   关掉的 PR（GitHub 不发事件）、fork PR 未合并关闭与缓存、develop 被新提交取代的旧运行。
 # * 按现状扫（不是「这次 push 合了谁」），所以排队的那次被取代也不漏：最新一次扫的是全部。
-# * 为什么挂在 push 上（2026-09-30）：fork PR 的 `pull_request` token 只读，取消 / 删缓存全是 403；
-#   `pull_request_target` GitHub 对公开仓库默认拦。合并就是一次 push，跑 develop 自己的定义、token 可写。
-# fork 可控的分支名只经 API 响应进 bash 做字符串比较，不检出 / 执行 PR 代码。
+# * 为什么不用 pull_request_target（2026-09-30 / 2026-12-02）：fork PR 的 `pull_request` token 只读，
+#   取消 / 删缓存全是 403；`pull_request_target` GitHub 对公开仓库默认拦。合并走 develop push；
+#   fork PR 未合并关闭由 `workflow_run`（监听 cache-cleanup.yml 完成）立即在默认分支 develop 上以可写
+#   token 接手；有冲突关闭（不发 pull_request: closed）由 `schedule` 兜底。
+# 绝不检出 / 执行 PR 或 fork 代码：只稀疏检出 develop 自己的三个脚本，fork 可控文本只经 API 响应进比较。
 #
 # 本 workflow 不发布任何东西，只调 Actions API 取消 run 与删缓存。
 name: Supersede develop releases
@@ -30,18 +33,27 @@ name: Supersede develop releases
 on:
   push:
     branches: ['main', 'develop']
+  workflow_run:
+    workflows: ['Cleanup PR caches']
+    types: [completed]
+  schedule:
+    - cron: '17,47 * * * *'
 
 permissions:
   actions: write
   contents: read
   pull-requests: read
 
+# push 按分支成组；workflow_run / schedule 走独立 cleanup 组，绝不把排队中的 push 轮（含发版取消步骤）顶掉。
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.ref || 'cleanup' }}
   cancel-in-progress: false
 
 jobs:
   supersede:
+    # workflow_run 只接手 fork PR（含已删 fork，head_repository 为空）：同仓 PR 已由 cache-cleanup.yml
+    # 或 push: develop 清理，跳过不重复占机器。
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name != github.repository }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -57,7 +69,7 @@ jobs:
             tool/cleanup_pr_ci.sh
           sparse-checkout-cone-mode: false
       - name: Cancel young release runs superseded by this push
-        if: ${{ success() }}
+        if: ${{ success() && github.event_name == 'push' }}
         env:
           FUSHI_CI_EFFECT: store
           GH_TOKEN: ${{ github.token }}
