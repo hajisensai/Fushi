@@ -12529,6 +12529,17 @@ function __fushiPopupContentZoom(){
     var z = parseFloat(raw);
     return (Number.isFinite(z) && z > 0) ? z : 1;
 }
+// 元素在内容布局坐标系里的真实高度（layout px，精确到子像素）：优先从客户区视觉高除回
+// 当前 zoom，避免 offsetHeight 取整在非 100% 缩放下与实际底边差半格；无布局盒（单测假
+// DOM）时回落 offsetHeight。
+function __fushiElementLayoutHeight(element){
+    if (!element) return 0;
+    if (typeof element.getBoundingClientRect === 'function') {
+        const h = __fushiClientRect(element).height;
+        if (Number.isFinite(h) && h > 0) return h / __fushiPopupContentZoom();
+    }
+    return element.offsetHeight || 0;
+}
 // BUG-2734：宿主注入可见高度（null = 撤销，回到 innerHeight）。注入了可见高度说明外壳
 // 在裁剪 WebView：内容在两次渲染之间变高（<details> 展开、图片载入、masonry 重排之外的
 // 任何重排）时，若不复报，多出来的部分会落进被裁掉、且滚不到的区域——WebView 视口比
@@ -13200,7 +13211,7 @@ let __fushiReadingAnchorTimer = null;
 let __fushiReadingAnchorRaf = 0;
 
 function __fushiScrollerTop(scroller) {
-    return __fushiIsDocScroller(scroller) ? 0 : scroller.getBoundingClientRect().top;
+    return __fushiIsDocScroller(scroller) ? 0 : __fushiClientRect(scroller).top;
 }
 // 浏览器自带的锚定在排版时就排好了要挪多少、之后才落实，所以必须在量新锚点 / 跳转之前关掉，
 // 量完再关就会在我们记下落点之后又挪一次。放手后由守位的逐帧循环还给浏览器。
@@ -13223,7 +13234,7 @@ function __fushiCaptureReadingAnchor() {
     const scroller = __fushiPopupScroller();
     if (!root || !scroller || !(scroller.scrollTop > 1) || !rootNode || typeof rootNode.elementFromPoint !== 'function') return;
     const line = __fushiStickyLine();
-    const box = root.getBoundingClientRect();
+    const box = __fushiClientRect(root);
     // 避开粘在顶端的词典标题：往下找第一处正文；附近全是收起的词典时退到卡片 / 词条本身。
     let fallback = null;
     for (const dy of [4, 40, 80, 120, 200]) {
@@ -13242,7 +13253,7 @@ function __fushiAnchorReadingAt(el) {
     const scroller = __fushiPopupScroller();
     if (!el || !scroller || typeof el.getClientRects !== 'function' || el.getClientRects().length === 0) return;
     __fushiCancelReadingAnchorCapture();
-    const top = el.getBoundingClientRect().top - __fushiScrollerTop(scroller);
+    const top = __fushiClientRect(el).top - __fushiScrollerTop(scroller);
     __fushiReadingAnchor = { el, top, scroller, at: scroller.scrollTop };
 }
 // 瞬时跳到某个元素之前 / 之后各调一次：守位期间落点周围还是占位高度，马上就要换成真实高度，等停稳再记就
@@ -13307,7 +13318,7 @@ function __fushiRestoreReadingAnchor() {
         __fushiCaptureReadingAnchor();
         return;
     }
-    const delta = anchor.el.getBoundingClientRect().top - __fushiScrollerTop(anchor.scroller) - anchor.top;
+    const delta = __fushiClientRect(anchor.el).top - __fushiScrollerTop(anchor.scroller) - anchor.top;
     if (Math.abs(delta) < 0.5) return;
     __fushiScrollByVisual(delta);
     anchor.at = anchor.scroller.scrollTop;
@@ -13534,7 +13545,7 @@ function __fushiUpdateStuckHeaders() {
     if (bodies.length) {
         const line = __fushiStickyLine();
         const crosses = node => {
-            const r = node.getBoundingClientRect();
+            const r = __fushiClientRect(node);
             return r.top < line - 0.5 && r.bottom > line;
         };
         for (const body of bodies) {
@@ -13574,17 +13585,17 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
 function __fushiToggleStuckDictionary(card, header) {
     const body = masonryBodyOf(card);
     if (!body || !masonrySupported()) return false;
-    const stuck = card.open === true && card.getBoundingClientRect().top < __fushiStickyLine() - 0.5;
+    const stuck = card.open === true && __fushiClientRect(card).top < __fushiStickyLine() - 0.5;
     if (!stuck && !(card.open === false && card.__fushiCollapsedWhileStuck)) {
         body.__fushiKeepColumns = false;
         return false;
     }
     body.__fushiKeepColumns = true;
-    const anchor = header.getBoundingClientRect().top;
+    const anchor = __fushiClientRect(header).top;
     card.open = !card.open;
     card.__fushiCollapsedWhileStuck = !card.open;
     layoutMasonry([body]);
-    const delta = header.getBoundingClientRect().top - anchor;
+    const delta = __fushiClientRect(header).top - anchor;
     if (Math.abs(delta) >= 0.5) __fushiScrollByVisual(delta);
     __fushiUpdateStuckHeaders();
     return true;
@@ -13599,7 +13610,7 @@ function __fushiScrollByVisual(delta) {
     }
     // 元素滚动按它自己的 CSS px 算：扩展把字号缩放写在宿主的 style.zoom 上，屏幕位移要折回去。
     const height = scroller.offsetHeight || 0;
-    const scale = height > 0 ? scroller.getBoundingClientRect().height / height : 1;
+    const scale = height > 0 ? __fushiClientRect(scroller).height / height : 1;
     scroller.scrollBy({ top: delta / (scale > 0 ? scale : 1), behavior: 'instant' });
 }
 
@@ -13629,6 +13640,9 @@ window.__fushiPrepareRealmForReuse = () => {
 window.fushiRelayoutDictionaries = () => {
     // 宿主改了弹窗宽（扩展拖拽把手 / 尺寸设置）：grid 列数跟着重算（BUG-3666）。
     updateEffectiveDictColumns();
+    if (typeof __fushiFind !== 'undefined' && __fushiFind && typeof __fushiFindSyncStickyTop === 'function') {
+        __fushiFindSyncStickyTop(__fushiFind, true);
+    }
     observeMasonryTargets();
     scheduleMasonryAll();
 };
@@ -13750,6 +13764,10 @@ function __fushiDocumentZoom() {
 function __fushiRelayoutPopupColumns() {
     __fushiRelazyForWidthChange();
     updateEffectiveDictColumns();
+    if (typeof __fushiNavUpdate === 'function') __fushiNavUpdate();
+    if (typeof __fushiFind !== 'undefined' && __fushiFind && typeof __fushiFindSyncStickyTop === 'function') {
+        __fushiFindSyncStickyTop(__fushiFind, true);
+    }
     scheduleMasonryAll();
 }
 if (typeof window !== 'undefined') window.__fushiRelayoutPopupColumns = __fushiRelayoutPopupColumns;

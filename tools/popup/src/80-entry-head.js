@@ -447,7 +447,7 @@ function __fushiResetEntryHeads() {
 // 粘顶线（不含词条头自己）：滚动容器可见区顶边，搜索条开着时再让到它下面。
 function __fushiHeadLine() {
     const scroller = __fushiPopupScroller();
-    const top = __fushiIsDocScroller(scroller) ? 0 : scroller.getBoundingClientRect().top;
+    const top = __fushiIsDocScroller(scroller) ? 0 : __fushiClientRect(scroller).top;
     return top + __fushiTopBarsHeight() * __fushiPopupContentZoom();
 }
 
@@ -457,7 +457,7 @@ function __fushiHeadHeight() {
     const header = container && typeof container.querySelector === 'function'
         ? container.querySelector('.entry-header.is-active') : null;
     return header && typeof header.getBoundingClientRect === 'function'
-        ? header.getBoundingClientRect().height || 0 : 0;
+        ? __fushiClientRect(header).height || 0 : 0;
 }
 
 // 最后一个「头已经顶到第一行位置」的词条就是正在看的。后一个词条的头一碰到第一行就接手，所以
@@ -473,7 +473,7 @@ function __fushiUpdateEntryHeads() {
     let active = 0;
     const stuck = [];
     for (let i = 0; i < entries.length; i++) {
-        const rect = entries[i].getBoundingClientRect();
+        const rect = __fushiClientRect(entries[i]);
         if (i > 0 && rect.top <= reach) active = i;
         stuck.push(rect.top < line - 1 && rect.bottom > line);
         if (rect.top > reach) { stuck.length = i + 1; break; }

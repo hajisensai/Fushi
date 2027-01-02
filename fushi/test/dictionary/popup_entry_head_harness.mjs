@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { launchChromeDriver, resolveChrome } from '../../../tool/reader_pitch_headless/cdp_client.mjs';
 import { HARNESS_FONT_READY, HARNESS_FONT_STYLE } from './popup_harness_font.mjs';
 import { HARNESS_POPUP_SETTLED } from './popup_harness_settle.mjs';
+import { runStickyHeaderHitSuite } from './popup_sticky_header_hit_harness.mjs';
 
 if (!resolveChrome()) {
   console.log('Chrome unavailable');
@@ -527,6 +528,8 @@ try {
       console.error(`FAIL ${c.name}: ${e && e.message ? e.message : e}`);
     }
   }
+  const stickyHit = await runStickyHeaderHitSuite(driver);
+  failed += stickyHit.failed;
 } finally {
   driver.close();
 }
