@@ -46,7 +46,7 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 6093 条。点号进各自文件。
+> 共 6094 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
@@ -56,6 +56,7 @@
 | [BUG-7130](bugs/BUG-7130-popup-stuck-dict-label-not-full-width.md) | ✅ | ✅ | 查词弹窗词典名吸顶后，变色的底没铺满整行 |
 | [BUG-7129](bugs/BUG-7129-today-stat-grid.md) | ✅ | ✅ | 首页「今日」小统计按固定宽度分列，长时长被截断 |
 | [BUG-7128](bugs/BUG-7128-music-swipe-order.md) | ✅ | ✅ | 库页横滑未跟随自定义页签顺序 |
+| [BUG-7127](bugs/BUG-7127-fullscreen-mine-notice-bottom-left.md) | ✅ | ✅ | 视频全屏制卡时「制卡中」跑到左下角，还比结果卡大一号 |
 | [BUG-7119](bugs/BUG-7119-stationary-hover-lookup-pointer-vs-anchor.md) | ✅ | ✅ | 鼠标停在字上再按查词键没有反应；滚动 / 翻页 / 关弹窗后原地再按也没有 |
 | [BUG-7118](bugs/BUG-7118-popup-hover-wheel-shortcut-lost-modifiers.md) | ✅ | ✅ | Windows 网页区滚轮丢修饰键：弹窗内 Alt+滚轮只滚动、WebView 先认领后复习页 Ctrl+滚轮失效 |
 | [BUG-7117](bugs/BUG-7117-cloud-box-concurrent-object-writes.md) | ✅ | ✅ | 同一信箱仓库并发取件在 Windows 上偶发写对象失败 |
