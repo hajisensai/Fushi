@@ -15,7 +15,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { connect } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, posix, win32 } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   DEV_CLI_ORIGIN, contentHash, feedbackInsertStatement, normalizeSubmission, ticketHash,
@@ -366,10 +366,12 @@ export function lookAtBeat(health, memo, alive, now) {
 }
 
 export function stateDirOf(env, platform = process.platform) {
+  // 按问的平台拼路径，不按跑这段代码的机器。
+  const { join: joined } = platform === 'win32' ? win32 : posix;
   const base = env.FUSHI_HEAVY_DIR
-    || (platform === 'win32' ? join(env.LOCALAPPDATA ?? join(homedir(), 'AppData', 'Local'), 'fushi-heavy')
-      : join(env.HOME ?? homedir(), '.cache', 'fushi-heavy'));
-  return join(base, 'sched');
+    || (platform === 'win32' ? joined(env.LOCALAPPDATA ?? joined(homedir(), 'AppData', 'Local'), 'fushi-heavy')
+      : joined(env.HOME ?? homedir(), '.cache', 'fushi-heavy'));
+  return joined(base, 'sched');
 }
 
 /** tool/ci_queue.mjs 记 Actions 队列的地方；问题段的格式与 health.json 相同。 */
