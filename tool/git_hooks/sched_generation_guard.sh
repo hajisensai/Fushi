@@ -14,7 +14,7 @@ if git diff --cached --quiet -- "$code" "$record"; then exit 0; fi
 
 # The number in $1:<file> by the pattern $3, or nothing.
 number() {
-  git show "$1:$2" 2>/dev/null | sed -n "$3" | head -n 1 || true
+  git show "$1:$2" 2>/dev/null | sed -n "$3" | sed -n 1p || true
 }
 in_code='s/^const int kSchedGeneration = \([0-9][0-9]*\);.*/\1/p'
 in_record='s/.*"generation": *\([0-9][0-9]*\).*/\1/p'
