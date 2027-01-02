@@ -438,7 +438,7 @@ Duration? schedEta(
   final Map<String, int> dueUs = <String, int>{
     for (final SchedNode n in world.nodes)
       if (n.arrivingMs case final int ms when !n.healthy)
-        n.name: world.nowUs + ms * 1000,
+        n.name: world.nowUs + math.max(0, ms) * 1000,
   };
   int taskSeq = 0;
   SchedWorldExtras now = extras;
@@ -460,14 +460,53 @@ Duration? schedEta(
       for (final SchedJob j in w.jobs) j.id: j,
     };
     for (final SchedPlacement p in placed) {
+      final List<SchedUnit> reclaimed = <SchedUnit>[];
       if (p.takenFrom.isNotEmpty) {
-        final List<SchedRunning> rest = <SchedRunning>[
-          for (final SchedRunning r in running)
-            if (!p.takenFrom.contains(r.task))
-              r
-            else if (_withoutUnits(r, p.units) case final SchedRunning left)
-              left,
-        ];
+        final List<SchedRunning> rest = <SchedRunning>[];
+        for (final SchedRunning r in running) {
+          if (!p.takenFrom.contains(r.task)) {
+            rest.add(r);
+            continue;
+          }
+          if (r.preparing case final SchedPreparing prep) {
+            for (final SchedUnit u in prep.units) {
+              if (p.units.contains(u.id)) reclaimed.add(u);
+            }
+          }
+          final SchedRunning? left = _withoutUnits(r, p.units);
+          if (left != null) {
+            rest.add(left);
+            continue;
+          }
+          // All booked units were reclaimed: as in the daemon (_stopTask ->
+          // _goesOnGettingReady), a non-guest, non-trial slot keeps getting
+          // ready for whoever comes next until prepareEstMs finishes.
+          if (jobs[r.job] case final SchedJob holder) {
+            jobs[r.job] = _jobEnded(holder, r);
+          }
+          final SchedNode? node = w.nodes
+              .where((SchedNode n) => n.name == r.node)
+              .firstOrNull;
+          if (r.preparing case final SchedPreparing prep
+              when !r.guest && !(node?.trialOnly ?? false)) {
+            rest.add(
+              SchedRunning(
+                task: r.task,
+                job: '',
+                node: r.node,
+                slot: r.slot,
+                units: const <int>[],
+                memMb: r.memMb,
+                startedUs: r.startedUs,
+                estMs: prep.estMs,
+                light: r.light,
+                guest: r.guest,
+                worktreeExclusive: r.worktreeExclusive,
+                preparing: (estMs: prep.estMs, units: const <SchedUnit>[]),
+              ),
+            );
+          }
+        }
         running
           ..clear()
           ..addAll(rest);
@@ -475,7 +514,7 @@ Duration? schedEta(
       running.add(
         _projectedRun('~eta-${taskSeq++}', jobs[p.job]!, p, running, w.nowUs),
       );
-      jobs[p.job] = _jobStarted(jobs[p.job]!, p);
+      jobs[p.job] = _jobStarted(jobs[p.job]!, p, reclaimed: reclaimed);
     }
     if (running.isEmpty && dueUs.isEmpty) return null;
     // An urgent job, and who waits behind one, see what it owes on the way:
@@ -501,12 +540,13 @@ Duration? schedEta(
       if (turn != null && (nextUs < 0 || turn < nextUs)) nextUs = turn;
     }
     for (final SchedRunning r in running) {
-      final int end = _endUs(r) < w.nowUs ? w.nowUs : _endUs(r);
+      final int endUs = _endUs(r, world.nowUs);
+      final int end = endUs < w.nowUs ? w.nowUs : endUs;
       if (nextUs < 0 || end < nextUs) nextUs = end;
     }
     final Set<String> ended = <String>{
       for (final SchedRunning r in running)
-        if (_endUs(r) <= nextUs) r.task,
+        if (_endUs(r, world.nowUs) <= nextUs) r.task,
     };
     // First to finish wins: the copy or original of an ended task stops too.
     for (final SchedRunning r in running) {
@@ -546,6 +586,9 @@ Duration? schedEta(
       for (final MapEntry<String, int> e in dueUs.entries)
         if (e.value <= nextUs) e.key,
     };
+    for (final String name in came) {
+      guestWarm[name]?.clear();
+    }
     dueUs.removeWhere((String node, int _) => came.contains(node));
     w = SchedWorld(
       nowUs: nextUs,
@@ -1144,7 +1187,15 @@ List<SchedNodeWait> schedWaits(
 bool _splits(SchedJobKind kind) =>
     kind == SchedJobKind.test || kind == SchedJobKind.itest;
 
-int _endUs(SchedRunning r) => r.startedUs + r.estMs * 1000;
+/// Optimistic end time of [r] in [schedEta]: an overdue running task ends now,
+/// while an overdue preparing task finishes preparing no earlier than
+/// [startNowUs] and still runs its unstarted batch after preparation.
+int _endUs(SchedRunning r, int startNowUs) => switch (r.preparing) {
+  null => r.startedUs + r.estMs * 1000,
+  final SchedPreparing p =>
+    math.max(r.startedUs + p.estMs * 1000, startNowUs) +
+        math.max(0, r.estMs - p.estMs) * 1000,
+};
 
 /// Guest source can be sent only when the current machine has reported
 /// the complete toolchain. Also checked at publication, after any re-probe.
@@ -4270,9 +4321,16 @@ SchedJob _jobWith(
   cloudProviders: j.cloudProviders,
 );
 
-SchedJob _jobStarted(SchedJob j, SchedPlacement p) {
+SchedJob _jobStarted(
+  SchedJob j,
+  SchedPlacement p, {
+  List<SchedUnit> reclaimed = const <SchedUnit>[],
+}) {
   final Set<int> ids = p.foreseen.toSet();
   final bool dup = p.duplicateOf != null;
+  final Set<int> already = <int>{
+    for (final SchedUnit u in j.runningUnits) u.id,
+  };
   return _jobWith(
     j,
     pending: dup
@@ -4288,7 +4346,9 @@ SchedJob _jobStarted(SchedJob j, SchedPlacement p) {
         : <SchedUnit>[
             ...j.runningUnits,
             for (final SchedUnit u in j.pending)
-              if (ids.contains(u.id)) u,
+              if (ids.contains(u.id) && already.add(u.id)) u,
+            for (final SchedUnit u in reclaimed)
+              if (already.add(u.id)) u,
           ],
   );
 }

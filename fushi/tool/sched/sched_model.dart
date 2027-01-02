@@ -394,8 +394,15 @@ class SchedNode {
   SchedNode expectedIn(int ms) => _as(arrivingMs: ms, coming: true);
 
   /// This machine once it is there ([arrivingMs]). What it can do is not known
-  /// before it says so: [foreseen].
-  SchedNode get arrived => _as(healthy: true, coming: false, foreseen: true);
+  /// before it says so: [foreseen]. A newly arrived machine starts cold, with
+  /// none of an earlier boot's warm checkouts or guest caches.
+  SchedNode get arrived => _as(
+    healthy: true,
+    coming: false,
+    foreseen: true,
+    warm: const <int, String>{},
+    guestWarm: const <String>{},
+  );
 
   /// This machine as it was before anybody asked for it.
   SchedNode get unasked => _as(coming: false);
@@ -405,6 +412,8 @@ class SchedNode {
     bool? healthy,
     bool? coming,
     bool foreseen = false,
+    Map<int, String>? warm,
+    Set<String>? guestWarm,
   }) => SchedNode(
     name: name,
     platform: platform,
@@ -421,7 +430,7 @@ class SchedNode {
     unhealthyWhy: unhealthyWhy,
     flutterVersion: flutterVersion,
     cannotPrepare: cannotPrepare,
-    warm: warm,
+    warm: warm ?? this.warm,
     foreignBookedMb: foreignBookedMb,
     foreignSlots: foreignSlots,
     foreignLanes: foreignLanes,
@@ -437,7 +446,7 @@ class SchedNode {
     reserveWhy: reserveWhy,
     guestMost: guestMost,
     guestProbePending: guestProbePending,
-    guestWarm: guestWarm,
+    guestWarm: guestWarm ?? this.guestWarm,
     arrivingMs: arrivingMs,
     foreseen: foreseen,
     loadMs: loadMs,
