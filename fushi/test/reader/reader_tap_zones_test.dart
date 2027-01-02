@@ -219,11 +219,16 @@ void main() {
       expect(chromeBranch, greaterThan(zone), reason: '模板未命中才走工具栏分支');
     });
 
-    test('onTap：栏收起时模板先认领两侧，中间唤栏；不查词', () {
+    test('onTap：仅关闭单击查词时栏收起才先翻页/唤栏（GitHub #6444）', () {
       final String body = web.bodyCode('_onBodyTap');
-      final int hidden = body.indexOf(
-        'if (!event.shiftKey && !_tapGateChrome) {',
-      );
+      final branchNode = nodesOf<IfStatement>(web.body('_onBodyTap'))
+          .singleWhere(
+            (s) =>
+                s.expression.toSource() ==
+                '!event.shiftKey && !_tapGateChrome && '
+                    '!ReaderFushiSource.instance.highlightOnTap',
+          );
+      final int hidden = body.indexOf(web.code(branchNode));
       final int zone = body.indexOf('_turnPageByTapZone(');
       final int toggle = body.indexOf('_toggleChrome();');
       expect(hidden, greaterThanOrEqualTo(0));

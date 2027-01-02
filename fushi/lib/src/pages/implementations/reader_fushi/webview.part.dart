@@ -2064,9 +2064,11 @@ extension _ReaderWebView on _ReaderFushiPageState {
   void _onBodyTap(ReaderTap event) {
     // BUG-2276：抽屉压着正文时，这次点击是「点遮罩关抽屉」，不是正文点击。
     if (_closeSideSheetForWebViewPointer()) return;
-    // 挤压态栏收起：这一击只管唤栏（不查词）。点击翻页区域模板（indZkg2A0I）先认领两侧，
-    // 中间照旧唤栏。
-    if (!event.shiftKey && !_tapGateChrome) {
+    // GitHub #6444：开启单击查词时，即使挤压态栏已收起，也先让选词脚本判定正文/空白。
+    // 关闭单击查词时保留原有语义：翻页区先认领两侧，中间照旧唤栏。
+    if (!event.shiftKey &&
+        !_tapGateChrome &&
+        !ReaderFushiSource.instance.highlightOnTap) {
       if (_turnPageByTapZone(
         x: event.x,
         y: event.y,

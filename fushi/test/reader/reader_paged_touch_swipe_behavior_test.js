@@ -51,6 +51,7 @@ const rawSlice = source.substring(sliceStart, sliceEnd);
 // harness, byte-for-byte the same fakes):
 //   vnMode / vnClickAdvance -- VN view mode with "tap blank to advance";
 //   highlightOnTap          -- the tap-gate mirror's `lookup` half;
+//   showChrome              -- whether the docked bars are expanded;
 //   glyphHit                -- the finger lands INSIDE a real glyph box (caret
 //                              range with text + a char rect covering the
 //                              point), so `_fushiVnTapIsBlank` says "text";
@@ -140,7 +141,11 @@ function makeHarness(continuousMode, opts) {
   const windowObj = {
     fushiReader: readerStub(opts.vnMode ? 'vn' : (continuousMode ? 'continuous' : 'paginated'), opts),
     fushiSelection: opts.selection
-      ? { selectText(x, y) { selects.push([x, y]); return true; } }
+      ? {
+        selectText(x, y) { selects.push([x, y]); return true; },
+        rubyForNode() { return null; },
+        isFurigana() { return false; },
+      }
       : null,
     getSelection() { return { isCollapsed: true, removeAllRanges() {} }; },
     getComputedStyle() { return body; },
@@ -187,7 +192,7 @@ function makeHarness(continuousMode, opts) {
     // BUG-712 (1): the tap-gate mirror governs tap-to-lookup, orthogonal to the
     // paged swipe assertion, so neutral values are fine.
     highlightOnTap: opts.highlightOnTap === undefined ? true : !!opts.highlightOnTap,
-    showChrome: true,
+    showChrome: opts.showChrome !== false,
   };
   const prepared = '(function(C, K){\n'
     + 'const M = { link_interceptor(C, K) {\n' + linkInterceptor + '\n} };\n'
@@ -505,5 +510,65 @@ assert.ok(
   assert.deepStrictEqual(h.selects, [], 'lookup off: text tap in VN never looks up');
   assert.deepStrictEqual(h.taps, [], 'lookup off: VN advance owns the tap (no onTap)');
 })();
+
+// GitHub #6444: a collapsed dock must not intercept a text lookup. The
+// production gesture listeners share this dispatch across all three modes.
+// The selection stub records whether the dispatcher reached selectText;
+// that function owns the actual text/blank hit test and onTapEmpty event.
+for (const mode of ['paginated', 'continuous', 'vn']) {
+  const modeOptions = { vnMode: mode === 'vn', vnClickAdvance: mode === 'vn' };
+  for (const showChrome of [false, true]) {
+    for (const highlightOnTap of [true, false]) {
+      const h = makeHarness(mode === 'continuous', {
+        ...modeOptions, showChrome, highlightOnTap, glyphHit: true, selection: true,
+      });
+      const label = mode + ', chrome=' + showChrome + ', lookup=' + highlightOnTap;
+      h.dispatch('touchstart', touchEvt(200, 300));
+      h.advance(120);
+      h.dispatch('touchend', touchEvt(201, 300));
+      assert.deepStrictEqual(h.selects, highlightOnTap ? [[201, 300]] : [], label);
+      assert.deepStrictEqual(h.taps,
+        !highlightOnTap && mode !== 'vn' ? [201] : [], label + ': onTap fallback');
+      assert.deepStrictEqual(h.vnBlankTaps,
+        !highlightOnTap && mode === 'vn' ? ['touchend'] : [], label + ': VN advance');
+      assert.deepStrictEqual(h.swipes, [], label + ': never swipe on a tap');
+    }
+  }
+
+  const shift = makeHarness(mode === 'continuous', {
+    ...modeOptions, showChrome: false, highlightOnTap: false, glyphHit: true, selection: true,
+  });
+  shift.dispatch('pointerdown', { ...pointerEvt('mouse', 200, 300, 0, 1), shiftKey: true });
+  shift.dispatch('pointerup', { ...pointerEvt('mouse', 200, 300, 0, 0), shiftKey: true });
+  assert.deepStrictEqual(shift.selects, [[200, 300]], mode + ': Shift still selects text');
+  assert.deepStrictEqual(shift.taps, [], mode + ': Shift bypasses onTap');
+  assert.deepStrictEqual(shift.vnBlankTaps, [], mode + ': Shift bypasses VN advance on text');
+
+  // Missing selection module: preserve the Dart onTap fallback even if the
+  // dock is collapsed. Dart must still apply the lookup preference.
+  const fallback = makeHarness(mode === 'continuous', {
+    ...modeOptions, showChrome: false, highlightOnTap: true, glyphHit: true,
+    selection: false,
+  });
+  fallback.dispatch('touchstart', touchEvt(200, 300));
+  fallback.advance(120);
+  fallback.dispatch('touchend', touchEvt(201, 300));
+  assert.deepStrictEqual(fallback.taps, [201], mode + ': fallback delivered');
+
+  // Normal blank taps must reach selectText for its onTapEmpty hit-test;
+  // VN with click-to-advance still uses the dedicated onVnBlankTap route.
+  const blank = makeHarness(mode === 'continuous', {
+    ...modeOptions, showChrome: false, highlightOnTap: true, selection: true,
+    glyphHit: false,
+  });
+  blank.dispatch('touchstart', touchEvt(200, 300));
+  blank.advance(120);
+  blank.dispatch('touchend', touchEvt(201, 300));
+  assert.deepStrictEqual(blank.selects, mode === 'vn' ? [] : [[201, 300]],
+    mode + ': blank hit path');
+  assert.deepStrictEqual(blank.vnBlankTaps, mode === 'vn' ? ['touchend'] : [],
+    mode + ': VN blank route');
+  assert.deepStrictEqual(blank.taps, [], mode + ': blank not duplicated');
+}
 
 console.log('reader_paged_touch_swipe_behavior_test.js: all assertions passed');
