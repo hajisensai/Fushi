@@ -1395,7 +1395,7 @@ class _OnboardingWizardPageState extends BasePageState<OnboardingWizardPage>
               ),
               preferredLanguages: <String>[
                 appModelNoUpdate.appLocale.toLanguageTag(),
-                appModelNoUpdate.prefsRepo.defaultContentLanguage,
+                ref.read(preferencesRepositoryProvider).defaultContentLanguage,
               ],
               onOpenLibrary: () => _pushPage((_) => const CustomFontsPage()),
             ),
