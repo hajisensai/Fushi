@@ -156,6 +156,12 @@ test('next to the hooks of old settings, which would race with it, only what the
     // The command as all steps leave it: sent again, none of them touches it.
     assert.match(out.permissionDecisionReason, new RegExp(`：\\nnode ".*/heavy_exec\\.mjs" ${sent}\\n.*install_heavy_hooks\\.mjs --install$`));
   }
+  const asked = answerBesideOldHooks({ ...at, tool_input: { command: 'cd /d/x && flutter test' } },
+    { inspect: () => ({ notices: [{ question: 'Q?' }] }) });
+  assert.equal(asked.systemMessage, 'Q?');
+  assert.match(asked.hookSpecificOutput.additionalContext, /Q\?/);
+  assert.equal(asked.hookSpecificOutput.permissionDecision, 'deny');
+  assert.equal('updatedInput' in asked.hookSpecificOutput, false);
   assert.equal(says({ command: 'PATH=/x; flutter test' }).permissionDecision, 'deny', 'the rewriter of before took the assignment out');
   assert.notEqual(says({ command: 'cd fushi && flutter test' }).updatedInput, undefined);
   assert.equal(says({ command: 'cd /d/x && git status', timeout: 600000 }), undefined, 'theirs alone');

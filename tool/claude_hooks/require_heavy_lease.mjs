@@ -553,9 +553,12 @@ export function answerBesideOldHooks(payload, options = {}) {
   // The rewriter of before also took assignments that static_path.mjs leaves alone (`PATH=/x; ...`).
   const assigns = payload?.tool_name === 'Bash' && /^\s*(?:cd\s[^;&|]*(?:&&|;)\s*)?[A-Za-z_]\w*=[^;&|]*(?:&&|;)/.test(payload.tool_input?.command);
   if (command === undefined || (spelled === null && sliced === null && !assigns)) return out;
-  return refuse('本机重活要进调度器（docs/agent/heavy-lease.md）。这台机器还是旧的钩子设置，几份改写会互相覆盖，所以没有替你改。' +
+  const refusal = refuse('本机重活要进调度器（docs/agent/heavy-lease.md）。这台机器还是旧的钩子设置，几份改写会互相覆盖，所以没有替你改。' +
     `原样发这一条即可${sliced === null ? '' : `，timeout 不超过 ${SUBAGENT_FOREGROUND_TIMEOUT_MS}`}：\n${command}\n` +
     '要根治请告诉用户在长期保留的 Fushi 检出里跑一次：node tool/claude_hooks/install_heavy_hooks.mjs --install');
+  // A project's question is asked once: it comes along.
+  const { updatedInput, ...asked } = out.hookSpecificOutput;
+  return { ...out, hookSpecificOutput: { ...asked, ...refusal.hookSpecificOutput } };
 }
 
 async function main() {

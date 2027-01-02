@@ -14,6 +14,14 @@ const CD = new RegExp(String.raw`^\s*cd\s+(?:"([^"]+)"|'([^']+)'|([^\s;&|"']+))$
 const ASSIGN = new RegExp(String.raw`^\s*([A-Za-z_]\w*)=(?:"([^"$\`\\]*)"|'([^']*)'|([^\s;&|"'$\`\\]+))${SEP}`);
 /** Values that may stand unquoted wherever a $VAR can: no spaces, globs or characters of the shell. */
 const SAFE_VALUE = /^[A-Za-z0-9_./:@+,=-]+$/;
+/** Variables bash itself reads or keeps changing: the assignment does something, or the value does not stay. */
+const OF_THE_SHELL = new RegExp('^(?:BASH\\w*|IFS|PS\\d|LC_\\w+|LANG|SECONDS|S?RANDOM|EPOCH\\w+|LINENO|OPT\\w+|HIST\\w+|' +
+  'TIMEFORMAT|TMOUT|PATH|HOME|CDPATH|PWD|OLDPWD|GLOBIGNORE|EXECIGNORE|FIGNORE|FUNCNEST|POSIXLY_CORRECT|DIRSTACK|' +
+  'PIPESTATUS|UID|EUID|PPID|GROUPS|HOSTNAME|SHELLOPTS|REPLY|COLUMNS|LINES)$');
+/** Text from elsewhere that runs in this shell and may read any variable. */
+const RUNS_UNSEEN = /(?:^|[;&|({!\n]|\b(?:then|do|else|if|while|until|builtin|command)\s)\s*(?:\.|source|eval)\s/;
+/** Quoted text, escapes and comments in the order the shell meets them: `"it's"` opens no single quote. */
+const QUOTED = /\\.|"(?:\\.|[^"\\])*"|\$'(?:\\.|[^'\\])*'|'[^']*'|(?<![^\s;&|(])#[^\n]*/gs;
 
 /** Comparable form of a Windows / Git Bash path: forward slashes, drive letter, no case. @param {string} p */
 const normal = (p) =>
@@ -34,21 +42,25 @@ function withValues(command, exported) {
     const name = m[1];
     const value = m[2] ?? m[3] ?? m[4];
     // One the shell inherited (PATH, TMP) stays exported: what the command starts reads the new value.
-    if (values.has(name) || !SAFE_VALUE.test(value) || exported.has(name.toUpperCase())) return command;
+    if (values.has(name) || !SAFE_VALUE.test(value) || exported.has(name.toUpperCase()) || OF_THE_SHELL.test(name)) return command;
     values.set(name, value);
     rest = rest.slice(m[0].length);
   }
-  if (values.size === 0 || !rest.trim()) return command;
+  if (values.size === 0 || !rest.trim() || RUNS_UNSEEN.test(rest)) return command;
   for (const [name, value] of values) {
     const uses = new RegExp(String.raw`\$(?:\{${name}\}|${name}(?!\w))`, 'g');
     const used = (/** @type {string} */ text) => text.search(uses) >= 0;
+    // No path shorthand: whoever reads it is not in the text.
+    if (!used(rest)) return command;
     // Assigned again, or read by a child: any mention without a `$` counts, which is never wrong.
     if (new RegExp(String.raw`(?<![\w$\{])${name}(?![\w}])`).test(rest)) return command;
     // `${J%/}`, `${#J}`, `${!J}` need the variable; `\$J` is no use of it.
     if (new RegExp(String.raw`\$\{[#!]?${name}(?![\w}])|\$\{[#!]${name}\}|\\\$\{?${name}(?!\w)`).test(rest)) return command;
-    // Literal there: single quotes, the body of a heredoc with a quoted delimiter.
-    if ((rest.match(/'[^']*'/g) ?? []).some(used)) return command;
-    const heredoc = rest.search(/<<-?\s*['"\\]/);
+    // Literal there: single quotes, paired in the shell's order or (inside `"$(...)"`) simply as they come.
+    const literal = (rest.match(QUOTED) ?? []).filter((q) => /^\$?'/.test(q));
+    if ([...literal, ...(rest.match(/'[^']*'/g) ?? [])].some(used)) return command;
+    // And the body of a heredoc with a quoted delimiter. An apostrophe in any body upsets the pairs behind it.
+    const heredoc = rest.search(/<<-?\s*[^\s;&|<>()]*['"\\]|<<[^']*'/);
     if (heredoc >= 0 && used(rest.slice(heredoc))) return command;
     rest = rest.replace(uses, () => value);
   }

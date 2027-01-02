@@ -24,6 +24,11 @@ test('path shorthand is written out', () => {
   assert.equal(rewritten("S=D:/a; cat > $S/b <<'E'\nx\nE"), "cat > D:/a/b <<'E'\nx\nE");
 });
 
+test('quotes, dots and heredocs that change nothing do not get in the way', () => {
+  assert.equal(rewritten(`J=D:/a; grep 'x' "$J/y" "it's"; git add . && ls $J`), `grep 'x' "D:/a/y" "it's"; git add . && ls D:/a`);
+  assert.equal(rewritten('J=D:/a; cat <<E\n$J\nE'), 'cat <<E\nD:/a\nE');
+});
+
 test('what is not equivalent stays', () => {
   for (const command of [
     'J=D:/a; export J; python x.py', // a child reads it
@@ -36,7 +41,13 @@ test('what is not equivalent stays', () => {
     'J=D:/a; for f in $J/*; do J=x; done', // assigned again in the loop
     'J=D:/a/; echo ${J%/}', 'J=D:/a; echo ${#J}', // needs the variable itself
     'J=D:/a; echo \\$J', // no use of it
-    "J=D:/a; cat <<'E'\n$J\nE", 'J=D:/a; cat <<\\E\n$J\nE', // literal in the heredoc
+    "J=D:/a; cat <<'E'\n$J\nE", 'J=D:/a; cat <<\\E\n$J\nE', 'J=D:/a; cat <<E"O"F\n$J\nEOF', // literal in the heredoc
+    `J=D:/a; echo "it's" '$J'`, `J=D:/a; echo $'it\\'s $J'`, `J=D:/a; ls # don't\necho '$J'`, // not paired as they come
+    `J=D:/a; cat <<E\nit's\nE\necho '$J'`, `J=D:/a; echo "$(echo '$J')"`,
+    'SECONDS=0; make; echo $SECONDS', 'RANDOM=4; echo $RANDOM', // the value does not stay
+    'IFS=,; read -r a b < x', 'IFS=:; for p in $LIST; do echo $p$IFS; done', 'LC_ALL=C; sort x', // bash reads it
+    'J=D:/a; . ./env.sh $J', 'J=D:/a; cd b && source env.sh; ls $J', 'J=D:/a; eval "$(cat x)"; ls $J', // so may these
+    'J=D:/a; make', // nobody in sight reads it
   ]) assert.equal(rewritten(command), command, command);
   // Inherited, so exported: the program it starts reads the new value.
   const path = 'PATH=/opt/bin; tool $PATH';

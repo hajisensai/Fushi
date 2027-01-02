@@ -52,6 +52,7 @@ test('any step refuses for all', () => {
   const off = says(sub({ command: 'cd /d/x && FUSHI_HEAVY=off dart test', timeout: 600000 }));
   assert.equal(off.permissionDecision, 'deny');
   assert.equal(off.updatedInput, undefined);
+  assert.equal(says(main({ command: 'cd /d/x && export FUSHI_HEAVY=off; dart test' })).permissionDecision, 'deny');
   // Only where subagent_hold_stop.mjs does the waiting: a cloud session has not got it.
   assert.deepEqual(says(sub(poll), { subagentWait: false }).updatedInput, { ...poll, command: 'until grep -q ok a.log; do sleep 20; done' });
   assert.equal(says(sub({ command: 'git status', timeout: 600000 }), { subagentWait: false }), undefined);
