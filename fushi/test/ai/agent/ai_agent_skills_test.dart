@@ -74,6 +74,8 @@ void main() {
             });
           case 'video.subtitle.download':
             return _ok(const <String, Object?>{'outcome': 'installed'});
+          case 'video.subtitle.choice.ask':
+            return _ok(const <String, Object?>{'choice': 'recognize'});
           case 'video.subtitle.generate':
             return _ok(const <String, Object?>{'jobId': 'j1'});
         }

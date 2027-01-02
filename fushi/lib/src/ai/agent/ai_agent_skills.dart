@@ -1,3 +1,4 @@
+import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_engine/ai/agent/agent_tool.dart';
 
 import 'package:fushi/src/ai/agent/ai_agent_library_skill.dart';
@@ -39,7 +40,8 @@ List<Map<String, Object?>> _list(Object? data, String key) =>
 /// - 自动没装上但有候选的，汇总成一张选择卡让用户点（`video.subtitle.search` →
 ///   `video.subtitle.download`）；用户点「都不是」就跳过。搜索结果里标了
 ///   `mismatch`（不是这部作品）的候选不进卡片——全是这种就按「没有候选」处理。
-/// - 一个候选都没有的，按 [asrFallback] 用设备端 ASR 生成（`video.subtitle.generate`，
+/// - 一个候选都没有的，按 [asrFallback] 先让用户选（`video.subtitle.choice.ask`，可勾「以后都
+///   这样」），选了识别才用设备端 ASR 生成（`video.subtitle.generate`，
 ///   要走 LLM 校对时会出确认卡片——那会把 ASR 文本发给提供商、按量计费）。
 class SubtitleFillSkill extends AiAgentAppSkill {
   @override
@@ -73,8 +75,8 @@ class SubtitleFillSkill extends AiAgentAppSkill {
         'asrFallback': <String, Object?>{
           'type': 'boolean',
           'description':
-              'Generate with on-device ASR when no online subtitle exists '
-              '(default true).',
+              'Ask the user whether to generate with on-device ASR when no '
+              'online subtitle exists (default true; false = just report).',
         },
         'preferFormat': <String, Object?>{
           'type': 'string',
@@ -118,11 +120,20 @@ class SubtitleFillSkill extends AiAgentAppSkill {
       '' => null,
       final String f => f,
     };
+    final String? format = const <String>{'ass', 'srt'}.contains(preferFormat)
+        ? preferFormat
+        : null;
+    // 一个候选都没有的：全部找完再一次问清，不一集弹一次。
+    final List<String> unfound = <String>[];
     for (final String bookUid in bookUids) {
       if (context.cancelled) break;
       final AgentToolResult fetched = await context.call(
         'video.subtitle.fetch',
-        <String, Object?>{'bookUid': bookUid, 'language': ?language},
+        <String, Object?>{
+          'bookUid': bookUid,
+          'language': ?language,
+          'format': ?format,
+        },
       );
       if (fetched.isError) {
         failed.add(bookUid);
@@ -139,7 +150,11 @@ class SubtitleFillSkill extends AiAgentAppSkill {
       // 自动没装上：看还有没有候选让用户挑。
       final AgentToolResult searched = await context.call(
         'video.subtitle.search',
-        <String, Object?>{'bookUid': bookUid, 'language': ?language},
+        <String, Object?>{
+          'bookUid': bookUid,
+          'language': ?language,
+          'format': ?format,
+        },
       );
       // 只给用户挑**可能是这部作品**的：搜索路由用与自动补同一道作品核对标出
       // `mismatch`（如剧场版搜回 TV 版分集），那些自动补已经判过错，再拿出来让
@@ -196,15 +211,31 @@ class SubtitleFillSkill extends AiAgentAppSkill {
         (downloaded.isError ? failed : picked).add(bookUid);
         continue;
       }
-      if (!asrFallback) {
-        missing.add(bookUid);
-        continue;
+      unfound.add(bookUid);
+    }
+    if (unfound.isNotEmpty) {
+      final AgentToolResult? asked = asrFallback && !context.cancelled
+          ? await context.call(VideoSubtitleChoiceOps.ask.id, <String, Object?>{
+              VideoSubtitleChoiceOps.question.name:
+                  VideoSubtitleChoiceOps.missingQuestion,
+              VideoSubtitleChoiceOps.bookUids.name: unfound,
+            })
+          : null;
+      final bool recognize =
+          asked != null &&
+          !asked.isError &&
+          _map(asked.data)['choice'] == 'recognize';
+      for (final String bookUid in unfound) {
+        if (!recognize || context.cancelled) {
+          missing.add(bookUid);
+          continue;
+        }
+        final AgentToolResult generatedResult = await context.call(
+          'video.subtitle.generate',
+          <String, Object?>{'bookUid': bookUid, 'wait': false},
+        );
+        (generatedResult.isError ? missing : generated).add(bookUid);
       }
-      final AgentToolResult generatedResult = await context.call(
-        'video.subtitle.generate',
-        <String, Object?>{'bookUid': bookUid, 'wait': false},
-      );
-      (generatedResult.isError ? missing : generated).add(bookUid);
     }
     return <String, Object?>{
       'installed': installed,

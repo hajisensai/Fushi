@@ -643,6 +643,7 @@ ${List<String>.generate(30, (int i) => 'Dialogue: 0,0:10:${'$i'.padLeft(2, '0')}
       consented: () => false,
       acceptConsent: () async {},
       defaultSegmenter: () => VideoSubtitleSegmenterMode.window,
+      missingChoice: () => null,
       defaultMossBackend: () => MossBackendPreference.cpu,
     );
     final Map<String, Object?> data =

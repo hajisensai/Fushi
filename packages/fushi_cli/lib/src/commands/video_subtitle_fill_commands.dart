@@ -1,5 +1,7 @@
 import 'package:args/args.dart';
 
+import 'package:fushi_cli/src/commands/video_subtitle_fetch_commands.dart'
+    show kSubtitleFormatChoices;
 import 'package:fushi_cli/src/ctl_commands.dart';
 
 /// `fushi_cli video sub-fill`：整库补字幕（app 侧路由见
@@ -40,6 +42,11 @@ void _configure(ArgParser parser) {
     ..addFlag('no-ocr', negatable: false, help: '不 OCR 内封图形字幕')
     ..addFlag('no-download', negatable: false, help: '不在线下载')
     ..addFlag('no-retime', negatable: false, help: '原盘下到的字幕不做 ASR 重定时')
+    ..addOption(
+      'format',
+      allowed: kSubtitleFormatChoices,
+      help: '这一次先要哪种格式（缺省按用户固定的选项）',
+    )
     ..addFlag('wait', negatable: false, help: '等跑完再返回整份报告')
     ..addFlag('status', negatable: false, help: '看最近一次任务的进度与报告');
 }
@@ -65,6 +72,7 @@ CtlRequestSpec _build(CtlCommandContext context) {
       'language': lang.trim(),
       if (collectionId != null) 'collectionId': collectionId,
       if (books != null) 'bookUids': books,
+      if (context.option('format') case final String format) 'format': format,
       if (context.flag('dry-run')) 'dryRun': true,
       if (context.flag('no-generate')) 'generate': false,
       if (context.flag('no-ocr')) 'ocr': false,

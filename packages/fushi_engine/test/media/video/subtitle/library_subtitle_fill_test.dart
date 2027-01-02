@@ -10,6 +10,7 @@ import 'package:fushi_engine/media/external_provider.dart';
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_registry.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_pipeline_cancel.dart';
 import 'package:fushi_engine/media/video/subtitle/library_subtitle_fill.dart';
+import 'package:fushi_engine/media/video/subtitle/subtitle_user_choices.dart';
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_backfill.dart';
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_provider.dart';
 import 'package:fushi_engine/media/video/video_duration_probe.dart';
@@ -385,6 +386,32 @@ void main() {
       expect(out.single.notes.first, contains('not been scraped'));
     });
 
+    test('外部 AI 发起：没搜成不识别；用户选了识别才生成', () async {
+      final SubtitleSearchLedger ledger = SubtitleSearchLedger();
+      final _FakeHost host = _FakeHost(root);
+      final VideoSubtitleBackfillService service = VideoSubtitleBackfillService(
+        registry: VideoSubtitleRegistry(const <VideoSubtitleProvider>[]),
+        ledger: ledger,
+      );
+      final LibrarySubtitleFillOptions options = LibrarySubtitleFillOptions(
+        language: 'ja',
+        recognizeBlock: (String uid, String language) => ledger.recognizeBlock(
+          uid,
+          language,
+          remembered: SubtitleMissingChoice.recognize,
+        ),
+      );
+      final SubtitleFillItem item = await fileItem('gated');
+      Future<SubtitleFillOutcome> run() async => (await fill(
+        host,
+        backfill: service,
+      ).run(<SubtitleFillItem>[item], options)).single;
+      expect((await run()).action, SubtitleFillAction.failed);
+      expect(host.calls, isEmpty);
+      ledger.recordAnswer(<String>['gated'], SubtitleMissingChoice.recognize);
+      expect((await run()).action, SubtitleFillAction.generated);
+    });
+
     test('取消：后面的集记 cancelled', () async {
       final SubtitleFillItem a = await fileItem('h1');
       final SubtitleFillItem b = await fileItem('h2');
@@ -702,6 +729,38 @@ void main() {
         expect(o.notes.last, startsWith('ocr: '));
         await undoLibrarySubtitleFill(db, <SubtitleFillOutcome>[o]);
       }
+    });
+
+    test('外部 AI 发起：下到的不是这个版本时，不拿核对用的识别稿顶上', () async {
+      final SubtitleFillItem item = await scrapedDisc();
+      final SubtitleSearchLedger ledger = SubtitleSearchLedger();
+      final SubtitleFillOutcome o =
+          (await LibrarySubtitleFill(
+                database: db,
+                host: _FakeHost(root, retimeMatch: 10),
+                backfill: VideoSubtitleBackfillService(
+                  registry: VideoSubtitleRegistry(<VideoSubtitleProvider>[
+                    _RecordingProvider(),
+                  ]),
+                  ledger: ledger,
+                ),
+                probe: (String _) async => VideoProbeFacts.empty,
+              ).run(
+                <SubtitleFillItem>[item],
+                LibrarySubtitleFillOptions(
+                  language: 'ja',
+                  recognizeBlock: (String uid, String language) =>
+                      ledger.recognizeBlock(uid, language, remembered: null),
+                ),
+              ))
+              .single;
+      expect(o.action, SubtitleFillAction.failed);
+      expect(o.detail, contains('video.subtitle.choice.ask'));
+      expect(
+        File(p.join(root.path, 'out', 'ep2.ja.srt')).existsSync(),
+        isFalse,
+      );
+      expect((await db.getVideoBookByBookUid('ep2'))!.subtitleSource, isNull);
     });
 
     test('撤销重定时版：ASR 参照稿一起删、选择还原', () async {

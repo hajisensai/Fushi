@@ -6,6 +6,7 @@ import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_glossar
     show SubtitleGlossaryReview;
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_language.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_recognizer_factory.dart';
+import 'package:fushi_engine/media/video/subtitle/subtitle_user_choices.dart';
 import 'package:fushi_engine/text/setting_map.dart';
 
 import 'package:fushi/src/asr_host/asr_host.dart' show isAsrSupported;
@@ -17,6 +18,8 @@ import 'package:fushi/src/models/app_model.dart'
     show preferencesRepositoryProvider;
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/ops/ctl_library_lookup.dart';
+import 'package:fushi/src/ops/ctl_video_subtitle_choice_routes.dart'
+    show requireSubtitleRecognizeAllowed;
 import 'package:fushi/src/ops/ctl_video_player_support.dart'
     show ctlVideoJobJson;
 import 'package:fushi/src/ops/op_context.dart';
@@ -43,6 +46,7 @@ List<CtlRoute> buildVideoSubtitleCtlRoutes(OpContext context) {
     defaultOtherSubtitles: () => prefs().videoSubtitleAiOtherSubtitles,
     defaultGlossary: () => prefs().videoSubtitleAiGlossary,
     framesConsented: () => prefs().videoSubtitleAiFramesConsented,
+    missingChoice: () => SubtitleUserChoices.read(prefs()).missing,
     defaultSegmenter: () => prefs().videoSubtitleSegmenter,
     defaultMossBackend: () => prefs().videoSubtitleMossBackend,
   );
@@ -82,6 +86,7 @@ class CtlVideoSubtitleHandlers {
     this.framesConsented,
     required this.defaultSegmenter,
     required this.defaultMossBackend,
+    required this.missingChoice,
     this.asrSupported,
   });
 
@@ -98,6 +103,9 @@ class CtlVideoSubtitleHandlers {
   final bool Function()? framesConsented;
   final VideoSubtitleSegmenterMode Function() defaultSegmenter;
   final MossBackendPreference Function() defaultMossBackend;
+
+  /// 用户固定的「找不到现成字幕时怎么办」。
+  final SubtitleMissingChoice? Function() missingChoice;
 
   /// 测试注入；null = 读本平台的 [isAsrSupported]。
   final bool Function()? asrSupported;
@@ -158,6 +166,11 @@ class CtlVideoSubtitleHandlers {
         wantsProofread && aiFeatureHandedToAgent(AiFeature.subtitleProofread);
     final bool proofread = wantsProofread && !agentProofreads;
     final VideoSubtitleLanguage language = _language(call);
+    requireSubtitleRecognizeAllowed(
+      target.episodes.map((AppVideoSubtitleEpisode e) => e.bookUid).nonNulls,
+      language: language.tag,
+      remembered: missingChoice(),
+    );
     final AppVideoSubtitleService svc = service();
     // 画面参考：`frames` 缺省取「参考画面」偏好。只在提供商能收图时才谈得上；用户
     // 没看过写明「会发画面」的说明时，缺省不带（不打断老脚本），明说 frames=true

@@ -48,6 +48,7 @@ import 'package:fushi_engine/media/video/subtitle/library_video_subtitle_backfil
 import 'package:fushi_engine/media/video/subtitle/subtitle_content_language.dart';
 import 'package:fushi_engine/media/video/subtitle/subtitle_language_preference.dart'
     show normalizeSubtitleLanguageCode;
+import 'package:fushi_engine/media/video/subtitle/subtitle_user_choices.dart';
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_backfill.dart';
 import 'package:fushi_engine/media/video/video_duration_probe.dart';
 import 'package:fushi_engine/media/video/video_local_files.dart'
@@ -408,6 +409,8 @@ class LibrarySubtitleFillOptions {
     this.retimeDiscDownloads = true,
     this.dryRun = false,
     this.minGenerateDurationMs = kSubtitleFillMinGenerateDurationMs,
+    this.format,
+    this.recognizeBlock,
   });
 
   /// 目标语言（[normalizeSubtitleLanguageCode] 值域，如 `ja`）。
@@ -424,6 +427,14 @@ class LibrarySubtitleFillOptions {
 
   /// 比这还短的条目不生成（片头片尾无字版、PV、菜单动画）。
   final int minGenerateDurationMs;
+
+  /// 这一次先要哪种格式；null = 用户固定的那个。
+  final SubtitleFormatChoice? format;
+
+  /// 这一集现在能不能识别（图形字幕 / 语音）；回 null = 可以。外部 AI 发起的都带着它；
+  /// 用户自己在界面上点的不带，照界面上的勾选来。
+  final SubtitleRecognizeBlock? Function(String bookUid, String language)?
+  recognizeBlock;
 }
 
 /// 短于 5 分钟的条目不跑 ASR 生成：原盘里这类多半是 NCOP / NCED / CM / PV，
@@ -639,13 +650,16 @@ class LibrarySubtitleFill {
     }
 
     final List<String> notes = <String>[];
+    SubtitleRecognizeBlock? blocked() =>
+        options.recognizeBlock?.call(item.bookUid, wanted);
     // 内封图形轨 OCR：没有可用的下载件时才用。没有这种轨 / 关了 / 失败回 null。
     Future<SubtitleFillOutcome?> tryOcr({
       required bool mayTake,
       List<String> extraFiles = const <String>[],
     }) async {
       if (coverage.kind != SubtitleCoverageKind.embeddedGraphic ||
-          !options.allowOcr) {
+          !options.allowOcr ||
+          blocked() != null) {
         return null;
       }
       try {
@@ -692,11 +706,19 @@ class LibrarySubtitleFill {
       final SubtitleBackfillTarget? target = built.target;
       if (target == null) {
         notes.add('download: ${built.reason}');
+        service.ledger.recordSearch(
+          item.bookUid,
+          wanted,
+          SubtitleSearchFinding.failed,
+        );
       } else {
         // 判缺已经按语言判过了：库里的别种语言选择不挡这次下载。
         final SubtitleBackfillResult result = await runCancellableWork(
           cancel.whenCancelled,
-          () => service.backfill(target.withoutExistingSubtitleBlock()),
+          () => service.backfill(
+            target.withoutExistingSubtitleBlock(),
+            format: options.format,
+          ),
         );
         if (result.installed) {
           downloaded = result.installedPath;
@@ -709,6 +731,11 @@ class LibrarySubtitleFill {
       }
     } else if (options.allowDownload) {
       notes.add('download: no online subtitle source is configured');
+      (service?.ledger ?? subtitleSearchLedger).recordSearch(
+        item.bookUid,
+        wanted,
+        SubtitleSearchFinding.failed,
+      );
     }
     // 已经下到盘上的字幕不能因为取消就丢出报告（撤销按报告删文件、还原选择）：
     // 有下载就按「下载」收尾，没有才在这里停。
@@ -808,6 +835,22 @@ class LibrarySubtitleFill {
         notes.add('retime: $error');
       }
       await _deleteQuietly(downloaded);
+      if (blocked() case final SubtitleRecognizeBlock block?) {
+        // ASR 稿只是拿来核对版本的，用户没同意用它当字幕：连同它登记上的选择一起收回。
+        if (reference.registered) {
+          await database.updateVideoBookSubtitleSource(
+            item.bookUid,
+            book.subtitleSource,
+          );
+        }
+        await _deleteQuietly(reference.path);
+        return _outcome(
+          item,
+          SubtitleFillAction.failed,
+          detail: _blockedDetail(block),
+          notes: notes,
+        );
+      }
       try {
         final SubtitleFillOutcome? recognized = await tryOcr(
           mayTake: mayTake || reference.registered,
@@ -825,6 +868,16 @@ class LibrarySubtitleFill {
         reference.path,
         mayTake: mayTake && !reference.registered,
         alreadyRegistered: reference.registered,
+        notes: notes,
+      );
+    }
+
+    if (blocked() case final SubtitleRecognizeBlock block?
+        when options.allowOcr || options.allowGenerate) {
+      return _outcome(
+        item,
+        SubtitleFillAction.failed,
+        detail: _blockedDetail(block),
         notes: notes,
       );
     }
@@ -983,6 +1036,14 @@ class LibrarySubtitleFill {
     plan: plan,
     notes: notes,
   );
+
+  static String _blockedDetail(SubtitleRecognizeBlock block) => switch (block) {
+    SubtitleRecognizeBlock.notSearched =>
+      'not searched online yet; nothing was recognized',
+    SubtitleRecognizeBlock.needsAnswer =>
+      'no subtitle was installed; the user has to choose what to do '
+          '(video.subtitle.choice.ask)',
+  };
 
   static Future<void> _deleteQuietly(String path) async {
     try {

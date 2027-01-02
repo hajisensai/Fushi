@@ -8,17 +8,21 @@
 
 1. **先下载，找不到再说别的。** 视频缺字幕时，第一步永远是去网上找现成的。人工字幕通常比识别出来的准。
 2. **两步都做完才算找不到。** [自动下载](#自动下载)和[手动搜索](#手动搜索)都做过，换过检索词也没有合适的候选，才能说没有。来源报错、没联网、作品没认准都不算，先解决再搜。
-3. **找不到就停下来问用户**，不要自己接着识别图形字幕或语音识别。
-4. **「配字幕」「生成字幕」「补字幕」都先下载。** 只有用户明确说了要语音识别、识别图形字幕或不要联网，才能跳过下载。
+3. **找不到就让用户选**，不要自己接着识别图形字幕或语音识别。Fushi 会记住每个视频搜没搜过：没搜过、或者用户还没选，识别命令会被拒绝。
+4. **「配字幕」「生成字幕」「补字幕」都先下载。** 只有用户明确说了不用找、直接识别，才能[绕过](#绕过先下载)。被拒绝时不要自己去绕过。
 5. **不翻译。** Fushi 不提供 AI 翻译字幕，也不要自己翻一份放进去。
+6. **做完给用户看核对结果**：时间对不对、哪里没有字幕、哪几集没配上。见[核对](#核对)。
 
 ## 停下来问用户
 
+前两项由 Fushi 弹窗来问，给用户固定的选项。用户勾了「以后都这样」，以后就直接用那个答案，不再问；没勾只管这一次。要不要勾由用户自己定，不要劝，也不要替用户改设置。
+
 | 什么时候 | 问什么 | 得到同意后 |
 |---|---|---|
+| 第一次配字幕，不知道要哪种格式 | `video sub-ask format`：ASS 优先、SRT 优先、不挑 | 没勾「以后都这样」时，搜索和下载都带上 `--format` |
+| 下载不到 | `video sub-ask missing UID`：识别，还是先空着 | [下载不到怎么办](#下载不到怎么办) |
 | 要处理整个视频库 | 范围对不对，先给 `--dry-run` 的计划 | 执行自动下载 |
 | 有几个候选拿不准 | 列出名字和来源，让用户选 | `sub-get` |
-| 下载不到 | 哪几集没有、搜过什么；识别图形字幕、语音识别，还是先空着 | [下载不到怎么办](#下载不到怎么办) |
 | 没有语音识别模型 | 要不要下载模型 | `models download` |
 | 退出码 12 | [用 API 还是自己做](ai-route.md) | 带上 `--ai-route` |
 | 用 API 校对 | 同不同意把字幕文本和视频画面发给提供商 | `--consent-ai` |
@@ -46,9 +50,23 @@ fushi_cli collection ls --json
 fushi_cli library import "D:\video\Anime" --kind video --json
 ```
 
+## 确认格式
+
+先看用户有没有固定过，没有就让 Fushi 问：
+
+```bash
+fushi_cli video sub-choices --json
+fushi_cli video sub-ask format --json
+```
+
+- `permanent` 是 `true`：已经固定，后面的命令不用带格式。
+- `permanent` 是 `false`：只管这一次，后面的 `sub-fill`、`sub-fetch`、`sub-search` 都加上 `--format ass`（换成用户选的）。
+- 偏好格式只决定先后，没有那种格式时会用别的。语言永远排在格式前面。
+- 报 `subtitle_choice_not_answered` 是用户没有选，停下来，不要自己定。
+
 ## 自动下载
 
-`--no-ocr` 和 `--no-generate` 必须都带上：不带的话，下载不到的集会直接识别图形字幕或语音识别，不会停下来问。用 MCP 时是参数 `ocr: false` 和 `generate: false`。
+`--no-ocr` 和 `--no-generate` 必须都带上：不带的话，用户固定选过「识别」时，下载不到的集会直接识别。用 MCP 时是参数 `ocr: false` 和 `generate: false`。
 
 每一集先看视频自带的文字字幕，没有就在线下载。已有目标语言字幕的集会跳过。可以撤销。
 
@@ -102,31 +120,31 @@ fushi_cli video sub-get CANDIDATE_ID
 
 ## 下载不到怎么办
 
-先停下来，告诉用户哪几集没找到、搜过哪些词和来源，给出这几个选择：
-
-- 视频自带图形字幕：识别成文字。
-- 从声音识别，之后要校对。
-- 先空着，以后再找。
-
-用户选了之后，只对没找到的那几集执行，用 `--books` 列出来。
-
-用户只同意识别自带的图形字幕：
+先告诉用户哪几集没找到、搜过哪些词和来源，再让 Fushi 弹窗问。没找到的几集一次问完：
 
 ```bash
-fushi_cli video sub-fill --lang ja --books UID --no-generate --json
+fushi_cli video sub-ask missing UID UID2 --json
 ```
 
-用户也同意语音识别，图形字幕没有时就从声音识别：
+- `leave`：先空着，到此为止。
+- `recognize`：识别。只对这几集执行，用 `--books` 列出来：
 
-```bash
-fushi_cli video sub-fill --lang ja --books UID --json
-```
+  ```bash
+  fushi_cli video sub-fill --lang ja --books UID --no-download --json
+  ```
+
+  有图形字幕就识别图形字幕，没有就从声音识别。用户只同意识别图形字幕时加上 `--no-generate`。
+
+弹窗会写明每集是搜过了没有、有候选没装上，还是没有搜成。用户固定选了「识别」，也只在确实搜过、确实没有时自动继续，另外两种照样会问。
 
 来源是 `ocr` 或 `generated` 的集容易有错字，接着[校对](#校对)。
 
 ## 语音识别
 
-先确认能走到这一步：下载不到而且用户选了它，或者用户一开始就明确要语音识别。否则回到[自动下载](#自动下载)。
+先确认能走到这一步：下载不到，而且用户在弹窗里选了识别，或者用户明确说不用找、已经[绕过](#绕过先下载)。否则命令会被拒绝：
+
+- `subtitle_search_required`：还没搜过，回到[自动下载](#自动下载)。
+- `subtitle_choice_required`：搜过了，还没让用户选，见[下载不到怎么办](#下载不到怎么办)。
 
 在本机识别，支持**日语和普通话**，在视频旁边写出 `<视频名>.ja.srt` 或 `<视频名>.zh.srt`。同一时间只能跑一个生成任务。
 
@@ -149,6 +167,16 @@ fushi_cli video subtitle-gen --collection 12 --language ja --no-ai --json
 - 提示已有任务在跑时，等那个任务结束，不要取消用户的任务。
 
 **3. 检查**：任务是 `succeeded`，视频旁边有新的 `.srt`。抽看开头、中间、结尾，检查有没有大段空白、重复句，时间是否对得上，再把文件位置告诉用户。
+
+## 绕过先下载
+
+**只有用户明确说了「不用找，直接识别」才能用。** 点名是哪几集，之后这几集不用先搜、也不再弹窗：
+
+```bash
+fushi_cli video sub-skip-search UID UID2 --json
+```
+
+只对点名的视频有效，到 Fushi 关闭为止，也可以撤销。
 
 ## 校对
 
@@ -196,6 +224,27 @@ fushi_cli ai assign subtitleProofread PROVIDER_ID
 fushi_cli video subtitle-gen UID --language ja --ai-route api --consent-ai --json
 ```
 
+## 核对
+
+配完之后核对，把结果告诉用户。先看整个合集缺哪几集，再逐集比对声音（每集可能要几十秒）：
+
+```bash
+fushi_cli video sub-check --collection 12 --lang ja --json
+fushi_cli video sub-check UID --lang ja --json
+```
+
+| 结果 | 意思 | 怎么办 |
+|---|---|---|
+| `status` 是 `missing` | 这一集没有字幕 | 告诉用户 |
+| `gaps` | 一分钟以上没有字幕的时段 | 列出时间，请用户跳过去看是不是缺了；片头片尾曲、没有台词的段落是正常的 |
+| `problem` | 字幕比视频长，或只盖住一小半 | 多半是别的版本，换一条 |
+| `verdict` 是 `aligned` | 整体对得上 | 不用处理 |
+| `verdict` 是 `shifted` | 整体偏了 `offsetMs` 毫秒 | 换一条，或[对时间轴](#处理正在播放的字幕) |
+| `verdict` 是 `drifts` | 前后偏得不一样 | 多半不是这个版本，换一条 |
+| `verdict` 是 `unknown` | 测不出来 | 请用户打开视频看 |
+
+这只能测整体时间，只比对开头 20 分钟，查不出某一句对不对、漏没漏字。不要说成「逐句核对过」。
+
 ## 处理正在播放的字幕
 
 下面的命令都作用于**当前打开的视频**，先打开它：
@@ -239,6 +288,7 @@ fushi_cli video subs --json
 
 - 每一集都核对：有目标语言的字幕，或者用户知道它没有。
 - 告诉用户每集用了哪种来源，哪几集没补上、为什么。
+- [核对](#核对)过，并把结果给用户看了：时间对不对、哪些时段没有字幕。
 - 下载的字幕：打开一集，确认是这一集、时间对得上。
 - 识别的字幕：校对过，拿不准的句子列给了用户。
 
@@ -248,6 +298,8 @@ fushi_cli video subs --json
 |---|---|
 | `video sub-fill` / `--status` / `sub-fill-undo` | `video.subtitle.fill` / `video.subtitle.fill.status` / `video.subtitle.fill.undo` |
 | `video sub-fetch` / `sub-search` / `sub-get` | `video.subtitle.fetch` / `video.subtitle.search` / `video.subtitle.download` |
+| `video sub-choices` / `sub-ask` / `sub-skip-search` | `video.subtitle.choice.get` / `video.subtitle.choice.ask` / `video.subtitle.choice.skip-search` |
+| `video sub-check` | `video.subtitle.check` |
 | `video subs` / `sub` / `sub2` | `video.player.subtitle.list` / `video.player.subtitle.select`（副字幕也是它，看参数） |
 | `video subtitle-gen` | `video.subtitle.generate` |
 | `video subtitle-glossary` | `video.subtitle.glossary.get` / `video.subtitle.glossary.set` |

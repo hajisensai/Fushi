@@ -3,6 +3,7 @@ library;
 
 import 'dart:io';
 
+import 'package:fushi_cli/src/ops/specs/video_subtitle_choice_ops.dart';
 import 'package:fushi_cli/src/cli_output.dart';
 import 'package:fushi_cli/src/ctl_ai_route.dart';
 import 'package:fushi_cli/src/ctl_commands.dart';
@@ -120,6 +121,9 @@ abstract final class CliOutcome {
     'bad_request' ||
     'conflict' ||
     'unsupported' ||
+    kSubtitleSearchRequiredCode ||
+    kSubtitleChoiceRequiredCode ||
+    kSubtitleChoiceNotAnsweredCode ||
     kAiRouteNotConfirmedCode => error.message ?? error.code,
     kAiRouteRequiredCode || kAiRouteAgentCode => describeAiRouteRefusal(error)!,
     kCtlErrorRejected => 'Fushi 拒绝：${error.message ?? '不支持的目标'}',

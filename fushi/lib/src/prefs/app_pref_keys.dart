@@ -16,6 +16,8 @@ import 'package:fushi_engine/media/override_title_key.dart';
 import 'package:fushi_engine/media/music/library/music_playlist_sort.dart';
 import 'package:fushi_engine/media/tracking/media_tracking_service.dart'
     show kTrackingSeriesMergeDeclinedPrefSuffix;
+import 'package:fushi_engine/media/video/subtitle/subtitle_user_choices.dart'
+    show kSubtitleFormatChoicePref, kSubtitleMissingChoicePref;
 import 'package:fushi_engine/profile/profile_document.dart'
     show kObsoleteGalgameUpscalingModePrefKey;
 import 'package:fushi_engine/sync/online_library_sync.dart'
@@ -442,6 +444,8 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   ...kUpdateFeedEnabledPrefs.values,
   kUpdateSystemNotificationsEnabledPref,
   kSrsReviewTtsPref,
+  kSubtitleFormatChoicePref,
+  kSubtitleMissingChoicePref,
   PrefKey<String>(
     kTtsLanguageVoicesPref,
     defaultValue: '',

@@ -976,11 +976,15 @@ class SettingsSegmentedItem<T extends Object> extends SettingsItem {
     this.optionsBuilder,
     this.fromSwitch,
     this.legacyTokens,
+    this.userOnly = false,
   }) : assert(
          defaultValueBuilder == null || storedChoice != null,
          '出厂默认随别的设置变的行必须声明 storedChoice：恢复默认要删掉自己的'
          '偏好回到「跟着走」，不能把此刻的默认值钉成手选',
        );
+
+  /// 只能由用户自己改（同 [SettingsSwitchItem.userOnly]）。
+  final bool userOnly;
 
   /// 出厂默认选项；语义同 [SettingsSwitchItem.defaultValue]。
   final T? defaultValue;

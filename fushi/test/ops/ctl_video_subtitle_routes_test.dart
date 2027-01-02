@@ -11,6 +11,7 @@ import 'package:fushi/src/media/video/video_playback_remote.dart';
 import 'package:fushi/src/ops/ctl_video_subtitle_routes.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/subtitle/subtitle_user_choices.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_glossary.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_language.dart';
@@ -40,6 +41,8 @@ void main() {
   late List<MossBackendPreference> resolvedBackends;
 
   setUp(() async {
+    // 这一组测的是生成本身；「先找现成的」另有用例。
+    subtitleSearchLedger.skipSearch(<String>['a', 'b', 'c']);
     db = FushiDatabase.forTesting(NativeDatabase.memory());
     tmp = Directory.systemTemp.createTempSync('ctl_vsub_');
     settings = FakeVideoSubtitleSettings();
@@ -89,6 +92,7 @@ void main() {
       defaultSegmenter: () => VideoSubtitleSegmenterMode.window,
       defaultMossBackend: () => MossBackendPreference.cpu,
       asrSupported: () => true,
+      missingChoice: () => null,
     );
     final File video = File(p.join(tmp.path, 'ep01.mkv'))
       ..writeAsBytesSync(List<int>.filled(40, 1));
@@ -113,6 +117,25 @@ void main() {
         .having((CtlFailure f) => f.status, 'status', status)
         .having((CtlFailure f) => f.code, 'code', code ?? anything),
   );
+
+  test('没搜过现成字幕就拒绝生成；搜过还要用户选；绕过后放行', () async {
+    final CtlCall call = post(<String, Object?>{
+      'bookUid': 'a',
+      'proofread': false,
+    });
+    subtitleSearchLedger.undoSkipSearch(<String>['a']);
+    await expectLater(
+      handlers.generate(call),
+      failure(409, kSubtitleSearchRequiredCode),
+    );
+    subtitleSearchLedger.recordSearch('a', 'ja', SubtitleSearchFinding.none);
+    await expectLater(
+      handlers.generate(call),
+      failure(409, kSubtitleChoiceRequiredCode),
+    );
+    subtitleSearchLedger.skipSearch(<String>['a']);
+    await handlers.generate(call);
+  });
 
   test('目标：bookUid / collectionId 恰好一个；不存在 404', () async {
     await expectLater(

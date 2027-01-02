@@ -61,6 +61,7 @@ import 'package:fushi_engine/media/video/download/video_download_subscription_se
 import 'package:fushi_engine/media/video/download/video_resource_registry.dart';
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_registry.dart';
 import 'package:fushi_engine/media/video/subtitle/scraped_work_subtitle_backfill.dart';
+import 'package:fushi_engine/media/video/subtitle/subtitle_user_choices.dart';
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_backfill.dart';
 import 'package:fushi_engine/media/video/subtitle/download_subtitle_retry.dart';
 import 'package:fushi_engine/ai/ai_video_identity_assistant.dart';
@@ -1012,6 +1013,7 @@ class DownloadCenterHost extends DownloadCenter {
         if (preferredLanguage.isNotEmpty) preferredLanguage,
       ],
       defaultContentLanguage: prefs.defaultContentLanguage,
+      preferredFormat: () => SubtitleUserChoices.read(prefs).format,
       // 真下载前由 AI 在候选里挑先下哪几条；提供商每次调用时现解析，未指派 / 失败
       // 都退回本地顺序（见 aiSubtitleBackfillReorder）。
       aiReorder: aiSubtitleBackfillReorder(
@@ -1044,11 +1046,6 @@ class DownloadCenterHost extends DownloadCenter {
     final List<String> preferredSubtitleLanguages = <String>[
       if (preferredLanguage.isNotEmpty) preferredLanguage,
     ];
-    final VideoDownloadSubtitleLanguages subtitleLanguages =
-        VideoDownloadSubtitleLanguages(
-          preferred: preferredSubtitleLanguages,
-          defaultContentLanguage: prefs.defaultContentLanguage,
-        );
     // 管线 + 订阅由引擎的下载运行时组装（与无头服务端同一个 [DownloadRuntime]）；这里
     // 只交依赖。app 的字幕来源与全局字幕语言是这一代固定的一份（改设置整套重建）。
     final DownloadRuntime downloads = DownloadRuntime.start(
@@ -1063,7 +1060,11 @@ class DownloadCenterHost extends DownloadCenter {
             _resolveVideoDownloadBackend(job.backendKind, prefs, backend),
         scrapeCoordinator: scrape,
         subtitleSource: FixedVideoSubtitleRegistrySource(subtitles),
-        subtitleLanguages: () => subtitleLanguages,
+        subtitleLanguages: () => VideoDownloadSubtitleLanguages(
+          preferred: preferredSubtitleLanguages,
+          defaultContentLanguage: prefs.defaultContentLanguage,
+          format: SubtitleUserChoices.read(prefs).format,
+        ),
         // 按作品的字幕语言：读字幕工作台 / AI 下载写的每系列记忆，键与导入落库的
         // 合集名同源；没记过就走上面的全局默认语言链。
         subtitleLanguageResolver: _resolveVideoDownloadSubtitleLanguage,

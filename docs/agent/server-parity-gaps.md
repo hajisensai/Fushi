@@ -408,6 +408,10 @@ missing `headwords.index` files follows the shared `kDictBrowseFeatureEnabled` s
 | `video.discovery.acquire` | 未接 | 服务端有引擎的发现服务（`fushi_server discover search`、`/api/assistant` 的获取会话），没有操作 |
 | `video.iptv.import` | 未接 | 频道列表导入（建合集、补台标）在 app 侧，服务端没有实现 |
 | `video.cover.frame` | 未接 | 取帧封面走 app 的 ffmpeg 与封面落盘，服务端没有实现 |
+| `video.subtitle.choice.get` | 不适用 | 服务端没有能问用户的窗口，也没有会自行识别字幕的操作要拦 |
+| `video.subtitle.choice.ask` | 不适用 | 服务端没有能问用户的窗口，也没有会自行识别字幕的操作要拦 |
+| `video.subtitle.choice.skip-search` | 不适用 | 服务端没有能问用户的窗口，也没有会自行识别字幕的操作要拦 |
+| `video.subtitle.check` | 未接 | 比对声音的实现在 app 侧，服务端没有核对操作 |
 | `video.subtitle.transcript.get` | 未接 | 服务端只有 `fushi_server subgen` 命令与互联任务会生成字幕稿（同一条引擎管线），没有读写字幕稿的操作 |
 | `video.subtitle.transcript.set` | 未接 | 服务端只有 `fushi_server subgen` 命令与互联任务会生成字幕稿（同一条引擎管线），没有读写字幕稿的操作 |
 | `web.feeds.status` | 不适用 | 服务端没有内置浏览器与「网站订阅」页；RSS 聚合服务账号存在 app 本机 |

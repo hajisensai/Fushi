@@ -15,6 +15,7 @@
 library;
 
 import 'dart:async';
+import 'package:fushi_engine/media/video/subtitle/subtitle_user_choices.dart';
 
 /// 字幕阶段向解析器提出的查询：任务身份 + 落库合集名所需的字段。
 class VideoDownloadSubtitleLanguageQuery {
@@ -67,6 +68,7 @@ class VideoDownloadSubtitleLanguages {
   VideoDownloadSubtitleLanguages({
     Iterable<String> preferred = const <String>[],
     this.defaultContentLanguage,
+    this.format,
   }) : preferred = List<String>.unmodifiable(preferred);
 
   /// 用户**显式**选的字幕语言；非空即硬过滤（进搜索请求的 `languages`）。
@@ -75,6 +77,9 @@ class VideoDownloadSubtitleLanguages {
   /// 默认内容语言：没有显式字幕语言、视频也没有可读语言时的最后一档；
   /// 空 / null = 不表态（不猜）。
   final String? defaultContentLanguage;
+
+  /// 用户固定的字幕格式；null = 不按格式排。
+  final SubtitleFormatChoice? format;
 }
 
 /// 字幕阶段每轮开头调一次，取当前的全局语言设置（宿主运行期改了设置，下一轮即生效）。

@@ -15,6 +15,9 @@ import 'package:fushi/src/anki/anki_view_model.dart'
 import 'package:fushi/src/media/video/video_playback_remote.dart';
 import 'package:fushi/src/mining/video_mine_queue.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi_engine/media/video/subtitle/subtitle_user_choices.dart';
+import 'package:fushi/src/ops/ctl_video_subtitle_choice_routes.dart'
+    show requireSubtitleRecognizeAllowed;
 import 'package:fushi/src/ops/ctl_locked_works.dart';
 import 'package:fushi/src/ops/ctl_library_entries.dart';
 import 'package:fushi/src/ops/ctl_library_lookup.dart';
@@ -360,11 +363,27 @@ class _VideoPlayerCtl {
   /// `video sub-asr [--language ja] [--retime]`：语音转录生成 / 重定时字幕（长任务）。
   Future<Object?> transcribe(CtlCall call) async {
     final VideoPlayerRemoteControl control = await _contentControl();
+    final bool retime = call.optBool('retime') ?? false;
+    final String? language = call.optString('language');
+    if (!retime) {
+      final String uid = control.activeBookUid;
+      // 不在库里的（远端 / 流）搜不了：不要求先搜，但仍要用户来定。
+      if (await appModel.database.getVideoBookByBookUid(uid) == null &&
+          subtitleSearchLedger.finding(uid, language) == null) {
+        subtitleSearchLedger.recordSearch(
+          uid,
+          language,
+          SubtitleSearchFinding.failed,
+        );
+      }
+      requireSubtitleRecognizeAllowed(
+        <String>[uid],
+        language: language,
+        remembered: SubtitleUserChoices.read(context.preferences).missing,
+      );
+    }
     final VideoRemoteJob job = await _run(
-      () => control.startTranscribe(
-        language: call.optString('language'),
-        retime: call.optBool('retime') ?? false,
-      ),
+      () => control.startTranscribe(language: language, retime: retime),
     );
     return _jobResponse(call, job);
   }

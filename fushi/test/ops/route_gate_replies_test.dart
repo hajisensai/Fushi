@@ -127,6 +127,9 @@ const Map<String, _Change> _intendedVsDevelop = <String, _Change>{
   'POST /api/admin/srs/duplicates/merge': _Change.paramsBeforeModule,
   'POST /api/admin/srs/duplicates/dismiss': _Change.paramsBeforeModule,
   'GET /api/admin/downloads/:id/subtitles': _Change.newRoute,
+  // 配字幕的固定选项与核对（`VideoSubtitleChoiceOps`）：只读，挂视频模块门。
+  'GET /api/admin/video/subtitle-check': _Change.newRoute,
+  'GET /api/admin/video/subtitle-choice': _Change.newRoute,
   // 小说有声书选角（`TtsStudioOps`）：读只挂书架模块门，写另挂只读门。
   'GET /api/admin/tts/studio/books/:key/cast': _Change.newRoute,
   'GET /api/admin/tts/studio/books/:key/cast/lines': _Change.newRoute,

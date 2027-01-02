@@ -510,6 +510,14 @@
     "modulesOff": "422 rejected 「视频」模块已关闭（设置 › 功能模块）",
     "both": "422 rejected 「视频」模块已关闭（设置 › 功能模块）"
   },
+  "GET /api/admin/video/subtitle-check": {
+    "modulesOff": "422 rejected 视频模块已在设置里关闭（video）",
+    "both": "422 rejected 视频模块已在设置里关闭（video）"
+  },
+  "GET /api/admin/video/subtitle-choice": {
+    "modulesOff": "422 rejected 视频模块已在设置里关闭（video）",
+    "both": "422 rejected 视频模块已在设置里关闭（video）"
+  },
   "GET /api/admin/video/subtitle-fill": {
     "modulesOff": "422 rejected 「视频」模块已关闭（设置 › 功能模块）",
     "both": "422 rejected 「视频」模块已关闭（设置 › 功能模块）"

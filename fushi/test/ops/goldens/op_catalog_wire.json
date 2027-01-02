@@ -559,6 +559,10 @@
     "POST /api/admin/url-import",
     "POST /api/admin/video/iptv-import",
     "POST /api/admin/video/cover-frame",
+    "GET /api/admin/video/subtitle-choice",
+    "POST /api/admin/video/subtitle-choice/ask",
+    "POST /api/admin/video/subtitle-choice/skip-search",
+    "GET /api/admin/video/subtitle-check",
     "POST /api/admin/web/open",
     "GET /api/admin/web/history",
     "POST /api/admin/web/history/clear",
@@ -25383,7 +25387,7 @@
     "video.player.subtitle.transcribe": {
       "describe": {
         "id": "video.player.subtitle.transcribe",
-        "summary": "Generate subtitles from the audio with the on-device speech model, or retime the current subtitle (retime=true). Writes subtitle files. Returns a job id. Needs a video playing in the app window.",
+        "summary": "Generate subtitles from the audio with the on-device speech model, or retime the current subtitle (retime=true). Writes subtitle files. Generating is refused until an existing subtitle was looked for and the user chose recognition, same as video.subtitle.generate. Returns a job id. Needs a video playing in the app window.",
         "method": "POST",
         "path": "/api/admin/video/player/subtitle/transcribe",
         "risk": "irreversible",
@@ -25864,6 +25868,152 @@
       },
       "needsConfirmation": false
     },
+    "video.subtitle.check": {
+      "describe": {
+        "id": "video.subtitle.check",
+        "summary": "Check subtitles for the user: format, number of lines, first and last line, stretches without any line, and which videos have no subtitle. For one video it also compares the lines with the sound (up to a minute): overall offset and whether it drifts. It cannot judge single lines or wording. Show the result to the user.",
+        "method": "GET",
+        "path": "/api/admin/video/subtitle-check",
+        "risk": "read",
+        "params": [
+          {
+            "name": "bookUid",
+            "type": "string",
+            "description": "Video bookUid (library item key without \"video:\")."
+          },
+          {
+            "name": "collectionId",
+            "type": "integer",
+            "description": "Collection id; give either this or bookUid."
+          },
+          {
+            "name": "language",
+            "type": "string",
+            "description": "Subtitle language code (ja, zh, en ...): only look at subtitles in this language. Default: the selected subtitle, else any."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "bookUid": {
+            "type": "string",
+            "description": "Video bookUid (library item key without \"video:\")."
+          },
+          "collectionId": {
+            "type": "integer",
+            "description": "Collection id; give either this or bookUid."
+          },
+          "language": {
+            "type": "string",
+            "description": "Subtitle language code (ja, zh, en ...): only look at subtitles in this language. Default: the selected subtitle, else any."
+          }
+        },
+        "required": []
+      },
+      "needsConfirmation": false
+    },
+    "video.subtitle.choice.ask": {
+      "describe": {
+        "id": "video.subtitle.choice.ask",
+        "summary": "Ask the user in Fushi's own window which subtitle format to prefer, or what to do with videos that have no online subtitle, and wait up to 2 minutes. A permanent choice is returned without asking. Only the user can answer and only they can tick \"always do this\". choice=recognize unlocks video.subtitle.generate for these videos; choice=leave means stop. Pass the format answer on as `format`. Fails with subtitle_choice_not_answered when nobody answered: do nothing then.",
+        "method": "POST",
+        "path": "/api/admin/video/subtitle-choice/ask",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "question",
+            "type": "string",
+            "description": "format = which file format to prefer, missing = what to do with videos that have no online subtitle.",
+            "required": true,
+            "enum": [
+              "format",
+              "missing"
+            ]
+          },
+          {
+            "name": "bookUids",
+            "type": "stringList",
+            "description": "question=missing only, required there: the videos the answer is for. Each must have been searched already."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "question": {
+            "type": "string",
+            "description": "format = which file format to prefer, missing = what to do with videos that have no online subtitle.",
+            "enum": [
+              "format",
+              "missing"
+            ]
+          },
+          "bookUids": {
+            "type": "array",
+            "description": "question=missing only, required there: the videos the answer is for. Each must have been searched already.",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "question"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "video.subtitle.choice.get": {
+      "describe": {
+        "id": "video.subtitle.choice.get",
+        "summary": "The subtitle choices the user made permanent: format (any, ass, srt) and missing (recognize, leave). null = not fixed, ask with video.subtitle.choice.ask.",
+        "method": "GET",
+        "path": "/api/admin/video/subtitle-choice",
+        "risk": "read",
+        "params": []
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      },
+      "needsConfirmation": false
+    },
+    "video.subtitle.choice.skip-search": {
+      "describe": {
+        "id": "video.subtitle.choice.skip-search",
+        "summary": "Let these videos be recognized without looking for an existing subtitle first and without asking in Fushi. Only when the user explicitly said to skip the search for them; never to get around subtitle_search_required or subtitle_choice_required on your own. Lasts until Fushi is closed.",
+        "method": "POST",
+        "path": "/api/admin/video/subtitle-choice/skip-search",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "bookUids",
+            "type": "stringList",
+            "description": "The videos the user named.",
+            "required": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "bookUids": {
+            "type": "array",
+            "description": "The videos the user named.",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "bookUids"
+        ]
+      },
+      "needsConfirmation": false
+    },
     "video.subtitle.download": {
       "describe": {
         "id": "video.subtitle.download",
@@ -25922,6 +26072,16 @@
             "description": "Subtitle language code (default: series / global setting)."
           },
           {
+            "name": "format",
+            "type": "string",
+            "description": "Which format to prefer this time (default: the choice the user made permanent, see video.subtitle.choice.get).",
+            "enum": [
+              "any",
+              "ass",
+              "srt"
+            ]
+          },
+          {
             "name": "aiRoute",
             "type": "string",
             "description": "Who does the AI part of this operation: \"api\" = the AI provider configured in Fushi (may cost the user money), \"agent\" = you do it yourself through the operations named in agentPath, Fushi sends no AI request. Ask the user; never choose for them. Omit it to use what the user decided earlier.",
@@ -25953,6 +26113,15 @@
             "type": "string",
             "description": "Subtitle language code (default: series / global setting)."
           },
+          "format": {
+            "type": "string",
+            "description": "Which format to prefer this time (default: the choice the user made permanent, see video.subtitle.choice.get).",
+            "enum": [
+              "any",
+              "ass",
+              "srt"
+            ]
+          },
           "aiRoute": {
             "type": "string",
             "description": "Who does the AI part of this operation: \"api\" = the AI provider configured in Fushi (may cost the user money), \"agent\" = you do it yourself through the operations named in agentPath, Fushi sends no AI request. Ask the user; never choose for them. Omit it to use what the user decided earlier.",
@@ -25980,7 +26149,7 @@
     "video.subtitle.fill": {
       "describe": {
         "id": "video.subtitle.fill",
-        "summary": "Fill missing subtitles in one language across the whole video library (or one collection / listed videos). Per episode: skip if a subtitle in that language already exists or subtitles are switched off; else select a matching embedded text track, download one online (Blu-ray discs: retimed line by line against an on-device ASR pass, rejected when the download is another version), OCR a matching embedded graphic (PGS) track, or generate one with on-device ASR. When an AI provider is assigned to video search it ranks the online candidates; OCR and ASR never use it. Returns a job id (video.job.get; aiPending is in video.subtitle.fill.status); undo deletes the written files and restores the previous subtitle selections.",
+        "summary": "Fill missing subtitles in one language across the whole video library (or one collection / listed videos). Per episode: skip if a subtitle in that language already exists or subtitles are switched off; else select a matching embedded text track, download one online (Blu-ray discs: retimed line by line against an on-device ASR pass, rejected when the download is another version), OCR a matching embedded graphic (PGS) track, or generate one with on-device ASR. When an AI provider is assigned to video search it ranks the online candidates; OCR and ASR never use it, and only run for videos whose user chose recognition (video.subtitle.choice.ask); the others are reported as failed. Returns a job id (video.job.get; aiPending is in video.subtitle.fill.status); undo deletes the written files and restores the previous subtitle selections.",
         "method": "POST",
         "path": "/api/admin/video/subtitle-fill",
         "risk": "write",
@@ -26017,12 +26186,12 @@
           {
             "name": "generate",
             "type": "boolean",
-            "description": "Generate with on-device ASR when nothing else works (default true)."
+            "description": "Generate with on-device ASR when nothing else works and the user chose recognition (default true)."
           },
           {
             "name": "ocr",
             "type": "boolean",
-            "description": "OCR embedded graphic tracks (default true)."
+            "description": "OCR embedded graphic tracks when the user chose recognition (default true)."
           },
           {
             "name": "download",
@@ -26033,6 +26202,16 @@
             "name": "retime",
             "type": "boolean",
             "description": "Retime disc downloads against ASR (default true)."
+          },
+          {
+            "name": "format",
+            "type": "string",
+            "description": "Which format to prefer this time (default: the choice the user made permanent, see video.subtitle.choice.get).",
+            "enum": [
+              "any",
+              "ass",
+              "srt"
+            ]
           },
           {
             "name": "wait",
@@ -26084,11 +26263,11 @@
           },
           "generate": {
             "type": "boolean",
-            "description": "Generate with on-device ASR when nothing else works (default true)."
+            "description": "Generate with on-device ASR when nothing else works and the user chose recognition (default true)."
           },
           "ocr": {
             "type": "boolean",
-            "description": "OCR embedded graphic tracks (default true)."
+            "description": "OCR embedded graphic tracks when the user chose recognition (default true)."
           },
           "download": {
             "type": "boolean",
@@ -26097,6 +26276,15 @@
           "retime": {
             "type": "boolean",
             "description": "Retime disc downloads against ASR (default true)."
+          },
+          "format": {
+            "type": "string",
+            "description": "Which format to prefer this time (default: the choice the user made permanent, see video.subtitle.choice.get).",
+            "enum": [
+              "any",
+              "ass",
+              "srt"
+            ]
           },
           "wait": {
             "type": "boolean",
@@ -26175,7 +26363,7 @@
     "video.subtitle.generate": {
       "describe": {
         "id": "video.subtitle.generate",
-        "summary": "Generate Japanese or Mandarin subtitles for a video or a whole collection with on-device ASR, optionally proofread by the LLM assigned to subtitle proofreading (sends ASR text, lines of subtitles that come with the video and, when the provider accepts images, still frames of the video; billed by the provider). Writes .ja.srt or .zh.srt files. Look for an online subtitle first (video.subtitle.fetch, video.subtitle.search) and use this only when none fits and the user agreed, or when the user asked for speech recognition. Returns a job id (video.job.get).",
+        "summary": "Generate Japanese or Mandarin subtitles for a video or a whole collection with on-device ASR, optionally proofread by the LLM assigned to subtitle proofreading (sends ASR text, lines of subtitles that come with the video and, when the provider accepts images, still frames of the video; billed by the provider). Writes .ja.srt or .zh.srt files. Refused for a video that was not searched online yet in this app run (subtitle_search_required: use video.subtitle.fill, fetch or search) or whose user has not chosen recognition (subtitle_choice_required: use video.subtitle.choice.ask). Returns a job id (video.job.get).",
         "method": "POST",
         "path": "/api/admin/video/subtitle-gen",
         "risk": "irreversible",
@@ -26516,6 +26704,16 @@
             "name": "episode",
             "type": "integer",
             "description": "Episode number."
+          },
+          {
+            "name": "format",
+            "type": "string",
+            "description": "Which format to prefer this time (default: the choice the user made permanent, see video.subtitle.choice.get).",
+            "enum": [
+              "any",
+              "ass",
+              "srt"
+            ]
           }
         ]
       },
@@ -26537,6 +26735,15 @@
           "episode": {
             "type": "integer",
             "description": "Episode number."
+          },
+          "format": {
+            "type": "string",
+            "description": "Which format to prefer this time (default: the choice the user made permanent, see video.subtitle.choice.get).",
+            "enum": [
+              "any",
+              "ass",
+              "srt"
+            ]
           }
         },
         "required": [

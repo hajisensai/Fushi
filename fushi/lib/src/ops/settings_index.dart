@@ -782,7 +782,7 @@ CtlFailure settingsHiddenRejection(
 }
 
 /// 模型（AI 助手的 `settings.set`）能不能写这一行：
-/// - [SettingsSwitchItem.userOnly] 的授权开关只能由用户拨；
+/// - [SettingsSwitchItem.userOnly] / [SettingsSegmentedItem.userOnly] 的授权项只能由用户改；
 /// - [SettingsCustomItem.userOnly] / [SettingsTextItem.userOnly] 的行（用户亲手写的内容，
 ///   以及 `execTarget`：app 之后会执行的程序位置 / 脚本 / 原始播放器配置）只能由用户改；
 /// - 带凭据服务的地址（[ctlCredentialEndpoints]）：改了就把已存凭据发去新地址；
@@ -794,6 +794,7 @@ bool isModelWritableSetting(
   CtlCredentialEndpoints? endpoints,
 }) {
   if (item is SettingsSwitchItem && item.userOnly) return false;
+  if (item is SettingsSegmentedItem<Object> && item.userOnly) return false;
   if (item is SettingsCustomItem && item.userOnly) return false;
   if (item is SettingsTextItem && item.userOnly) return false;
   if (item is SettingsTextItem &&

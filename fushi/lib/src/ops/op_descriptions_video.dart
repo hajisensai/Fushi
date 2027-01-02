@@ -700,6 +700,8 @@ List<OpDescription> _describePlayerOps(OpDescribeKit kit) => <OpDescription>[
     summary:
         'Generate subtitles from the audio with the on-device speech model, or '
         'retime the current subtitle (retime=true). Writes subtitle files. '
+        'Generating is refused until an existing subtitle was looked for and '
+        'the user chose recognition, same as video.subtitle.generate. '
         'Returns a job id. $_needsPlayer',
     risk: OpRisk.irreversible,
     longRunning: true,
@@ -954,6 +956,14 @@ OpUndo _subtitleFileUndo() => opCustomUndo(
   }),
 );
 
+const OpParam _subtitleFormatParam = OpParam.string(
+  'format',
+  description:
+      'Which format to prefer this time (default: the choice the user made '
+      'permanent, see video.subtitle.choice.get).',
+  enumValues: <String>['any', 'ass', 'srt'],
+);
+
 List<OpDescription> _describeSubtitleOps(OpDescribeKit kit) => <OpDescription>[
   OpDescription(
     id: 'video.subtitle.generate',
@@ -965,10 +975,11 @@ List<OpDescription> _describeSubtitleOps(OpDescribeKit kit) => <OpDescription>[
         'assigned to subtitle proofreading (sends ASR text, lines of '
         'subtitles that come with the video and, when the provider accepts '
         'images, still frames of the video; billed by the provider). Writes '
-        '.ja.srt or .zh.srt files. Look for an online subtitle first '
-        '(video.subtitle.fetch, video.subtitle.search) and use this only when '
-        'none fits and the user agreed, or when the user asked for speech '
-        'recognition. Returns a job id '
+        '.ja.srt or .zh.srt files. Refused for a video that was not searched '
+        'online yet in this app run (subtitle_search_required: use '
+        'video.subtitle.fill, fetch or search) or whose user has not chosen '
+        'recognition (subtitle_choice_required: use '
+        'video.subtitle.choice.ask). Returns a job id '
         '(video.job.get).',
     risk: OpRisk.irreversible,
     longRunning: true,
@@ -1144,6 +1155,7 @@ List<OpDescription> _describeSubtitleOps(OpDescribeKit kit) => <OpDescription>[
         description:
             'Subtitle language code (default: series / global setting).',
       ),
+      _subtitleFormatParam,
     ],
     undo: _subtitleFileUndo(),
   ),
@@ -1160,7 +1172,9 @@ List<OpDescription> _describeSubtitleOps(OpDescribeKit kit) => <OpDescription>[
         'when the download is another version), OCR a matching embedded '
         'graphic (PGS) track, or generate one with on-device ASR. When an AI '
         'provider is assigned to video search it ranks the online candidates; '
-        'OCR and ASR never use it. Returns a job id (video.job.get; '
+        'OCR and ASR never use it, and only run for videos whose user chose '
+        'recognition (video.subtitle.choice.ask); the others are reported as '
+        'failed. Returns a job id (video.job.get; '
         'aiPending is in video.subtitle.fill.status); undo deletes the written files and restores the '
         'previous subtitle selections.',
     risk: OpRisk.write,
@@ -1188,13 +1202,13 @@ List<OpDescription> _describeSubtitleOps(OpDescribeKit kit) => <OpDescription>[
       OpParam.boolean(
         'generate',
         description:
-            'Generate with on-device ASR when nothing else works '
-            '(default true).',
+            'Generate with on-device ASR when nothing else works and the '
+            'user chose recognition (default true).',
       ),
       OpParam.boolean(
         'ocr',
         description:
-            'OCR embedded graphic tracks '
+            'OCR embedded graphic tracks when the user chose recognition '
             '(default true).',
       ),
       OpParam.boolean(
@@ -1207,6 +1221,7 @@ List<OpDescription> _describeSubtitleOps(OpDescribeKit kit) => <OpDescription>[
         'retime',
         description: 'Retime disc downloads against ASR (default true).',
       ),
+      _subtitleFormatParam,
       _waitParam,
     ],
     undo: opCustomUndo(
@@ -1283,6 +1298,7 @@ List<OpDescription> _describeSubtitleOps(OpDescribeKit kit) => <OpDescription>[
       OpParam.string('language', description: 'Subtitle language code.'),
       OpParam.string('query', description: 'Override the search text.'),
       OpParam.integer('episode', description: 'Episode number.'),
+      _subtitleFormatParam,
     ],
   ),
   OpDescription(
