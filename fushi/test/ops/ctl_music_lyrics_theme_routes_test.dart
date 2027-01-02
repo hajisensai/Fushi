@@ -2,10 +2,13 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:drift/drift.dart' show DatabaseConnection, Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/music/music_plugin_identity.dart';
+import 'package:fushi_engine/media/music/youtube_music_identity.dart';
 import 'package:fushi_music/fushi_music.dart' show LyricTimeline;
 import 'package:path/path.dart' as p;
 
@@ -13,6 +16,9 @@ import 'package:fushi/src/ai/ai_music_visualizer_theme_assistant.dart';
 import 'package:fushi/src/media/music/lyrics/music_lyrics_service.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/ai_theme/lyric_visualizer_ai_theme_controller.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/ai_theme/lyric_visualizer_ai_theme_store.dart';
+import 'package:fushi/src/media/music/music_output_backend.dart'
+    show MusicPlayItem;
+import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/media/privacy/music_track_privacy.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/ctl_music_lyrics_theme_routes.dart';
@@ -20,20 +26,32 @@ import 'package:fushi/src/ops/op_gates.dart';
 
 import '../media/music/visualizer/visualizer_test_helpers.dart';
 
+final class _LockablePluginDb extends FushiDatabase {
+  _LockablePluginDb()
+    : super.forTesting(DatabaseConnection(NativeDatabase.memory()));
+
+  final Set<String> lockedPlugins = <String>{};
+
+  @override
+  Set<String> lockedMusicPluginIds() => Set<String>.unmodifiable(lockedPlugins);
+}
+
 void main() {
-  late FushiDatabase db;
+  late _LockablePluginDb db;
   late Directory dir;
   late LyricVisualizerAiThemeStore store;
   late OpCatalog catalog;
   late Future<LyricTimeline?> Function(MusicLyricsTrackRef) lyrics;
+  late List<MusicPlayItem> playing;
   late bool aiOn;
   late bool readonly;
 
   setUp(() async {
     dir = Directory.systemTemp.createTempSync('fushi_lyrics_theme_ops_');
     addTearDown(() => dir.deleteSync(recursive: true));
-    db = FushiDatabase.forTesting(NativeDatabase.memory());
+    db = _LockablePluginDb();
     addTearDown(db.close);
+    addTearDown(MediaLockSession.instance.resetForTest);
     await db
         .into(db.musicTracks)
         .insert(
@@ -48,6 +66,7 @@ void main() {
         );
     store = LyricVisualizerAiThemeStore(directory: () async => dir);
     lyrics = (MusicLyricsTrackRef _) async => sampleWordTimeline();
+    playing = <MusicPlayItem>[];
     aiOn = true;
     readonly = false;
     catalog = OpCatalog(
@@ -59,6 +78,8 @@ void main() {
           moduleOn: (ModuleId m) => m != ModuleId.ai || aiOn,
           readonly: () => readonly,
         ),
+        playingTracks: () => playing,
+        remoteAvailable: true,
       ),
     );
   });
@@ -278,5 +299,193 @@ void main() {
       throwsA(anything),
     );
     expect((await store.load('t')).isEmpty, isTrue);
+  });
+
+  group('BUG-7099 插件 / 远程与播放队列曲目', () {
+    test('当前播放队列里的插件曲目（不在本地曲库）可读写主题并立即生效、可撤销', () async {
+      final String uid = musicPluginTrackUid('moe.fushi.netease', 'song-42');
+      final String pluginPath = musicPluginTrackPath(
+        'moe.fushi.netease',
+        'song-42',
+      );
+      playing = <MusicPlayItem>[
+        MusicPlayItem(
+          trackUid: uid,
+          path: pluginPath,
+          title: '脳裏上のクラッカー',
+          artist: 'ずっと真夜中でいいのに。',
+          album: '潜潜話',
+          durationMs: 270000,
+        ),
+      ];
+      MusicLyricsTrackRef? seenRef;
+      lyrics = (MusicLyricsTrackRef track) async {
+        seenRef = track;
+        return sampleWordTimeline();
+      };
+
+      final Map<String, Object?> read = map(
+        (await run('music.lyrics.theme.get', <String, Object?>{
+          'uid': uid,
+        })).result,
+      );
+      expect(read['uid'], uid);
+      expect(read['title'], '脳裏上のクラッカー');
+      expect(read['artist'], 'ずっと真夜中でいいのに。');
+      expect(read['lyrics'], contains('夜空'));
+      expect(seenRef?.path, pluginPath);
+      expect(seenRef?.isLocalFile, isFalse);
+
+      final LyricVisualizerAiThemeController shown =
+          LyricVisualizerAiThemeController(
+            resolveProvider: () => null,
+            autoGenerate: () => false,
+            aiEnabled: () => true,
+            privacyOf: (LyricVisualizerAiThemeTrack _) async =>
+                MusicTrackPrivacy.ofSource(pluginPath, isPluginLocked: null),
+            store: store,
+          );
+      addTearDown(shown.dispose);
+      await shown.attach(
+        LyricVisualizerAiThemeTrack(uid: uid, path: pluginPath),
+      );
+
+      final OpInvocation done = await run(
+        'music.lyrics.theme.set',
+        <String, Object?>{
+          'uid': uid,
+          'revision': read['revision'],
+          'theme': theme('#101020'),
+        },
+      );
+      expect(map(done.result)['changed'], isTrue);
+      await pumpEventQueue();
+      expect(shown.current?.toJson(), map(done.result)['theme']);
+
+      expect((await undo(done)).status, OpUndoStatus.done);
+      await pumpEventQueue();
+      expect(shown.current, isNull);
+    });
+
+    test('已入库的远程曲目（music_remote_tracks）不正在播也支持读写主题', () async {
+      final String uid = musicPluginTrackUid('moe.fushi.netease', 'saved-7');
+      await db
+          .into(db.musicRemoteTracks)
+          .insert(
+            MusicRemoteTracksCompanion.insert(
+              trackUid: uid,
+              kind: 'plugin',
+              sourceKey: 'moe.fushi.netease',
+              itemId: 'saved-7',
+              title: 'Saved Song',
+              artist: const Value<String?>('Artist'),
+              createdAt: 1,
+              updatedAt: 1,
+            ),
+          );
+      final Map<String, Object?> read = map(
+        (await run('music.lyrics.theme.get', <String, Object?>{
+          'uid': uid,
+        })).result,
+      );
+      expect(read['title'], 'Saved Song');
+      expect(read['artist'], 'Artist');
+      final OpInvocation done = await run(
+        'music.lyrics.theme.set',
+        <String, Object?>{
+          'uid': uid,
+          'revision': read['revision'],
+          'theme': theme('#121224'),
+        },
+      );
+      expect(map(done.result)['changed'], isTrue);
+      expect((await store.load(uid)).current, isNotNull);
+    });
+
+    test('上锁插件、上锁本地曲目（即便仍在播放队列里）与合规门关闭时一律 404', () async {
+      final String lockedUid = musicPluginTrackUid('locked.plugin', 's1');
+      final String lockedPath = musicPluginTrackPath('locked.plugin', 's1');
+      db.lockedPlugins.add('locked.plugin');
+      playing = <MusicPlayItem>[
+        MusicPlayItem(trackUid: lockedUid, path: lockedPath, title: 'Secret'),
+        MusicPlayItem(
+          trackUid: 't',
+          path: p.join(dir.path, 'song.flac'),
+          title: 'Night',
+        ),
+      ];
+      await db
+          .into(db.musicRemoteTracks)
+          .insert(
+            MusicRemoteTracksCompanion.insert(
+              trackUid: lockedUid,
+              kind: 'plugin',
+              sourceKey: 'locked.plugin',
+              itemId: 's1',
+              title: 'Secret',
+              createdAt: 1,
+              updatedAt: 1,
+            ),
+          );
+
+      await expectLater(
+        run('music.lyrics.theme.get', <String, Object?>{'uid': lockedUid}),
+        failure(404),
+      );
+      // 本地曲目被锁后，即便仍留在队列中也不得经队列绕过锁。
+      await db
+          .into(db.musicAlbums)
+          .insert(
+            MusicAlbumsCompanion.insert(
+              albumUid: 'al-locked',
+              title: 'Locked',
+              addedAt: 1,
+              updatedAt: 1,
+            ),
+          );
+      await db.setMediaLocked(TagHostKind.musicAlbum, 'al-locked', true);
+      await db.customStatement(
+        "UPDATE music_tracks SET album_uid = 'al-locked' WHERE track_uid = 't'",
+      );
+      await expectLater(
+        run('music.lyrics.theme.get', const <String, Object?>{'uid': 't'}),
+        failure(404),
+      );
+
+      // 会话解锁后上锁插件曲目可见。
+      MediaLockSession.instance.unlock();
+      final Map<String, Object?> unlocked = map(
+        (await run('music.lyrics.theme.get', <String, Object?>{
+          'uid': lockedUid,
+        })).result,
+      );
+      expect(unlocked['title'], 'Secret');
+
+      // iOS 合规门关闭（remoteAvailable: false）：YouTube / 插件曲目一律不可见。
+      final OpCatalog iosCatalog = OpCatalog(
+        buildMusicLyricsThemeOpsFor(
+          database: () => db,
+          lyricsOf: (MusicLyricsTrackRef track) => lyrics(track),
+          store: store,
+          gates: OpGates.fake(moduleOn: (_) => true, readonly: () => false),
+          playingTracks: () => <MusicPlayItem>[
+            MusicPlayItem(
+              trackUid: 'yt-1',
+              path: youtubeMusicTrackPath('abc123'),
+              title: 'YT',
+            ),
+          ],
+          remoteAvailable: false,
+        ),
+      );
+      await expectLater(
+        OpInvoker(iosCatalog).invoke(
+          'music.lyrics.theme.get',
+          const <String, Object?>{'uid': 'yt-1'},
+          caller: OpCaller.model,
+        ),
+        failure(404),
+      );
+    });
   });
 }

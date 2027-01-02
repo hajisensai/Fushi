@@ -12787,7 +12787,7 @@
           {
             "name": "uid",
             "type": "string",
-            "description": "Track uid from music.track.list.",
+            "description": "Track uid from music.track.list, music.player.status, or music.playlist.tracks.",
             "required": true,
             "inPath": true
           },
@@ -12814,7 +12814,7 @@
         "properties": {
           "uid": {
             "type": "string",
-            "description": "Track uid from music.track.list."
+            "description": "Track uid from music.track.list, music.player.status, or music.playlist.tracks."
           },
           "candidate": {
             "type": "string",
@@ -12901,7 +12901,7 @@
           {
             "name": "uid",
             "type": "string",
-            "description": "Track uid from music.track.list.",
+            "description": "Track uid from music.track.list, music.player.status, or music.playlist.tracks.",
             "required": true,
             "inPath": true
           },
@@ -12922,7 +12922,7 @@
         "properties": {
           "uid": {
             "type": "string",
-            "description": "Track uid from music.track.list."
+            "description": "Track uid from music.track.list, music.player.status, or music.playlist.tracks."
           },
           "title": {
             "type": "string",
@@ -12950,7 +12950,7 @@
           {
             "name": "uid",
             "type": "string",
-            "description": "Track uid (see `music tracks`).",
+            "description": "Track uid (see `music tracks`, `music now`, or `music playlist-tracks`).",
             "required": true,
             "inPath": true
           }
@@ -12961,7 +12961,7 @@
         "properties": {
           "uid": {
             "type": "string",
-            "description": "Track uid (see `music tracks`)."
+            "description": "Track uid (see `music tracks`, `music now`, or `music playlist-tracks`)."
           }
         },
         "required": [
@@ -12982,7 +12982,7 @@
           {
             "name": "uid",
             "type": "string",
-            "description": "Track uid (see `music tracks`).",
+            "description": "Track uid (see `music tracks`, `music now`, or `music playlist-tracks`).",
             "required": true,
             "inPath": true
           },
@@ -13014,7 +13014,7 @@
         "properties": {
           "uid": {
             "type": "string",
-            "description": "Track uid (see `music tracks`)."
+            "description": "Track uid (see `music tracks`, `music now`, or `music playlist-tracks`)."
           },
           "revision": {
             "type": "string",

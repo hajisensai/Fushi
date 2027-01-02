@@ -3,16 +3,20 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:drift/drift.dart' show Value;
+import 'package:drift/drift.dart' show DatabaseConnection, Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/music/lyrics/music_lyrics_sources.dart';
+import 'package:fushi_engine/media/music/music_plugin_identity.dart';
 import 'package:fushi_music/fushi_music.dart';
 
 import 'package:fushi/src/media/music/lyrics/lrclib_client.dart';
 import 'package:fushi/src/media/music/lyrics/music_lyrics_service.dart';
+import 'package:fushi/src/media/music/music_output_backend.dart'
+    show MusicPlayItem;
+import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/ops/ctl_music_lyrics_routes.dart';
 import 'package:fushi/src/ops/op_gates.dart';
 
@@ -21,10 +25,21 @@ import '../helpers/music_ctl_fakes.dart';
 const String _search = 'music.lyrics.search';
 const String _apply = 'music.lyrics.apply';
 
+final class _LockablePluginDb extends FushiDatabase {
+  _LockablePluginDb()
+    : super.forTesting(DatabaseConnection(NativeDatabase.memory()));
+
+  final Set<String> lockedPlugins = <String>{};
+
+  @override
+  Set<String> lockedMusicPluginIds() => Set<String>.unmodifiable(lockedPlugins);
+}
+
 void main() {
-  late FushiDatabase db;
+  late _LockablePluginDb db;
   late MusicLyricsService service;
   late List<FushiOp> ops;
+  late List<MusicPlayItem> playing;
 
   /// 插件这一刻给的歌词正文（null = 插件报错）。
   late String? pluginText;
@@ -32,8 +47,10 @@ void main() {
   late List<String> changed;
 
   setUp(() async {
-    db = FushiDatabase.forTesting(NativeDatabase.memory());
+    db = _LockablePluginDb();
+    addTearDown(MediaLockSession.instance.resetForTest);
     await seedMusicLibrary(db);
+    playing = <MusicPlayItem>[];
     pluginText = '[00:01.00]沈むように\n[00:03.00]溶けてゆくように';
     keywords = <String>[];
     changed = <String>[];
@@ -75,6 +92,8 @@ void main() {
       database: () => db,
       service: () => service,
       gates: OpGates.fake(moduleOn: (_) => true, readonly: () => false),
+      playingTracks: () => playing,
+      remoteAvailable: true,
     );
   });
   tearDown(() => db.close());
@@ -206,6 +225,43 @@ void main() {
     await expectLater(
       run(_search, <String, Object?>{'uid': 't-1'}),
       fails(404),
+    );
+  });
+
+  test('BUG-7099 播放队列与远程入库插件曲目支持在线搜词 / 选用 / 撤销，上锁插件仍 404', () async {
+    final String uid = musicPluginTrackUid('moe.fushi.netease', 'song-9');
+    playing = <MusicPlayItem>[
+      MusicPlayItem(
+        trackUid: uid,
+        path: musicPluginTrackPath('moe.fushi.netease', 'song-9'),
+        title: '脳裏上のクラッカー',
+        artist: 'ずっと真夜中でいいのに。',
+      ),
+    ];
+    final Map<Object?, Object?> searchRes = (await run(
+      _search,
+      <String, Object?>{'uid': uid},
+    )).value;
+    final Map<Object?, Object?> first =
+        (searchRes['candidates']! as List<Object?>).first!
+            as Map<Object?, Object?>;
+    expect(keywords.last, '脳裏上のクラッカー|ずっと真夜中でいいのに。');
+
+    final OpUndoRecord undo = (await run(_apply, <String, Object?>{
+      'uid': uid,
+      'candidate': first['id'],
+    })).undo!;
+    expect(await service.userChoice(uid), isNotNull);
+    expect(await revert(undo), OpUndoStatus.done);
+    expect(await service.userChoice(uid), isNull);
+
+    // 上锁插件曲目 404。
+    db.lockedPlugins.add('moe.fushi.netease');
+    await expectLater(run(_search, <String, Object?>{'uid': uid}), fails(404));
+    MediaLockSession.instance.unlock();
+    expect(
+      (await run(_search, <String, Object?>{'uid': uid})).value['uid'],
+      uid,
     );
   });
 }

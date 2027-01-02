@@ -10,6 +10,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/audio_cd/audio_cd_disc.dart';
 import 'package:fushi_engine/media/audio_cd/audio_cd_ripper.dart';
 import 'package:fushi_engine/media/music/disc/music_disc.dart';
+import 'package:fushi_engine/media/music/music_plugin_identity.dart';
 import 'package:fushi_music/fushi_music.dart';
 import 'package:fushi_music/music_plugin_host.dart';
 import 'package:path/path.dart' as p;
@@ -20,6 +21,8 @@ import 'package:fushi/src/media/music/lyrics/music_lyrics_service.dart';
 import 'package:fushi/src/media/music/music_audio_intake_port.dart';
 import 'package:fushi/src/media/music/music_online_sources.dart'
     show musicPluginSourceKey;
+import 'package:fushi/src/media/music/music_output_backend.dart'
+    show MusicPlayItem;
 import 'package:fushi/src/media/music/music_preferences.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
@@ -180,6 +183,7 @@ void main() {
   late int runtimeProbes;
   late bool readonly;
   late List<(String, String, bool)> lyricExports;
+  late List<MusicPlayItem> playing;
   late Map<String, MusicDiscInfo> discs;
   Future<void> Function()? duringDiscRead;
   late MusicAudioCdJobs cdJobs;
@@ -228,6 +232,7 @@ void main() {
     runtimeProbes = 0;
     readonly = false;
     lyricExports = <(String, String, bool)>[];
+    playing = <MusicPlayItem>[];
     discDir = p.join(tmp.path, 'live');
     discs = <String, MusicDiscInfo>{discDir: discInfo(discDir)};
     cdJobs = MusicAudioCdJobs();
@@ -294,6 +299,8 @@ void main() {
               return 2;
             },
           ),
+          playingTracks: () => playing,
+          remoteAvailable: true,
           clock: () => 4242,
         ),
         audioCdJobs: cdJobs,
@@ -812,6 +819,23 @@ void main() {
           'POST',
           '$kMusicCtlRoot/tracks/:uid/lyrics/export',
           params: <String, String>{'uid': 'remote'},
+        ),
+        _status(422),
+      );
+      // BUG-7099：播放队列里的插件曲目同样命中「不是本机文件」422，而非 404。
+      final String pluginUid = musicPluginTrackUid('moe.fushi.netease', 'p1');
+      playing = <MusicPlayItem>[
+        MusicPlayItem(
+          trackUid: pluginUid,
+          path: musicPluginTrackPath('moe.fushi.netease', 'p1'),
+          title: 'Plugin Track',
+        ),
+      ];
+      expect(
+        () => call(
+          'POST',
+          '$kMusicCtlRoot/tracks/:uid/lyrics/export',
+          params: <String, String>{'uid': pluginUid},
         ),
         _status(422),
       );

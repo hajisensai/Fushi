@@ -22,9 +22,16 @@ import 'package:fushi_music/fushi_music.dart';
 import 'package:fushi/src/media/music/lyrics/lyrics_candidate_scoring.dart'
     show LyricsScript;
 import 'package:fushi/src/media/music/lyrics/music_lyrics_service.dart';
+import 'package:fushi/src/media/music/music_output_backend.dart'
+    show MusicPlayItem;
+import 'package:fushi/src/media/music/music_remote_tracks.dart'
+    show MusicServerBindingLoader;
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/music_ctl_privacy.dart';
 import 'package:fushi/src/ops/op_context.dart';
+
+export 'package:fushi/src/ops/music_ctl_privacy.dart'
+    show ctlMusicLyricsTrackRef;
 
 /// 候选预览带几行正文。
 const int _kPreviewLines = 4;
@@ -33,6 +40,7 @@ List<FushiOp> buildMusicLyricsOps(OpContext context) => buildMusicLyricsOpsFor(
   database: () => context.appModel.database,
   service: () => context.music.musicLyrics,
   gates: context.gates,
+  playingTracks: () => ctlMusicPlayingTracks(context.music),
 );
 
 /// 操作本体：依赖按回调注入（测试给真库 + 假来源）。
@@ -40,6 +48,9 @@ List<FushiOp> buildMusicLyricsOpsFor({
   required FushiDatabase Function() database,
   required MusicLyricsService Function() service,
   required OpGates gates,
+  Iterable<MusicPlayItem> Function()? playingTracks,
+  bool? remoteAvailable,
+  MusicServerBindingLoader? servers,
 }) {
   final OpGate music = gates.module(ModuleId.music, kMusicModuleOffMessage);
 
@@ -49,10 +60,13 @@ List<FushiOp> buildMusicLyricsOpsFor({
     OpParam artist,
   ) async {
     final FushiDatabase db = database();
-    final MusicLyricsTrackRef track = await ctlMusicLyricsTrackRef(
+    final MusicLyricsTrackRef track = (await requireCtlMusicPlayableTrack(
       db,
-      await requireCtlMusicTrack(db, args),
-    );
+      args,
+      playingTracks: playingTracks,
+      remoteAvailable: remoteAvailable,
+      servers: servers,
+    )).lyricsRef;
     final List<MusicLyricsCandidate> found;
     try {
       found = await service().searchOnline(
@@ -158,25 +172,6 @@ List<FushiOp> buildMusicLyricsOpsFor({
 
 CtlFailure _upstream(Object e) =>
     CtlFailure(502, 'upstream_failed', '在线歌词来源查询失败：$e');
-
-/// 控制通道的曲目 → 歌词服务要的曲目信息（与界面同一口径：没有曲目艺人时用专辑艺人）。
-Future<MusicLyricsTrackRef> ctlMusicLyricsTrackRef(
-  FushiDatabase db,
-  MusicTrackRow track,
-) async {
-  final MusicAlbumRow? album = track.albumUid == null
-      ? null
-      : await db.getMusicAlbum(track.albumUid!);
-  return MusicLyricsTrackRef(
-    trackUid: track.trackUid,
-    path: rootRegistry.localPathOrEmpty(track.path),
-    title: track.title,
-    artist: track.artistCredit ?? album?.albumArtistCredit,
-    album: album?.title,
-    durationMs: track.durationMs,
-    cueStartMs: track.cueStartMs,
-  );
-}
 
 Map<String, Object?> _candidateJson(MusicLyricsCandidate c) {
   final LyricsScript? script = c.script;
