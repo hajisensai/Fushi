@@ -1202,6 +1202,14 @@ function __fushiTocSchedule() {
         const state = __fushiTocState;
         if (!state || state.generation !== generation || generation !== window._renderGeneration) return;
         if (window._renderInProgress) { next(); return; }
+        const menuWaiting = __fushiTocMenuWaiting();
+        // 用户正在双指/滚轮滑动且总目录菜单未打开时让出主线程，绝不在 144Hz 滚动帧里扫整树 getComputedStyle。
+        if (!menuWaiting &&
+            typeof window.__fushiIsUserScrollingNow === 'function' &&
+            window.__fushiIsUserScrollingNow()) {
+            setTimeout(next, 200);
+            return;
+        }
         const until = now() + FUSHI_TOC_IDLE_BUDGET_MS;
         // 空闲额度最多 50 ms，全用掉的话这期间的点按 / 滚动要等：两个上限取小的。
         const timeLeft = deadline && typeof deadline.timeRemaining === 'function' && !deadline.didTimeout
@@ -1209,11 +1217,37 @@ function __fushiTocSchedule() {
             : () => now() < until;
         // 本片建好的，片末一次写进开着的菜单（片内只读不写）。
         const fresh = [];
+        const flushed = [];
+        const flushBuilt = () => {
+            while (built.length) {
+                const b = built.shift();
+                __fushiTocDecorate(b, b.groupEl.__fushiToc);
+                flushed.push(b);
+            }
+            if (flushed.length) {
+                state.blocks = __fushiTocBlocks();
+                __fushiTocUpdateCrumbs();
+            }
+        };
         const pause = () => { __fushiTocMenuFill(fresh); next(); };
         for (;;) {
             if (!queue.length) {
-                queue = __fushiTocBlocks().filter((b) => !b.groupEl.__fushiToc);
-                if (!queue.length) break;
+                const unbuilt = __fushiTocBlocks().filter((b) => !b.groupEl.__fushiToc);
+                if (!unbuilt.length) break;
+                // 目录菜单未打开时只扫已渲染词条，不碰 content-visibility:auto 跳过中的屏外词条
+                // （否则 getComputedStyle 会把几万个屏外节点强行算样式，击穿 BUG-3274 按需渲染）。
+                // 屏外词条滚进视口或空闲预热解冻时经 __fushiTocNotifyEntryRendered 续扫；用户点开总目录时
+                // menuWaiting 为真，经 kick 立即全量扫完。
+                queue = menuWaiting
+                    ? unbuilt
+                    : unbuilt.filter((b) => !(b.entryEl && b.entryEl.__fushiRenderSkipped === true));
+                if (!queue.length) {
+                    flushBuilt();
+                    __fushiTocMenuFill(fresh);
+                    state.pending = false;
+                    state.deferredLazy = true;
+                    return;
+                }
             }
             const block = queue[0];
             // 目录菜单先开的话这一本可能已经建好了。
@@ -1231,11 +1265,21 @@ function __fushiTocSchedule() {
         for (const block of built) __fushiTocDecorate(block, block.groupEl.__fushiToc);
         __fushiTocMenuFill(fresh);
         state.pending = false;
+        state.deferredLazy = false;
         state.blocks = __fushiTocBlocks();
         __fushiTocUpdateCrumbs();
     };
     next();
 }
+
+window.__fushiTocNotifyEntryRendered = function () {
+    const state = __fushiTocState;
+    if (!state || state.generation !== window._renderGeneration) return;
+    if (!state.pending && state.deferredLazy) {
+        state.deferredLazy = false;
+        __fushiTocSchedule();
+    }
+};
 
 // 换词（renderPopup）：菜单、搜索条属于上一轮结果，一律收掉。
 function __fushiTocReset() {
@@ -1253,9 +1297,11 @@ function __fushiTocNodePath(node) {
 
 function __fushiTocDecorate(block, toc) {
     const summary = block.summaryEl;
-    let crumb = summary.querySelector ? summary.querySelector('.fushi-toc-crumb') : null;
+    let crumb = summary.__fushiTocCrumb ||
+        (summary.querySelector ? summary.querySelector('.fushi-toc-crumb') : null);
     if (!toc.flat.length) {
         if (crumb) crumb.remove();
+        summary.__fushiTocCrumb = null;
         return;
     }
     // 标题行多了位置条：词典名不再折行挤成几截，由位置条先让（见 popup.css）。
@@ -1283,6 +1329,7 @@ function __fushiTocDecorate(block, toc) {
         else summary.appendChild(crumb);
         if (__fushiPopupReducedMotion()) crumb.classList.add('no-motion');
     }
+    summary.__fushiTocCrumb = crumb;
     crumb.__fushiTocCurrent = null;
     __fushiTocSetCrumb(crumb, toc.flat[0]);
 }
@@ -1334,21 +1381,40 @@ function __fushiTocStickyOffset(block) {
     return barH + head;
 }
 
-function __fushiTocUpdateCrumbs() {
+function __fushiTocUpdateCrumbs(fromScroll) {
     // 每个滚动帧都来：建完目录后的登记表直接复用（有新块到达时 __fushiTocSchedule 作废它）。
     const blocks = (__fushiTocState && __fushiTocState.blocks) || __fushiTocBlocks();
     if (!blocks.length) return;
     const scroller = __fushiPopupScroller();
     const view = __fushiTocViewport(scroller);
     const z = __fushiPopupContentZoom();
-    __fushiUpdateStuckHeaders();
+    // 滚动事件已由 __fushiOnStickyScroll 在同一 rAF 帧内调过 __fushiUpdateStuckHeaders，不重复扫第二遍。
+    if (!fromScroll) __fushiUpdateStuckHeaders();
     // 先读完全部几何再改文字：边读边写会让每张卡都重新排版一次。
+    // 严禁对 content-visibility:auto 仍处于 skipped 的屏外词条读 getBoundingClientRect，否则每帧都会
+    // 强制整页几万个节点同步排版（BUG-3274 回归点）；并先按外层 .entry 整块剔除视口外的词条。
     const updates = [];
+    let lastEntryEl = null;
+    let lastEntryVisible = true;
     for (const block of blocks) {
-        const g = __fushiClientRect(block.groupEl);
+        const entryEl = block.entryEl;
+        if (entryEl && entryEl.__fushiRenderSkipped === true) continue;
         const toc = block.groupEl.__fushiToc;
-        const crumb = block.summaryEl.querySelector ? block.summaryEl.querySelector('.fushi-toc-crumb') : null;
-        if (!toc || !crumb || !toc.flat.length || !block.groupEl.open) continue;
+        if (!toc || !toc.flat.length || !block.groupEl.open) continue;
+        const crumb = block.summaryEl.__fushiTocCrumb ||
+            (block.summaryEl.querySelector ? block.summaryEl.querySelector('.fushi-toc-crumb') : null);
+        if (!crumb) continue;
+        block.summaryEl.__fushiTocCrumb = crumb;
+        if (entryEl && entryEl !== lastEntryEl) {
+            lastEntryEl = entryEl;
+            const er = typeof entryEl.getBoundingClientRect === 'function'
+                ? __fushiClientRect(entryEl)
+                : null;
+            lastEntryVisible = !er || (er.top === 0 && er.bottom === 0) ||
+                (er.bottom >= view.top && er.top <= view.bottom);
+        }
+        if (!lastEntryVisible) continue;
+        const g = __fushiClientRect(block.groupEl);
         if (g.bottom < view.top || g.top > view.bottom) continue;
         const line = Math.max(view.top, g.top) + (__fushiTocHeadOffset() + __fushiTocStickyOffset(block)) * z + 2 * z;
         const flat = toc.flat;
@@ -1374,7 +1440,7 @@ function __fushiTocOnScroll(e) {
     if (__fushiTocScrollRaf || typeof requestAnimationFrame !== 'function') return;
     __fushiTocScrollRaf = requestAnimationFrame(() => {
         __fushiTocScrollRaf = 0;
-        __fushiTocUpdateCrumbs();
+        __fushiTocUpdateCrumbs(true);
     });
 }
 

@@ -2481,20 +2481,43 @@ class DictionaryPopupWebViewState
 (function(){
   if(!window.__fushiScrollInstalled){
     window.__fushiScrollInstalled=true;
-    var t=0;
-    function check(force){
+    var sentAt=0;
+    var probeAt=0;
+    var raf=0;
+    function probe(force){
       var now=Date.now();
-      if(!force&&now-t<500) return;
+      if(!force&&now-sentAt<500) return;
+      probeAt=now;
       var sh=document.documentElement.scrollHeight;
       var st=window.scrollY||document.documentElement.scrollTop;
       var ch=window.innerHeight;
       if(sh>0&&sh-st-ch<200){
-        t=now;
+        sentAt=now;
         window.flutter_inappwebview.callHandler('${PopupBridge.scrolledToBottom.wireName}');
       }
     }
+    function check(force){
+      if(force){
+        probe(true);
+        return;
+      }
+      var now=Date.now();
+      if(now-sentAt<500||now-probeAt<120||raf) return;
+      if(typeof requestAnimationFrame==='function'){
+        raf=requestAnimationFrame(function(){
+          raf=0;
+          probe(false);
+        });
+      } else {
+        probe(false);
+      }
+    }
     window.__fushiScrollCheck=check;
-    window.addEventListener('scroll',function(){check(false);},true);
+    window.addEventListener('scroll',function(e){
+      var t=e&&e.target;
+      if(t&&t!==document&&t!==document.documentElement&&t!==document.body&&t.id!=='entries-container') return;
+      check(false);
+    },{capture:true,passive:true});
   }
   setTimeout(function(){window.__fushiScrollCheck(true);},0);
   setTimeout(function(){window.__fushiScrollCheck(true);},150);

@@ -136,10 +136,11 @@ function popupCurrentZoom(scroller) {
     // BUG-688: read the zoom of the surface we are about to scroll. The in-app
     // popup zooms document.documentElement (popup_settings_injection.dart sets
     // documentElement.style.zoom); the extension floating popup zooms the shadow
-    // host instead (content.js fushiRender sets host.style.zoom).
-    const z = parseFloat(scroller
-        ? (scroller.style && scroller.style.zoom)
-        : document.documentElement.style.zoom);
+    // host instead (content.js fushiRender sets host.style.zoom). Inner scrollable
+    // elements inside the in-app document inherit documentElement's zoom.
+    const raw = (scroller && scroller.style && scroller.style.zoom) ||
+        (document.documentElement && document.documentElement.style && document.documentElement.style.zoom);
+    const z = parseFloat(raw);
     return (Number.isFinite(z) && z > 0) ? z : 1;
 }
 // Normalize a wheel delta (any axis) to CSS pixels, accounting for deltaMode.
@@ -152,6 +153,16 @@ function popupWheelDeltaToPixels(delta, deltaMode, pageExtent) {
     }
     return delta; // DOM_DELTA_PIXEL
 }
+function popupIsNonNotchWheelDelta(wd) {
+    if (typeof wd !== 'number' || !Number.isFinite(wd) || wd === 0) return false;
+    const abs = Math.abs(wd);
+    // 原生层跨帧保留亚单位滚轮余量（|residual| < 1）时，触控板下滑残余与随后反向的
+    // 物理鼠标滚轮首格（±120）相加可能截断成 ±119 或 ±121；给 120 整数倍留 ±1 容差，
+    // 既杜绝物理鼠标首格误锁成细粒度设备，又完整识别触控板细粒度/快滑非整格帧。
+    if (abs < 119) return true;
+    const rem = abs % 120;
+    return rem > 1 && rem < 119;
+}
 function popupClampWheelVisualStep(step) {
     if (!Number.isFinite(step) || step === 0) {
         return 0;
@@ -161,28 +172,66 @@ function popupClampWheelVisualStep(step) {
     }
     return Math.sign(step) * POPUP_WHEEL_MAX_VISUAL_STEP;
 }
-// Walk up from the event target looking for an ancestor that can still consume
-// this vertical wheel natively (it scrolls on Y and is not yet at the boundary
-// in the wheel's direction). If found we leave the event alone.
-function popupAncestorAbsorbsVerticalWheel(target, deltaPx) {
+let _popupWheelTargetCacheKey = null;
+let _popupWheelTargetCacheAt = 0;
+let _popupWheelTargetCacheList = null;
+
+function popupVerticalOverflowAncestors(target) {
+    const now = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+    if (target && target === _popupWheelTargetCacheKey &&
+        _popupWheelTargetCacheList !== null &&
+        (now - _popupWheelTargetCacheAt) <= POPUP_WHEEL_RESIDUAL_IDLE_MS) {
+        _popupWheelTargetCacheAt = now;
+        return _popupWheelTargetCacheList;
+    }
+    const host = __fushiShadowHost();
     let node = (target && target.nodeType === Node.TEXT_NODE)
         ? target.parentElement : target;
-    while (node && node !== document.body && node !== document.documentElement) {
+    const list = [];
+    while (node && node !== host && node !== document.body && node !== document.documentElement) {
         const style = window.getComputedStyle(node);
-        const oy = style.overflowY;
-        const canScrollY = (oy === 'auto' || oy === 'scroll') &&
-            node.scrollHeight > node.clientHeight + 1;
-        if (canScrollY) {
-            const atTop = node.scrollTop <= 0;
-            const atBottom =
-                node.scrollTop + node.clientHeight >= node.scrollHeight - 1;
-            if ((deltaPx < 0 && !atTop) || (deltaPx > 0 && !atBottom)) {
-                return true;
-            }
+        const oy = style && style.overflowY;
+        if (oy === 'auto' || oy === 'scroll') {
+            const ox = style && style.overflowX;
+            // BUG-3288 同类陷阱：横向滚动包装（overflow-x: auto）会把 overflow-y: visible
+            // 隐式提升成 auto，注音/行高溢出 1–6px 就被误判成纵向滚动容器。
+            const minOverflow = (ox === 'auto' || ox === 'scroll') ? 8 : 2;
+            list.push({ node, minOverflow });
         }
         node = node.parentElement;
     }
-    return false;
+    _popupWheelTargetCacheKey = target || null;
+    _popupWheelTargetCacheAt = now;
+    _popupWheelTargetCacheList = list;
+    return list;
+}
+
+function popupFindInnerVerticalScroller(target, deltaPx) {
+    const candidates = popupVerticalOverflowAncestors(target);
+    for (let i = 0; i < candidates.length; i++) {
+        const { node, minOverflow } = candidates[i];
+        if (node.scrollHeight <= node.clientHeight + minOverflow) continue;
+        const atTop = node.scrollTop <= 0.5;
+        const atBottom = node.scrollTop + node.clientHeight >= node.scrollHeight - 1;
+        if ((deltaPx < 0 && !atTop) || (deltaPx > 0 && !atBottom)) {
+            return node;
+        }
+    }
+    return null;
+}
+
+// Walk up from the event target looking for an ancestor that can still consume
+// this vertical wheel natively (it scrolls on Y and is not yet at the boundary
+// in the wheel's direction). In native browsers / extension content scripts we
+// leave the event to the browser's compositor; in-app WebView2 receives synthetic
+// SendMouseInput(WHEEL) ticks whose native handler suffers BUG-5555 smooth-scroll
+// resets and 500ms boundary scroll-latching, so in-app returns false here and
+// drives the matched inner scroller 1:1 below.
+function popupAncestorAbsorbsVerticalWheel(target, deltaPx) {
+    if (typeof window !== 'undefined' && window.flutter_inappwebview) {
+        return false;
+    }
+    return popupFindInnerVerticalScroller(target, deltaPx) !== null;
 }
 // 查词弹窗 scope 的滚轮绑定（scope 全部动作：上/下一个词条 = Yomitan 的 Next/Previous
 // entry，默认 Alt+滚轮下/上；制卡 / 发音默认不绑）。in-app 与 app 外由
@@ -228,7 +277,7 @@ const __fushiPopupWheelListener = (e) => {
     // 原生滚动——昂贵的祖先 getComputedStyle/scrollHeight 遍历和词条导航判定都不再
     // 为宿主页滚轮买单。（BUG-732 的放行守卫从 preventDefault 前挪到最前；挂载本身
     // 已随 BUG-1078 懒装到 shadow host，此守卫是纵深防御 + in-app/扩展共用判据。）
-    const scroller = __fushiWheelScroller(e);
+    let scroller = __fushiWheelScroller(e);
     const inExtensionContentScript =
         typeof chrome !== 'undefined' && !!(chrome.runtime && chrome.runtime.id);
     if (!scroller && inExtensionContentScript) return;
@@ -261,6 +310,11 @@ const __fushiPopupWheelListener = (e) => {
     const deltaPx = popupWheelDeltaToPixels(e.deltaY, e.deltaMode, window.innerHeight);
     if (deltaPx === 0) return;
     if (popupAncestorAbsorbsVerticalWheel(__fushiEventTarget(e), deltaPx)) return;
+    if (!scroller) {
+        const innerScroller = popupFindInnerVerticalScroller(__fushiEventTarget(e), deltaPx);
+        if (innerScroller) scroller = innerScroller;
+    }
+    __fushiNoteUserScrollInput();
     // BUG-732: 这段缩放平滑滚动只服务查词弹窗。扩展里弹窗是宿主页上的 shadow 覆盖层，
     // __fushiWheelScroller 仅当滚轮 composedPath 穿过弹窗 shadow 才返回 host（scroller
     // 已在本监听最顶部解析并早退）；返回 null 时唯一合法「滚 window」的表面是 in-app
@@ -294,7 +348,11 @@ const __fushiPopupWheelListener = (e) => {
     // device (kept until the idle reset above, so an occasional large mid-fling
     // frame is not mis-tamed); fine devices scroll ~1:1 (factor 1.0, still divided
     // by zoom below). LINE/PAGE mode is always a classic mouse.
-    const fineFrame = e.deltaMode === 0 && absY < POPUP_WHEEL_MOUSE_NOTCH_PX;
+    const nonNotchWheelDelta =
+        popupIsNonNotchWheelDelta(e.wheelDeltaY) ||
+        popupIsNonNotchWheelDelta(e.wheelDeltaX);
+    const fineFrame = e.deltaMode === 0 &&
+        (absY < POPUP_WHEEL_MOUSE_NOTCH_PX || absX > 0 || nonNotchWheelDelta);
     if (fineFrame) { _popupWheelFineDevice = true; }
     const coarseMouseNotch = !_popupWheelFineDevice &&
         (e.deltaMode !== 0 || absY >= POPUP_WHEEL_MOUSE_NOTCH_PX);
@@ -329,19 +387,29 @@ const __fushiPopupWheelListener = (e) => {
     const factor = (coarseMouseNotch
         ? POPUP_WHEEL_PIXEL_FACTOR
         : POPUP_WHEEL_TRACKPAD_FACTOR) * wheelSpeed;
-    // Scale the notch, cap unusually large visual deltas, then divide by zoom so
-    // the on-screen step is zoom-independent.
-    const visualStep = popupClampWheelVisualStep(deltaPx * factor);
+    // Scale the notch, cap unusually large coarse-mouse deltas, then divide by
+    // zoom so the on-screen step is zoom-independent. Latched fine devices
+    // (touchpad / hi-res wheel) track finger travel 1:1 without the 120px notch cap.
+    const rawVisualStep = deltaPx * factor;
+    const visualStep = coarseMouseNotch
+        ? popupClampWheelVisualStep(rawVisualStep)
+        : rawVisualStep;
     // BUG-688: scroll the surface the wheel is actually over. Extension popup:
     // the shadow host is the scroll container (the ancestor walk above cannot
     // cross the shadow boundary, so it never absorbs there). In-app popup and
     // wheels over the host page: the window, exactly as before the shadow move.
     const layoutStep = visualStep / popupCurrentZoom(scroller);
-    // BUG-2834: 粗滚轮一格缓动到位（同距离、只补插值）；其余设备逐帧 1:1，并让掉
-    // 还在飞的缓动，免得两条路径同时推同一个表面。
+    // BUG-2834: 粗滚轮一格缓动到位（同距离、只补插值）；其余设备逐帧 1:1，并把
+    // 尚未走完的同表面缓动余量折回同步累加器，避免快滑首拍误入缓动后下一拍切换时丢行程。
     if (coarseMouseNotch) {
         popupWheelEaseBy(scroller, layoutStep);
         return;
+    }
+    if (_popupWheelEase && _popupWheelEase.surface === scroller) {
+        const pending = _popupWheelEase.target - popupWheelEaseRead(scroller);
+        if (Number.isFinite(pending)) {
+            _popupWheelResidual += pending;
+        }
     }
     popupWheelEaseStop();
     _popupWheelResidual += layoutStep;
@@ -919,27 +987,46 @@ if (!(typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.id)) {
 // setPopupScrollIndicatorActive 同法同参）。capture:true 才收得到内部滚动容器
 // （.grammar-tooltip / .expression-scroll 等）的 scroll（scroll 不冒泡）。
 var __fushiPopupScrollIndicatorTimer = 0;
+var __fushiPopupScrollIndicatorLastArm = 0;
+var __fushiPopupScrollIndicatorTargets = new Set();
 document.addEventListener('scroll', function (event) {
     var root = document.documentElement;
     var body = document.body;
     var activeClass = 'popup-scroll-active';
-    root.classList.add(activeClass);
-    if (body) body.classList.add(activeClass);
+    // 类已在时不重复 classList.add：DOMTokenList.add 即便类名已存在也会写属性并触发
+    // MutationObserver 记录（见 popup_dark_retone_no_flash_test.js），144Hz 下每帧污染根样式。
+    if (root && !root.classList.contains(activeClass)) {
+        root.classList.add(activeClass);
+    }
+    if (body && !body.classList.contains(activeClass)) {
+        body.classList.add(activeClass);
+    }
     var scrollTarget = event.target && event.target.nodeType === Node.ELEMENT_NODE
         ? event.target
         : null;
-    if (scrollTarget && scrollTarget.classList) {
+    if (scrollTarget && scrollTarget !== root && scrollTarget !== body &&
+        scrollTarget.classList && !scrollTarget.classList.contains(activeClass)) {
         scrollTarget.classList.add(activeClass);
+        __fushiPopupScrollIndicatorTargets.add(scrollTarget);
     }
+    var now = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+    if (__fushiPopupScrollIndicatorTimer && (now - __fushiPopupScrollIndicatorLastArm) < 180) {
+        return;
+    }
+    __fushiPopupScrollIndicatorLastArm = now;
     if (__fushiPopupScrollIndicatorTimer) {
         clearTimeout(__fushiPopupScrollIndicatorTimer);
     }
     __fushiPopupScrollIndicatorTimer = setTimeout(function () {
-        root.classList.remove(activeClass);
+        __fushiPopupScrollIndicatorTimer = 0;
+        if (root) root.classList.remove(activeClass);
         if (body) body.classList.remove(activeClass);
-        document.querySelectorAll('.' + activeClass).forEach(function (element) {
-            element.classList.remove(activeClass);
+        __fushiPopupScrollIndicatorTargets.forEach(function (element) {
+            if (element && element.classList) {
+                element.classList.remove(activeClass);
+            }
         });
+        __fushiPopupScrollIndicatorTargets.clear();
     }, 900);
 }, { passive: true, capture: true });
 

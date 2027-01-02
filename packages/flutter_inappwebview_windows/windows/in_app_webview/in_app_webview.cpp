@@ -2516,6 +2516,11 @@ namespace flutter_inappwebview_plugin
       (extraKeys & COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_CONTROL) != 0;
     double& residual = pinch ? pinchResidual_
       : (horizontal ? scrollResidualX_ : scrollResidualY_);
+    // 反向滚动时清掉反号亚单位余量，避免触控板下滑残余 -0.4 wheel unit 把随后首格向上鼠标滚轮
+    // (+120) 吃成 +119 而干扰页面粗/细滚轮判定。
+    if ((delta > 0.0 && residual < 0.0) || (delta < 0.0 && residual > 0.0)) {
+      residual = 0.0;
+    }
     double scaled = delta * wheelUnitsPerLogicalPixel + residual;
     // 防极快甩动换算后溢出 short（否则环绕成反向跳变）；被夹掉的部分直接丢弃、不进余量。
     if (scaled > 32760.0) { scaled = 32760.0; }
@@ -2551,6 +2556,19 @@ namespace flutter_inappwebview_plugin
   void InAppWebView::setScrollDelta(double delta_x, double delta_y)
   {
     if (!webViewCompositionController) {
+      return;
+    }
+
+    // WebView2 合成控制器在同一调用栈内背靠背收到 HORIZONTAL_WHEEL 与 WHEEL 时，
+    // 会把后一条纵向 WHEEL 合并成横向 deltaX（deltaY 归零）。双轴同时非零时按主轴优先
+    // 单发一轴，避免 native 层任何入口同拍混发双轴。
+    if (delta_x != 0.0 && delta_y != 0.0) {
+      if (std::abs(delta_y) >= std::abs(delta_x)) {
+        sendScroll(delta_y, false);
+      }
+      else {
+        sendScroll(delta_x, true);
+      }
       return;
     }
 

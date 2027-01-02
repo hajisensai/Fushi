@@ -181,11 +181,16 @@ class _FushiDeferredLoadingState extends State<FushiDeferredLoading>
     if (background != null) {
       content = ColoredBox(color: background, child: content);
     }
-    return AnimatedOpacity(
-      opacity: _fadingOut ? 0 : 1,
-      duration: fade,
-      curve: FushiSpringCurve.effects,
-      child: content,
+    // 结果已到达（!widget.active）而遮罩仍在补足最短停留或淡出收尾时，立即放开指针命中，
+    // 避免下层查词 WebView 在起手双指滑动时被正在退场的 ColoredBox 抢走整轮手势目标。
+    return IgnorePointer(
+      ignoring: !widget.active,
+      child: AnimatedOpacity(
+        opacity: _fadingOut ? 0 : 1,
+        duration: fade,
+        curve: FushiSpringCurve.effects,
+        child: content,
+      ),
     );
   }
 }

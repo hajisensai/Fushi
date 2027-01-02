@@ -149,4 +149,37 @@ void main() {
     await tester.tapAt(const Offset(100, 100));
     expect(taps, 1);
   });
+
+  testWidgets('结果到达后遮罩停留/淡出收尾期间立即放行下层指针与手势', (WidgetTester tester) async {
+    int taps = 0;
+    Widget stack(bool active) => MaterialApp(
+      home: Scaffold(
+        body: Stack(
+          children: <Widget>[
+            Positioned.fill(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => taps++,
+              ),
+            ),
+            Positioned.fill(
+              child: FushiDeferredLoading(
+                active: active,
+                background: Colors.white,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    await tester.pumpWidget(stack(true));
+    await tester.pump(kDeferredLoadingDelay);
+    expect(indicator(), findsOneWidget);
+
+    // 结果已到达（active=false），遮罩虽仍在补足 300ms 最短停留，下层必须立即可点/可滚。
+    await tester.pumpWidget(stack(false));
+    expect(indicator(), findsOneWidget, reason: '视觉上仍在最短停留期');
+    await tester.tapAt(const Offset(100, 100));
+    expect(taps, 1, reason: '结果已就绪时退场遮罩不得再吞下层手势');
+  });
 }

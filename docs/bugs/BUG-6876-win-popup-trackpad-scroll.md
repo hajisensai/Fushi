@@ -1,0 +1,33 @@
+## BUG-6876 · Windows 触控板滚动应用内查词弹窗划不动、延迟滑动且不顺滑
+- **报告**：2026-12-29（用户：Windows 笔记本自带精密触控板在应用内查词弹窗双指滑动有划不动、延迟滑动等情况，非常不顺滑，远不如同机浏览器手感）
+- **真实性**：✅ 真 bug。结合真机日志（`ASUS Precision Touchpad`、`144Hz`、`dpr=1.25`、45+ 本词典双列瀑布流、`jank_log.txt` 与 `wgc_capture.log`）、实机运行 `fushi.exe` 查词弹窗自动化滚动自测及 `DirectManipulation` → `CustomPlatformView` → `InAppWebView::setScrollDelta` → `SendMouseInput` → `popup.js` 全链路排查，确认八处叠加根因：
+  - **向下几乎完全划不动 · 最致命根因（WebView2 合成模式同帧连发 `HORIZONTAL_WHEEL` 与 `WHEEL` 时把纵向滚轮吞成横向 `deltaX`）** `packages/flutter_inappwebview_windows/windows/in_app_webview/in_app_webview.cpp:2553` & `lib/src/in_app_webview/custom_platform_view.dart:915`、`trackpad_gesture_router.dart:78`：`InAppWebView::setScrollDelta(dx, dy)` 在 `dx` 与 `dy` 同时非零时先发 `SendMouseInput(COREWEBVIEW2_MOUSE_EVENT_KIND_HORIZONTAL_WHEEL)`、紧接着同调用栈发 `SendMouseInput(COREWEBVIEW2_MOUSE_EVENT_KIND_WHEEL)`。实机 `fushi.exe` DOM 抓包证实：WebView2 合成输入路由器会把紧随 `HORIZONTAL_WHEEL` 之后的纵向 `WHEEL` 合并到横向轴上（DOM `wheel` 事件变成 `deltaX != 0, deltaY == 0`）。物理鼠标滚轮恒 `dx == 0` 不触发该缺陷；而笔记本触控板双指自然向前斜推（向下滚动内容）时指尖常带 10°–20° 横向分量（高分屏每帧 `|dx * 1.5| >= 1`），导致纵向手指帧与惯性帧被整段吞成 `deltaY = 0`（实机复现快划松手 62 帧惯性 `-1225px` 纵向移动量为 `0.0px`、微斜慢滑丢失 >64% 行程）。此外，Flutter `_TransformedPointerPanZoomUpdateEvent.localPan` 会把组件屏幕偏移 `(-left, -top)` 混入平移坐标，若直接与起点 `Offset.zero` 求差，短促滑动会产生幽灵横/纵速度并进一步触发双轴吞纵向；原生亚单位滚轮余量反号跨手势残留还会把反向物理滚轮首格 `120` 截成 `119`，误触发细粒度设备锁。
+  - **划不动 / 甩不动 ①（`VelocityTracker` 40ms 挂钟断崖清零抬手速度 + 手机触屏摩擦曲线急停）** `packages/flutter_inappwebview_windows/lib/src/in_app_webview/custom_platform_view.dart:649-676,891-902` & `trackpad_gesture_router.dart:118`：Flutter `VelocityTracker.getVelocityEstimate` 内部用真实挂钟 `Stopwatch`（`_sinceLastSample > 40ms`）无条件把速度归零——Windows `DirectManipulation` 抬手从 `RUNNING` 切 `INERTIA` 判状态及阅读器重帧常耗时 40–85ms，导致真机双指快划松手时惯性速度频繁被判为 `0`；且原 `ClampingScrollSimulation` 为手机触屏高摩擦曲线，初速衰减生硬，缺乏桌面浏览器触控板的指数滑行手感。
+  - **划不动 ②（内层 `overflow-y: auto` 溢出块与带脚本词典沙箱 `<iframe>` 触发 Chromium 原生滚轮死锁）** `tools/popup/src/00-core.js:5586,6524,14605`：WebView2 通过 `SendMouseInput(WHEEL)` 注入滚轮事件，一旦 `popupAncestorAbsorbsVerticalWheel` 命中内层容器（包括 `overflow-x: auto` 横向包装因 1–6px 注音悬出隐式提升 `overflow-y: auto` 的伪纵向容器）放行给 Chromium 原生处理，就会撞上 `BUG-5555`（每次 7ms 触控板事件重置 250ms 平滑动画初速）及 Chromium 500ms 边界滚轮锁定（滚完几像素后整整半秒拒绝向父弹窗链式传递）；带 `<script>` 的 MDX 词典沙箱 `<iframe class="dict-script-sandbox">` 因 `wheel` 不跨 frame 冒泡同样落入原生 OOPIF 滚轮回退死区。
+  - **划不动 ③（禁缩放弹窗误锁捏合、`lastCursorPos_` 失步与加载遮罩退场吞手势）** `custom_platform_view.dart:796-805,881-915`、`trackpad_gesture_router.dart:99`、`fushi/lib/src/utils/components/fushi_deferred_loading.dart:181-190`：弹窗设 `supportZoom: false` 仍允许起手 `3%` 指距漂移锁死成 `pinch`；`onPointerPanZoomStart` / `onPointerSignal` 未同步 `lastCursorPos_` 且二合一触屏后粘滞屏蔽鼠标 `hover`；`FushiDeferredLoading` 最短停留/淡出收尾期未 `IgnorePointer`。
+  - **延迟滑动 / 卡顿 ①（滚动热路径每帧同步强制整页重排，击穿 `content-visibility: auto`）** `fushi/lib/src/pages/implementations/dictionary_popup_webview.dart:1834`、`tools/popup/src/90-toc-search.js:1174,1349`、`tools/popup/src/00-core.js:15375`：
+    1. `_scrollCheckJs` 仅在距底 `< 200px` 时才更新节流时间戳 `t`，导致前 99% 行程的**每一次** `scroll` 事件都同步读取 `document.documentElement.scrollHeight`；
+    2. `popup-scroll-active` 在类名已存在时仍每帧调用 `classList.add` 写根属性并触发 `MutationObserver`，到期还 `querySelectorAll` 扫全树；
+    3. `BUG-6378` 默认开启的目录模块在滑动期间不暂停后台 `getComputedStyle` 扫描、强扫 `content-visibility: auto` 跳过中的屏外词条，且每帧滚动 rAF 的 `__fushiTocUpdateCrumbs` 对全部屏外词条卡调 `getBoundingClientRect()`（同时重复调用第二遍 `__fushiUpdateStuckHeaders`），彻底击穿 `BUG-3274` 按需渲染，迫使 Blink 主线程每帧同步排版数万节点，非 passive `MouseWheelEventQueue` 随之积压 50–150ms 后才滞后回放（「延迟滑动」）。
+  - **延迟滑动 / 卡顿 ②（滑动途中屏外词条露面触发 `popupRendered` 跨桥重排与表面重绘反馈环）** `tools/popup/src/00-core.js:12976,13455` & `dictionary_popup_webview.dart:4241-4260`：滑动中懒加载词条/切块高度变化即调 `_reportPopupHeight()`（发 `popupRendered`），不仅同步读 `scrollHeight`，还触发宿主重跑 `evaluateJavascript('__fushiDecorateBrowseBridges()')` 与表面重绘 nudge。
+  - **延迟滑动 / 不顺滑 ③（高分屏触控板位移被多乘一次 `dpr` + 快滑误入粗鼠标 250ms 指数缓动）** `custom_platform_view.dart:630,906` & `tools/popup/src/00-core.js:14734-14790`（同类：`fushi/lib/src/media/manga/manga_overlay_html.dart:4126`）：触控板 CSS 像素未抵消 native `sendScroll` 的 `dpr` 倍率，且高速起手帧曾被误判为粗滚轮一格缓动。
+  - **不顺滑 ④（双指滑动期间亚像素坐标抖动重复下发 `setCursorPos`）** `custom_platform_view.dart:905`：每次 `PanZoomUpdate` 刷 `SendMouseInput(MOVE)` 触发大词典 DOM `:hover` 命中重算。
+- **[x] ① 已修复** —
+  - `packages/flutter_inappwebview_windows/lib/src/in_app_webview/trackpad_gesture_router.dart`、`custom_platform_view.dart` & `windows/in_app_webview/in_app_webview.cpp`：
+    1. `TrackpadGestureRouter` 新增精密触控板主轴导轨（`railLockDistance = 4px`、`railAxisRatio = 1.5` 即 ±33.7° 自然手姿锥角内滤净副轴横抖，持续大幅横拉满 `24px` 可破轨切回自由二维平移）；`CustomPlatformView` 与 `InAppWebView::setScrollDelta` 双重保证任何一帧绝不同时混发 `HORIZONTAL_WHEEL` 与 `WHEEL`（自由 45° 二维斜滑按帧交错单轴下发并帧末补齐，两轴总位移严格守恒）；
+    2. 速度采样改为累加无平移分量的导轨增量 `_trackpadCumulativePan`，彻底隔绝 `localPan` 中弹窗全局坐标偏移 `(-left, -top)` 对速度矢量的污染；新增纯事件时间戳驱动的近因加权速度估算器 `TrackpadVelocityTracker`（移除 40ms 挂钟 `Stopwatch` 断崖，停手门限 `120ms`）；`TrackpadFling` 升级为桌面浏览器同款精密触控板指数衰减惯性（`τ = 325ms`）并前移首拍消除空帧；
+    3. `supportZoom: false` 直接锁定滚动；`PanZoomStart` 同步落点、`PanZoomUpdate` 过滤 `< 1px` 亚像素光标抖动；按 `_effectiveScaleFactor` 单次 IPC 还原 1:1 CSS 像素；`in_app_webview.cpp` 反向滚动时清零反号亚单位余量，`popup.js` / `manga_overlay_html.dart` 对 `120` 整格判定留 `±1` 亚单位容差。
+  - `tools/popup/src/00-core.js` & `90-toc-search.js`（同步三份 `popup.js` 镜像）、`fushi/lib/src/pages/implementations/dictionary_popup_webview.dart` 及同类 `manga_overlay_html.dart`：
+    1. 应用内 WebView 内层纵向可滚容器改由 `popup.js` 直接 1:1 同步驱动并在到边时无缝链式滚向主弹窗（同时过滤横向滚动容器 1–6px 注音伪纵向溢出，并对同一事件目标做手势内祖先缓存），彻底绕开 WebView2 原生 `SendMouseInput(WHEEL)` 缓动重置与 500ms 边界锁死；
+    2. 应用内带脚本词典沙箱 `<iframe>` 将未被内部滚动容器消费的纵向/快捷键滚轮 `preventDefault` 并通过 `popupWheel` 消息直通父弹窗滚轮/字号缩放处理器；
+    3. `_scrollCheckJs` 移出同步 `scroll` 回调（改为 `120ms + rAF` 节流探测），`_scrolledUnderJs` 走 `window.scrollY` 零布局快路径，`popup-scroll-active` 已激活期零属性写入、零全树查询，`__fushiScheduleReadingAnchor` 节流定时器重设；
+    4. 用户滑动且外壳已满高期间，延后合并懒加载/瀑布流重排的高度复报并改走 `popupContentResized`；
+    5. 目录后台扫描在用户滑动期间自动让出主线程且不强扫 `content-visibility: auto` 跳过中的屏外词条，`__fushiTocUpdateCrumbs` 跳过屏外/未渲染词条并去除滚动帧重复的粘顶扫描。
+  - `fushi/lib/src/utils/components/fushi_deferred_loading.dart`：`!widget.active` 退场期立即 `IgnorePointer` 放行手势。
+- **[x] ② 已加自动化测试** —
+  - `packages/flutter_inappwebview_windows/test/trackpad_gesture_router_test.dart`
+  - `packages/flutter_inappwebview_windows/test/trackpad_fling_test.dart`（含 DirectManipulation 75ms 抬手切换期速度保持、指数惯性、停指 150ms 零幽灵惯性、亚像素抖动不刷 `setCursorPos`、`supportZoom: false` 防误锁捏合、DPI 1:1 抵消）
+  - `fushi/test/reader/popup_wheel_scroll_behavior_test.js`（含应用内内层滚动容器 1:1 同步与到边零死锁链式滚动、横向容器 3px 注音溢出不抢纵向滚轮、快滑起手首帧同步与缓动无缝交接）
+  - `fushi/test/widgets/fushi_deferred_loading_test.dart`
+  - `fushi/integration_test/webview_wheel_units_itest.dart`
+- **备注**：待用户在 Windows 笔记本自带物理触控板真机实测验收后推送并提交 PR。

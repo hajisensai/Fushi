@@ -45,6 +45,24 @@ void main() {
       const Duration t = Duration(milliseconds: 16);
       expect(capped.step(t)!.dy, closeTo(max.step(t)!.dy, 1e-6));
     });
+
+    test('纯事件时间戳估算速度：Windows DirectManipulation 抬手延迟 75ms 或主线程卡顿均不归零', () {
+      final TrackpadVelocityTracker tracker = TrackpadVelocityTracker()
+        ..reset(Duration.zero);
+      for (int i = 1; i <= 8; i++) {
+        tracker.addPosition(
+          Duration(milliseconds: 8 * i),
+          Offset(0, -16.0 * i),
+        );
+      }
+      // 模拟 DirectManipulation RUNNING -> INERTIA 抬手切换耗时 75ms（64ms -> 139ms），
+      // 旧版 Flutter VelocityTracker（40ms 挂钟断崖）与 50ms 停手阈值都会误判成 0。
+      final Offset velocity = tracker.velocityAt(
+        const Duration(milliseconds: 139),
+      );
+      expect(velocity.dy, closeTo(-2000.0, 1.0));
+      expect(TrackpadFling.fromVelocity(velocity), isNotNull);
+    });
   });
 
   group('CustomPlatformView 接线', () {
@@ -56,9 +74,11 @@ void main() {
       'com.pichillilorenzo/custom_platform_view_7',
     );
     final List<List<double>> scrolls = <List<double>>[];
+    final List<List<double>> cursors = <List<double>>[];
 
     setUp(() {
       scrolls.clear();
+      cursors.clear();
       final TestDefaultBinaryMessenger messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
       messenger.setMockMethodCallHandler(manager, (MethodCall call) async {
@@ -69,6 +89,9 @@ void main() {
         if (call.method == 'setScrollDelta') {
           final List<Object?> args = call.arguments as List<Object?>;
           scrolls.add(<double>[args[0]! as double, args[1]! as double]);
+        } else if (call.method == 'setCursorPos') {
+          final List<Object?> args = call.arguments as List<Object?>;
+          cursors.add(<double>[args[0]! as double, args[1]! as double]);
         }
         return null;
       });
@@ -194,6 +217,226 @@ void main() {
         await tester.pump(const Duration(milliseconds: 16));
       }
       expect(scrolls, isEmpty, reason: '捏合全程只发缩放、抬手也不滚动');
+    });
+
+    testWidgets('手指在触控板上停稳后再抬起不触发延迟幽灵惯性', (WidgetTester tester) async {
+      await pumpView(tester);
+      final TestPointer p = TestPointer(1, PointerDeviceKind.trackpad);
+      const Offset at = Offset(150, 150);
+      tester.binding.handlePointerEvent(p.panZoomStart(at));
+      for (int i = 1; i <= 5; i++) {
+        tester.binding.handlePointerEvent(
+          p.panZoomUpdate(
+            at,
+            pan: Offset(0, -25.0 * i),
+            timeStamp: Duration(milliseconds: 8 * i),
+          ),
+        );
+      }
+      // 手指停在触控板上看释义 150ms 后才抬起。
+      tester.binding.handlePointerEvent(
+        p.panZoomEnd(timeStamp: const Duration(milliseconds: 190)),
+      );
+      final int atLift = scrolls.length;
+      for (int i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(scrolls.length, atLift, reason: '停稳再抬手不得继续滑出幽灵惯性');
+    });
+
+    testWidgets('触控板滚动前同步光标落点，且触摸后鼠标 hover 不再永久停摆', (
+      WidgetTester tester,
+    ) async {
+      await pumpView(tester);
+      // 二合一设备先触摸一次 WebView。
+      final TestPointer touch = TestPointer(2, PointerDeviceKind.touch);
+      tester.binding.handlePointerEvent(touch.down(const Offset(40, 40)));
+      tester.binding.handlePointerEvent(touch.up());
+
+      // 随后移动物理触控板光标：hover 必须照常更新光标位置。
+      final TestPointer mouse = TestPointer(3, PointerDeviceKind.mouse);
+      tester.binding.handlePointerEvent(mouse.hover(const Offset(120, 80)));
+      expect(cursors.last, <double>[120, 80]);
+
+      // 弹窗在静止光标下直接开始双指滑动（未先 hover）：PanZoomStart 立即同步落点。
+      cursors.clear();
+      final TestPointer pad = TestPointer(4, PointerDeviceKind.trackpad);
+      tester.binding.handlePointerEvent(
+        pad.panZoomStart(const Offset(200, 160)),
+      );
+      tester.binding.handlePointerEvent(
+        pad.panZoomUpdate(const Offset(200, 160), pan: const Offset(0, -18)),
+      );
+      tester.binding.handlePointerEvent(pad.panZoomEnd());
+      expect(cursors, <List<double>>[
+        <double>[200, 160],
+      ]);
+      // DPI 抵消：下发给 native sendScroll 的值已除以 view.devicePixelRatio。
+      final double dpr = tester.view.devicePixelRatio;
+      expect(scrolls.last[1], closeTo(-18.0 / dpr, 1e-6));
+    });
+
+    testWidgets('supportZoom: false 时双指滑动伴随指距抖动全程滚动不误锁捏合', (
+      WidgetTester tester,
+    ) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              width: 300,
+              height: 300,
+              child: CustomPlatformView(
+                creationParams: <String, Object?>{
+                  'initialSettings': <String, Object?>{'supportZoom': false},
+                },
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+
+      final TestPointer pad = TestPointer(5, PointerDeviceKind.trackpad);
+      const Offset at = Offset(100, 100);
+      tester.binding.handlePointerEvent(pad.panZoomStart(at));
+      tester.binding.handlePointerEvent(
+        pad.panZoomUpdate(at, pan: const Offset(0, -4), scale: 1.06),
+      );
+      tester.binding.handlePointerEvent(
+        pad.panZoomUpdate(at, pan: const Offset(0, -20), scale: 1.09),
+      );
+      tester.binding.handlePointerEvent(pad.panZoomEnd());
+      expect(scrolls.length, 2, reason: '禁缩放弹窗内两帧都必须作为滚动下发');
+    });
+
+    testWidgets('双指滑动中的亚像素落点抖动不重复下发 setCursorPos', (
+      WidgetTester tester,
+    ) async {
+      await pumpView(tester);
+      cursors.clear();
+      final TestPointer pad = TestPointer(6, PointerDeviceKind.trackpad);
+      tester.binding.handlePointerEvent(
+        pad.panZoomStart(const Offset(120, 140)),
+      );
+      tester.binding.handlePointerEvent(
+        pad.panZoomUpdate(
+          const Offset(120.3, 140.4),
+          pan: const Offset(0, -14),
+          timeStamp: const Duration(milliseconds: 8),
+        ),
+      );
+      tester.binding.handlePointerEvent(
+        pad.panZoomUpdate(
+          const Offset(120.6, 140.2),
+          pan: const Offset(0, -28),
+          timeStamp: const Duration(milliseconds: 16),
+        ),
+      );
+      tester.binding.handlePointerEvent(
+        pad.panZoomEnd(timeStamp: const Duration(milliseconds: 24)),
+      );
+      expect(cursors.length, 1, reason: '仅 PanZoomStart 同步一次光标，中途亚像素抖动不刷 MOVE');
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('非零屏幕坐标下的弹窗（Positioned 偏移）不把组件坐标污染进惯性速度，且不混发双轴', (
+      WidgetTester tester,
+    ) async {
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: Stack(
+            children: <Widget>[
+              Positioned(
+                left: 180,
+                top: 260,
+                width: 400,
+                height: 300,
+                child: const CustomPlatformView(
+                  creationParams: <String, Object?>{
+                    'initialSettings': <String, Object?>{'supportZoom': false},
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      scrolls.clear();
+
+      // 在偏移 (180, 260) 的弹窗中心 (380, 410) 做一次 64ms 带 18° 横漂的短促双指下滑。
+      // 修复前 localPan 把 (-180, -260) 加进首样本，制造出 vx ≈ -1000+ 的幽灵横速并触发
+      // WebView2 同帧双轴吞纵向 bug；修复后全程 dx == 0、dy 恒负。
+      final TestPointer pad = TestPointer(8, PointerDeviceKind.trackpad);
+      const Offset at = Offset(380, 410);
+      tester.binding.handlePointerEvent(
+        pad.panZoomStart(at, timeStamp: const Duration(milliseconds: 100)),
+      );
+      for (int i = 1; i <= 8; i++) {
+        tester.binding.handlePointerEvent(
+          pad.panZoomUpdate(
+            at,
+            pan: Offset(5.0 * i, -16.0 * i),
+            timeStamp: Duration(milliseconds: 100 + 8 * i),
+          ),
+        );
+      }
+      tester.binding.handlePointerEvent(
+        pad.panZoomEnd(timeStamp: const Duration(milliseconds: 180)),
+      );
+      for (int i = 0; i < 8; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+
+      expect(scrolls.length, greaterThan(12));
+      for (final List<double> call in scrolls) {
+        expect(call[0], 0.0, reason: '纵向导轨内绝不混发横向滚轮');
+        expect(call[1], lessThan(0.0), reason: '手指与惯性全程稳定向下滚动');
+      }
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('45° 自由二维斜滑按帧交错单轴下发，永不同帧混发 dx 与 dy 且总位移守恒', (
+      WidgetTester tester,
+    ) async {
+      await pumpView(tester);
+      scrolls.clear();
+
+      final TestPointer pad = TestPointer(9, PointerDeviceKind.trackpad);
+      const Offset at = Offset(150, 150);
+      tester.binding.handlePointerEvent(
+        pad.panZoomStart(at, timeStamp: const Duration(milliseconds: 10)),
+      );
+      for (int i = 1; i <= 6; i++) {
+        tester.binding.handlePointerEvent(
+          pad.panZoomUpdate(
+            at,
+            pan: Offset(10.0 * i, -10.0 * i),
+            timeStamp: Duration(milliseconds: 10 + 16 * i),
+          ),
+        );
+      }
+      // 停稳抬手（不起惯性），只检验 6 帧 × (10, -10) = (60, -60) 的交错下发与帧末冲刷。
+      tester.binding.handlePointerEvent(
+        pad.panZoomEnd(timeStamp: const Duration(milliseconds: 300)),
+      );
+      await tester.pumpAndSettle();
+
+      for (final List<double> call in scrolls) {
+        expect(
+          call[0] == 0.0 || call[1] == 0.0,
+          isTrue,
+          reason: '任何单次 setScrollDelta 调用不得同时携带非零 dx 与 dy: $call',
+        );
+      }
+      final double dpr = tester.view.devicePixelRatio;
+      final double sumDx = scrolls.fold(0.0, (double s, List<double> c) => s + c[0]);
+      final double sumDy = scrolls.fold(0.0, (double s, List<double> c) => s + c[1]);
+      expect(sumDx, closeTo(60.0 / dpr, 1e-6));
+      expect(sumDy, closeTo(-60.0 / dpr, 1e-6));
     });
   });
 }
