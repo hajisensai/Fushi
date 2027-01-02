@@ -165,7 +165,7 @@ class CheckoutContent {
     final String checkout = _normalRoot(Directory(root).absolute.path);
     final ProcessResult r = await Process.run('git', <String>[
       '-C',
-      checkout,
+      root,
       'ls-tree',
       '-r',
       '-t',
@@ -177,7 +177,7 @@ class CheckoutContent {
     final ProcessResult i = await Process.run(
       'git',
       <String>['ls-files', '-s', '-z'],
-      workingDirectory: checkout,
+      workingDirectory: root,
       stdoutEncoding: utf8,
     );
     if (i.exitCode != 0) return null;
