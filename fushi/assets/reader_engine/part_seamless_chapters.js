@@ -800,6 +800,23 @@ window.__fushiReaderParts.seamlessChapters = function(C) {
     if (!next) return null;
     return mainRange(next.getBoundingClientRect()).start <= viewportMain() + 1;
   };
+  // Keep a programmatic dock correction on the active side of the neighboring
+  // chapters. Coordinates here increase in reading order in either writing mode.
+  S.clampDockScrollDelta = function(delta) {
+    if (S.awaitingAck()) return 0;
+    var backwards = adjacentHost(-1);
+    var forwards = adjacentHost(1);
+    var center = viewportMain() / 2;
+    var sign = vertical() ? -1 : 1;
+    var step = sign * delta;
+    if (backwards && step < 0) {
+      step = Math.max(step, Math.min(0, mainRange(backwards.getBoundingClientRect()).end - center));
+    }
+    if (forwards && step > 0) {
+      step = Math.min(step, Math.max(0, mainRange(forwards.getBoundingClientRect()).start - center));
+    }
+    return sign * step;
+  };
   // 点 (x, y) 落在哪一侧的邻章里：-1 之前 / +1 之后 / 0 不在邻章里。
   S.regionAt = function(x, y) {
     var el = document.elementFromPoint(x, y);

@@ -136,9 +136,9 @@ void main() {
         reason: 'setChromeInsets must write all four inset variables',
       );
       expect(
-        shell.contains('this._refitForGeometry();') &&
+        shell.contains('this._refitForGeometry(preserveDockedPosition);') &&
             shell.contains(
-              'this.refitScreensToCurrentViewport(undefined, false, hold.charOffset);',
+              'this.refitScreensToCurrentViewport(undefined, false, hold.charOffset, hold.dockInkStart);',
             ),
         isTrue,
         reason:

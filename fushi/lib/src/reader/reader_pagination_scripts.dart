@@ -989,8 +989,11 @@ class ReaderPaginationScripts {
     double bottomPx, [
     double leftPx = 0,
     double rightPx = 0,
+    bool preserveDockedPosition = false,
   ]) =>
-      'window.fushiReader && window.fushiReader.setChromeInsets($topPx, $bottomPx, $leftPx, $rightPx)';
+      'window.fushiReader && window.fushiReader.setChromeInsets('
+      '$topPx, $bottomPx, $leftPx, $rightPx'
+      '${preserveDockedPosition ? ', true' : ''})';
 
   /// TODO-693: 连续模式 appUiScale 缩放重锚的第一阶段——在缩放重建那一帧同步采样首个
   /// 可见字符偏移并置 `_reanchorPending`（挡住 reflow 归零 scroll 污染落库）。返回采到

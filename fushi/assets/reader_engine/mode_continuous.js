@@ -108,8 +108,9 @@ window.fushiReader = Object.assign({
     ].map(function(name) { return style.getPropertyValue(name); }), R.imageBox.applied()).join('|');
   },
   _geometryHoldValid: function() {
-    return !!this._geometryHold &&
-        Math.abs(this._readContinuousScroll() - this._geometryHold.landed) <= 1;
+    var hold = this._geometryHold;
+    return !!hold && (!hold.dock || hold.dock.chapter === this.chapterTurnEpoch()) &&
+        Math.abs(this._readContinuousScroll() - hold.landed) <= 1;
   },
   _holdGeometryAnchor: function() {
     if (this._geometryHold && (this._viewportResizeWaiting || this._geometryHoldValid())) {
@@ -127,11 +128,68 @@ window.fushiReader = Object.assign({
     this._geometryHold.landedLayout = this._geometryHold.layout;
     return this._geometryHold;
   },
+  _captureDockPosition: function(hold) {
+    // Reuse the pre-toggle point until the reader moves, so round trips do not
+    // accumulate rounding error or adopt a temporary clipped position.
+    if (hold.dock) return;
+    var vertical = this.isVertical();
+    var range = this.collapsedRangeAtCharOffset(hold.charOffset);
+    var rect = range && this.characterGlyphRect(range);
+    var insets = this._chromeInsets();
+    var visible = rect && rect.right > insets.left &&
+        rect.left < window.innerWidth - insets.right &&
+        rect.bottom > insets.top && rect.top < window.innerHeight - insets.bottom;
+    var seamless = window.__fushiSeamless;
+    hold.dock = {
+      chapter: this.chapterTurnEpoch(),
+      axis: vertical,
+      width: window.innerWidth,
+      height: window.innerHeight,
+      coordinate: visible ? (vertical ? rect.right : rect.top) : null,
+      start: !(seamless && seamless.started) && Math.abs(this._readContinuousScroll()) <= 1,
+      end: !(seamless && seamless.started) && this.isAtEnd()
+    };
+  },
+  _restoreDockPosition: function(hold) {
+    var dock = hold.dock;
+    var vertical = this.isVertical();
+    if (vertical !== dock.axis) return false;
+    var root = document.scrollingElement || document.documentElement;
+    var max = Math.max(0, vertical
+      ? root.scrollWidth - root.clientWidth : root.scrollHeight - root.clientHeight);
+    if (dock.start || dock.end) {
+      this._writeContinuousScroll(dock.start ? 0 : (vertical ? -max : max));
+      return true;
+    }
+    if (dock.coordinate === null) return false;
+    var range = this.collapsedRangeAtCharOffset(hold.charOffset);
+    var rect = range && this.characterGlyphRect(range);
+    if (!rect) return false;
+    var insets = this._chromeInsets();
+    var minCoordinate = vertical ? insets.left + rect.width : insets.top;
+    var maxCoordinate = vertical ? root.clientWidth - insets.right
+      : root.clientHeight - insets.bottom - rect.height;
+    if (minCoordinate > maxCoordinate) return false;
+    var target = Math.min(maxCoordinate, Math.max(minCoordinate, dock.coordinate));
+    var scroll = this._readContinuousScroll();
+    var delta = (vertical ? rect.right : rect.top) - target;
+    var clamped = Math.min(vertical ? 0 : max, Math.max(vertical ? -max : 0, scroll + delta));
+    var seamless = window.__fushiSeamless;
+    if (seamless && seamless.clampDockScrollDelta) {
+      clamped = scroll + seamless.clampDockScrollDelta(clamped - scroll);
+    }
+    this._writeContinuousScroll(clamped);
+    return true;
+  },
   _landHeldAnchor: function(hold) {
+    if (hold.dock && (hold.dock.cancelled || hold.dock.chapter !== this.chapterTurnEpoch())) return;
     // 宿主先报尺寸、WebView 后到位时，图片上限是按旧盒算的：按此刻的盒补上再落。
     this._resetImageMaxVars();
-    this.scrollToCharOffset(hold.charOffset, undefined, hold.scroll);
-    if (hold.layout !== null && hold.layout === this._geometryLayoutKey()) {
+    var restoredDock = hold.dock && this._restoreDockPosition(hold);
+    if (!restoredDock) {
+      this.scrollToCharOffset(hold.charOffset, undefined, hold.scroll);
+    }
+    if (!restoredDock && hold.layout !== null && hold.layout === this._geometryLayoutKey()) {
       // 排版回到采锚那一份：锚字已在首行，差的只是当时那一行露出了多少。
       var cs = getComputedStyle(document.body);
       var line = parseFloat(cs.lineHeight) || (parseFloat(cs.fontSize) || 16) * 2;
@@ -148,6 +206,7 @@ window.fushiReader = Object.assign({
     this._setReanchorPending(true);
     var self = this;
     this._reanchorFrame(function() {
+      if (window.fushiReader !== self) return;
       try {
         self._landHeldAnchor(hold);
       } finally {
@@ -163,7 +222,13 @@ window.fushiReader = Object.assign({
   // resize 事件排在同一帧的 scroll 事件与绘制之前：持着锚就当场落回去，中间不会画出错位的一帧，
   // 也不会把重排引起的滚动当成用户滚动。
   _onNativeViewportResized: function() {
-    if (!this._geometryHold || this._reanchorPending === true) return;
+    if (!this._geometryHold) return;
+    if (this._geometryHold.dock &&
+        (window.innerWidth !== this._geometryHold.dock.width ||
+         window.innerHeight !== this._geometryHold.dock.height)) {
+      this._geometryHold.dock = null;
+    }
+    if (this._reanchorPending === true) return;
     this._landHeldAnchor(this._geometryHold);
   },
   // 宿主要改正文区尺寸（侧板让位）：见分页 shell 同名方法。
@@ -352,6 +417,7 @@ window.fushiReader = Object.assign({
       var rightSafe = vw - insets.right - safeX;
       if (rect.left >= leftSafe && rect.right <= rightSafe) return false;
       var dx = (wm === 'vertical-rl') ? rect.right - rightSafe : rect.left - leftSafe;
+      this._invalidateGeometryReanchor();
       window.scrollBy({left: dx, behavior: followBehavior(dx, vw)});
     } else {
       var vh = window.innerHeight;
@@ -361,6 +427,7 @@ window.fushiReader = Object.assign({
       var bottomSafe = vh - insets.bottom - safeY;
       if (rect.top >= topSafe && rect.bottom <= bottomSafe) return false;
       var dy = rect.top - topSafe;
+      this._invalidateGeometryReanchor();
       window.scrollBy({top: dy, behavior: followBehavior(dy, vh)});
     }
     return true;
@@ -445,6 +512,7 @@ window.fushiReader = Object.assign({
       .getPropertyValue('--fushi-reader-eink-mode').trim() === '1';
     var viewport = vertical ? vw : vh;
     var behavior = (eink || Math.abs(delta) > viewport) ? 'auto' : 'smooth';
+    this._invalidateGeometryReanchor();
     if (!vertical) {
       window.scrollBy({top: delta, behavior: behavior});
     } else {
@@ -464,10 +532,18 @@ window.fushiReader = Object.assign({
   },
   // BUG-2748：原生滚动的输入意图（滚轮 / 触摸 / 滚动条 / 方向键）放弃迟到图片锚与恢复锚。
   noteNativeScrollIntent: function() {
+    this._invalidateGeometryReanchor();
     this.noteUserScroll();
   },
-  // 连续 mode 的持锚按滚动位自证有效（_geometryHoldValid），不靠各入口通知作废。
-  _invalidateGeometryReanchor: function() {},
+  // Explicit navigation can run before the dock's queued frame. Retire that
+  // landing even if the new scroll position hasn't taken effect yet.
+  _invalidateGeometryReanchor: function() {
+    var hold = this._geometryHold;
+    if (hold && hold.dock) {
+      hold.dock.cancelled = true;
+      this._geometryHold = null;
+    }
+  },
   revealNode: function(node) {
     this.revealElement(node);
     return true;
@@ -603,6 +679,7 @@ window.fushiReader = Object.assign({
   },
   restoreProgress: async function(progress) {
     await document.fonts.ready;
+    this._invalidateGeometryReanchor();
     var self = this;
     // 新的恢复覆盖上一次的精确恢复锚：progress 落点没有字符锚，begin 走采样。
     this._setRestoreCharAnchor(null);
@@ -649,6 +726,7 @@ window.fushiReader = Object.assign({
   },
   jumpToFragment: async function(fragment) {
     await document.fonts.ready;
+    this._invalidateGeometryReanchor();
     this._setRestoreCharAnchor(null);
     if (!this.alignToFragmentTarget(fragment)) {
       this.clearImageLateAnchor();
@@ -663,6 +741,7 @@ window.fushiReader = Object.assign({
     // TODO-1349（续）：用户翻页即放弃 late-load 重锚资格（镜像分页 paginate），
     // 避免图 load 回调把用户已翻走的位置拽回恢复锚。
     this.clearImageLateAnchor();
+    this._invalidateGeometryReanchor();
     this._setRestoreCharAnchor(null);
     var vertical = this.isVertical();
     // BUG-6959：首字从正文内边距内探测。若只按物理视口的 90% 翻，
@@ -857,6 +936,7 @@ window.fushiReader = Object.assign({
   // 收藏句句尾偏移，透传给 scrollToCharOffset 做整句区间对齐（不传则单点句首锚）。
   restoreToCharOffset: async function(charOffset, endCharOffset) {
     await document.fonts.ready;
+    this._invalidateGeometryReanchor();
     // TODO-1229 (BUG-594)：charOffset 0 == 章首（0 字已读）。连续模式章首插图同理不得越过，
     // scrollToChapterStart 滚到顶（含前导图），与 restoreProgress 章首语义一致。>0 走精确锚不变。
     if (charOffset <= 0) {
@@ -885,7 +965,7 @@ window.fushiReader = Object.assign({
     }
     this._settleAndNotify();
   },
-  setChromeInsets: function(topPx, bottomPx, leftPx, rightPx) {
+  setChromeInsets: function(topPx, bottomPx, leftPx, rightPx, preserveDockedPosition) {
     // BUG-2652：同分页版——无变化不采样、不重锚（见 _chromeInsetsUnchanged）。
     if (this._chromeInsetsUnchanged(topPx, bottomPx, leftPx, rightPx)) return;
     // See the paginated setChromeInsets: re-anchoring is serialised through the
@@ -894,6 +974,11 @@ window.fushiReader = Object.assign({
     // start. The rAF clears the flag in a finally{} so an early return from a
     // failed node lookup can never leave the flag stuck. (HBK-REG-004)
     var hold = this._reanchorPending === true ? null : this._holdGeometryAnchor();
+    if (preserveDockedPosition && hold) {
+      this._captureDockPosition(hold);
+    } else if (!preserveDockedPosition && this._geometryHold) {
+      this._geometryHold.dock = null;
+    }
     window.__fushiReaderGeometry.chromeInsets(topPx, bottomPx, leftPx, rightPx);
     // Same as the paginated shell: the insets are part of the body padding, so
     // the image max box must be re-derived from the new content box.
@@ -972,6 +1057,7 @@ window.fushiReader = Object.assign({
   // Dart 跳过 commit。styleEl 由调用方传入（Dart 已 getElementById/createElement 建好）。
   beginStyleReanchor: function(styleEl, css) {
     if (!this.didInitialize) { if (styleEl) styleEl.textContent = css; return -1; }
+    if (this._geometryHold) this._geometryHold.dock = null;
     // 已有重锚在飞（setChromeInsets/updatePageSize 等）→ 让既有序列接管，只换 CSS 不重采样。
     if (this._reanchorPending === true) {
       if (styleEl) styleEl.textContent = css;
@@ -1091,6 +1177,7 @@ window.fushiReader = Object.assign({
     var insetsChanged = topPx !== undefined &&
         !this._chromeInsetsUnchanged(topPx, bottomPx, leftPx, rightPx);
     var changed = (newHeight !== this._contH || newWidth !== this._contW || insetsChanged);
+    if (changed && this._geometryHold) this._geometryHold.dock = null;
     // Shares _reanchorPending with setChromeInsets (see there): while a re-anchor
     // rAF is in flight, only update the layout and let it restore position.
     // beginViewportResize 置的旗等的就是这一次，不算别的重锚在飞。

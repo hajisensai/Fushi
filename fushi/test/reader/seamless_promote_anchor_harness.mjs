@@ -80,6 +80,9 @@ try {
     const host3 = Array.from(document.querySelectorAll('fushi-seamless-chapter'))
       .find((h) => h.getAttribute('data-chapter') === '3');
     const c = innerHeight / 2;
+    window.scrollBy(0, host3.getBoundingClientRect().top - (c + 40));
+    out.dockDelta = S.clampDockScrollDelta(100);
+    out.activationBeforeUserScroll = S.activeChapter;
     // 章 3 宿主顶端放在视口中心上方 40px：中心落在宿主 padding 与标题 200px 外边距之内，
     // 已越过迟滞带（24px），下一次用户滚动求值就会晋升章 3。
     window.scrollBy(0, host3.getBoundingClientRect().top - (c - 40));
@@ -93,6 +96,7 @@ try {
     document.dispatchEvent(new WheelEvent('wheel', { deltaY: 1, bubbles: true }));
     out.promoted = S.evaluate();
     out.active = S.activeChapter;
+    out.dockDeltaDuringAck = S.clampDockScrollDelta(100);
     out.mountedAfter = S.mountedChapters().slice().sort();
     out.markConnected = mark.isConnected;
     out.markDelta = mark.getBoundingClientRect().top - before;
@@ -102,6 +106,9 @@ try {
   })()`);
   const dump = JSON.stringify(r);
   assert.deepEqual(r.mountedBefore, [1, 3], 'neighbours 1 and 3 mounted around active chapter 2 ' + dump);
+  assert.ok(Math.abs(r.dockDelta - 40) <= 1, 'dock compensation stops at the neighbor boundary ' + dump);
+  assert.equal(r.activationBeforeUserScroll, 2, dump);
+  assert.equal(r.dockDeltaDuringAck, 0, 'dock compensation waits for the active chapter acknowledgement ' + dump);
   assert.ok(/fushi-seamless-(body|html)|fushi-seamless-chapter/.test(String(r.centerHit)),
     'precondition: the viewport centre sits in blank space at the top of chapter 3, not on its text ' + dump);
   assert.equal(r.promoted, true, 'user scroll past the boundary promotes chapter 3 ' + dump);

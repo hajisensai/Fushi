@@ -3016,7 +3016,7 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
   // （列被切半），直到无关重绘才补上。两侧 margin 和为 0：flex 算尺寸用的可用空间
   // 不变，内容盒尺寸与换列完全不变，只是边框盒挪 d（iOS 模拟器真值帧与 transform 版
   // 逐像素一致）。不能改挪整个屏盒：屏溢出视口后竖排根文档会被滚回去抵消平移。
-  centerScreenInk: function(content) {
+  centerScreenInk: function(content, preferredInkStart) {
     if (!content || !this.screen || !content.style || !document.createRange) return;
     content.style.removeProperty('transform');
     content.style.removeProperty('margin-left');
@@ -3040,6 +3040,10 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
     // 与 rectFitsBounds 同一容差（每侧 1px）。
     if (inkEnd - inkStart > boxEnd - boxStart + 2) return;
     var offset = ((boxStart + boxEnd) - (inkStart + inkEnd)) / 2;
+    if (Number.isFinite(preferredInkStart) && inkEnd - inkStart <= boxEnd - boxStart) {
+      offset = Math.max(boxStart - inkStart,
+          Math.min(boxEnd - inkEnd, preferredInkStart - inkStart));
+    }
     if (Math.abs(offset) < 1) return;
     content.style.setProperty(vertical ? 'margin-left' : 'margin-top', offset + 'px');
     content.style.setProperty(vertical ? 'margin-right' : 'margin-bottom', (-offset) + 'px');
@@ -3820,11 +3824,11 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
     return found;
   },
   // 屏上内容不动，只认领新下标并补做随可用盒变化的几何（溢出滚动、墨迹居中、窄条层）。
-  keepCurrentScreenAt: function(index) {
+  keepCurrentScreenAt: function(index, preferredInkStart) {
     this.currentScreenIndex = index;
     var content = this.screen ? this.screen.firstElementChild : null;
     this._updateScreenScrollable(this.screens && this.screens[index], content);
-    this.centerScreenInk(content);
+    this.centerScreenInk(content, preferredInkStart);
     if (window.__fushiLanes) window.__fushiLanes.repaint();
     this.reportTextLeadsScreenCues(false);
   },
@@ -3857,11 +3861,14 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
     return hold && hold.reflowed && hold.screen === this._currentScreenRecord()
       ? hold.charOffset : -1;
   },
-  _refitForGeometry: function() {
+  _refitForGeometry: function(preserveDockedPosition) {
     this._refitInnerSize = window.innerWidth + 'x' + window.innerHeight;
     var hold = this._holdGeometryAnchor();
     if (!hold) return;
-    this.refitScreensToCurrentViewport(undefined, false, hold.charOffset);
+    var content = this.screen && this.screen.firstElementChild;
+    if (!preserveDockedPosition) hold.dockInkStart = undefined;
+    this.refitScreensToCurrentViewport(undefined, false, hold.charOffset, hold.dockInkStart);
+    if (!this.screen || content !== this.screen.firstElementChild) hold.dockInkStart = undefined;
     hold.screen = this._currentScreenRecord();
     hold.reflowed = true;
   },
@@ -3883,7 +3890,7 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
     return hold ? hold.charOffset : -1;
   },
   endViewportResize: function() {},
-  refitScreensToCurrentViewport: function(anchorCharOffset, rebuildBaseScreens, heldCharOffset) {
+  refitScreensToCurrentViewport: function(anchorCharOffset, rebuildBaseScreens, heldCharOffset, preferredInkStart) {
     if (!this.screens || !this.screens.length) return;
     var before = this.screens[this.currentScreenIndex];
     var progress = this.calculateProgress();
@@ -3899,7 +3906,7 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
     if (anchor === undefined) {
       var same = this.screenIndexOfSameSlice(before);
       if (same >= 0 && this.confirmScreenFits(same, this.screen && this.screen.firstElementChild)) {
-        this.keepCurrentScreenAt(same);
+        this.keepCurrentScreenAt(same, preferredInkStart);
         return;
       }
       if (rebuildBaseScreens) anchor = this.screenStartCharCount(before);
@@ -3918,6 +3925,7 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
   // 重切屏后翻到原来那一屏的字符偏移；没有 _reanchorPending 旗要置（VN 不回传 scroll）。
   beginStyleReanchor: function(styleEl, css) {
     // 正持着锚（侧板开着改字号）就沿用，理由同分页 shell。
+    if (this._geometryHold) this._geometryHold.dockInkStart = undefined;
     var held = this.heldReadingAnchorCharOffset();
     var charOffset = held >= 0 ? held : this.getFirstVisibleCharOffset();
     if (styleEl) styleEl.textContent = css;
@@ -3964,7 +3972,7 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
     var screen = this.screens && this.screens[this.currentScreenIndex];
     return screen ? this.screenEndCharCount(screen) : -1;
   },
-  setChromeInsets: function(topPx, bottomPx, leftPx, rightPx) {
+  setChromeInsets: function(topPx, bottomPx, leftPx, rightPx, preserveDockedPosition) {
     // BUG-1688：这里原来是 `return null` 的空壳，于是 Dart 侧
     // `_applyChromeInsets`（chrome.part.dart）每次下发的顶栏/底栏预留在 VN 下全部
     // 丢掉，`.fushi-vn-stage` 的 `var(--chrome-*-inset, 0px)` 恒取兜底 0px。
@@ -3976,8 +3984,17 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
     // 此前每次都把整章每个可拆屏重量一遍。applyViewportVars 在初始化时写的是同一组内联
     // 变量，所以首次内容就绪的补发也在这里短路。
     if (window.__fushiReaderGeometry.chromeInsetsAre(topPx, bottomPx, leftPx, rightPx)) return null;
+    if (preserveDockedPosition) {
+      var hold = this._holdGeometryAnchor();
+      var content = this.screen && this.screen.firstElementChild;
+      if (hold && content && hold.dockInkStart === undefined &&
+          !content.querySelector('img, svg, video, canvas, iframe')) {
+        var ink = this.blockInkSpan(content, this.isVertical());
+        if (ink.end > ink.start) hold.dockInkStart = ink.start;
+      }
+    }
     window.__fushiReaderGeometry.chromeInsets(topPx, bottomPx, leftPx, rightPx);
-    this._refitForGeometry();
+    this._refitForGeometry(preserveDockedPosition);
     return null;
   },
   // BUG-1742：VN 在 detachChapterSource 里把整章正文搬进一个**游离**的 div
