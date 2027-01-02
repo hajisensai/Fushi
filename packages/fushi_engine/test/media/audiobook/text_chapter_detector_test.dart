@@ -311,6 +311,307 @@ void main() {
       });
     });
 
+    group('真标题与正文连号对照', () {
+      // 真标题里一样有虚词、标点和短句，单看句法与正文分不开。
+      const List<String> names = <String>[
+        '我欲封天',
+        '我为王',
+        '竟陵风云',
+        '被遗忘的城',
+        '也曾年少',
+        '是非之地',
+        '不是冤家不聚头',
+        '原来是你',
+        '天亮了',
+        '终于回家了',
+        '风起，云涌',
+        '决战！',
+        '他来了',
+        '你怎么来了？',
+        '没有人知道的事',
+        '那些年我们一起追过的女孩子们后来都怎么样了',
+      ];
+      const List<String> prose = <String>[
+        '手机响了',
+        '书他没有看完',
+        '胶片放在桌上',
+        '车停在门口',
+        '，他就死了',
+        '写得真不错',
+        '的内容她记得很清楚',
+        '他翻了很久',
+      ];
+
+      /// 三种常见排版：标题前空一行、全文不空行不缩进、全文隔行空行。
+      final Map<String, List<String> Function(List<String>)> layouts =
+          <String, List<String> Function(List<String>)>{
+            '标题前空行': (List<String> lines) => lines,
+            '不空行不缩进': (List<String> lines) => <String>[
+              for (final String l in lines)
+                if (l.trim().isNotEmpty) l.trim(),
+            ],
+            '每行隔一个空行': (List<String> lines) => <String>[
+              for (final String l in lines)
+                if (l.trim().isNotEmpty) ...<String>[l.trim(), ''],
+            ],
+          };
+
+      layouts.forEach((String layout, List<String> Function(List<String>) as) {
+        for (final String name in names) {
+          test('$layout：「第二卷$name」是卷，后面的卷也不丢', () {
+            expect(
+              _titles(
+                as(
+                  _book(<String>[
+                    '第一卷少年行',
+                    '第一章 起',
+                    '第二卷$name',
+                    '第二章 承',
+                    '第三卷天下',
+                    '第三章 转',
+                  ]),
+                ),
+              ),
+              <String>[
+                'V:第一卷少年行',
+                '第一章 起',
+                'V:第二卷$name',
+                '第二章 承',
+                'V:第三卷天下',
+                '第三章 转',
+              ],
+            );
+          });
+
+          test('$layout：漏了空格的「第三章$name」是章，后面漏空格的也不丢', () {
+            final List<String> headings = <String>[
+              '第一章 起',
+              '第二章 承',
+              '第三章$name',
+              '第四章$name',
+              '第五章 转',
+              '第六章 合',
+              '第七章$name',
+            ];
+            expect(_titles(as(_book(headings))), headings);
+          });
+        }
+
+        for (final String rest in prose) {
+          test('$layout：章中间连号的「第N部$rest」不是卷', () {
+            final List<String> lines = <String>[];
+            for (int i = 0; i < 3; i++) {
+              final String n = '一二三'[i];
+              lines
+                ..addAll(_book(<String>['第$n章 甲']))
+                ..add('第$n部$rest')
+                ..addAll(_body());
+            }
+            expect(_titles(as(lines)), <String>['第一章 甲', '第二章 甲', '第三章 甲']);
+          });
+
+          test('$layout：后文另有章名的「第三章$rest」不是章', () {
+            const List<String> headings = <String>['第一章 起', '第二章 承', '第三章 转'];
+            expect(
+              _titles(
+                as(<String>[
+                  ..._book(headings.sublist(0, 2)),
+                  '第三章$rest',
+                  ..._body(),
+                  '第一章$rest',
+                  ..._body(),
+                  ..._book(headings.sublist(2)),
+                ]),
+              ),
+              headings,
+            );
+          });
+        }
+      });
+
+      test('中间一卷先有卷首语、又像一句话，由前后的卷佐证', () {
+        const List<String> headings = <String>[
+          '第一卷少年行',
+          '第一章 起',
+          '第二卷我为王',
+          '第二章 承',
+          '第三卷天下',
+          '第三章 转',
+        ];
+        final List<String> lines = <String>[
+          '第一卷少年行',
+          for (final String h in headings.skip(1)) ...<String>[
+            '',
+            h,
+            ..._body(h.contains('章') ? 12 : 2),
+          ],
+        ];
+        expect(_titles(lines), <String>[
+          for (final String h in headings) h.contains('章') ? h : 'V:$h',
+        ]);
+      });
+
+      test('卷名个个像一句话，排版单独成行时照认', () {
+        const List<String> headings = <String>[
+          '第一卷他来了',
+          '第一章 起',
+          '第二卷天亮了',
+          '第二章 承',
+        ];
+        expect(_titles(_book(headings)), <String>[
+          for (final String h in headings) h.contains('章') ? h : 'V:$h',
+        ]);
+      });
+
+      test('标题隔一行才是正文时，正文第一段不算单独成行', () {
+        final List<String> lines = <String>[
+          for (final String h in <String>[
+            '第一卷 风云',
+            '第一章 起',
+            '第二章 承',
+          ]) ...<String>[
+            '',
+            h,
+            '',
+            if (h.startsWith('第二章')) '第二卷胶片用完了',
+            ..._body(),
+          ],
+        ];
+        expect(_titles(lines), <String>['V:第一卷 风云', '第一章 起', '第二章 承']);
+      });
+
+      test('编号正好补上前后两个隔开了的卷', () {
+        const List<String> headings = <String>[
+          '第一卷 少年行',
+          '第一章 起',
+          '第二卷我为王',
+          '第二章 承',
+          '第三卷 天下',
+          '第三章 转',
+        ];
+        expect(_titles(_book(headings)), <String>[
+          for (final String h in headings) h.contains('章') ? h : 'V:$h',
+        ]);
+      });
+
+      test('排版单独成行的一处优先于正文里同编号的一句', () {
+        final List<String> lines = <String>[
+          ..._book(<String>['第一章 起', '第二章 承']),
+          '第三章写得真不错',
+          ..._body(),
+          ..._book(<String>['第三章他来了', '第四章 转']),
+        ];
+        final List<TextHeading> found = detectTextHeadings(lines);
+        expect(found.map((TextHeading h) => h.title), <String>[
+          '第一章 起',
+          '第二章 承',
+          '第三章他来了',
+          '第四章 转',
+        ]);
+      });
+
+      test('换了卷也接着编号时，正文里提前提到的下一章不是章', () {
+        final List<String> lines = <String>[
+          ..._book(<String>['第一卷 风云', '第一章 起']),
+          '第二章写得真不错',
+          ..._body(),
+          ..._book(<String>['第二卷 雷雨', '第二章 承', '第三章 转']),
+        ];
+        expect(_titles(lines), <String>[
+          'V:第一卷 风云',
+          '第一章 起',
+          'V:第二卷 雷雨',
+          '第二章 承',
+          '第三章 转',
+        ]);
+      });
+
+      test('章名都不分隔的书，编号对不上的句子不是章', () {
+        final List<String> lines = <String>[
+          ..._book(<String>['第一章他来了', '第二章你是谁', '第三章决战！']),
+          '第一章写得真不错',
+          ..._body(),
+          ..._book(<String>['第四章天亮了']),
+        ];
+        expect(_titles(lines), <String>[
+          '第一章他来了',
+          '第二章你是谁',
+          '第三章决战！',
+          '第四章天亮了',
+        ]);
+      });
+    });
+
+    group('英文标题与正文对照', () {
+      const Map<String, List<String>> forms = <String, List<String>>{
+        '小写关键词': <String>[
+          'chapter 1 The Beginning',
+          'chapter 2 The Road',
+          'chapter 3 The End',
+        ],
+        '小写数词': <String>[
+          'chapter one the beginning',
+          'chapter two the long road',
+          'chapter three what is love?',
+        ],
+        '混着写': <String>[
+          'Chapter 1 The Door',
+          'Chapter 2 What is love?',
+          'Chapter 3 the long road',
+          'Chapter 4 The man who was Thursday',
+          'Chapter 5 The End',
+          'Chapter 6 The Return',
+          'Chapter 7 The Sea',
+        ],
+      };
+      forms.forEach((String name, List<String> headings) {
+        test(name, () => expect(_titles(_book(headings)), headings));
+      });
+
+      test('小写的卷名紧跟着章名时照认', () {
+        const List<String> headings = <String>[
+          'part one the beginning',
+          'Chapter 1',
+          'part two what was lost',
+          'Chapter 2',
+        ];
+        expect(_titles(_book(headings)), <String>[
+          for (final String h in headings) h.startsWith('C') ? h : 'V:$h',
+        ]);
+      });
+
+      test('序章在第一章之前、尾声在最后一章之后才算', () {
+        const List<String> headings = <String>[
+          'Prologue the storm',
+          'Chapter 1 The Door',
+          'Chapter 2 The Road',
+          'Epilogue what was left',
+        ];
+        final List<String> lines = <String>[
+          ..._book(headings.sublist(0, 2)),
+          'Prologue was recited at dusk',
+          'Epilogue is what she called it',
+          ..._body(),
+          ..._book(headings.sublist(2)),
+        ];
+        expect(_titles(lines), headings);
+      });
+
+      test('正文里提到的章号不是章', () {
+        final List<String> lines = <String>[
+          ..._book(<String>['chapter 1 the beginning', 'chapter 2 the road']),
+          'chapter 1 of the treaty had expired',
+          ..._body(),
+          ..._book(<String>['chapter 3 the end']),
+        ];
+        expect(_titles(lines), <String>[
+          'chapter 1 the beginning',
+          'chapter 2 the road',
+          'chapter 3 the end',
+        ]);
+      });
+    });
+
     test('含常见字、统一缩进、日文粘连或紧跟章标题的真卷名照认', () {
       expect(
         _titles(
