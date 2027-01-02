@@ -2806,6 +2806,13 @@ class _InterconnectProfileTransferWidgetState
     setState(() => _busy = true);
     final AppModel appModel = widget.settingsContext.appModel;
     try {
+      if (!await SyncRepository(
+        appModel.database,
+      ).hasPairedInterconnectCredentials()) {
+        if (!mounted) return;
+        _showSnackBar(context, t.sync_err_not_paired);
+        return;
+      }
       // 与 CLI（config run interconnect.profile_upload|download）同一对函数。
       final String? name = _isUpload
           ? await uploadInterconnectProfile(appModel)
@@ -2825,6 +2832,18 @@ class _InterconnectProfileTransferWidgetState
       );
       // 下载已切到新配置：设置页自己也按新配置重建（与配置选择器切换后同一做法）。
       if (!_isUpload) widget.settingsContext.refresh();
+    } on SyncAuthError catch (e, stack) {
+      if (e.kind == SyncAuthFailureKind.pairingNotConfigured) {
+        if (!mounted) return;
+        _showSnackBar(context, t.sync_err_not_paired);
+        return;
+      }
+      ErrorLogService.instance.log('Interconnect.profileTransfer', e, stack);
+      if (!mounted) return;
+      _showSnackBar(
+        context,
+        t.interconnect_profile_failed(message: friendlySyncErrorDetail(e)),
+      );
     } catch (e, stack) {
       ErrorLogService.instance.log('Interconnect.profileTransfer', e, stack);
       if (!mounted) return;

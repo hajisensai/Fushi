@@ -12,6 +12,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi_engine/sync/host_update/host_update_protocol.dart';
 
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
+import 'package:fushi/src/sync/sync_backend.dart'
+    show SyncAuthError, SyncAuthFailureKind;
 import 'package:fushi/src/sync/sync_error_messages.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/updates/host_self_update_service.dart'
@@ -25,8 +27,13 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 
-/// 主机版本行要用到的两次远程调用。
+/// 主机版本行要用到的远程调用。
 abstract interface class HostUpdateRemote {
+  /// 是否至少配对好了一台已启用的主机（带配对凭据）。纯本地判定、不发网络请求；
+  /// 未配对时（例如只填了地址但还没完成配对）界面直接提示先完成配对，不发起 [status]
+  /// 查询也不写错误日志。
+  Future<bool> isPaired();
+
   /// 此刻所连 host 的身份、版本与更新状态；`status == null` = 这台 host 不提供远程
   /// 更新（老 host / 无头服务端）。
   ///
@@ -41,13 +48,18 @@ abstract interface class HostUpdateRemote {
 
 /// 生产实现：打当前已配对 host 的 `/api/host/update`。
 class InterconnectHostUpdateRemote implements HostUpdateRemote {
-  InterconnectHostUpdateRemote(this._repo);
+  InterconnectHostUpdateRemote(this._repo, {InterconnectSyncBackend? backend})
+    : _backend = backend ?? InterconnectSyncBackend.instance;
 
   final SyncRepository _repo;
+  final InterconnectSyncBackend _backend;
+
+  @override
+  Future<bool> isPaired() => _repo.hasPairedInterconnectCredentials();
 
   @override
   Future<HostUpdateAnswer> status({bool refresh = false, String? onlyHost}) =>
-      InterconnectSyncBackend.instance.getRemoteHostUpdateStatus(
+      _backend.getRemoteHostUpdateStatus(
         repo: _repo,
         refresh: refresh,
         onlyHost: onlyHost,
@@ -55,7 +67,7 @@ class InterconnectHostUpdateRemote implements HostUpdateRemote {
 
   @override
   Future<HostUpdateStatus> trigger(String nonce, {required String onlyHost}) =>
-      InterconnectSyncBackend.instance.triggerRemoteHostUpdate(
+      _backend.triggerRemoteHostUpdate(
         repo: _repo,
         nonce: nonce,
         onlyHost: onlyHost,
@@ -132,6 +144,7 @@ class InterconnectHostUpdateTile extends StatefulWidget {
     this.pollInterval = const Duration(seconds: 2),
     this.reconnectWindow = const Duration(minutes: 5),
     this.now,
+    this.pairingChanges,
   });
 
   final HostUpdateRemote remote;
@@ -145,6 +158,10 @@ class InterconnectHostUpdateTile extends StatefulWidget {
 
   /// 时钟（测试缝；null = [DateTime.now]）。
   final DateTime Function()? now;
+
+  /// 配对列表变更通知（测试可注入；null = [SyncRepository.fushiClientUrlsRevision]）。
+  /// 用户在「配对与设备」完成配对或清空凭据后，本行自动重判是否已配对。
+  final Listenable? pairingChanges;
 
   @override
   State<InterconnectHostUpdateTile> createState() =>
@@ -160,6 +177,7 @@ class _InterconnectHostUpdateTileState
   /// （BUG-4457）。
   String? _host;
   bool _loading = true;
+  bool _notPaired = false;
   bool _hostLacksFeature = false;
   String? _message;
 
@@ -172,39 +190,136 @@ class _InterconnectHostUpdateTileState
   bool get _reconnecting => _disconnectedSince != null;
   Timer? _poll;
 
+  /// 加载代数：并发的 [_load] / 配对变更只认最后发起的那一次，避免晚到的旧结果覆盖新状态。
+  int _loadGeneration = 0;
+
+  Listenable get _pairingChanges =>
+      widget.pairingChanges ?? SyncRepository.fushiClientUrlsRevision;
+
   @override
   void initState() {
     super.initState();
+    _pairingChanges.addListener(_onPairingChanged);
     unawaited(_load(refresh: true));
   }
 
   @override
+  void didUpdateWidget(InterconnectHostUpdateTile oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final Listenable oldListenable =
+        oldWidget.pairingChanges ?? SyncRepository.fushiClientUrlsRevision;
+    final Listenable nextListenable = _pairingChanges;
+    if (!identical(oldListenable, nextListenable)) {
+      oldListenable.removeListener(_onPairingChanged);
+      nextListenable.addListener(_onPairingChanged);
+    }
+  }
+
+  @override
   void dispose() {
+    _pairingChanges.removeListener(_onPairingChanged);
     _poll?.cancel();
     super.dispose();
   }
 
-  Future<void> _load({bool refresh = false}) async {
+  void _onPairingChanged() {
+    if (!mounted) return;
+    unawaited(_syncPairingState());
+  }
+
+  Future<void> _syncPairingState() async {
+    final bool paired;
     try {
+      paired = await widget.remote.isPaired();
+    } catch (e, stack) {
+      ErrorLogService.instance.log('Interconnect.hostUpdate', e, stack);
+      return;
+    }
+    if (!mounted) return;
+    if (!paired) {
+      _loadGeneration++;
+      _markNotPaired();
+      return;
+    }
+    // 从未配对变成已配对（或首载尚未出结果时配对已完成）：自动查一次主机版本；
+    // 原本已配对且已加载时不因后台地址学习重复打 host。
+    if (_trackingFrom == null &&
+        (_notPaired || (_loading && _status == null))) {
+      await _load(refresh: true);
+    }
+  }
+
+  void _markNotPaired() {
+    _poll?.cancel();
+    _poll = null;
+    setState(() {
+      _notPaired = true;
+      _loading = false;
+      _status = null;
+      _host = null;
+      _hostLacksFeature = false;
+      _message = null;
+      _trackingFrom = null;
+      _disconnectedSince = null;
+    });
+  }
+
+  Future<void> _load({bool refresh = false}) async {
+    final int generation = ++_loadGeneration;
+    try {
+      if (!await widget.remote.isPaired()) {
+        if (!mounted || generation != _loadGeneration) return;
+        _markNotPaired();
+        return;
+      }
+      if (!mounted || generation != _loadGeneration) return;
+      if (!_loading || _notPaired) {
+        setState(() {
+          _notPaired = false;
+          _loading = true;
+        });
+      }
       final HostUpdateAnswer answer = await widget.remote.status(
         refresh: refresh,
       );
-      if (!mounted) return;
+      if (!mounted || generation != _loadGeneration) return;
       setState(() {
+        _notPaired = false;
         _status = answer.status;
         _host = answer.host;
         _hostLacksFeature = answer.status == null;
         _message = null;
       });
     } on HostUpdateRejected catch (e) {
-      if (!mounted) return;
-      setState(() => _message = hostUpdateDenialText(e.denial));
+      if (!mounted || generation != _loadGeneration) return;
+      setState(() {
+        _notPaired = false;
+        _message = hostUpdateDenialText(e.denial);
+      });
+    } on SyncAuthError catch (e, stack) {
+      if (e.kind == SyncAuthFailureKind.pairingNotConfigured) {
+        // 并发清空凭据 / 取消配对：未配对是预期状态，不记错误日志。
+        if (!mounted || generation != _loadGeneration) return;
+        _markNotPaired();
+        return;
+      }
+      ErrorLogService.instance.log('Interconnect.hostUpdate', e, stack);
+      if (!mounted || generation != _loadGeneration) return;
+      setState(() {
+        _notPaired = false;
+        _message = friendlySyncErrorDetail(e);
+      });
     } catch (e, stack) {
       ErrorLogService.instance.log('Interconnect.hostUpdate', e, stack);
-      if (!mounted) return;
-      setState(() => _message = friendlySyncErrorDetail(e));
+      if (!mounted || generation != _loadGeneration) return;
+      setState(() {
+        _notPaired = false;
+        _message = friendlySyncErrorDetail(e);
+      });
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (mounted && generation == _loadGeneration && _loading) {
+        setState(() => _loading = false);
+      }
     }
   }
 
@@ -215,6 +330,7 @@ class _InterconnectHostUpdateTileState
     if (current == null ||
         latest == null ||
         host == null ||
+        _notPaired ||
         _trackingFrom != null) {
       return;
     }
@@ -226,8 +342,13 @@ class _InterconnectHostUpdateTileState
       icon: FushiIcons.server,
     );
     if (!confirmed || !mounted) return;
-    setState(() => _loading = true);
     try {
+      if (!await widget.remote.isPaired()) {
+        if (mounted) _markNotPaired();
+        return;
+      }
+      if (!mounted) return;
+      setState(() => _loading = true);
       // 用户确认的是 [host] 这台的更新：现取 nonce 与触发都只认它（与 CLI 共用）。
       final HostUpdateStatus started = await startInterconnectHostUpdate(
         widget.remote,
@@ -249,8 +370,21 @@ class _InterconnectHostUpdateTileState
       // 现在连着的那台的状态并说明，用户核对后可以再点。
       ErrorLogService.instance.logDiagnostic('Interconnect.hostUpdate', e);
       await _load();
-      if (mounted) {
+      if (mounted && !_notPaired) {
         setState(() => _message = t.interconnect_host_update_host_changed);
+      }
+    } on SyncAuthError catch (e) {
+      if (e.kind == SyncAuthFailureKind.pairingNotConfigured) {
+        if (mounted) _markNotPaired();
+        return;
+      }
+      ErrorLogService.instance.logDiagnostic('Interconnect.hostUpdate', e);
+      if (mounted) {
+        setState(
+          () => _message = t.interconnect_host_update_failed(
+            message: friendlySyncErrorDetail(e),
+          ),
+        );
       }
     } catch (e) {
       ErrorLogService.instance.logDiagnostic('Interconnect.hostUpdate', e);
@@ -262,7 +396,7 @@ class _InterconnectHostUpdateTileState
         );
       }
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (mounted && _loading) setState(() => _loading = false);
     }
   }
 
@@ -270,17 +404,31 @@ class _InterconnectHostUpdateTileState
 
   DateTime _now() => (widget.now ?? DateTime.now)();
 
+  void _notePollDisconnect() {
+    final DateTime now = _now();
+    final DateTime since = _disconnectedSince ?? now;
+    if (now.difference(since) > widget.reconnectWindow) {
+      _stopTracking(t.interconnect_host_update_reconnect_timeout);
+      return;
+    }
+    setState(() => _disconnectedSince = since);
+  }
+
   Future<void> _pollOnce() async {
     final String? from = _trackingFrom;
     if (from == null || _polling) return;
     _polling = true;
     try {
+      if (!await widget.remote.isPaired()) {
+        if (mounted && _trackingFrom == from) _markNotPaired();
+        return;
+      }
       // 只认被更新的那台：它重启期间会话可能换到另一台已配对的 host，那台答的版本
       // 号与这一轮更新无关（[HostUpdateOtherHost] 走下面的 catch = 还没回来）。
       final HostUpdateStatus? status = (await widget.remote.status(
         onlyHost: _host,
       )).status;
-      if (!mounted) return;
+      if (!mounted || _trackingFrom != from) return;
       if (status == null) {
         // host 回了 404：它回来了，却不再提供远程更新（降级 / 换成无头服务端）。
         // 这是明确应答、等下去不会变：结束这一轮跟踪，如实显示
@@ -311,17 +459,18 @@ class _InterconnectHostUpdateTileState
           status.phase == HostUpdatePhase.awaitingHostConfirmation) {
         _stopTracking(null);
       }
+    } on SyncAuthError catch (e) {
+      if (!mounted || _trackingFrom != from) return;
+      if (e.kind == SyncAuthFailureKind.pairingNotConfigured) {
+        _markNotPaired();
+        return;
+      }
+      _notePollDisconnect();
     } catch (_) {
       // 桌面 host 由安装器接班后进程退出：连接失败 = 正在重启，继续等它回来。
       // 会话换到了另一台 host（[HostUpdateOtherHost]）同样是「这一台还没回来」。
-      if (!mounted) return;
-      final DateTime now = _now();
-      final DateTime since = _disconnectedSince ?? now;
-      if (now.difference(since) > widget.reconnectWindow) {
-        _stopTracking(t.interconnect_host_update_reconnect_timeout);
-        return;
-      }
-      setState(() => _disconnectedSince = since);
+      if (!mounted || _trackingFrom != from) return;
+      _notePollDisconnect();
     } finally {
       _polling = false;
     }
@@ -338,6 +487,7 @@ class _InterconnectHostUpdateTileState
   }
 
   String _subtitle() {
+    if (_notPaired) return t.sync_err_not_paired;
     if (_reconnecting) return t.interconnect_host_update_restarting;
     final String? message = _message;
     final HostUpdateStatus? status = _status;
@@ -357,7 +507,8 @@ class _InterconnectHostUpdateTileState
   @override
   Widget build(BuildContext context) {
     final HostUpdateStatus? status = _status;
-    final bool canTrigger = !_busy && (status?.canTrigger ?? false);
+    final bool canTrigger =
+        !_busy && !_notPaired && (status?.canTrigger ?? false);
     final double? progress = status?.phase == HostUpdatePhase.downloading
         ? status?.progress
         : null;

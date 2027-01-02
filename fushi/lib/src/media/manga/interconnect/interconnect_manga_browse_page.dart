@@ -19,9 +19,13 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi/src/sync/remote_cover_image.dart';
+import 'package:fushi/src/sync/sync_backend.dart'
+    show SyncAuthError, SyncAuthFailureKind;
+import 'package:fushi/src/sync/sync_repository.dart' show SyncRepository;
 import 'package:fushi/src/media/online/online_source_error_text.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
+import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_hover_lift.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
@@ -58,6 +62,7 @@ class _InterconnectMangaBrowsePageState
   List<RemoteBookInfo> _items = const <RemoteBookInfo>[];
   String _query = '';
   bool _loading = true;
+  bool _notPaired = false;
   Object? _error;
 
   @override
@@ -76,9 +81,24 @@ class _InterconnectMangaBrowsePageState
   Future<void> _load() async {
     setState(() {
       _loading = true;
+      _notPaired = false;
       _error = null;
     });
     try {
+      if (widget.backend == null) {
+        final SyncRepository repo = SyncRepository(
+          ref.read(appProvider).database,
+        );
+        if (!await repo.hasPairedInterconnectCredentials() ||
+            !await _backend.restoreAuth(repo)) {
+          if (!mounted) return;
+          setState(() {
+            _notPaired = true;
+            _loading = false;
+          });
+          return;
+        }
+      }
       final List<RemoteBookInfo> items = await InterconnectMangaCatalog(
         _backend,
       ).listSeries();
@@ -89,6 +109,25 @@ class _InterconnectMangaBrowsePageState
       if (!mounted) return;
       setState(() {
         _items = items;
+        _loading = false;
+      });
+    } on SyncAuthError catch (error, stack) {
+      if (error.kind == SyncAuthFailureKind.pairingNotConfigured) {
+        if (!mounted) return;
+        setState(() {
+          _notPaired = true;
+          _loading = false;
+        });
+        return;
+      }
+      ErrorLogService.instance.log(
+        'InterconnectMangaBrowse.load',
+        error,
+        stack,
+      );
+      if (!mounted) return;
+      setState(() {
+        _error = error;
         _loading = false;
       });
     } on Object catch (error, stack) {
@@ -175,6 +214,15 @@ class _InterconnectMangaBrowsePageState
       return SafeArea(
         bottom: false,
         child: Center(child: adaptiveIndicator(context: context)),
+      );
+    }
+    if (_notPaired && _items.isEmpty) {
+      return SafeArea(
+        bottom: false,
+        child: FushiPlaceholderMessage(
+          icon: FushiIcons.devices,
+          message: t.sync_err_not_paired,
+        ),
       );
     }
     // 2026-10 体验优化：错误 / 空态统一 FushiPlaceholderMessage，重试统一

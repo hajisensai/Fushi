@@ -1,14 +1,21 @@
 import 'dart:io';
 
+import 'package:drift/drift.dart' hide isNotNull, isNull;
+import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/interconnect_host_update_tile.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart'
-    show HostUpdateAnswer, HostUpdateOtherHost;
+    show HostUpdateAnswer, HostUpdateOtherHost, InterconnectSyncBackend;
+import 'package:fushi/src/sync/sync_backend.dart'
+    show SyncAuthError, SyncAuthFailureKind;
+import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/updates/host_self_update_service.dart'
     show kHostUpdateErrorCancelled;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
+import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/host_update/host_update_protocol.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -21,6 +28,7 @@ class _FakeRemote implements HostUpdateRemote {
   Object? triggerResult;
   final List<String> triggeredNonces = <String>[];
   final List<bool> refreshFlags = <bool>[];
+  bool paired = true;
 
   /// 默认答话的那台 host。
   String host = 'host-a';
@@ -38,6 +46,9 @@ class _FakeRemote implements HostUpdateRemote {
       throw HostUpdateOtherHost(expected: onlyHost, actual: answering);
     }
   }
+
+  @override
+  Future<bool> isPaired() async => paired;
 
   @override
   Future<HostUpdateAnswer> status({
@@ -102,6 +113,7 @@ void main() {
     WidgetTester tester,
     _FakeRemote remote, {
     DateTime Function()? now,
+    Listenable? pairingChanges,
   }) async {
     await tester.pumpWidget(
       MaterialApp(
@@ -112,6 +124,7 @@ void main() {
             pollInterval: const Duration(seconds: 2),
             reconnectWindow: const Duration(seconds: 30),
             now: now,
+            pairingChanges: pairingChanges,
           ),
         ),
       ),
@@ -638,6 +651,230 @@ void main() {
         find.textContaining(t.interconnect_host_update_host_changed),
         findsOneWidget,
       );
+    });
+  });
+
+  group('issue #6292：未配对时不发主机更新查询、不写错误日志并提示先完成配对', () {
+    test(
+      'hasPairedInterconnectHost / hasPairedInterconnectCredentials 判据',
+      () async {
+        final FushiDatabase db = FushiDatabase.forTesting(
+          DatabaseConnection(NativeDatabase.memory()),
+        );
+        addTearDown(db.close);
+        final SyncRepository repo = SyncRepository(db);
+        final InterconnectHostUpdateRemote remote =
+            InterconnectHostUpdateRemote(repo);
+
+        expect(await remote.isPaired(), isFalse, reason: '空列表 = 未配对');
+
+        await repo.setFushiClientUrls(<FushiClientUrl>[
+          const FushiClientUrl(url: 'http://127.0.0.1:38765', enabled: true),
+        ]);
+        expect(await remote.isPaired(), isFalse, reason: '只填地址无凭据 = 未配对');
+
+        await repo.setFushiClientUrls(<FushiClientUrl>[
+          const FushiClientUrl(
+            url: 'http://127.0.0.1:38765',
+            enabled: true,
+            token: '',
+          ),
+        ]);
+        expect(await remote.isPaired(), isFalse, reason: '空凭据 = 未配对');
+
+        await repo.setFushiClientUrls(<FushiClientUrl>[
+          const FushiClientUrl(
+            url: 'http://127.0.0.1:38765',
+            enabled: false,
+            token: 'tok-1',
+          ),
+        ]);
+        expect(await remote.isPaired(), isFalse, reason: '已停用地址 = 无可用配对');
+
+        await repo.setFushiClientUrls(<FushiClientUrl>[
+          const FushiClientUrl(url: 'http://127.0.0.1:38765', enabled: true),
+          const FushiClientUrl(
+            url: 'http://127.0.0.1:38766',
+            enabled: true,
+            token: 'tok-2',
+          ),
+        ]);
+        expect(await remote.isPaired(), isTrue, reason: '至少一条已启用且带凭据 = 已配对');
+      },
+    );
+
+    testWidgets('只填了主机地址、没有配对凭据（真实 SyncRepository）：不探测、不写错误日志并提示先完成配对', (
+      WidgetTester tester,
+    ) async {
+      final FushiDatabase db = FushiDatabase.forTesting(
+        DatabaseConnection(NativeDatabase.memory()),
+      );
+      addTearDown(db.close);
+      final SyncRepository repo = SyncRepository(db);
+      await repo.setFushiClientUrls(<FushiClientUrl>[
+        const FushiClientUrl(url: 'http://127.0.0.1:38765', enabled: true),
+      ]);
+
+      int probeCalls = 0;
+      final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe(
+        (String url, String token) async {
+          probeCalls++;
+          return true;
+        },
+      );
+
+      final int errorsBefore = ErrorLogService.instance.entries.length;
+      final int diagnosticsBefore =
+          ErrorLogService.instance.diagnosticEntries.length;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(useMaterial3: true),
+          home: Scaffold(
+            body: InterconnectHostUpdateTile(
+              remote: InterconnectHostUpdateRemote(repo, backend: backend),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+
+      expect(probeCalls, 0, reason: '未配对时不发起任何主机查询或探测');
+      expect(
+        ErrorLogService.instance.entries.length,
+        errorsBefore,
+        reason: '未配对是预期状态，绝不能把 Fushi server credentials not configured 记成错误',
+      );
+      expect(
+        ErrorLogService.instance.diagnosticEntries.length,
+        diagnosticsBefore,
+      );
+      expect(find.text(t.sync_err_not_paired), findsOneWidget);
+      expect(actionButton(tester).onPressed, isNull);
+
+      // 点击整行刷新也不得发查询、不得记错误日志。
+      await tester.tap(find.text(t.interconnect_host_update_title));
+      await tester.pump();
+      await tester.pump();
+      expect(probeCalls, 0);
+      expect(ErrorLogService.instance.entries.length, errorsBefore);
+      expect(find.text(t.sync_err_not_paired), findsOneWidget);
+    });
+
+    testWidgets('未配对时不发 status 查询，完成配对后自动拉取更新状态且不因后台写地址重复查', (
+      WidgetTester tester,
+    ) async {
+      final ValueNotifier<int> pairingRevision = ValueNotifier<int>(0);
+      addTearDown(pairingRevision.dispose);
+      final _FakeRemote remote = _FakeRemote()
+        ..paired = false
+        ..statuses.add(_status());
+
+      final int errorsBefore = ErrorLogService.instance.entries.length;
+      await pumpTile(tester, remote, pairingChanges: pairingRevision);
+
+      expect(remote.refreshFlags, isEmpty, reason: '未配对时不发 status 请求');
+      expect(ErrorLogService.instance.entries.length, errorsBefore);
+      expect(find.text(t.sync_err_not_paired), findsOneWidget);
+      expect(actionButton(tester).onPressed, isNull);
+
+      // 点击该行仍不发查询。
+      await tester.tap(find.text(t.interconnect_host_update_title));
+      await tester.pump();
+      await tester.pump();
+      expect(remote.refreshFlags, isEmpty);
+      expect(ErrorLogService.instance.entries.length, errorsBefore);
+
+      // 完成配对并通知变更：自动查一次主机版本并启用更新按钮。
+      remote.paired = true;
+      pairingRevision.value++;
+      await tester.pump();
+      await tester.pump();
+
+      expect(remote.refreshFlags, <bool>[true]);
+      expect(ErrorLogService.instance.entries.length, errorsBefore);
+      expect(
+        find.textContaining(
+          t.interconnect_host_update_available(
+            current: '2.10.0',
+            latest: '2.11.0',
+          ),
+        ),
+        findsOneWidget,
+      );
+      expect(actionButton(tester).onPressed, isNotNull);
+
+      // 已配对时后台地址学习再次 bump revision：不重复打 host。
+      pairingRevision.value++;
+      await tester.pump();
+      await tester.pump();
+      expect(remote.refreshFlags, hasLength(1));
+
+      // 清空凭据 / 取消配对：立刻切回「先完成配对」，不再发请求、不写错误日志。
+      remote.paired = false;
+      pairingRevision.value++;
+      await tester.pump();
+      await tester.pump();
+      expect(remote.refreshFlags, hasLength(1));
+      expect(ErrorLogService.instance.entries.length, errorsBefore);
+      expect(find.text(t.sync_err_not_paired), findsOneWidget);
+      expect(actionButton(tester).onPressed, isNull);
+    });
+
+    testWidgets('并发取消配对导致 status 抛 pairingNotConfigured：不写错误日志并回落到未配对提示', (
+      WidgetTester tester,
+    ) async {
+      final _FakeRemote remote = _FakeRemote()
+        ..statuses.add(
+          SyncAuthError(
+            'Fushi server credentials not configured',
+            kind: SyncAuthFailureKind.pairingNotConfigured,
+          ),
+        );
+
+      final int errorsBefore = ErrorLogService.instance.entries.length;
+      await pumpTile(tester, remote);
+
+      expect(ErrorLogService.instance.entries.length, errorsBefore);
+      expect(find.text(t.sync_err_not_paired), findsOneWidget);
+      expect(actionButton(tester).onPressed, isNull);
+    });
+
+    testWidgets('跟踪更新期间取消配对：立即停止轮询、不再发 status、不写错误日志', (
+      WidgetTester tester,
+    ) async {
+      final _FakeRemote remote = _FakeRemote()
+        ..statuses.addAll(<Object?>[
+          _status(nonce: 'stale'),
+          _status(nonce: 'fresh'),
+          _status(phase: HostUpdatePhase.downloading, progress: 0.3),
+        ])
+        ..triggerResult = _status(
+          phase: HostUpdatePhase.downloading,
+          progress: 0,
+        );
+      await pumpTile(tester, remote);
+      await confirmTrigger(tester);
+      await pollOnce(tester);
+      expect(
+        find.text(t.interconnect_host_update_downloading(percent: 30)),
+        findsOneWidget,
+      );
+
+      final int callsBefore = remote.refreshFlags.length;
+      final int errorsBefore = ErrorLogService.instance.entries.length;
+      remote.paired = false;
+      await pollOnce(tester);
+
+      expect(remote.refreshFlags.length, callsBefore, reason: '未配对后不再调 status');
+      expect(ErrorLogService.instance.entries.length, errorsBefore);
+      expect(find.text(t.sync_err_not_paired), findsOneWidget);
+      expect(actionButton(tester).onPressed, isNull);
+
+      // 确认定时器已停。
+      await tester.pump(const Duration(seconds: 10));
+      expect(remote.refreshFlags.length, callsBefore);
     });
   });
 }
