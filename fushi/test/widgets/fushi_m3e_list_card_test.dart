@@ -66,6 +66,13 @@ ShapeDecoration _cardDecoration(WidgetTester tester, Finder card) {
   return container.decoration! as ShapeDecoration;
 }
 
+ShapeDecoration _cardForegroundDecoration(WidgetTester tester, Finder card) {
+  final AnimatedContainer container = tester.widget<AnimatedContainer>(
+    find.descendant(of: card, matching: find.byType(AnimatedContainer)).first,
+  );
+  return container.foregroundDecoration! as ShapeDecoration;
+}
+
 BorderRadius _cardRadius(WidgetTester tester, Finder card) =>
     (_cardDecoration(tester, card).shape as RoundedRectangleBorder).borderRadius
         as BorderRadius;
@@ -102,7 +109,12 @@ void main() {
       final ShapeDecoration d = _cardDecoration(tester, card);
       expect(_cardRadius(tester, card), FushiM3eShape.cardRadius);
       expect(d.color, _scheme.surfaceContainerLow);
-      expect((d.shape as RoundedRectangleBorder).side, BorderSide.none);
+      expect(
+        (_cardForegroundDecoration(tester, card).shape
+                as RoundedRectangleBorder)
+            .side,
+        BorderSide.none,
+      );
       expect(d.shadows, isNull);
     });
 
@@ -132,7 +144,13 @@ void main() {
       );
       expect(outlined.color, _scheme.surface);
       expect(
-        (outlined.shape as RoundedRectangleBorder).side.color,
+        (_cardForegroundDecoration(
+                  tester,
+                  find.byKey(const ValueKey<String>('o')),
+                ).shape
+                as RoundedRectangleBorder)
+            .side
+            .color,
         _scheme.outlineVariant,
       );
       final ShapeDecoration elevated = _cardDecoration(

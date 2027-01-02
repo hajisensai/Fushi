@@ -172,30 +172,28 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
           child: LayoutBuilder(
             builder: (BuildContext context, BoxConstraints c) {
               Widget hero(double height) {
-                final double cover = math.max(60, height - gap * 3);
-                return HomeWidgetOverflowClip(
-                  child: FushiContinueOrientedEntry(
-                    entry: _continueMainEntry(tokens, appModel, entries.first),
-                    builder: (FushiContinueEntry main) {
-                      final Widget spotlight = FushiContinueSpotlight(
-                        main: main,
-                        heroCoverHeight: cover,
-                        soloCoverHeight: cover,
-                        // 整块由网格错峰进场。
-                        staggerEntrance: false,
-                      );
-                      if (!main.still) return spotlight;
-                      // 剧照主卡（16:9）按格子高定宽：共享组件按宽定高（窄档封顶
-                      // 300），在定高的格子里会把底部的片名 / 进度叠层裁掉。
-                      return Align(
-                        alignment: AlignmentDirectional.topStart,
-                        child: SizedBox(
-                          width: height * 16 / 9,
-                          child: spotlight,
-                        ),
-                      );
-                    },
-                  ),
+                final double cover = math.max(0, height - gap * 3);
+                // 不包 HomeWidgetOverflowClip：外层裁剪会让 FushiContinueHero 在
+                // 无限高度下排版，窄屏 / 大字号时直接裁掉内层卡片的底边与圆角。
+                // FushiContinueHero 自身按有界高度挑放得下的整行并夹住封面高。
+                return FushiContinueOrientedEntry(
+                  entry: _continueMainEntry(tokens, appModel, entries.first),
+                  builder: (FushiContinueEntry main) {
+                    final Widget spotlight = FushiContinueSpotlight(
+                      main: main,
+                      heroCoverHeight: cover,
+                      soloCoverHeight: cover,
+                      // 整块由网格错峰进场。
+                      staggerEntrance: false,
+                    );
+                    if (!main.still) return spotlight;
+                    // 剧照主卡（16:9）按格子高定宽：共享组件按宽定高（窄档封顶
+                    // 300），在定高的格子里会把底部的片名 / 进度叠层裁掉。
+                    return Align(
+                      alignment: AlignmentDirectional.topStart,
+                      child: SizedBox(width: height * 16 / 9, child: spotlight),
+                    );
+                  },
                 );
               }
 
