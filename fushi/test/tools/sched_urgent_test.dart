@@ -366,8 +366,20 @@ _Sim _simulate({
   );
 }
 
-void main() {
-  group('the order', () {
+/// 没完没了的加急活每种机器都要仿真几天，合在一个文件里要两分半。
+enum SchedUrgentPart {
+  /// 加急的先后、账，与这台机器上没完没了的加急活。
+  here,
+
+  /// 没完没了的加急活：别处的机器能跑，或机器时有时无。
+  elsewhere,
+}
+
+/// 加急的先后、账，与这台机器上没完没了的加急活。
+void main() => schedUrgentTests(SchedUrgentPart.here);
+
+void schedUrgentTests(SchedUrgentPart part) {
+  void orderTests() {
     final List<SchedJob> all = <SchedJob>[
       _job('normal', submittedUs: _now - 9),
       _job('gate', priority: _gate, submittedUs: _now - 8),
@@ -432,9 +444,13 @@ void main() {
         expect(ps.first.job, 'urgent', reason: kind.name);
       }
     });
-  });
+  }
 
-  group('the account', () {
+  if (part == SchedUrgentPart.here) {
+    group('the order', orderTests);
+  }
+
+  void accountTests() {
     const String here = kSchedLocalNode;
 
     /// [from] at [minute], from when on urgent work has [taken] of [of]
@@ -834,7 +850,11 @@ void main() {
       expect(starts(left: true), <String>{'urgent'});
       expect(starts(left: false), <String>{'gate'});
     });
-  });
+  }
+
+  if (part == SchedUrgentPart.here) {
+    group('the account', accountTests);
+  }
 
   group('endless urgent work', () {
     // What sched_share.dart promises, on every machine: while somebody waits
@@ -957,479 +977,506 @@ void main() {
       }
     });
 
-    check('1 slot', local: _local());
-    check('4 slots', local: _local(slots: 4), several: true);
-    check(
-      '40 GB: 2 slots, room for one',
-      local: _local(slots: 2, memBudgetMb: 30720),
-      memMb: 16384,
-    );
-    check(
-      '64 GB: 3 slots, a native build has the room of one',
-      local: _local(slots: 3, memBudgetMb: 49152),
-      memMb: 16384,
-      nativeMb: 4096,
-    );
-    check(
-      '64 GB: 1 of 3 slots is another daemon\'s',
-      local: _local(
-        slots: 3,
-        memBudgetMb: 49152,
-        foreignSlots: 1,
-        foreignBookedMb: 8192,
-      ),
-      memMb: 12288,
-    );
-    check(
-      '64 GB: 2 of 3 slots are another daemon\'s',
-      local: _local(
-        slots: 3,
-        memBudgetMb: 49152,
-        foreignSlots: 2,
-        foreignBookedMb: 16384,
-      ),
-      memMb: 12288,
-    );
-    for (final int n in <int>[2, 3, 6]) {
-      check('1 of $n machines elsewhere can', remotes: n, capable: 1);
-    }
-    check(
-      '3 machines elsewhere, all can',
-      remotes: 3,
-      capable: 3,
-      several: true,
-    );
-    check(
-      'the others need the room of two of its batches',
-      local: _local(slots: 3, memBudgetMb: 12000),
-      memMb: 4000,
-      othersMemMb: 8000,
-      beside: true,
-      least: 30,
-    );
-    for (final int busy in <int>[3, 10, 40]) {
+    if (part == SchedUrgentPart.here) {
+      check('1 slot', local: _local());
+      check('4 slots', local: _local(slots: 4), several: true);
       check(
-        'another scheduler has the machine for $busy minutes after each batch',
+        '40 GB: 2 slots, room for one',
+        local: _local(slots: 2, memBudgetMb: 30720),
+        memMb: 16384,
+      );
+      check(
+        '64 GB: 3 slots, a native build has the room of one',
+        local: _local(slots: 3, memBudgetMb: 49152),
+        memMb: 16384,
+        nativeMb: 4096,
+      );
+      check(
+        '64 GB: 1 of 3 slots is another daemon\'s',
+        local: _local(
+          slots: 3,
+          memBudgetMb: 49152,
+          foreignSlots: 1,
+          foreignBookedMb: 8192,
+        ),
+        memMb: 12288,
+      );
+      check(
+        '64 GB: 2 of 3 slots are another daemon\'s',
+        local: _local(
+          slots: 3,
+          memBudgetMb: 49152,
+          foreignSlots: 2,
+          foreignBookedMb: 16384,
+        ),
+        memMb: 12288,
+      );
+    }
+    if (part == SchedUrgentPart.elsewhere) {
+      for (final int n in <int>[2, 3, 6]) {
+        check('1 of $n machines elsewhere can', remotes: n, capable: 1);
+      }
+      check(
+        '3 machines elsewhere, all can',
+        remotes: 3,
+        capable: 3,
+        several: true,
+      );
+    }
+    if (part == SchedUrgentPart.here) {
+      check(
+        'the others need the room of two of its batches',
+        local: _local(slots: 3, memBudgetMb: 12000),
+        memMb: 4000,
+        othersMemMb: 8000,
+        beside: true,
+        least: 30,
+      );
+    }
+    if (part == SchedUrgentPart.elsewhere) {
+      for (final int busy in <int>[3, 10, 40]) {
+        check(
+          'another scheduler has the machine for $busy minutes after each batch',
+          remotes: 1,
+          capable: 1,
+          busyMinutes: busy,
+        );
+      }
+      check(
+        'the machine is down every other 3 minutes',
         remotes: 1,
         capable: 1,
-        busyMinutes: busy,
+        downMinutes: (up: 3, every: 6),
+        urgentMinutes: const <int>[3, 40],
+        others: 2,
+        least: 30,
       );
-    }
-    check(
-      'the machine is down every other 3 minutes',
-      remotes: 1,
-      capable: 1,
-      downMinutes: (up: 3, every: 6),
-      urgentMinutes: const <int>[3, 40],
-      others: 2,
-      least: 30,
-    );
-    check(
-      'the machine is down for 5 minutes of every hour',
-      remotes: 1,
-      capable: 1,
-      downMinutes: (up: 55, every: 60),
-    );
-    for (final (String what, int slots, int budgetMb, int memMb, int otherMb)
-        in <(String, int, int, int, int)>[
-          ('40 GB: analyzes, a build waits', 2, 30720, 14336, 16384),
-          ('40 GB: analyzes, a test waits', 2, 30720, 14336, 12288),
-          ('32 GB: analyzes, a build waits', 1, 20480, 12288, 16384),
-          ('32 GB: analyzes, a test waits', 1, 20480, 12288, 12288),
-          ('64 GB: analyzes, a build waits', 3, 49152, 16384, 20480),
-        ]) {
       check(
-        what,
-        local: _local(slots: slots, lightSlots: 2, memBudgetMb: budgetMb),
-        memMb: memMb,
-        othersMemMb: otherMb,
-        light: true,
-        least: 20,
+        'the machine is down for 5 minutes of every hour',
+        remotes: 1,
+        capable: 1,
+        downMinutes: (up: 55, every: 60),
       );
     }
-    check('batches take twice what is expected', local: _local(), took: 2);
-    check(
-      'batches take half of what is expected',
-      local: _local(slots: 4),
-      several: true,
-      took: 0.5,
-      least: 30,
-    );
-    // Then it has less: the others are not stopped either, and what they had
-    // on top of what was owed is not saved up.
-    check(
-      'the others\' batches are long',
-      local: _local(slots: 2),
-      others: 60,
-      least: 15,
-    );
+    if (part == SchedUrgentPart.here) {
+      for (final (String what, int slots, int budgetMb, int memMb, int otherMb)
+          in <(String, int, int, int, int)>[
+            ('40 GB: analyzes, a build waits', 2, 30720, 14336, 16384),
+            ('40 GB: analyzes, a test waits', 2, 30720, 14336, 12288),
+            ('32 GB: analyzes, a build waits', 1, 20480, 12288, 16384),
+            ('32 GB: analyzes, a test waits', 1, 20480, 12288, 12288),
+            ('64 GB: analyzes, a build waits', 3, 49152, 16384, 20480),
+          ]) {
+        check(
+          what,
+          local: _local(slots: slots, lightSlots: 2, memBudgetMb: budgetMb),
+          memMb: memMb,
+          othersMemMb: otherMb,
+          light: true,
+          least: 20,
+        );
+      }
+      check('batches take twice what is expected', local: _local(), took: 2);
+      check(
+        'batches take half of what is expected',
+        local: _local(slots: 4),
+        several: true,
+        took: 0.5,
+        least: 30,
+      );
+      // Then it has less: the others are not stopped either, and what they had
+      // on top of what was owed is not saved up.
+      check(
+        'the others\' batches are long',
+        local: _local(slots: 2),
+        others: 60,
+        least: 15,
+      );
 
-    test('has every slot while nobody waits', () {
-      for (final SchedNode node in <SchedNode>[_local(), _local(slots: 4)]) {
+      test('has every slot while nobody waits', () {
+        for (final SchedNode node in <SchedNode>[_local(), _local(slots: 4)]) {
+          final _Sim s = _simulate(
+            local: node,
+            minutes: 40,
+            who: const <SchedPriority>[],
+            hours: 100,
+          );
+          expect(s.urgentMin / (100 * 60 * node.slots), greaterThan(0.99));
+        }
+      });
+
+      test('that only one machine of several can run leaves the others\' work '
+          'there its half, though it has the rest to itself', () {
         final _Sim s = _simulate(
-          local: node,
+          remotes: 3,
+          capable: 1,
+          urgentAnywhere: true,
           minutes: 40,
-          who: const <SchedPriority>[],
+          who: const <SchedPriority>[_normal],
           hours: 100,
         );
-        expect(s.urgentMin / (100 * 60 * node.slots), greaterThan(0.99));
-      }
-    });
+        final ({double urgent, double others}) r0 = s.places['r0']!;
+        expect(r0.others / (r0.urgent + r0.others), closeTo(0.5, 0.02));
+        expect(s.places['r1']!.urgent, greaterThan(99 * 60));
+        expect(s.waitMin, lessThanOrEqualTo(graceMin + 45));
+      });
 
-    test('that only one machine of several can run leaves the others\' work '
-        'there its half, though it has the rest to itself', () {
-      final _Sim s = _simulate(
-        remotes: 3,
-        capable: 1,
-        urgentAnywhere: true,
-        minutes: 40,
-        who: const <SchedPriority>[_normal],
-        hours: 100,
-      );
-      final ({double urgent, double others}) r0 = s.places['r0']!;
-      expect(r0.others / (r0.urgent + r0.others), closeTo(0.5, 0.02));
-      expect(s.places['r1']!.urgent, greaterThan(99 * 60));
-      expect(s.waitMin, lessThanOrEqualTo(graceMin + 45));
-    });
-
-    test('a long batch goes first, is not cut, and is made up for before the '
-        'next', () {
-      SchedShare owed = kSchedUrgentNone;
-      SchedWorld world(int minute, {SchedRunning? running}) => SchedWorld(
-        nowUs: _now + minute * _min,
-        nodes: <SchedNode>[_local()],
-        jobs: <SchedJob>[
-          _job('gate', priority: _gate, minutes: 5),
-          _job('urgent', priority: _urgent, minutes: 40),
-        ],
-        running: <SchedRunning>[if (running != null) running],
-      );
-      SchedPlacement next(int minute) => schedPlace(
-        world(minute),
-        extras: SchedWorldExtras(urgent: owed),
-      ).single;
-      int minute = 0;
-      final List<String> order = <String>[];
-      while (minute < 200) {
-        final SchedPlacement p = next(minute);
-        order.add(p.job);
-        owed = schedUrgentSettle(
-          world(
-            minute,
-            running: SchedRunning(
-              task: 't$minute',
-              job: p.job,
-              node: p.node,
-              slot: p.slot,
-              units: p.units,
-              memMb: p.memMb,
-              startedUs: _now + minute * _min,
-              estMs: p.estMs,
-            ),
-          ),
-          owed,
-        ).owed;
-        minute += p.estMs ~/ 60000;
-      }
-      // 40 owed are 8 batches of 5.
-      expect(order, <String>[
-        'urgent',
-        for (int i = 0; i < 8; i++) 'gate',
-        'urgent',
-        for (int i = 0; i < 8; i++) 'gate',
-        'urgent',
-      ]);
-    });
-
-    test('an estimate of the wait is what the wait then is', () {
-      for (final SchedNode node in <SchedNode>[
-        _local(),
-        _local(slots: 2, memBudgetMb: 1500),
-      ]) {
-        final SchedWorld world = _world(
-          <SchedJob>[
-            for (int i = 0; i < 20; i++)
-              _job('urgent$i', priority: _urgent, minutes: 5),
-            _job('gate', priority: _gate),
+      test('a long batch goes first, is not cut, and is made up for before the '
+          'next', () {
+        SchedShare owed = kSchedUrgentNone;
+        SchedWorld world(int minute, {SchedRunning? running}) => SchedWorld(
+          nowUs: _now + minute * _min,
+          nodes: <SchedNode>[_local()],
+          jobs: <SchedJob>[
+            _job('gate', priority: _gate, minutes: 5),
+            _job('urgent', priority: _urgent, minutes: 40),
           ],
-          nodes: <SchedNode>[node],
-          running: <SchedRunning>[_run(1)],
+          running: <SchedRunning>[if (running != null) running],
         );
-        expect(
-          schedEta(world, 'gate', extras: _share()),
-          // The first minute keeps nobody out: 16 are its turn, and the batch
-          // that begins in the last of them is not cut.
-          const Duration(minutes: 21),
-          reason: '${node.slots} slot(s)',
-        );
-        expect(
-          schedEta(world, 'gate', extras: _share(left: false)),
-          const Duration(minutes: 1),
-        );
-      }
-      // An urgent job that owes waits for the others until that is made up for.
-      expect(
-        schedEta(
-          _world(<SchedJob>[
-            _job('urgent', priority: _urgent),
-            for (int i = 0; i < 30; i++) _job('n$i', minutes: 5),
-          ]),
+        SchedPlacement next(int minute) => schedPlace(
+          world(minute),
+          extras: SchedWorldExtras(urgent: owed),
+        ).single;
+        int minute = 0;
+        final List<String> order = <String>[];
+        while (minute < 200) {
+          final SchedPlacement p = next(minute);
+          order.add(p.job);
+          owed = schedUrgentSettle(
+            world(
+              minute,
+              running: SchedRunning(
+                task: 't$minute',
+                job: p.job,
+                node: p.node,
+                slot: p.slot,
+                units: p.units,
+                memMb: p.memMb,
+                startedUs: _now + minute * _min,
+                estMs: p.estMs,
+              ),
+            ),
+            owed,
+          ).owed;
+          minute += p.estMs ~/ 60000;
+        }
+        // 40 owed are 8 batches of 5.
+        expect(order, <String>[
           'urgent',
-          extras: SchedWorldExtras(urgent: _owing(60)),
-        ),
-        const Duration(minutes: 60),
-      );
-    });
+          for (int i = 0; i < 8; i++) 'gate',
+          'urgent',
+          for (int i = 0; i < 8; i++) 'gate',
+          'urgent',
+        ]);
+      });
 
-    test('a gate that an urgent batch takes the room of in a round keeps what '
-        'is left from an ordinary job in the same one', () {
-      expect(
-        <String>[
+      test('an estimate of the wait is what the wait then is', () {
+        for (final SchedNode node in <SchedNode>[
+          _local(),
+          _local(slots: 2, memBudgetMb: 1500),
+        ]) {
+          final SchedWorld world = _world(
+            <SchedJob>[
+              for (int i = 0; i < 20; i++)
+                _job('urgent$i', priority: _urgent, minutes: 5),
+              _job('gate', priority: _gate),
+            ],
+            nodes: <SchedNode>[node],
+            running: <SchedRunning>[_run(1)],
+          );
+          expect(
+            schedEta(world, 'gate', extras: _share()),
+            // The first minute keeps nobody out: 16 are its turn, and the batch
+            // that begins in the last of them is not cut.
+            const Duration(minutes: 21),
+            reason: '${node.slots} slot(s)',
+          );
+          expect(
+            schedEta(world, 'gate', extras: _share(left: false)),
+            const Duration(minutes: 1),
+          );
+        }
+        // An urgent job that owes waits for the others until that is made up for.
+        expect(
+          schedEta(
+            _world(<SchedJob>[
+              _job('urgent', priority: _urgent),
+              for (int i = 0; i < 30; i++) _job('n$i', minutes: 5),
+            ]),
+            'urgent',
+            extras: SchedWorldExtras(urgent: _owing(60)),
+          ),
+          const Duration(minutes: 60),
+        );
+      });
+
+      test(
+        'a gate that an urgent batch takes the room of in a round keeps what '
+        'is left from an ordinary job in the same one',
+        () {
+          expect(
+            <String>[
+              for (final SchedPlacement p in schedPlace(
+                _world(
+                  <SchedJob>[
+                    _job('urgent', priority: _urgent, memMb: 16000),
+                    _job('small', memMb: 8000),
+                    _job('gate', priority: _gate, memMb: 40000),
+                  ],
+                  nodes: <SchedNode>[_local(slots: 3, memBudgetMb: 48000)],
+                ),
+                extras: _share(),
+              ))
+                p.job,
+            ],
+            <String>['urgent'],
+          );
+        },
+      );
+
+      test('what needs the room of two of its batches is not kept waiting by '
+          'small ones that owe', () {
+        List<String> starts({int foreignMb = 0, int minutes = 20}) => <String>[
           for (final SchedPlacement p in schedPlace(
             _world(
               <SchedJob>[
-                _job('urgent', priority: _urgent, memMb: 16000),
-                _job('small', memMb: 8000),
-                _job('gate', priority: _gate, memMb: 40000),
+                _job(
+                  'urgent',
+                  priority: _urgent,
+                  memMb: 2000,
+                  minutes: minutes,
+                ),
+                _job('big', memMb: 9000),
               ],
-              nodes: <SchedNode>[_local(slots: 3, memBudgetMb: 48000)],
+              nodes: <SchedNode>[
+                _local(
+                  slots: 3,
+                  memBudgetMb: 10000,
+                  foreignBookedMb: foreignMb,
+                ),
+              ],
+              running: <SchedRunning>[_run(9, memMb: 4000)],
             ),
-            extras: _share(),
+            extras: _share(left: false),
           ))
             p.job,
-        ],
-        <String>['urgent'],
-      );
-    });
+        ];
+        expect(starts(), isEmpty);
+        // One that is over before the 4 GB are free is in nobody's way.
+        expect(starts(minutes: 9), <String>['urgent']);
+        // It would not fit once that has ended either: nothing is kept idle.
+        expect(starts(foreignMb: 3000), <String>['urgent']);
+      });
 
-    test('what needs the room of two of its batches is not kept waiting by '
-        'small ones that owe', () {
-      List<String> starts({int foreignMb = 0, int minutes = 20}) => <String>[
-        for (final SchedPlacement p in schedPlace(
-          _world(
-            <SchedJob>[
-              _job('urgent', priority: _urgent, memMb: 2000, minutes: minutes),
-              _job('big', memMb: 9000),
-            ],
-            nodes: <SchedNode>[
-              _local(slots: 3, memBudgetMb: 10000, foreignBookedMb: foreignMb),
-            ],
-            running: <SchedRunning>[_run(9, memMb: 4000)],
-          ),
-          extras: _share(left: false),
-        ))
-          p.job,
-      ];
-      expect(starts(), isEmpty);
-      // One that is over before the 4 GB are free is in nobody's way.
-      expect(starts(minutes: 9), <String>['urgent']);
-      // It would not fit once that has ended either: nothing is kept idle.
-      expect(starts(foreignMb: 3000), <String>['urgent']);
-    });
+      test('what is over soon is let in while the others\' own work runs, not '
+          'while only other urgent work does', () {
+        List<String> starts({required bool urgentRuns}) => <String>[
+          for (final SchedPlacement p in schedPlace(
+            SchedWorld(
+              nowUs: _now,
+              nodes: <SchedNode>[_local(slots: 3, memBudgetMb: 30000)],
+              jobs: <SchedJob>[
+                _job('next', priority: _urgent, memMb: 14000, minutes: 7),
+                _job('gate', priority: _gate, memMb: 20000),
+                SchedJob(
+                  id: 'R0',
+                  session: 'R0',
+                  kind: SchedJobKind.build,
+                  submittedUs: _now - 20 * _min,
+                  pending: const <SchedUnit>[],
+                  running: 1,
+                  flutterVersion: '3.50.0',
+                  memMb: 14000,
+                  capMb: 14000,
+                  priority: urgentRuns ? _urgent : _normal,
+                ),
+              ],
+              // It was to take 4 minutes and has taken 10: 10 more, says the
+              // rule for one so late, and that again at the next look.
+              running: const <SchedRunning>[
+                SchedRunning(
+                  task: 'r0',
+                  job: 'R0',
+                  node: kSchedLocalNode,
+                  slot: 0,
+                  units: <int>[99],
+                  memMb: 14000,
+                  startedUs: _now - 10 * _min,
+                  estMs: 4 * 60000,
+                ),
+              ],
+            ),
+            extras: _share(left: false),
+          ))
+            p.job,
+        ];
+        expect(starts(urgentRuns: true), isEmpty);
+        expect(starts(urgentRuns: false), <String>['next']);
+      });
 
-    test('what is over soon is let in while the others\' own work runs, not '
-        'while only other urgent work does', () {
-      List<String> starts({required bool urgentRuns}) => <String>[
-        for (final SchedPlacement p in schedPlace(
-          SchedWorld(
-            nowUs: _now,
-            nodes: <SchedNode>[_local(slots: 3, memBudgetMb: 30000)],
-            jobs: <SchedJob>[
-              _job('next', priority: _urgent, memMb: 14000, minutes: 7),
-              _job('gate', priority: _gate, memMb: 20000),
-              SchedJob(
-                id: 'R0',
-                session: 'R0',
-                kind: SchedJobKind.build,
-                submittedUs: _now - 20 * _min,
-                pending: const <SchedUnit>[],
-                running: 1,
-                flutterVersion: '3.50.0',
-                memMb: 14000,
-                capMb: 14000,
-                priority: urgentRuns ? _urgent : _normal,
-              ),
-            ],
-            // It was to take 4 minutes and has taken 10: 10 more, says the
-            // rule for one so late, and that again at the next look.
-            running: const <SchedRunning>[
-              SchedRunning(
-                task: 'r0',
-                job: 'R0',
-                node: kSchedLocalNode,
-                slot: 0,
-                units: <int>[99],
-                memMb: 14000,
-                startedUs: _now - 10 * _min,
-                estMs: 4 * 60000,
-              ),
-            ],
-          ),
-          extras: _share(left: false),
-        ))
-          p.job,
-      ];
-      expect(starts(urgentRuns: true), isEmpty);
-      expect(starts(urgentRuns: false), <String>['next']);
-    });
-
-    test('it goes beside a batch of the others only if whoever claims what '
-        'then is left has room beside it too', () {
-      List<String> starts({required int secondMb}) => <String>[
-        for (final SchedPlacement p in schedPlace(
-          _world(
-            <SchedJob>[
-              _job('urgent', priority: _urgent, memMb: 6000, minutes: 12),
-              _job('small', priority: _gate, memMb: 14000),
-              _job('big', priority: _gate, memMb: secondMb, minutes: 5),
-            ],
-            nodes: <SchedNode>[_local(slots: 4, memBudgetMb: 20000)],
-          ),
-          extras: _share(left: false),
-        ))
-          p.job,
-      ];
-      expect(starts(secondMb: 15000), <String>['small']);
-      expect(starts(secondMb: 14000), <String>['small', 'urgent']);
-    });
-
-    test('goes after the others in the line only where it owes them '
-        'everywhere', () {
-      Set<String> last(SchedShare owed, {bool remote = false}) =>
-          schedUrgentSettle(
+      test('it goes beside a batch of the others only if whoever claims what '
+          'then is left has room beside it too', () {
+        List<String> starts({required int secondMb}) => <String>[
+          for (final SchedPlacement p in schedPlace(
             _world(
               <SchedJob>[
-                _job('u', priority: _urgent, remote: remote),
-                _job('n', remote: remote),
+                _job('urgent', priority: _urgent, memMb: 6000, minutes: 12),
+                _job('small', priority: _gate, memMb: 14000),
+                _job('big', priority: _gate, memMb: secondMb, minutes: 5),
               ],
-              nodes: <SchedNode>[_local(), _remote('r0')],
+              nodes: <SchedNode>[_local(slots: 4, memBudgetMb: 20000)],
             ),
-            owed,
-          ).last;
-      expect(last(kSchedUrgentNone), isEmpty);
-      expect(last(_owing(60)), <String>{'u'});
-      expect(last(_owing(60), remote: true), isEmpty);
+            extras: _share(left: false),
+          ))
+            p.job,
+        ];
+        expect(starts(secondMb: 15000), <String>['small']);
+        expect(starts(secondMb: 14000), <String>['small', 'urgent']);
+      });
+
+      test('goes after the others in the line only where it owes them '
+          'everywhere', () {
+        Set<String> last(SchedShare owed, {bool remote = false}) =>
+            schedUrgentSettle(
+              _world(
+                <SchedJob>[
+                  _job('u', priority: _urgent, remote: remote),
+                  _job('n', remote: remote),
+                ],
+                nodes: <SchedNode>[_local(), _remote('r0')],
+              ),
+              owed,
+            ).last;
+        expect(last(kSchedUrgentNone), isEmpty);
+        expect(last(_owing(60)), <String>{'u'});
+        expect(last(_owing(60), remote: true), isEmpty);
+      });
+    }
+  });
+
+  if (part == SchedUrgentPart.here) {
+    test('memory that keeps it off here is kept free for it at once, while its '
+        'share lasts', () {
+      List<String> starts({required bool left, int memMb = 5000}) => <String>[
+        for (final SchedPlacement p in schedPlace(
+          _world(
+            <SchedJob>[
+              _job('urgent', priority: _urgent, memMb: 8000),
+              _job('n', memMb: memMb, submittedUs: _now - 1),
+            ],
+            nodes: <SchedNode>[_local(slots: 3, memBudgetMb: 12000)],
+            running: <SchedRunning>[_run(9, memMb: 6000)],
+          ),
+          extras: _share(left: left),
+        ))
+          p.job,
+      ];
+      expect(starts(left: true), isEmpty);
+      // What has room beside it all the same is not held up.
+      expect(starts(left: true, memMb: 4000), <String>['n']);
+      expect(starts(left: false), <String>['n']);
     });
-  });
 
-  test('memory that keeps it off here is kept free for it at once, while its '
-      'share lasts', () {
-    List<String> starts({required bool left, int memMb = 5000}) => <String>[
-      for (final SchedPlacement p in schedPlace(
+    test(
+      'of more analyzes than lanes the rest wait for the slot that comes free '
+      'with them',
+      () {
+        List<String> starts({required int analyzes}) => <String>[
+          for (final SchedPlacement p in schedPlace(
+            _world(
+              <SchedJob>[
+                _job('urgent', priority: _urgent, minutes: 10),
+                for (int i = 0; i < analyzes; i++)
+                  _job('a$i', kind: SchedJobKind.analyze, light: true),
+              ],
+              nodes: <SchedNode>[_local(slots: 1, lightSlots: 1)],
+            ),
+            extras: _share(left: false),
+          ))
+            p.job,
+        ];
+        expect(starts(analyzes: 2).toSet(), <String>{'a0', 'a1'});
+        expect(starts(analyzes: 1).toSet(), <String>{'a0', 'urgent'});
+      },
+    );
+
+    test('the slot it needs is not given away while it waits for memory', () {
+      List<String> starts({required int slots}) => <String>[
+        for (final SchedPlacement p in schedPlace(
+          _world(
+            <SchedJob>[
+              _job('urgent', priority: _urgent, memMb: 14000),
+              _job('n', memMb: 5000),
+            ],
+            nodes: <SchedNode>[
+              _local(slots: slots, lightSlots: 2, memBudgetMb: 20000),
+            ],
+            running: <SchedRunning>[
+              for (final int lane in <int>[0, 1])
+                SchedRunning(
+                  task: 'a$lane',
+                  job: 'A$lane',
+                  node: kSchedLocalNode,
+                  slot: kLightSlotBase + lane,
+                  light: true,
+                  units: const <int>[99],
+                  memMb: 7000,
+                  startedUs: _now,
+                  estMs: 60000,
+                ),
+            ],
+          ),
+          extras: _share(),
+        ))
+          p.job,
+      ];
+      // Beside it there is room for the other's memory, and no second slot.
+      expect(starts(slots: 1), isEmpty);
+      expect(starts(slots: 2), <String>['n']);
+    });
+
+    test('what it has to do counts when a cloud machine is asked for', () {
+      bool asked(SchedPriority? priority) => schedWorthAsking(
         _world(
           <SchedJob>[
-            _job('urgent', priority: _urgent, memMb: 8000),
-            _job('n', memMb: memMb, submittedUs: _now - 1),
-          ],
-          nodes: <SchedNode>[_local(slots: 3, memBudgetMb: 12000)],
-          running: <SchedRunning>[_run(9, memMb: 6000)],
-        ),
-        extras: _share(left: left),
-      ))
-        p.job,
-    ];
-    expect(starts(left: true), isEmpty);
-    // What has room beside it all the same is not held up.
-    expect(starts(left: true, memMb: 4000), <String>['n']);
-    expect(starts(left: false), <String>['n']);
-  });
-
-  test('of more analyzes than lanes the rest wait for the slot that comes free '
-      'with them', () {
-    List<String> starts({required int analyzes}) => <String>[
-      for (final SchedPlacement p in schedPlace(
-        _world(
-          <SchedJob>[
-            _job('urgent', priority: _urgent, minutes: 10),
-            for (int i = 0; i < analyzes; i++)
-              _job('a$i', kind: SchedJobKind.analyze, light: true),
-          ],
-          nodes: <SchedNode>[_local(slots: 1, lightSlots: 1)],
-        ),
-        extras: _share(left: false),
-      ))
-        p.job,
-    ];
-    expect(starts(analyzes: 2).toSet(), <String>{'a0', 'a1'});
-    expect(starts(analyzes: 1).toSet(), <String>{'a0', 'urgent'});
-  });
-
-  test('the slot it needs is not given away while it waits for memory', () {
-    List<String> starts({required int slots}) => <String>[
-      for (final SchedPlacement p in schedPlace(
-        _world(
-          <SchedJob>[
-            _job('urgent', priority: _urgent, memMb: 14000),
-            _job('n', memMb: 5000),
-          ],
-          nodes: <SchedNode>[
-            _local(slots: slots, lightSlots: 2, memBudgetMb: 20000),
-          ],
-          running: <SchedRunning>[
-            for (final int lane in <int>[0, 1])
-              SchedRunning(
-                task: 'a$lane',
-                job: 'A$lane',
-                node: kSchedLocalNode,
-                slot: kLightSlotBase + lane,
-                light: true,
-                units: const <int>[99],
-                memMb: 7000,
-                startedUs: _now,
-                estMs: 60000,
+            if (priority != null)
+              _job(
+                'j',
+                priority: priority,
+                units: 60,
+                minutes: 2,
+                remote: true,
+                cloudOk: true,
+                kind: SchedJobKind.test,
               ),
           ],
+          nodes: <SchedNode>[
+            _local(),
+            _remote('cloud-1', cloud: true, healthy: false),
+          ],
+          running: <SchedRunning>[_run(60)],
         ),
+        _remote('cloud-1', cloud: true, healthy: false),
+        startMs: 300000,
         extras: _share(),
-      ))
-        p.job,
-    ];
-    // Beside it there is room for the other's memory, and no second slot.
-    expect(starts(slots: 1), isEmpty);
-    expect(starts(slots: 2), <String>['n']);
-  });
+      );
+      expect(asked(null), isFalse);
+      expect(asked(_normal), isTrue);
+      expect(asked(_urgent), isTrue);
+      // And saying so keeps every provider's machines open to it: the merge
+      // gate's variable, which narrows them, is another one.
+      expect(
+        schedCloudProviders(
+          schedPurpose('dist_test', const <String, String>{
+            kSchedUrgentEnv: 'unblocks every run',
+          }),
+        ),
+        SchedCloudProvider.values.toSet(),
+      );
+    });
+  }
 
-  test('what it has to do counts when a cloud machine is asked for', () {
-    bool asked(SchedPriority? priority) => schedWorthAsking(
-      _world(
-        <SchedJob>[
-          if (priority != null)
-            _job(
-              'j',
-              priority: priority,
-              units: 60,
-              minutes: 2,
-              remote: true,
-              cloudOk: true,
-              kind: SchedJobKind.test,
-            ),
-        ],
-        nodes: <SchedNode>[
-          _local(),
-          _remote('cloud-1', cloud: true, healthy: false),
-        ],
-        running: <SchedRunning>[_run(60)],
-      ),
-      _remote('cloud-1', cloud: true, healthy: false),
-      startMs: 300000,
-      extras: _share(),
-    );
-    expect(asked(null), isFalse);
-    expect(asked(_normal), isTrue);
-    expect(asked(_urgent), isTrue);
-    // And saying so keeps every provider's machines open to it: the merge
-    // gate's variable, which narrows them, is another one.
-    expect(
-      schedCloudProviders(
-        schedPurpose('dist_test', const <String, String>{
-          kSchedUrgentEnv: 'unblocks every run',
-        }),
-      ),
-      SchedCloudProvider.values.toSet(),
-    );
-  });
-
-  group('who is urgent', () {
+  void whoTests() {
     test('a change mostly to the tools everybody runs through; docs and the '
         'tools\' tests say nothing', () {
       expect(
@@ -1655,18 +1702,27 @@ void main() {
         isFalse,
       );
     });
-  });
+  }
 
-  test('a light lane is what the share test takes it for', () {
-    final SchedPlacement p = schedPlace(
-      _world(
-        <SchedJob>[
-          _job('a', priority: _urgent, light: true, kind: SchedJobKind.analyze),
-        ],
-        nodes: <SchedNode>[_local(lightSlots: 1)],
-      ),
-      extras: _share(),
-    ).single;
-    expect(p.slot, kLightSlotBase);
-  });
+  if (part == SchedUrgentPart.here) {
+    group('who is urgent', whoTests);
+
+    test('a light lane is what the share test takes it for', () {
+      final SchedPlacement p = schedPlace(
+        _world(
+          <SchedJob>[
+            _job(
+              'a',
+              priority: _urgent,
+              light: true,
+              kind: SchedJobKind.analyze,
+            ),
+          ],
+          nodes: <SchedNode>[_local(lightSlots: 1)],
+        ),
+        extras: _share(),
+      ).single;
+      expect(p.slot, kLightSlotBase);
+    });
+  }
 }

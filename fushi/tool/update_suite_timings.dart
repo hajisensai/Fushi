@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'test_flow/suite_parts.dart';
 import 'test_flow/suite_timings.dart';
 
 /// Merges `flutter test --reporter json` event logs (the `unit-test-events-*`
@@ -128,6 +129,19 @@ Future<void> main(List<String> args) async {
     stdout.writeln(
       '  ${(e.value / 1000).toStringAsFixed(1).padLeft(7)} s  '
       '${e.key}',
+    );
+  }
+  // The slowest file of a shard is the least the shard can take. The guard is of
+  // the checked-in table; this is what every full run on develop says.
+  final Map<String, int> split = suitesToSplit(
+    timings,
+    (String path) =>
+        File(path).existsSync() ? File(path).readAsStringSync() : null,
+  );
+  for (final MapEntry<String, int> e in split.entries) {
+    stdout.writeln(
+      '::warning file=fushi/${e.key}::${(e.value / 1000).round()} s in one '
+      'test file: make it faster or split it (tool/test_flow/suite_parts.dart)',
     );
   }
   final TestFilePartition partition = appTestFilePartition(

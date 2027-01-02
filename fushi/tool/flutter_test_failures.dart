@@ -17,6 +17,7 @@ import 'test_flow/heavy_urgent.dart';
 import 'test_flow/host_native_libs.dart';
 import 'test_flow/step_processes.dart';
 import 'test_flow/suite_load_stall.dart';
+import 'test_flow/suite_parts.dart';
 import 'test_flow/suite_timings.dart';
 import 'test_flow/test_entry.dart';
 import 'test_flow/test_file_shards.dart';
@@ -732,7 +733,12 @@ List<ShardBatch> _shardBatches(
           maxSuitesPerRun,
           testers: testers,
           sharedLinuxVm: sharedLinuxVm,
-          loadOf: (String path) => distSuiteLoad(File(path).readAsStringSync()),
+          loadOf: (String path) => distSuiteLoad(
+            suiteSourceWithOwner(
+              path,
+              (String p) => File(p).readAsStringSync(),
+            ),
+          ),
         )
       : <ShardBatch>[(files: selected, load: SuiteLoad.tester)];
   if (batches.length > 1) {

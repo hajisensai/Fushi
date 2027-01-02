@@ -248,6 +248,8 @@ const Map<String, String> kSchedCloudUnfit = <String, String>{
   'test/reader/paginated_page_first_fixed_point_test.dart':
       'its Chrome shows a lower page than the window asked for',
   'test/tools/dist_shim_test.dart': 'ends processes as root in a container',
+  'test/tools/dist_shim_update_install_test.dart':
+      'ends processes as root in a container',
   'test/tools/dist_shim_update_test.dart':
       'ends processes as root in a container',
   'test/utils/net/android_system_proxy_test.dart': 'a proxy is configured',
