@@ -1497,8 +1497,9 @@ class CloudBox {
       within: within,
       stop: stop,
     ))[branch];
-    if (commit == null)
+    if (commit == null) {
       throw CloudBoxError('git fetch did not say what it got');
+    }
     try {
       return await use(commit);
     } finally {
