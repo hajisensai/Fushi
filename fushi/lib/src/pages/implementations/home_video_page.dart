@@ -115,6 +115,7 @@ import 'package:fushi_engine/media/video/bluray/bluray_disc.dart'
 import 'package:fushi_engine/media/video/scraper/cover_meta_store.dart';
 import 'package:fushi_engine/media/video/library/auto_frame_cover_write.dart';
 import 'package:fushi_engine/media/video/library/video_library_projection.dart';
+import 'package:fushi_engine/media/video/youtube_metadata_backfill.dart';
 import 'package:fushi/src/media/video/scraper/cover_scraper_service.dart';
 import 'package:fushi/src/media/media_cover_service.dart';
 import 'package:fushi/src/media/async_file_existence_cache.dart';
@@ -1227,6 +1228,8 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     // （HomePage `_visitedKeepAliveTabs`），所以这里就是「首次进入视频页」。
     unawaited(_refreshPendingScrape());
     unawaited(_refreshVideoRemoteTargets());
+    // 断网 / 网络差时入库的 YouTube 在线条目在打开视频库时异步补取标题与封面（#6306）。
+    YoutubeMetadataBackfill.of(appModelNoUpdate.database).trigger();
   }
 
   /// 接「打开视频合集」请求（[requestVideoCollectionOpen]），用与视频库合集卡同一个
@@ -1270,6 +1273,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     _reloadStaleRemotePositions();
     _reloadStaleScrapePresentation();
     unawaited(_refreshVideoRemoteTargets());
+    YoutubeMetadataBackfill.of(appModelNoUpdate.database).trigger();
     // 切回视频页**不再**重跑在线补刮 / 待确认清单（2026-10 切 tab 卡顿）：那一轮
     // 是「每个来源全库重列 + 逐文件 parseVideoFilename + 逐作品查规范身份」，全压在
     // UI isolate 上，恰好与切 tab 的首帧撞在一起。它要追的变化都有自己的信号，且
@@ -1879,6 +1883,8 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
         kind: EnrichmentJobKind.cover,
       ),
     );
+    // 刷新视频库时异步补取仍为占位标题或缺少封面的 YouTube 条目（失败受冷却间隔限制）。
+    YoutubeMetadataBackfill.of(appModelNoUpdate.database).trigger();
     final _RemoteVideoState? state = await remote;
     if (!mounted) return;
     if (state != null && state.anyFailed) {

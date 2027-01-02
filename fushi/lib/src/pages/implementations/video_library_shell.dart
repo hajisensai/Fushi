@@ -12,6 +12,7 @@ import 'package:fushi/src/media/source_library/source_library_scanner.dart';
 import 'package:fushi_engine/media/video/metadata/video_library_scrape_sweep.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_task.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
+import 'package:fushi_engine/media/video/youtube_metadata_backfill.dart';
 import 'package:fushi/src/media/video/video_library_section.dart';
 import 'package:fushi/src/models/app_model.dart'
     show preferencesRepositoryProvider;
@@ -231,6 +232,7 @@ class _VideoLibraryShellState extends State<VideoLibraryShell> {
 
   void _select(VideoLibrarySection value) {
     if (value == _section) return;
+    final bool wasLocalLibrary = _showsLocalLibrary;
     final _VideoShellPage target = _VideoShellPage.of(value);
     if (target == _VideoShellPage.of(_section)) {
       // 同一个页面里换分区（首页 / 系列 / 全部视频共用 [HomeVideoPage]）：内容
@@ -269,6 +271,9 @@ class _VideoLibraryShellState extends State<VideoLibraryShell> {
         _onlineVisited.add(value);
       }
     });
+    if (!wasLocalLibrary && _showsLocalLibrary) {
+      YoutubeMetadataBackfill.of(widget.repository.database).trigger();
+    }
   }
 
   /// 顶栏某组页签此刻代表的分区：组内上次停留的那个（还没进过或已下线时取组内

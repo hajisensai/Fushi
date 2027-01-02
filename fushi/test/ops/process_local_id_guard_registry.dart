@@ -55,6 +55,9 @@ const Map<String, String> processLocalIdGuardIdSources = <String, String>{
 /// 按字符串 / 整数键的表（键：`<文件>#<类名 / 函数名>.<变量名>`，顶层变量只有变量
 /// 名）：表的键从哪来。
 const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
+  // YouTube 在线视频元数据补取失败退避账本：键是数据库里的 bookUid，不是进程内发号（#6306）。
+  '../packages/fushi_engine/lib/media/video/youtube_metadata_backfill.dart#YoutubeMetadataBackfill._failures':
+      'per-video backoff table keyed by database bookUid (not a minted process-local id)',
   'lib/src/media/discovery/user_servers/jellyfin_book_servers.dart#JellyfinBookServers._answers':
       'media server source id (persisted server address + user id)',
   'lib/src/media/audiobook/visualizer/audiobook_lyric_timeline.dart#AudiobookSpeakerIndex._cueLines':

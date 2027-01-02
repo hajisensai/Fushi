@@ -360,6 +360,53 @@ String? youtubeVideoIdOrNull(String url) {
   }
 }
 
+/// 仅含 YouTube 站点 / 域名本身的占位标题（不含具体视频信息，大小写不敏感）。
+const Set<String> _kYoutubePlaceholderSiteNames = <String>{
+  'youtube',
+  'youtube.com',
+  'www.youtube.com',
+  'm.youtube.com',
+  'music.youtube.com',
+  'youtu.be',
+  'youtube-nocookie.com',
+  'www.youtube-nocookie.com',
+};
+
+/// 纯函数：由 YouTube URL 派生离线/失败时的占位标题（canonical 11 位 videoId）。
+///
+/// 取代 URL 末段切分（`youtube.com/watch?v=<id>` 会落成无意义的字面 `"watch"`）；
+/// 非 YouTube 或解不出 videoId 时返回 null，由调用方按通用规则兜底。
+String? youtubeFallbackTitle(String url) {
+  if (!isYoutubeUrl(url)) return null;
+  final String? id = youtubeVideoIdOrNull(url);
+  return id == null || id.isEmpty ? null : id;
+}
+
+/// 纯函数：判断 YouTube 视频的 [title] 是否仍是「未取到真实标题的占位名」（空串、
+/// 视频编号、旧版导入残留的 `"watch"`、`bookUid`、原 URL、网页播放器占位
+/// `"<站名> · <videoId>"` 或光站名）。
+///
+/// 用户手动改过名（或原本就已取到真实标题）返回 false，补取产线绝不覆盖。
+/// 非 YouTube 视频 URL 恒返回 false。
+bool isYoutubePlaceholderTitle(
+  String title,
+  String videoUrl, {
+  String? bookUid,
+}) {
+  if (!isYoutubeUrl(videoUrl)) return false;
+  final String? videoId = youtubeVideoIdOrNull(videoUrl);
+  if (videoId == null || videoId.isEmpty) return false;
+  final String trimmed = title.trim();
+  if (trimmed.isEmpty) return true;
+  if (trimmed == videoId) return true;
+  if (trimmed == 'watch') return true;
+  if (trimmed == 'video/stream/yt:$videoId') return true;
+  if (bookUid != null && bookUid.isNotEmpty && trimmed == bookUid) return true;
+  if (trimmed == videoUrl.trim()) return true;
+  if (trimmed.endsWith(' · $videoId')) return true;
+  return _kYoutubePlaceholderSiteNames.contains(trimmed.toLowerCase());
+}
+
 /// 纯函数：由 YouTube [videoId] 拼**恒存在**的缩略图 URL（导入封面 / 音乐封面的兜底）。
 ///
 /// 用 `mqdefault.jpg`（320x180）：它与 `hqdefault` 一样对**所有**视频都存在，但画布是
@@ -441,6 +488,25 @@ Future<bool> _thumbnailExistsViaHead(http.Client client, String url) async {
   }
 }
 
+/// IO：按 [youtubeThumbnailCandidates] 降序 HEAD 探测 [videoId] 的最佳可用缩略图 URL
+/// （`maxresdefault.jpg` 优先，不存在或探测失败退回恒存在的 `mqdefault.jpg`）。
+///
+/// [probeClient] 仅供测试注入；生产传 null 时自建并在返回前关闭。
+Future<String> resolveBestYoutubeThumbnailUrl(
+  String videoId, {
+  http.Client? probeClient,
+}) async {
+  final http.Client client = probeClient ?? createAppHttpIoClient();
+  try {
+    return await resolveBestThumbnailUrl(
+      videoId,
+      probe: (String u) => _thumbnailExistsViaHead(client, u),
+    );
+  } finally {
+    if (probeClient == null) client.close();
+  }
+}
+
 /// YouTube **导入元数据**：视频标题 + 缩略图 URL（TODO-1281）。
 ///
 /// 与 [YoutubeResolvedSource]（含流/字幕，播放/制卡用）区分：导入只需标题 + 封面，
@@ -475,17 +541,11 @@ Future<YoutubeMetadata> resolveYoutubeMetadata(
     // TODO-1314（C7）：多分辨率缩略图回退——HEAD 探测 maxres→mq，取首个可用者作导入封面
     // 源（高清缺失自动退 16:9 的 mqdefault，绝不因 maxres 404 落到无封面）。best-effort：探测
     // 失败退 mqdefault（恒存在）。探测在导入路径、一次性、有界（每候选 6s），换更清晰的书架封面。
-    final http.Client probeClient =
-        thumbnailProbeClient ?? createAppHttpIoClient();
-    try {
-      final String bestThumbnail = await resolveBestThumbnailUrl(
-        video.id.value,
-        probe: (String u) => _thumbnailExistsViaHead(probeClient, u),
-      );
-      return YoutubeMetadata(title: video.title, thumbnailUrl: bestThumbnail);
-    } finally {
-      if (thumbnailProbeClient == null) probeClient.close();
-    }
+    final String bestThumbnail = await resolveBestYoutubeThumbnailUrl(
+      video.id.value,
+      probeClient: thumbnailProbeClient,
+    );
+    return YoutubeMetadata(title: video.title, thumbnailUrl: bestThumbnail);
   } finally {
     client.close();
   }

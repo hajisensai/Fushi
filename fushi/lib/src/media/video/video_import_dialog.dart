@@ -178,9 +178,27 @@ typedef StreamVideoUrlImport = ({
 /// 字幕 / 请求头并进那一行的流规格（没填的保留原值），不悄悄丢掉用户这次的输入。不下载
 /// 任何视频字节（不是下载中心的能力）。
 class StreamVideoUrlImporter {
-  StreamVideoUrlImporter(this.repo);
+  StreamVideoUrlImporter(
+    this.repo, {
+    Future<YoutubeMetadata> Function(String url)? youtubeMetadataResolver,
+    Future<String?> Function({
+      required String coverUrl,
+      required String outputPath,
+    })?
+    coverDownloader,
+    Directory? coversDirectory,
+  }) : _youtubeMetadataResolver = youtubeMetadataResolver,
+       _coverDownloader = coverDownloader,
+       _coversDirectory = coversDirectory;
 
   final VideoBookRepository repo;
+  final Future<YoutubeMetadata> Function(String url)? _youtubeMetadataResolver;
+  final Future<String?> Function({
+    required String coverUrl,
+    required String outputPath,
+  })?
+  _coverDownloader;
+  final Directory? _coversDirectory;
 
   /// 导入 [url]（须是 [isPlayableStreamUrl]），返回条目的 bookUid 与标题（同一视频已在库
   /// 时是已有条目，`created == false`，这次填了的字幕 / 请求头并进那一行）。
@@ -482,32 +500,41 @@ class StreamVideoUrlImporter {
     required bool downloadCover,
   }) async {
     try {
-      final YoutubeMetadata meta = await resolveYoutubeMetadata(url);
+      final YoutubeMetadata meta = _youtubeMetadataResolver != null
+          ? await _youtubeMetadataResolver(url)
+          : await resolveYoutubeMetadata(url);
       if (meta.title.trim().isNotEmpty) onTitle(meta.title.trim());
       // maintenance 或受保护 provenance 下仍保留真实标题解析，但绝不派生/写入
       // 自动封面路径。正常下载路径由调用方的 operation -> mutation 临界区覆盖。
       if (!downloadCover) return null;
-      final Directory coverDir = await AppPaths.videoCoversDirectory();
+      final Directory coverDir =
+          _coversDirectory ?? await AppPaths.videoCoversDirectory();
       final String outputPath = p.join(
         coverDir.path,
         videoCoverFileName(bookUid),
       );
-      String? cover = await downloadVideoCoverToPath(
-        coverUrl: meta.thumbnailUrl,
-        outputPath: outputPath,
-      );
+      String? cover = _coverDownloader != null
+          ? await _coverDownloader(
+              coverUrl: meta.thumbnailUrl,
+              outputPath: outputPath,
+            )
+          : await downloadVideoCoverToPath(
+              coverUrl: meta.thumbnailUrl,
+              outputPath: outputPath,
+            );
       if (cover == null) {
-        // 一次重试：区分瞬时网络失败（重试常成功）与持续失败（记日志留证）。
-        debugPrint('[fushi][youtube] 缩略图下载失败，重试一次：${meta.thumbnailUrl}');
-        cover = await downloadVideoCoverToPath(
-          coverUrl: meta.thumbnailUrl,
-          outputPath: outputPath,
-        );
+        // 一次重试：高清候选失败时顺带退到恒存在的 mqdefault；区分瞬时失败与持续失败。
+        final String retryUrl =
+            youtubeThumbnailFallbackUrl(meta.thumbnailUrl) ?? meta.thumbnailUrl;
+        debugPrint('[fushi][youtube] 缩略图下载失败，重试一次：$retryUrl');
+        cover = _coverDownloader != null
+            ? await _coverDownloader(coverUrl: retryUrl, outputPath: outputPath)
+            : await downloadVideoCoverToPath(
+                coverUrl: retryUrl,
+                outputPath: outputPath,
+              );
         if (cover == null) {
-          debugPrint(
-            '[fushi][youtube] 缩略图重试仍失败（网络/URL 问题），书架用占位：'
-            '${meta.thumbnailUrl}',
-          );
+          debugPrint('[fushi][youtube] 缩略图重试仍失败（网络/URL 问题），书架用占位：$retryUrl');
         }
       }
       return cover;
@@ -526,8 +553,11 @@ class StreamVideoUrlImporter {
     return last.isEmpty ? 'subtitle' : last;
   }
 
-  /// 流标题：取 URL 末段文件名（无扩展名）；取不到回退 host；再不行回退原 URL。
+  /// 流标题：YouTube 退回 canonical videoId（避免 `watch?v=...` 落成无意义的
+  /// `"watch"`），其余取 URL 末段文件名（无扩展名）；取不到回退 host；再不行回退原 URL。
   String _streamTitleForUrl(String url) {
+    final String? youtubeFallback = youtubeFallbackTitle(url);
+    if (youtubeFallback != null) return youtubeFallback;
     final Uri? uri = Uri.tryParse(url);
     if (uri == null) return url;
     if (uri.pathSegments.isNotEmpty && uri.pathSegments.last.isNotEmpty) {
