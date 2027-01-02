@@ -228,16 +228,15 @@ UrgentPlayed playUrgent(
       if (ps.isEmpty) break;
     }
     // As the daemon does: since when nothing but memory keeps a job off.
-    final SchedWorld w = world();
+    final List<SchedNodeWait> Function(String jobId) waits = schedWaitsIn(
+      world(),
+      extras: SchedWorldExtras(urgent: owed),
+    );
     for (final MapEntry<String, (UrgentStream, SchedJob)> e
         in jobs.entries.toList()) {
       final (UrgentStream s, SchedJob j) = e.value;
       if (j.pending.isEmpty) continue;
-      final List<SchedNodeWait> why = schedWaits(
-        w,
-        j.id,
-        extras: SchedWorldExtras(urgent: owed),
-      );
+      final List<SchedNodeWait> why = waits(j.id);
       final bool memory =
           why.isNotEmpty &&
           why.every((SchedNodeWait n) => n.kind == SchedWaitKind.memory);

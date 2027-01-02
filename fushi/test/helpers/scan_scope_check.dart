@@ -176,6 +176,11 @@ ScanScopeReport checkScanScopes({
       cachedRead(origin) ?? '',
     ).map(globToRegExp).toList(),
   );
+  final Map<String, Set<String>> ignored = <String, Set<String>>{};
+  Set<String> ignoredBy(String origin) => ignored.putIfAbsent(
+    origin,
+    () => extractDeclaredIgnoredPaths(cachedRead(origin) ?? ''),
+  );
   final Set<String> problems = <String>{};
   final Map<String, Set<int>> untraced = <String, Set<int>>{};
   int scanned = 0;
@@ -212,11 +217,7 @@ ScanScopeReport checkScanScopes({
         untraced.putIfAbsent(s.file, () => <int>{}).add(s.line);
         continue;
       }
-      if (extractDeclaredIgnoredPaths(
-        cachedRead(s.origin) ?? '',
-      ).contains(root)) {
-        continue;
-      }
+      if (ignoredBy(s.origin).contains(root)) continue;
       final List<RegExp> declared = globsOf(s.origin);
       final List<String> missed = <String>[
         for (final String probe in scanProbes(s, filesUnder))

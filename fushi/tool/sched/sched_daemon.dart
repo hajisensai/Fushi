@@ -3944,8 +3944,12 @@ class SchedDaemon {
       then = extras.withUrgent(_urgent);
       givingUp = gone();
     }
+    final List<SchedNodeWait> Function(String job) waits = schedWaitsIn(
+      world,
+      extras: then,
+    );
     for (int i = 0; i < waiting.length; i++) {
-      _updateWaiting(waiting[i], i, world, then, now, givingUp);
+      _updateWaiting(waiting[i], i, world, then, waits, now, givingUp);
     }
   }
 
@@ -5483,10 +5487,11 @@ class SchedDaemon {
     int position,
     SchedWorld world,
     SchedWorldExtras extras,
+    List<SchedNodeWait> Function(String job) waitsOf,
     int now,
     Map<String, Duration?> givingUp,
   ) {
-    final (String why, bool memoryOnly) = _whyWaiting(j, world, extras);
+    final (String why, bool memoryOnly) = _whyWaiting(j, world, waitsOf);
     j.blockedSinceUs = schedBlockedSince(
       previousUs: j.blockedSinceUs,
       memoryBlocked: memoryOnly,
@@ -5521,16 +5526,16 @@ class SchedDaemon {
   /// What [j] waits for, and whether only this machine's memory keeps it
   /// from starting (a free local slot, and no other node that could take
   /// it once a slot or memory there frees). Read off the policy's own
-  /// judgment of every node (schedWaits), so the line says what placement
+  /// judgment of every node (schedWaitsIn), so the line says what placement
   /// does: a node past whose limit the job is says so and is not waited
   /// for ("not on self-linux: its limit 12288 MB < the 14080 MB this
   /// needs"), instead of "remote slots busy".
   (String, bool) _whyWaiting(
     _Job j,
     SchedWorld world,
-    SchedWorldExtras extras,
+    List<SchedNodeWait> Function(String job) waitsOf,
   ) {
-    final List<SchedNodeWait> waits = schedWaits(world, j.key, extras: extras);
+    final List<SchedNodeWait> waits = waitsOf(j.key);
     final Map<String, SchedNodeWait> byNode = <String, SchedNodeWait>{
       for (final SchedNodeWait w in waits) w.node: w,
     };
@@ -7605,6 +7610,10 @@ class SchedDaemon {
         '${owed.isEmpty ? 'nothing' : owed}',
       );
     }
+    final List<SchedNodeWait> Function(String job) waits = schedWaitsIn(
+      world,
+      extras: extras,
+    );
     for (int i = 0; i < waiting.length; i++) {
       final _Job j = waiting[i];
       Duration? e;
@@ -7618,7 +7627,7 @@ class SchedDaemon {
         '${_classOf(j)}'
         ', ${j.pending.length} '
         'unit(s) pending, ${j.session.purpose}${j.via == null ? '' : ', ${j.via}'}) '
-        'waiting ${mins(now - j.requestedUs)} -- ${_whyWaiting(j, world, extras).$1}'
+        'waiting ${mins(now - j.requestedUs)} -- ${_whyWaiting(j, world, waits).$1}'
         '${e == null ? '' : ', eta ~${(e.inSeconds / 60).ceil()} min'}',
       );
     }

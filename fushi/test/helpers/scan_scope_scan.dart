@@ -1045,13 +1045,15 @@ class _Resolver {
   /// 第一层。
   bool _inRecursion(AstNode at) {
     for (AstNode? n = at.parent; n != null; n = n.parent) {
-      if ((n is FunctionDeclaration || n is MethodDeclaration) &&
-          _reaches(n, n)) {
+      if ((n is FunctionDeclaration || n is MethodDeclaration) && _onCycle(n)) {
         return true;
       }
     }
     return false;
   }
+
+  bool _onCycle(AstNode f) => _cyclic[f] ??= _reaches(f, f);
+  final Map<AstNode, bool> _cyclic = Map<AstNode, bool>.identity();
 
   /// 从 [from] 的函数体出发，沿按声明作用域解析到的调用（含 tear-off）能不能走到声明 [target]。
   /// 经实例接收者的调用按动态分派取全部可能目标（[_dispatchTargets]），接收者类型定不下来时
@@ -1062,49 +1064,42 @@ class _Resolver {
     while (todo.isNotEmpty) {
       final AstNode f = todo.removeLast();
       if (!seen.add(f)) continue;
-      final _CallSites calls = _CallSites();
-      f.accept(calls);
-      for (final MethodInvocation call in calls.invocations) {
-        for (final _Callable c in _possibleCallTargets(call)) {
-          if (identical(c.node, target)) return true;
-          todo.add(c.node);
-        }
+      for (final AstNode callee in _calleesOf(f)) {
+        if (identical(callee, target)) return true;
+        todo.add(callee);
       }
-      for (final SimpleIdentifier tearOff in calls.bareTearOffs) {
-        for (final _Callable c in _possibleBareTargets(tearOff, tearOff.name)) {
-          if (identical(c.node, target)) return true;
-          todo.add(c.node);
-        }
-      }
-      for (final PrefixedIdentifier tearOff in calls.prefixedTearOffs) {
-        final List<_Callable> targets =
-            _isStaticQualifier(tearOff.prefix, tearOff)
+    }
+    return false;
+  }
+
+  /// [f] 的函数体里的调用与 tear-off 可能走到的声明。调用图在一个程序里不变，而同一个程序里
+  /// 每处列目录都要从自己所在的函数走一遍（[_inRecursion]），所以每个函数只算一次出边。
+  List<AstNode> _calleesOf(AstNode f) => _callees[f] ??= () {
+    final _CallSites calls = _CallSites.of(f);
+    return <_Callable>[
+      for (final MethodInvocation call in calls.invocations)
+        ..._possibleCallTargets(call),
+      for (final SimpleIdentifier tearOff in calls.bareTearOffs)
+        ..._possibleBareTargets(tearOff, tearOff.name),
+      for (final PrefixedIdentifier tearOff in calls.prefixedTearOffs)
+        ...(_isStaticQualifier(tearOff.prefix, tearOff)
             ? _resolvePrefixedTearOff(tearOff)
             : _dispatchTargets(
                 tearOff.prefix,
                 tearOff.identifier.name,
                 tearOff,
-              );
-        for (final _Callable c in targets) {
-          if (identical(c.node, target)) return true;
-          todo.add(c.node);
-        }
-      }
-      for (final PropertyAccess tearOff in calls.memberTearOffs) {
-        final Expression recv = tearOff.realTarget;
-        if (_isStaticQualifier(recv, tearOff)) continue;
-        for (final _Callable c in _dispatchTargets(
-          recv,
-          tearOff.propertyName.name,
-          tearOff,
-        )) {
-          if (identical(c.node, target)) return true;
-          todo.add(c.node);
-        }
-      }
-    }
-    return false;
-  }
+              )),
+      for (final PropertyAccess tearOff in calls.memberTearOffs)
+        if (!_isStaticQualifier(tearOff.realTarget, tearOff))
+          ..._dispatchTargets(
+            tearOff.realTarget,
+            tearOff.propertyName.name,
+            tearOff,
+          ),
+    ].map((_Callable c) => c.node).toSet().toList(growable: false);
+  }();
+  final Map<AstNode, List<AstNode>> _callees =
+      Map<AstNode, List<AstNode>>.identity();
 
   /// 调用点 [call] 运行时可能走到的全部声明：静态目标按声明作用域解析，实例调用按动态分派
   /// 展开（子类覆写也算）。与反方向的 [_methodCalls] 用同一条口径：接收者类型已知且不兼容
@@ -5151,6 +5146,14 @@ class _PatternVariables extends RecursiveAstVisitor<void> {
 
 /// 函数体里的调用点与作为实参的 tear-off（保留完整节点，供按声明作用域解析目标）。
 class _CallSites extends RecursiveAstVisitor<void> {
+  // 同 [_Sites]：语法位置只与函数自己的语法树有关，许多入口的程序共用。
+  static final Expando<_CallSites> _cache = Expando<_CallSites>();
+  static _CallSites of(AstNode function) => _cache[function] ??= () {
+    final _CallSites sites = _CallSites();
+    function.accept(sites);
+    return sites;
+  }();
+
   final List<MethodInvocation> invocations = <MethodInvocation>[];
   final List<SimpleIdentifier> bareTearOffs = <SimpleIdentifier>[];
   final List<PrefixedIdentifier> prefixedTearOffs = <PrefixedIdentifier>[];

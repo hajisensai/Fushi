@@ -596,7 +596,7 @@ String _encoded(Iterable<String> segments) => Uri(pathSegments: segments).path;
 
 /// The rules, over the files of one tree.
 class BundleRules {
-  const BundleRules({
+  BundleRules({
     required this.isFile,
     required this.isDirectory,
     required this.namesIn,
@@ -780,14 +780,20 @@ class BundleRules {
     final int slash = path.lastIndexOf('/');
     final String directory = path.substring(0, slash);
     final String name = path.substring(slash + 1);
-    for (final String d in namesIn(directory)) {
-      final String at = '$directory/$d';
-      if (_variantDirectory.hasMatch(d) &&
-          isDirectory(at) &&
-          namesIn(at).contains(name) &&
-          isFile('$at/$name')) {
-        yield '$at/$name';
-      }
+    for (final String at in _variantDirectoriesIn(directory)) {
+      if (namesIn(at).contains(name) && isFile('$at/$name')) yield '$at/$name';
     }
   }
+
+  /// The directories in [directory] that hold variants. Asked once for every
+  /// file in it, of the one tree these rules are over: matching each of its
+  /// names again for each of its files was 70% of a whole checkout's bundle.
+  List<String> _variantDirectoriesIn(String directory) =>
+      _variantDirectories[directory] ??= <String>[
+        for (final String d in namesIn(directory))
+          if (_variantDirectory.hasMatch(d) && isDirectory('$directory/$d'))
+            '$directory/$d',
+      ];
+  final Map<String, List<String>> _variantDirectories =
+      <String, List<String>>{};
 }

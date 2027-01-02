@@ -214,8 +214,10 @@ class AppTestSelector {
         (byScope[test] ??= <String>{}).add(glob);
       }
     });
+    // What names a changed test or helper comes from the indexes below; only
+    // the imports of [importKeys] are left to look for.
     final ({Set<String> tests, Set<String> hubs}) impact = indexedImpactTests(
-      changed: changed,
+      changed: const <RepoPath>[],
       testSources: testSources,
       importKeys: importKeys,
       hubLimit: hubLimit,
@@ -225,10 +227,48 @@ class AppTestSelector {
       byPath: byPath,
       byHelper: byHelper,
       byName: _byName(changed),
-      byImport: impact.tests,
+      byImport: <RepoPath>{...impact.tests, ..._directlyTied(changed)},
       hubs: impact.hubs,
     );
   }
+
+  /// [directImpactTests] of [changed] itself, by the indexes: the changed tests,
+  /// those of the same name as a changed file, and those importing a changed
+  /// helper. It goes through every test source for each call; the guard asks
+  /// about every tracked file.
+  Set<RepoPath> _directlyTied(Iterable<RepoPath> changed) {
+    final Set<RepoPath> out = <RepoPath>{};
+    for (final RepoPath c in changed) {
+      final String base = _baseName(c);
+      final bool inTest = c.startsWith('fushi/test/');
+      if (inTest && c.endsWith('_test.dart')) {
+        if (testSources.containsKey(c)) out.add(c);
+        continue;
+      }
+      if (!base.endsWith('.dart')) continue;
+      final String stem = base.substring(0, base.length - '.dart'.length);
+      out.addAll(_testsNamed['${stem}_test.dart'] ?? const <RepoPath>[]);
+      if (!inTest) continue;
+      // A helper that is gone is in no index.
+      out.addAll(
+        _testsByHelper[base] ??
+            directImpactTests(
+              changed: <RepoPath>[c],
+              testSources: testSources,
+              importKeys: const <String>{},
+            ),
+      );
+    }
+    return out;
+  }
+
+  late final Map<String, List<RepoPath>> _testsNamed = () {
+    final Map<String, List<RepoPath>> out = <String, List<RepoPath>>{};
+    for (final RepoPath test in testSources.keys) {
+      (out[_baseName(test)] ??= <RepoPath>[]).add(test);
+    }
+    return out;
+  }();
 
   /// Tests that name a changed file. The path rules need the whole path (or a
   /// small directory) in one literal; a guard that keeps the directory in a

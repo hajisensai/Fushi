@@ -1172,7 +1172,20 @@ List<SchedNodeWait> schedWaits(
   String jobId, {
   SchedWorldExtras extras = const SchedWorldExtras(),
 }) {
+  return schedWaitsIn(world, extras: extras)(jobId);
+}
+
+/// [schedWaits] of any job of one [world]: what all of them hold and claim is
+/// worked out once, not again for each.
+List<SchedNodeWait> Function(String jobId) schedWaitsIn(
+  SchedWorld world, {
+  SchedWorldExtras extras = const SchedWorldExtras(),
+}) {
   final _Round round = _Round(world, extras);
+  return (String jobId) => _waitsIn(world, round, jobId);
+}
+
+List<SchedNodeWait> _waitsIn(SchedWorld world, _Round round, String jobId) {
   _JobState? state;
   for (final _JobState s in round.states) {
     if (s.job.id == jobId) state = s;
@@ -2852,11 +2865,21 @@ List<SchedUnit> _heavyHeld(List<SchedUnit> units, int most) {
 
 class _JobState {
   _JobState(this.job)
-    : pending = <SchedUnit>[...job.pending],
+    : _pending = job.pending.toList(growable: false),
       batches = job.running - job.runningSpeculative;
 
   final SchedJob job;
-  List<SchedUnit> pending;
+
+  /// What no slot has taken yet. Of fixed length, replaced whole: its weight
+  /// ([pendingMs]) is asked for at every comparison of a round's order.
+  List<SchedUnit> get pending => _pending;
+  List<SchedUnit> _pending;
+  set pending(List<SchedUnit> units) {
+    _pending = units.toList(growable: false);
+    _pendingMs = null;
+  }
+
+  int? _pendingMs;
 
   /// What tasks of it whose slots are still getting ready have booked, by
   /// task.
@@ -2900,7 +2923,7 @@ class _JobState {
   // The hold-back threshold uses the snapshot, not the progressively
   // shrinking list. Sum it once per job rather than once per unit.
   late final int originalMs = _weightOf(job.pending);
-  int get pendingMs => _weightOf(pending);
+  int get pendingMs => _pendingMs ??= _weightOf(_pending);
 
   /// All of it that no slot has begun.
   int get unbegunMs => held.values.fold(
@@ -3916,13 +3939,15 @@ class _Round {
   void placeFair(List<SchedPlacement> out) {
     final Set<_JobState> skipped = Set<_JobState>.identity();
     while (true) {
-      final List<_JobState> open = <_JobState>[
-        for (final _JobState s in states)
-          if (s.pending.isNotEmpty && !skipped.contains(s)) s,
-      ];
-      if (open.isEmpty) return;
-      open.sort(_fairOrder);
-      final _JobState s = open.first;
+      // The first in line, not the whole line in order: it changes with every
+      // placement, and nobody asks here who comes second.
+      _JobState? next;
+      for (final _JobState s in states) {
+        if (s.pending.isEmpty || skipped.contains(s)) continue;
+        if (next == null || _fairOrder(s, next) < 0) next = s;
+      }
+      if (next == null) return;
+      final _JobState s = next;
       final _Choice? c = best(s);
       if (c == null || heldBackFor(s, c) != null) {
         // It may no longer go first where it could start: once more after
@@ -3943,7 +3968,10 @@ class _Round {
       }
       final SchedPlacement p = start(s, c, null, ahead: ahead);
       out.add(p);
-      s.pending.removeWhere((SchedUnit u) => p.units.contains(u.id));
+      s.pending = <SchedUnit>[
+        for (final SchedUnit u in s.pending)
+          if (!p.units.contains(u.id)) u,
+      ];
       s.batches++;
       s.speedSum += 1 / c.node.speed;
       s.holds.clear();
