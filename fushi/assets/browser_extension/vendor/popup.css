@@ -3930,6 +3930,10 @@ hr {
 .entry-header.is-stuck {
     background-color: var(--background-color);
     border-bottom-color: var(--fushi-hair);
+    /* .expression-scroll 为词头下行部留了负外边距 + padding（BUG-6138），吸顶态下
+       （--fushi-headword-size 20px、行内第二行已藏）把纵向裁回 48px 框内，免得高行高
+       字体把不可见的内边距伸到下面抢走词典标题（z-index: 3）上缘的点击（#6278）。 */
+    overflow-y: clip;
 }
 
 /* 应用外查词窗自带关闭按钮，给它让出右上角：让多少由画按钮的一方按卡片缩放算出

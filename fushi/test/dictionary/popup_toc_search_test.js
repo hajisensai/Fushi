@@ -769,11 +769,27 @@ function testPerformanceContracts() {
 
   const written = [];
   for (const node of [container, ...api.blocks().map((b) => b.summaryEl)]) {
-    node.style.setProperty = (name) => { written.push([node, name]); };
+    node.style.setProperty = (name, val) => { written.push([node, name, val]); };
   }
   api.findOpen({ kind: 'all' });
   const sticky = written.filter(([, name]) => name === '--fushi-sticky-top').map(([node]) => node);
   assert.ok(sticky.length > 0 && !sticky.includes(container), 'sticky offset goes on the headers only');
+
+  // 搜索条高度随范围文案 / 计数折行变大时，__fushiFindUpdateBar 必须在写入文案后再同步 --fushi-sticky-top（#6278）。
+  const find = api.findState();
+  Object.defineProperty(find.bar, 'offsetHeight', {
+    configurable: true,
+    get() {
+      const scopeText = find.scopeBtn.querySelector('.fushi-find-scope-text').textContent || '';
+      const countText = find.countEl.textContent || '';
+      return scopeText && countText ? 112 : 52;
+    },
+  });
+  written.length = 0;
+  api.findQuery('place');
+  const syncedVals = written.filter(([, name]) => name === '--fushi-sticky-top').map(([, , val]) => val);
+  assert.ok(syncedVals.length > 0 && syncedVals.every((v) => v === '112px'),
+    'sticky top must reflect post-update wrapped height, got ' + JSON.stringify(syncedVals));
 
   const textParent = h('div', {}, 'place place place place');
   block.bodyEl.appendChild(textParent);

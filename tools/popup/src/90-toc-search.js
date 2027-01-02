@@ -1300,7 +1300,7 @@ function __fushiTocViewport(scroller) {
     let top = 0;
     let bottom = __fushiVisibleViewportHeight();
     if (!__fushiIsDocScroller(scroller) && typeof scroller.getBoundingClientRect === 'function') {
-        const r = scroller.getBoundingClientRect();
+        const r = __fushiClientRect(scroller);
         top = r.top;
         bottom = r.bottom;
     }
@@ -1324,7 +1324,7 @@ function __fushiTocHeadOffset() {
 // 词条头上面粘着的条的总高（layout px）：跳转条那一行（画在网页里时）+ 搜索条（开着时）。
 function __fushiTopBarsHeight() {
     const bar = __fushiFind && __fushiFind.bar;
-    return __fushiNavRowHeight() + (bar && bar.isConnected ? (bar.offsetHeight || 0) : 0);
+    return __fushiNavRowHeight() + (bar && bar.isConnected ? __fushiElementLayoutHeight(bar) : 0);
 }
 
 // 词条头之外粘着的层的总高（layout px）：上面那些条 + 本词典的标题行。
@@ -2533,25 +2533,26 @@ function __fushiFindScopeCount(scope) {
 // 粘顶偏移只写在要粘的标题上。自定义属性会继承：写在词条容器上，开 / 关一次搜索就让
 // 整页节点重算样式（实测约 1 秒）。
 const FUSHI_STICKY_HEADERS = '.entry-header, .glossary-section > .category-body > .glossary-group > .dict-label';
-function __fushiFindSyncStickyTop(find) {
+function __fushiFindSyncStickyTop(find, force) {
     const container = __fushiContainer();
     if (!container || typeof container.querySelectorAll !== 'function') return;
-    const top = find ? (find.bar.offsetHeight || 0) + 'px' : '';
+    const top = find ? (__fushiElementLayoutHeight(find.bar) || 0) + 'px' : '';
     // 高度没变、词典块也没有新到的：不用再走一遍（每跳一处命中都会来）。
-    if (find && find.stickyTop === top && find.stickyBlocks === find.blocks) return;
+    if (find && !force && find.stickyTop === top && find.stickyBlocks === find.blocks) return;
     if (find) { find.stickyTop = top; find.stickyBlocks = find.blocks; }
     for (const head of container.querySelectorAll(FUSHI_STICKY_HEADERS)) {
         if (!head.style) continue;
         if (top) head.style.setProperty('--fushi-sticky-top', top);
         else if (typeof head.style.removeProperty === 'function') head.style.removeProperty('--fushi-sticky-top');
     }
+    if (typeof container.getBoundingClientRect === 'function' && typeof __fushiUpdateStuckHeaders === 'function') {
+        __fushiUpdateStuckHeaders();
+    }
 }
 
 function __fushiFindUpdateBar() {
     const find = __fushiFind;
     if (!find || !find.bar) return;
-    // 标题行的粘顶线让到搜索条下面。
-    __fushiFindSyncStickyTop(find);
     const scoped = __fushiFindScopedHits();
     const pos = scoped.indexOf(find.index);
     find.countEl.textContent = find.query
@@ -2562,6 +2563,8 @@ function __fushiFindUpdateBar() {
     find.nextBtn.disabled = !scoped.length;
     find.scopeBtn.querySelector('.fushi-find-scope-text').textContent = __fushiFindScopeLabel(find.scope);
     for (const b of find.modeBtns) b.setAttribute('aria-pressed', b.dataset.mode === find.mode ? 'true' : 'false');
+    // 标题行的粘顶线让到搜索条下面：必须在写完计数与范围文案之后再量高，窄窗折行后的高度才准（#6278）。
+    __fushiFindSyncStickyTop(find);
 }
 
 function __fushiFindRun(opts) {
@@ -2821,6 +2824,24 @@ function __fushiFindOpen(scope) {
         flowGen: 1,
     });
     __fushiMountTopBar(parts.bar);
+    if (typeof ResizeObserver === 'function') {
+        let barResizeRaf = 0;
+        const barObserver = new ResizeObserver(() => {
+            if (barResizeRaf || !__fushiFind || __fushiFind.bar !== parts.bar) return;
+            const sync = () => {
+                barResizeRaf = 0;
+                if (__fushiFind && __fushiFind.bar === parts.bar) __fushiFindSyncStickyTop(__fushiFind);
+            };
+            if (typeof requestAnimationFrame === 'function') barResizeRaf = requestAnimationFrame(sync);
+            else sync();
+        });
+        barObserver.observe(parts.bar);
+        __fushiFind.barObserverCancel = () => {
+            if (barResizeRaf && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(barResizeRaf);
+            barResizeRaf = 0;
+            try { barObserver.disconnect(); } catch (_) { /* no-op */ }
+        };
+    }
     document.documentElement.classList.add('fushi-find-open');
     window.__fushiPopupModalDepth = (window.__fushiPopupModalDepth || 0) + 1;
     __fushiFindUpdateBar();
@@ -2834,6 +2855,7 @@ function __fushiFindOpen(scope) {
 function __fushiFindClose(opts) {
     const find = __fushiFind;
     if (!find) return;
+    if (typeof find.barObserverCancel === 'function') find.barObserverCancel();
     const anchorHit = opts && opts.keepPosition && find.index >= 0 ? find.hits[find.index] : null;
     const anchorEl = __fushiFindAnchorElement(anchorHit);
     __fushiFindClearPaint();
