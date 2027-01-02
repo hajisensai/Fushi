@@ -13,6 +13,7 @@ import '../../tool/sched/sched_launch.dart'
 import '../../tool/sched/sched_remote.dart';
 import '../../tool/test_flow/dist_plan.dart' show distHostPlatform;
 import '../../tool/test_flow/heavy_budget.dart';
+import 'real_until.dart';
 
 /// The real tool/heavy.dart in child processes against a real [SchedDaemon]
 /// in this one, on a private FUSHI_HEAVY_DIR with a worker config of this
@@ -161,17 +162,18 @@ class HeavyEntryFixture {
   );
 }
 
-/// Polls [cond] until it holds; fails the test after [timeout].
+/// Polls [cond] until it holds. Without [timeout] only the test's own timeout
+/// bounds it.
 Future<void> untilHolds(
   bool Function() cond, {
-  Duration timeout = const Duration(seconds: 10),
-}) async {
-  final Stopwatch sw = Stopwatch()..start();
-  while (!cond()) {
-    if (sw.elapsed > timeout) fail('condition not met within $timeout');
-    await Future<void>.delayed(const Duration(milliseconds: 100));
-  }
-}
+  Duration? timeout,
+  String what = 'condition',
+}) => untilReal(
+  cond,
+  what: what,
+  timeout: timeout,
+  interval: const Duration(milliseconds: 100),
+);
 
 /// The dart of the SDK running these tests (FLUTTER_ROOT), else the one on
 /// PATH.

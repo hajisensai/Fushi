@@ -143,21 +143,14 @@ class _Recorder {
   int count<T extends MusicBackendEvent>() =>
       events_.where((e) => e.event is T).length;
 
-  Future<void> waitFor(
-    bool Function() done, {
-    Duration timeout = const Duration(seconds: 20),
-  }) async {
-    final Stopwatch sw = Stopwatch()..start();
-    while (!done()) {
-      if (sw.elapsed > timeout) {
-        throw TimeoutException(
-          'condition not met; events: '
-          '${events_.where((e) => e.event is! MusicBackendPosition).map((e) => '${e.at ~/ 1000}:${e.event.runtimeType}').toList()}',
-        );
-      }
-      await Future<void>.delayed(const Duration(milliseconds: 10));
-    }
-  }
+  Future<void> waitFor(bool Function() done, {Duration? timeout}) => untilReal(
+    done,
+    what: 'mpv 事件条件成立',
+    timeout: timeout,
+    interval: const Duration(milliseconds: 10),
+    state: () =>
+        '${events_.where((e) => e.event is! MusicBackendPosition).map((e) => '${e.at ~/ 1000}:${e.event.runtimeType}').toList()}',
+  );
 
   Future<void> cancel() => _sub.cancel();
 }
@@ -304,14 +297,12 @@ void main() {
         transition: MusicTransition.crossfade,
       );
       final MpvMusicOutputBackend a = instances.created.first;
-      final Stopwatch sw = Stopwatch()..start();
-      while (a.audibleMediaDuration == null ||
-          a.debugPlayer.state.duration <= Duration.zero) {
-        if (sw.elapsed > const Duration(seconds: 10)) {
-          throw TimeoutException('duration never known');
-        }
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-      }
+      await untilReal(
+        () =>
+            a.audibleMediaDuration != null &&
+            a.debugPlayer.state.duration > Duration.zero,
+        what: '曲目时长已知',
+      );
       await xf.debugArmAt(0);
       timing = xf.debugPlannedTiming!;
       await xf.play();
