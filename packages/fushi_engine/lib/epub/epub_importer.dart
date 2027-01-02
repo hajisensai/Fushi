@@ -43,6 +43,69 @@ typedef RebuiltEpubTree = ({
 typedef BeforeBookInsert =
     Future<void> Function(String bookKey, int importedAtMs);
 
+/// 批导入的一本已暂存 EPUB（[EpubImporter.stageFromPath] 产出）：
+/// 已在锁外完成解压与字数统计并落到独占暂存目录 [tempDir]，尚未落位到书库目录、
+/// 也尚未写入数据库。提交由 [EpubImporter.commitStagedBatch] 统一在单事务内完成；
+/// 若未提交即放弃，调用 [disposeStaging] 清理暂存目录。
+class StagedEpubImport {
+  StagedEpubImport._({
+    required this.tempDir,
+    required this.book,
+    required this.characterCounts,
+    required this.fileName,
+    required this.resolvedTitle,
+    required this.sourceFilePath,
+    required this.policy,
+    this.sourceId,
+  });
+
+  final String tempDir;
+  final EpubBook book;
+  final List<int> characterCounts;
+  final String fileName;
+  final String resolvedTitle;
+  final String sourceFilePath;
+  final DuplicatePolicy policy;
+  final int? sourceId;
+
+  /// 清理尚未提交的暂存目录（已提交并挪走时为空操作）。
+  void disposeStaging() =>
+      EpubImporter._tryDeleteResidue(tempDir, WriteResidueKind.staging);
+}
+
+/// [EpubImporter.commitStagedBatch] 对单条暂存书的落库结局。
+sealed class StagedEpubCommitOutcome {
+  const StagedEpubCommitOutcome(this.item);
+
+  final StagedEpubImport item;
+}
+
+/// 新导入或就地恢复成功。
+class StagedEpubImported extends StagedEpubCommitOutcome {
+  const StagedEpubImported({
+    required StagedEpubImport item,
+    required this.bookKey,
+    required this.storedTitle,
+    required this.importedAtMs,
+    required this.restored,
+  }) : super(item);
+
+  final String bookKey;
+  final String storedTitle;
+  final int importedAtMs;
+  final bool restored;
+}
+
+/// 按 [DuplicatePolicy.skip] 跳过重复书（暂存目录已清理）。
+class StagedEpubSkippedDuplicate extends StagedEpubCommitOutcome {
+  const StagedEpubSkippedDuplicate({
+    required StagedEpubImport item,
+    required this.existingTitle,
+  }) : super(item);
+
+  final String existingTitle;
+}
+
 class EpubImporter {
   EpubImporter._();
 
@@ -188,6 +251,281 @@ class EpubImporter {
     );
     await recordBookImportSource(db, path: filePath, bookKey: landing.bookKey);
     return landing;
+  }
+
+  /// 仅在锁外完成 EPUB 解压与字数统计到独占暂存目录，不写库、不落位最终书目录。
+  ///
+  /// 供来源库首扫分批写库（[commitStagedBatch]）调用：解析失败时当场清理暂存目录
+  /// 并重抛，零残留。
+  static Future<StagedEpubImport> stageFromPath({
+    required FushiDatabase db,
+    required String filePath,
+    required String fileName,
+    String? sourceFilePath,
+    DuplicatePolicy policy = const DuplicatePolicy.suffix(),
+    int? sourceId,
+  }) async {
+    final String tempDir = await createStagingDir(db);
+    final _ParseResult result;
+    try {
+      result = await runIsolateWithRoots(
+        () => _parseFromPathInIsolate(
+          _ParseArgsFromPath(filePath: filePath, extractDir: tempDir),
+        ),
+      );
+    } catch (_) {
+      _tryDeleteResidue(tempDir, WriteResidueKind.staging);
+      rethrow;
+    }
+    final String resolvedTitle =
+        result.book.title == p.basenameWithoutExtension(tempDir)
+        ? p.basenameWithoutExtension(fileName)
+        : result.book.title;
+    return StagedEpubImport._(
+      tempDir: tempDir,
+      book: result.book,
+      characterCounts: result.characterCounts,
+      fileName: fileName,
+      resolvedTitle: resolvedTitle,
+      sourceFilePath: sourceFilePath ?? filePath,
+      policy: policy,
+      sourceId: sourceId,
+    );
+  }
+
+  /// 把一批已暂存的 EPUB（[stageFromPath]）在一次落位锁 + **单个数据库事务**内原子落位
+  /// 并写库（`epub_books` + `activity_events` + `recordBookImportSource` + 调用方的
+  /// [onBeforeTransactionCommit]）。
+  ///
+  /// - 同批内出现重名书时按 [StagedEpubImport.policy] 实时判重（skip / suffix），
+  ///   结果与逐本导入等价；
+  /// - 任一步失败时 SQLite 事务回滚，本批所有已落位但未提交的书目录与剩余暂存目录
+  ///   一并清理，不留半截数据。
+  static Future<List<StagedEpubCommitOutcome>> commitStagedBatch({
+    required FushiDatabase db,
+    required List<StagedEpubImport> batch,
+    Future<void> Function(List<StagedEpubCommitOutcome> outcomes)?
+    onBeforeTransactionCommit,
+  }) async {
+    if (batch.isEmpty) return const <StagedEpubCommitOutcome>[];
+    return EpubStorage.withBookPlacementLock(() async {
+      final List<String> placedDirs = <String>[];
+      final Set<String> unplacedTemps = <String>{
+        for (final StagedEpubImport item in batch) item.tempDir,
+      };
+      final List<({String bookDir, String tempDir, CastSplitRemap? casts})>
+      restoredRollbacks =
+          <({String bookDir, String tempDir, CastSplitRemap? casts})>[];
+      try {
+        final List<StagedEpubCommitOutcome> outcomes =
+            <StagedEpubCommitOutcome>[];
+        await db.transaction(() async {
+          List<String>? cachedLiveDirs;
+          Future<List<String>> liveExtractDirs() async =>
+              cachedLiveDirs ??= List<String>.of(await _liveExtractDirs(db));
+
+          final Map<String, String> batchTakenTitles = <String, String>{};
+          for (final StagedEpubImport staged in batch) {
+            final EpubBookRow? restorable = staged.policy.restoreMissing
+                ? await findRestorableDuplicate(
+                    db: db,
+                    proposedTitle: staged.resolvedTitle,
+                    format: BookFormat.epub.dbValue,
+                  )
+                : null;
+            if (restorable != null &&
+                !batchTakenTitles.containsKey(restorable.bookKey)) {
+              final String bookDir = rootRegistry.localPathOrEmpty(
+                restorable.extractDir,
+              );
+              final TextSplitPlan split = switch (staged.book.textChapterRule) {
+                final TextChapterRule rule => await planTextSplit(
+                  existing: restorable,
+                  newTree: staged.tempDir,
+                  rule: rule,
+                  characterCounts: staged.characterCounts,
+                ),
+                null => const TextSplitUnchanged(),
+              };
+              await deleteEpubImageIndexCache(bookDir);
+              await writeRestoredBookMetadata(
+                db: db,
+                existing: restorable,
+                chapterCount: staged.book.chapters.length,
+                chaptersJson: buildChaptersJson(
+                  staged.book,
+                  staged.characterCounts,
+                ),
+                coverPath: staged.book.coverHref,
+                tocJson: Value(encodeEpubTocJson(staged.book.toc)),
+                textChapterRule: Value(staged.book.textChapterRule?.encode()),
+                newTree: staged.tempDir,
+              );
+              if (split case TextSplitMoved(
+                :final TextSplitRemapper remapper,
+              )) {
+                await applyTextSplit(
+                  db: db,
+                  existing: restorable,
+                  remapper: remapper,
+                );
+              }
+              await EpubStorage.moveDirIntoPlace(
+                srcDir: Directory(staged.tempDir),
+                targetDir: bookDir,
+                liveExtractDirs: const <String>[],
+              );
+              unplacedTemps.remove(staged.tempDir);
+              CastSplitRemap? casts;
+              if (split case TextSplitMoved(
+                :final TextSplitRemapper remapper,
+              )) {
+                casts = await remapCastsAfterTextSplit(
+                  root: await enginePaths.areaDirectory(
+                    EngineStorageArea.ttsCast,
+                  ),
+                  bookKey: restorable.bookKey,
+                  remapper: remapper,
+                );
+              }
+              restoredRollbacks.add((
+                bookDir: bookDir,
+                tempDir: staged.tempDir,
+                casts: casts,
+              ));
+              batchTakenTitles[restorable.bookKey] = restorable.title;
+              await recordBookImportSource(
+                db,
+                path: staged.sourceFilePath,
+                bookKey: restorable.bookKey,
+              );
+              outcomes.add(
+                StagedEpubImported(
+                  item: staged,
+                  bookKey: restorable.bookKey,
+                  storedTitle: restorable.title,
+                  importedAtMs: restorable.importedAt,
+                  restored: true,
+                ),
+              );
+              continue;
+            }
+
+            final List<EpubBookMeta> existingBooks = await db.getEpubBookMetas(
+              sharingTitle: staged.resolvedTitle,
+            );
+            final List<String> existingTitles = <String>[
+              for (final EpubBookMeta b in existingBooks) b.title,
+              ...batchTakenTitles.values,
+            ];
+            final String storedTitle;
+            try {
+              storedTitle = await resolveDuplicateTitle(
+                existingTitles: existingTitles,
+                proposedTitle: staged.resolvedTitle,
+                policy: staged.policy,
+              );
+            } on DuplicateImportCancelledException catch (e) {
+              unplacedTemps.remove(staged.tempDir);
+              _tryDeleteResidue(staged.tempDir, WriteResidueKind.staging);
+              outcomes.add(
+                StagedEpubSkippedDuplicate(
+                  item: staged,
+                  existingTitle: e.title,
+                ),
+              );
+              continue;
+            }
+
+            final String bookKey = sanitizeTtuFilename(storedTitle);
+            final String realDir = await EpubStorage.bookPath(bookKey);
+            final Directory srcDir = Directory(staged.tempDir);
+            String extractDir = staged.tempDir;
+            if (realDir != staged.tempDir && srcDir.existsSync()) {
+              extractDir = await EpubStorage.placeBookDir(
+                srcDir: srcDir,
+                targetDir: realDir,
+                liveExtractDirs: liveExtractDirs,
+              );
+            } else {
+              extractDir = realDir;
+            }
+            unplacedTemps.remove(staged.tempDir);
+            placedDirs.add(extractDir);
+            cachedLiveDirs?.add(extractDir);
+
+            final int importedAtMs = DateTime.now().millisecondsSinceEpoch;
+            await db.insertEpubBook(
+              bookRowFor(
+                book: staged.book,
+                characterCounts: staged.characterCounts,
+                bookKey: bookKey,
+                title: storedTitle,
+                epubPath: staged.fileName,
+                extractDir: extractDir,
+                importedAt: importedAtMs,
+                sourceId: staged.sourceId,
+              ),
+            );
+            try {
+              await db.addActivityEvent(
+                eventType: kActivityAdded,
+                mediaType: kActivityMediaBook,
+                title: storedTitle,
+                mediaKey: bookKey,
+                timestampMs: importedAtMs,
+              );
+            } catch (e) {
+              engineLog.log(
+                'EpubImporter.addActivityEvent',
+                e,
+                StackTrace.current,
+              );
+            }
+            await recordBookImportSource(
+              db,
+              path: staged.sourceFilePath,
+              bookKey: bookKey,
+            );
+            batchTakenTitles[bookKey] = storedTitle;
+            outcomes.add(
+              StagedEpubImported(
+                item: staged,
+                bookKey: bookKey,
+                storedTitle: storedTitle,
+                importedAtMs: importedAtMs,
+                restored: false,
+              ),
+            );
+          }
+
+          await onBeforeTransactionCommit?.call(outcomes);
+        });
+        return outcomes;
+      } catch (_) {
+        for (final ({String bookDir, String tempDir, CastSplitRemap? casts}) rb
+            in restoredRollbacks.reversed) {
+          try {
+            await EpubStorage.moveDirIntoPlace(
+              srcDir: Directory(rb.bookDir),
+              targetDir: rb.tempDir,
+              liveExtractDirs: const <String>[],
+            );
+            _tryDeleteResidue(rb.tempDir, WriteResidueKind.staging);
+          } catch (_) {}
+          try {
+            await rb.casts?.undo();
+          } catch (_) {}
+        }
+        for (final String dir in placedDirs) {
+          _tryDeleteResidue(dir, WriteResidueKind.uncommitted);
+        }
+        for (final String dir in unplacedTemps) {
+          _tryDeleteResidue(dir, WriteResidueKind.staging);
+        }
+        rethrow;
+      }
+    });
   }
 
   /// Shared post-parse persistence: resolve the title conflict, derive the

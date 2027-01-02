@@ -151,6 +151,8 @@ class _BenchConfig {
     required this.mokuroVolumes,
     required this.networkDirRttMs,
     required this.networkFileRttMs,
+    required this.bookBatchSize,
+    required this.mangaBatchSize,
     required this.includeNetwork,
   });
 
@@ -166,6 +168,8 @@ class _BenchConfig {
   final int mokuroVolumes;
   final int networkDirRttMs;
   final int networkFileRttMs;
+  final int bookBatchSize;
+  final int mangaBatchSize;
   final bool includeNetwork;
 
   static _BenchConfig parse(List<String> args) {
@@ -193,6 +197,8 @@ class _BenchConfig {
       mokuroVolumes: readInt('mokuro-volumes', quick ? 4 : 10),
       networkDirRttMs: readInt('network-dir-rtt-ms', quick ? 2 : 8),
       networkFileRttMs: readInt('network-file-rtt-ms', quick ? 1 : 2),
+      bookBatchSize: readInt('book-batch-size', kScanBookCommitBatchSize),
+      mangaBatchSize: readInt('manga-batch-size', kScanMangaCommitBatchSize),
       includeNetwork: !args.contains('--local-only'),
     );
   }
@@ -1333,6 +1339,8 @@ Future<void> _benchmarkSuite({
       host: host,
       transcribeAudiobook: null,
       requestVideoContentFullHash: () {},
+      bookCommitBatchSize: cfg.bookBatchSize,
+      mangaCommitBatchSize: cfg.mangaBatchSize,
     );
     final int sourceId = await db.insertMediaSource(
       MediaSourcesCompanion.insert(
@@ -1409,7 +1417,9 @@ Future<void> main(List<String> args) async {
       'book=${cfg.bookSeries}x${cfg.volumesPerSeries}+${cfg.standaloneBooks}singles, '
       'manga=${cfg.mangaSeries}x${cfg.mangaVolumesPerSeries}x${cfg.pagesPerMangaVolume}pages'
       '+${cfg.mokuroVolumes}mokuro\n'
-      'Simulated network RTT: dir=${cfg.networkDirRttMs}ms, file=${cfg.networkFileRttMs}ms',
+      'Simulated network RTT: dir=${cfg.networkDirRttMs}ms, '
+      'file=${cfg.networkFileRttMs}ms, '
+      'bookBatch=${cfg.bookBatchSize}, mangaBatch=${cfg.mangaBatchSize}',
     );
 
     final double idleGapMs = await _measureIdleTimerGapMs();

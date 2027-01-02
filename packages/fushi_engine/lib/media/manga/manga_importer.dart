@@ -29,6 +29,7 @@ import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/media/source_library/source_dismissals.dart'
     show recordBookImportSource;
 import 'package:fushi_engine/storage/long_path_tree.dart';
+import 'package:fushi_engine/sync/ttu_filename.dart';
 
 /// 页图来源目录归谁——决定页图是**拷**进书目录还是**移**进去。
 enum MangaPageSource {
@@ -155,6 +156,76 @@ bool _isMangaImageFile(String path) =>
 /// - `coverPath` = 第一页页图的相对路径（`images/...`，书架封面复用同一解析）。
 /// - `chapterCount` = 页数；`chaptersJson = '[]'`。
 /// - `mangaReadingMode` = null（导入时留空 = 跟随阅读器按页图长宽比自动判定）。
+/// 批导入的一卷已暂存漫画（[MangaImporter.stageFromImageFolder] /
+/// [MangaImporter.stageFromMokuroPath] 产出）：
+/// 已在锁外完成校验、拷页图与写 `manga.json` 到独占暂存目录 [stagedDir]，尚未落位到
+/// 书库目录、也尚未写入数据库。提交由 [MangaImporter.commitStagedBatch] 统一在单事务内
+/// 完成；若未提交即放弃，调用 [disposeStaging] 清理暂存目录。
+class StagedMangaImport {
+  StagedMangaImport._({
+    required this.stagedDir,
+    required this.pageCount,
+    required this.coverRel,
+    required this.proposedTitle,
+    required this.sourceFilePath,
+    required this.policy,
+    required this.ocrOwner,
+    this.sourceId,
+    this.sourceMetadata,
+  });
+
+  final String stagedDir;
+  final int pageCount;
+  final String coverRel;
+  final String proposedTitle;
+  final String sourceFilePath;
+  final DuplicatePolicy policy;
+  final MangaImportOcrOwner ocrOwner;
+  final int? sourceId;
+  final String? sourceMetadata;
+
+  /// 清理尚未提交的暂存目录（已提交并挪走时为空操作）。
+  void disposeStaging() {
+    try {
+      final Directory d = Directory(stagedDir);
+      if (d.existsSync()) d.deleteSync(recursive: true);
+    } catch (_) {}
+  }
+}
+
+/// [MangaImporter.commitStagedBatch] 对单卷暂存漫画的落库结局。
+sealed class StagedMangaCommitOutcome {
+  const StagedMangaCommitOutcome(this.item);
+
+  final StagedMangaImport item;
+}
+
+/// 新导入或就地恢复成功。
+class StagedMangaImported extends StagedMangaCommitOutcome {
+  const StagedMangaImported({
+    required StagedMangaImport item,
+    required this.bookKey,
+    required this.storedTitle,
+    required this.importedAtMs,
+    required this.restored,
+  }) : super(item);
+
+  final String bookKey;
+  final String storedTitle;
+  final int importedAtMs;
+  final bool restored;
+}
+
+/// 按 [DuplicatePolicy.skip] 跳过重复卷（暂存目录已清理）。
+class StagedMangaSkippedDuplicate extends StagedMangaCommitOutcome {
+  const StagedMangaSkippedDuplicate({
+    required StagedMangaImport item,
+    required this.existingTitle,
+  }) : super(item);
+
+  final String existingTitle;
+}
+
 class MangaImporter {
   MangaImporter._();
 
@@ -215,6 +286,370 @@ class MangaImporter {
         rebuildInto: rebuildInto,
       ),
     );
+  }
+
+  /// 仅在锁外完成页图目录枚举、校验与拷图进独占暂存目录，不落位最终书目录、不写库。
+  /// 供来源库首扫分批写库（[commitStagedBatch]）调用。
+  static Future<StagedMangaImport> stageFromImageFolder({
+    required FushiDatabase db,
+    required String imageDirPath,
+    required String sourceFilePath,
+    String? title,
+    DuplicatePolicy policy = const DuplicatePolicy.suffix(),
+    void Function(int done, int total)? onProgress,
+    int? sourceId,
+    String? sourceMetadata,
+    MangaPageSource pageSource = MangaPageSource.borrowed,
+    MangaImportOcrOwner ocrOwner = MangaImportOcrOwner.subscribers,
+  }) async {
+    final Directory root = Directory(imageDirPath);
+    final String proposedTitle = title?.trim().isNotEmpty == true
+        ? title!.trim()
+        : (p.basename(root.path).isEmpty ? 'manga' : p.basename(root.path));
+    if (root.existsSync()) {
+      await precheckSkippedDuplicate(
+        db: db,
+        proposedTitle: proposedTitle,
+        policy: policy,
+      );
+    }
+    final MokuroPayload payload = await payloadFromImageFolder(root);
+    return _stageArtifacts(
+      db: db,
+      srcDir: root,
+      payload: payload,
+      proposedTitle: proposedTitle,
+      sourceFilePath: sourceFilePath,
+      policy: policy,
+      onProgress: onProgress,
+      sourceId: sourceId,
+      sourceMetadata: sourceMetadata,
+      pageSource: pageSource,
+      ocrOwner: ocrOwner,
+    );
+  }
+
+  /// 仅在锁外完成 `.mokuro` / 旧版 `.html` 解析、校验与拷图进独占暂存目录，
+  /// 不落位最终书目录、不写库。供来源库首扫分批写库（[commitStagedBatch]）调用。
+  static Future<StagedMangaImport> stageFromMokuroPath({
+    required FushiDatabase db,
+    required String mokuroPath,
+    required String sourceFilePath,
+    String? title,
+    DuplicatePolicy policy = const DuplicatePolicy.suffix(),
+    void Function(int done, int total)? onProgress,
+    int? sourceId,
+    MangaPageSource pageSource = MangaPageSource.borrowed,
+  }) async {
+    final File mokuroFile = File(mokuroPath);
+    if (!mokuroFile.existsSync()) {
+      throw MangaImportException('Mokuro file not found: $mokuroPath');
+    }
+    final String jsonStr = isMokuroLegacyHtmlPath(mokuroPath)
+        ? await legacyMokuroJson(mokuroPath)
+        : await mokuroFile.readAsString();
+    final MokuroDocument document = parseMokuroDocument(jsonStr);
+    final MokuroPayload payload = document.payload;
+    if (payload.images.isEmpty) {
+      throw const MangaImportException('Mokuro file has no pages');
+    }
+    final Directory mokuroDir = mokuroFile.parent;
+    final String volumeName = p.basenameWithoutExtension(mokuroPath);
+    final List<String>? pageRoot = resolveMokuroPageRoot(
+      payload: payload,
+      volumeName: volumeName,
+      pageExists: (String rel) =>
+          mokuroPageFile(mokuroDir.path, rel).existsSync(),
+    );
+    if (pageRoot == null) {
+      final String searched = mokuroPageRootCandidates(volumeName: volumeName)
+          .map(
+            (List<String> candidate) =>
+                p.joinAll(<String>[mokuroDir.path, ...candidate]),
+          )
+          .join(', ');
+      throw MangaImportException(
+        'Missing manga page image: ${payload.images.first.url} '
+        '(searched: $searched)',
+      );
+    }
+    final Directory srcDir = pageRoot.isEmpty
+        ? mokuroDir
+        : Directory(p.joinAll(<String>[mokuroDir.path, ...pageRoot]));
+    final String proposedTitle = (title != null && title.trim().isNotEmpty)
+        ? title.trim()
+        : deriveMokuroTitle(document.root, mokuroPath);
+    return _stageArtifacts(
+      db: db,
+      srcDir: srcDir,
+      payload: payload,
+      proposedTitle: proposedTitle,
+      sourceFilePath: sourceFilePath,
+      policy: policy,
+      onProgress: onProgress,
+      sourceId: sourceId,
+      pageSource: pageSource,
+      ocrOwner: MangaImportOcrOwner.subscribers,
+    );
+  }
+
+  static Future<StagedMangaImport> _stageArtifacts({
+    required FushiDatabase db,
+    required Directory srcDir,
+    required MokuroPayload payload,
+    required String proposedTitle,
+    required String sourceFilePath,
+    required DuplicatePolicy policy,
+    void Function(int done, int total)? onProgress,
+    int? sourceId,
+    String? sourceMetadata,
+    required MangaPageSource pageSource,
+    required MangaImportOcrOwner ocrOwner,
+  }) async {
+    final List<String> destRels = planMangaDestRels(
+      srcDir: srcDir,
+      payload: payload,
+    );
+    final String stagedDir = await EpubImporter.createStagingDir(db);
+    try {
+      final ({int pageCount, String coverRel}) artifacts =
+          await copyMangaArtifacts(
+            srcDir: srcDir,
+            payload: payload,
+            destRels: destRels,
+            bookDir: stagedDir,
+            onProgress: onProgress,
+            pageSource: pageSource,
+          );
+      return StagedMangaImport._(
+        stagedDir: stagedDir,
+        pageCount: artifacts.pageCount,
+        coverRel: artifacts.coverRel,
+        proposedTitle: proposedTitle,
+        sourceFilePath: sourceFilePath,
+        policy: policy,
+        ocrOwner: ocrOwner,
+        sourceId: sourceId,
+        sourceMetadata: sourceMetadata,
+      );
+    } catch (_) {
+      try {
+        final Directory d = Directory(stagedDir);
+        if (d.existsSync()) d.deleteSync(recursive: true);
+      } catch (_) {}
+      rethrow;
+    }
+  }
+
+  /// 把一批已暂存的漫画卷在一次落位锁 + **单个数据库事务**内原子落位并写库
+  /// （`epub_books` + `activity_events` + `recordBookImportSource` + 调用方的
+  /// [onBeforeTransactionCommit]）。
+  ///
+  /// 任一步失败时 SQLite 事务自动回滚，本批所有已落位但未提交的书目录与剩余暂存目录
+  /// 一并清理，不留半截数据；事务提交成功后触发 [MangaImportEvents.notifyImported]。
+  static Future<List<StagedMangaCommitOutcome>> commitStagedBatch({
+    required FushiDatabase db,
+    required List<StagedMangaImport> batch,
+    Future<void> Function(List<StagedMangaCommitOutcome> outcomes)?
+    onBeforeTransactionCommit,
+  }) async {
+    if (batch.isEmpty) return const <StagedMangaCommitOutcome>[];
+    final List<StagedMangaCommitOutcome> outcomes =
+        await EpubStorage.withBookPlacementLock(() async {
+          final List<String> placedDirs = <String>[];
+          final Set<String> unplacedTemps = <String>{
+            for (final StagedMangaImport item in batch) item.stagedDir,
+          };
+          final List<({String bookDir, String stagedDir})> restoredRollbacks =
+              <({String bookDir, String stagedDir})>[];
+          try {
+            final List<StagedMangaCommitOutcome> result =
+                <StagedMangaCommitOutcome>[];
+            await db.transaction(() async {
+              List<String>? cachedLiveDirs;
+              Future<List<String>> liveExtractDirs() async {
+                if (cachedLiveDirs != null) return cachedLiveDirs!;
+                final List<EpubBookMeta> rows = await db.getEpubBookMetas();
+                return cachedLiveDirs = <String>[
+                  for (final EpubBookMeta row in rows)
+                    if (rootRegistry.localPathOrEmpty(row.extractDir)
+                        case final String path when path.isNotEmpty)
+                      path,
+                ];
+              }
+
+              final Map<String, String> batchTakenTitles = <String, String>{};
+              for (final StagedMangaImport staged in batch) {
+                final EpubBookRow? restorable = staged.policy.restoreMissing
+                    ? await restore.findRestorableDuplicate(
+                        db: db,
+                        proposedTitle: staged.proposedTitle,
+                        format: BookFormat.manga.dbValue,
+                      )
+                    : null;
+                if (restorable != null &&
+                    !batchTakenTitles.containsKey(restorable.bookKey)) {
+                  final String bookDir = rootRegistry.localPathOrEmpty(
+                    restorable.extractDir,
+                  );
+                  await EpubStorage.moveDirIntoPlace(
+                    srcDir: Directory(staged.stagedDir),
+                    targetDir: bookDir,
+                    liveExtractDirs: const <String>[],
+                  );
+                  unplacedTemps.remove(staged.stagedDir);
+                  restoredRollbacks.add((
+                    bookDir: bookDir,
+                    stagedDir: staged.stagedDir,
+                  ));
+                  await restore.writeRestoredBookMetadata(
+                    db: db,
+                    existing: restorable,
+                    chapterCount: staged.pageCount,
+                    chaptersJson: restorable.chaptersJson,
+                    coverPath: staged.coverRel,
+                  );
+                  await recordBookImportSource(
+                    db,
+                    path: staged.sourceFilePath,
+                    bookKey: restorable.bookKey,
+                  );
+                  batchTakenTitles[restorable.bookKey] = restorable.title;
+                  result.add(
+                    StagedMangaImported(
+                      item: staged,
+                      bookKey: restorable.bookKey,
+                      storedTitle: restorable.title,
+                      importedAtMs: restorable.importedAt,
+                      restored: true,
+                    ),
+                  );
+                  continue;
+                }
+
+                final List<EpubBookMeta> existingBooks = await db
+                    .getEpubBookMetas(sharingTitle: staged.proposedTitle);
+                final List<String> existingTitles = <String>[
+                  for (final EpubBookMeta b in existingBooks) b.title,
+                  ...batchTakenTitles.values,
+                ];
+                final String storedTitle;
+                try {
+                  storedTitle = await resolveDuplicateTitle(
+                    existingTitles: existingTitles,
+                    proposedTitle: staged.proposedTitle,
+                    policy: staged.policy,
+                  );
+                } on DuplicateImportCancelledException catch (e) {
+                  unplacedTemps.remove(staged.stagedDir);
+                  staged.disposeStaging();
+                  result.add(
+                    StagedMangaSkippedDuplicate(
+                      item: staged,
+                      existingTitle: e.title,
+                    ),
+                  );
+                  continue;
+                }
+
+                final String bookKey = sanitizeTtuFilename(storedTitle);
+                final String bookDir = await EpubStorage.placeBookDir(
+                  srcDir: Directory(staged.stagedDir),
+                  targetDir: await MangaStorage.bookPath(bookKey),
+                  liveExtractDirs: liveExtractDirs,
+                );
+                unplacedTemps.remove(staged.stagedDir);
+                placedDirs.add(bookDir);
+                cachedLiveDirs?.add(bookDir);
+
+                final int importedAtMs = DateTime.now().millisecondsSinceEpoch;
+                await db.insertEpubBook(
+                  bookRowFor(
+                    bookKey: bookKey,
+                    title: storedTitle,
+                    coverRel: staged.coverRel,
+                    bookDir: bookDir,
+                    pageCount: staged.pageCount,
+                    importedAt: importedAtMs,
+                    sourceId: staged.sourceId,
+                    sourceMetadata: staged.sourceMetadata,
+                  ),
+                );
+                try {
+                  await db.addActivityEvent(
+                    eventType: kActivityAdded,
+                    mediaType: kActivityMediaBook,
+                    title: storedTitle,
+                    mediaKey: bookKey,
+                    timestampMs: importedAtMs,
+                  );
+                } catch (e) {
+                  engineLog.log(
+                    'MangaImporter.addActivityEvent',
+                    e,
+                    StackTrace.current,
+                  );
+                }
+                await recordBookImportSource(
+                  db,
+                  path: staged.sourceFilePath,
+                  bookKey: bookKey,
+                );
+                batchTakenTitles[bookKey] = storedTitle;
+                result.add(
+                  StagedMangaImported(
+                    item: staged,
+                    bookKey: bookKey,
+                    storedTitle: storedTitle,
+                    importedAtMs: importedAtMs,
+                    restored: false,
+                  ),
+                );
+              }
+
+              await onBeforeTransactionCommit?.call(result);
+            });
+            return result;
+          } catch (_) {
+            for (final ({String bookDir, String stagedDir}) rb
+                in restoredRollbacks.reversed) {
+              try {
+                await EpubStorage.moveDirIntoPlace(
+                  srcDir: Directory(rb.bookDir),
+                  targetDir: rb.stagedDir,
+                  liveExtractDirs: const <String>[],
+                );
+                final Directory d = Directory(rb.stagedDir);
+                if (d.existsSync()) d.deleteSync(recursive: true);
+              } catch (_) {}
+            }
+            for (final String dir in placedDirs) {
+              try {
+                final Directory d = Directory(dir);
+                if (d.existsSync()) d.deleteSync(recursive: true);
+              } catch (_) {}
+            }
+            for (final String dir in unplacedTemps) {
+              try {
+                final Directory d = Directory(dir);
+                if (d.existsSync()) d.deleteSync(recursive: true);
+              } catch (_) {}
+            }
+            rethrow;
+          }
+        });
+
+    for (final StagedMangaCommitOutcome outcome in outcomes) {
+      if (outcome is StagedMangaImported && !outcome.restored) {
+        MangaImportEvents.notifyImported(
+          MangaImportedEvent(
+            bookKey: outcome.bookKey,
+            ocrOwner: outcome.item.ocrOwner,
+          ),
+        );
+      }
+    }
+    return outcomes;
   }
 
   /// [DuplicatePolicy.skip] 的导入前预检（manga-10）：[proposedTitle] 已在书库里、且
