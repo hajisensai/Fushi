@@ -182,19 +182,19 @@ Future<void> _main(List<String> args) async {
   }
   // Only arguments before the first separator belong to this client.
   final int sep = args.indexOf('--');
-  final List<String> own = sep == -1 ? args : args.sublist(0, sep);
-  if (own.contains('--status')) {
+  final List<String> outerOwn = sep == -1 ? args : args.sublist(0, sep);
+  if (outerOwn.contains('--status')) {
     heavyBroadStatus(
       heavyStateDir(),
       now: DateTime.now(),
     ).forEach(stdout.writeln);
     exit(await schedPrintStatus(out: stdout.writeln));
   }
-  if (own.isNotEmpty && own.first.startsWith('--stats')) {
-    return _stats(_intArg(own, '--stats=') ?? 7);
+  if (outerOwn.isNotEmpty && outerOwn.first.startsWith('--stats')) {
+    return _stats(_intArg(outerOwn, '--stats=') ?? 7);
   }
-  if (own.isNotEmpty && own.first.startsWith('--replay')) {
-    return _replay(_intArg(own, '--replay=') ?? 7);
+  if (outerOwn.isNotEmpty && outerOwn.first.startsWith('--replay')) {
+    return _replay(_intArg(outerOwn, '--replay=') ?? 7);
   }
   if (sep < 0 || sep == args.length - 1) {
     stderr.writeln(
@@ -216,16 +216,36 @@ Future<void> _main(List<String> args) async {
   // directory that is none of this repository's.
   // Machine admission alone never grants upload permission. Only the
   // installed agent runner enables review of an unregistered workspace.
-  final bool workspace = own.contains('--workspace');
+  final bool workspace = outerOwn.contains('--workspace');
   final List<String> typed = args.sublist(sep + 1);
+  // A hand-written heavy.dart invocation wrapped again by a hook
+  // (`node heavy_exec.mjs ...`) or by another heavy.dart client: peel off the
+  // redundant scheduler layer(s) so SDK check, booking, caching and offload
+  // all see the real command. Keep `--project-local` / `--workspace` intact
+  // so they never bypass local-only pinning.
+  final HeavyUnwrappedCommand unwrapped = workspace
+      ? HeavyUnwrappedCommand(command: typed)
+      : unwrapHeavyCommand(typed);
+  final bool peel =
+      unwrapped.unwrapped && !unwrapped.projectLocal && !unwrapped.workspace;
+  final List<String> own = peel
+      ? mergeHeavyOwnOptions(outerOwn, unwrapped.ownOptions)
+      : outerOwn;
+  final List<String> peeled = peel ? unwrapped.command : typed;
+  if (peel) {
+    stderr.writeln(
+      'heavy: unwrapped ${unwrapped.wrappers.join(' -> ')}: '
+      '`${peeled.join(' ')}`',
+    );
+  }
   // `dart run test:test x` and the like are `dart test x`: from here on that
   // is the command, for every decision below (test_flow/heavy_dart_test.dart).
   // Another project's runs exactly as typed.
   final List<String> original = workspace
-      ? typed
-      : heavyCanonicalCommand(typed);
-  if (!identical(original, typed)) {
-    stderr.writeln('heavy: `${typed.join(' ')}` is `${original.join(' ')}`');
+      ? peeled
+      : heavyCanonicalCommand(peeled);
+  if (!identical(original, peeled)) {
+    stderr.writeln('heavy: `${peeled.join(' ')}` is `${original.join(' ')}`');
   }
   final HeavyProjectReview? review =
       workspace && own.contains('--review-project')
