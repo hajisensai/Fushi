@@ -146,5 +146,36 @@ void main() {
       await tester.pump();
       expect(web.scripts, hasLength(1));
     });
+
+    testWidgets('鼠标停住后按下修饰键就地查词；同一位置不重复查；clearHover 后不误查', (
+      WidgetTester tester,
+    ) async {
+      final _FakeWebView web = _FakeWebView();
+      final _Host host = _Host(webView: web);
+      final MangaBarrierForwarder f = MangaBarrierForwarder(host: host);
+      await _mountHost(tester, f);
+
+      // 未按修饰键停在 (130, 80) → 换算局部 (30, 30)，记下位置但不立刻查词。
+      f.hover(const PointerHoverEvent(position: Offset(130, 80)));
+      await tester.pump();
+      expect(web.scripts, isEmpty);
+      expect(f.lastHoverLocal, const Offset(30, 30));
+
+      // 按下修饰键触发就地查词一次。
+      expect(f.triggerHostHoverLookup(), isTrue);
+      await tester.pump();
+      expect(web.scripts, hasLength(1));
+      expect(web.scripts.single, contains('__mangaBarrierHoverAt(30.0, 30.0)'));
+
+      // 同一位置重复触发不重复查。
+      expect(f.triggerHostHoverLookup(), isFalse);
+      expect(web.scripts, hasLength(1));
+
+      // 离开 / 翻页清坐标后不误查。
+      f.clearHover();
+      expect(f.lastHoverLocal, isNull);
+      expect(f.triggerHostHoverLookup(), isFalse);
+      expect(web.scripts, hasLength(1));
+    });
   });
 }

@@ -123,6 +123,12 @@ import 'package:fushi/src/media/manga/reader/manga_reader_study_stats.dart';
 import 'package:fushi/src/pages/implementations/statistics_center_page.dart';
 import 'package:fushi/src/focus/page_body_surface.dart';
 import 'package:fushi/src/focus/page_focus_ownership.dart';
+import 'package:fushi/src/focus/webview_key_bridge.dart'
+    show hostOwnsWebViewHoverLookup;
+import 'package:fushi/src/lookup/hover_lookup_modifier.dart'
+    show HoverLookupModifier;
+import 'package:fushi/src/reader/reader_host_hover_lookup.dart'
+    show readerHostHoverPointInside;
 import 'package:fushi/src/shortcuts/gamepad_service.dart'
     show GamepadButtonIntent;
 import 'package:fushi/src/shortcuts/window_fullscreen_hosts.dart'
@@ -1527,6 +1533,10 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   String get navHostHoverLookupKeyFlag =>
       ReaderFushiSource.instance.hoverLookupModifier.jsEventFlag;
 
+  @override
+  String get navHostHoverLookupKeyName =>
+      ReaderFushiSource.instance.hoverLookupModifier.jsKeyName;
+
   // ── 来源回看 / 统计侧栏 / barrier 宿主口 ─────────────────────────────
 
   @override
@@ -1776,6 +1786,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   @override
   void onAllPopupsDismissed() {
     super.onAllPopupsDismissed();
+    if (!hostOwnsWebViewHoverLookup) _barrier.clearHover();
     _settings.setLookupOpen(false);
     _readAloud.lookupClosed(MangaLookupSource.page, resume: true);
     _focusOwnership.reclaim(FocusReclaimCause.popupDismissed);
@@ -1790,6 +1801,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   /// 模型一页几十秒、读者翻得比识别快，不改道的话翻到的页永远还没轮到，体感就是
   /// 「要等整卷识别完才能查词」。
   void _onReaderPageChanged() {
+    _barrier.clearHover();
     final int page = _nav.page.value;
     _ocr.onReaderPageChanged(page);
     _companion.publishNow();
@@ -1875,6 +1887,37 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   @override
   void inputHostTurn({required bool forward}) =>
       unawaited(_nav.step(forward: forward));
+
+  @override
+  HoverLookupModifier get inputHostHoverLookupModifier =>
+      ReaderFushiSource.instance.hoverLookupModifier;
+
+  @override
+  void inputHostTriggerHoverLookup() {
+    if (hostOwnsWebViewHoverLookup ||
+        (isDictionaryShown && _barrier.lastHoverLocal != null)) {
+      _barrier.triggerHostHoverLookup();
+      return;
+    }
+    final InAppWebViewController? controller = _controller;
+    if (controller == null) return;
+    unawaited(
+      controller
+          .evaluateJavascript(
+            source:
+                'window.__mangaTriggerHoverLookup && '
+                'window.__mangaTriggerHoverLookup();',
+          )
+          .catchError((Object e, StackTrace stack) {
+            ErrorLogService.instance.log(
+              'MangaFushiPage.triggerHoverLookup',
+              e,
+              stack,
+            );
+            return null;
+          }),
+    );
+  }
 
   // ── MangaReaderOcrHost ───────────────────────────────────────────────
 
@@ -2899,13 +2942,34 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   @override
   void onDismissBarrierHover(PointerHoverEvent event) => _barrier.hover(event);
 
+  void _handleWebViewHostHover(PointerHoverEvent event) {
+    final Offset local = event.localPosition;
+    final RenderBox? box = _barrier.viewport;
+    if (box != null && !readerHostHoverPointInside(local, box.size)) return;
+    _barrier.noteHostHover(local);
+  }
+
+  void _handleWebViewHostHoverExit(PointerExitEvent event) {
+    if (isDictionaryShown) return;
+    _barrier.clearHover();
+  }
+
   /// 构造原生 WebView（widget 测试宿主的加载早退路径永不触达这里）。
   Widget _buildWebView() {
+    final Widget surface = PageBodySurface(child: _buildWebViewSurface());
     // 重建 key 挂在 WebView **之上**：`manga_webview` 这个 ValueKey 是集成测试
-    // finder 的锚点，不能随代次变化。
+    // finder 的锚点，不能随代次变化。macOS 宿主腿平台（hostOwnsWebViewHoverLookup）
+    // 紧包一层 opaque:false 的 MouseRegion 接管正文悬停，与小说阅读器同构。
     return KeyedSubtree(
       key: _webViewDeathGuard.rebuildKey,
-      child: PageBodySurface(child: _buildWebViewSurface()),
+      child: hostOwnsWebViewHoverLookup
+          ? MouseRegion(
+              opaque: false,
+              onHover: _handleWebViewHostHover,
+              onExit: _handleWebViewHostHoverExit,
+              child: surface,
+            )
+          : surface,
     );
   }
 

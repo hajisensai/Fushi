@@ -152,6 +152,8 @@ void main() {
       c.noteHover(const Offset(50, 50));
       expect(c.lastHoverLocal, const Offset(50, 50));
       expect(c.takeShiftLookupPoint(), const Offset(50, 50));
+      // 同一位置重复按 / 连按不再查。
+      expect(c.takeShiftLookupPoint(), isNull);
       // 锚点已推进：同一处（8px 以内）不再查。
       expect(
         c.shouldHostHoverLookup(

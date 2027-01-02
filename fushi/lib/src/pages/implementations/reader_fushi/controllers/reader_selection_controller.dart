@@ -355,12 +355,18 @@ class ReaderSelectionController {
     _hoverGate.reset();
   }
 
-  /// Shift 按下瞬间在最后指针位置直接查词：返回该位置并同步推进锚点（紧随的微小抖动
-  /// 不会再查一次同一处）；没有记录的位置返回 null。
+  /// 查词修饰键按下瞬间在最后指针位置直接查词：返回该位置并同步推进节流锚（紧随的
+  /// 微小抖动与同一位置重复按 / 连按不再重复查）；没有记录的位置或当前位置已查过返 null。
   Offset? takeShiftLookupPoint() {
     final Offset? local = _lastHoverLocal;
     if (local == null) return null;
-    _hoverGate.markLookedUp(local);
+    if (!_hoverGate.shouldLookup(
+      local,
+      shiftPressed: true,
+      hoverAutoLookup: false,
+    )) {
+      return null;
+    }
     return local;
   }
 

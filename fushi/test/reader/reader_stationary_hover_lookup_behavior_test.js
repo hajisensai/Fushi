@@ -1,0 +1,455 @@
+'use strict';
+// Issue #6274：小说（分页 paginated、连续滚动 continuous、视觉小说 vn 三种阅读模式）
+// 鼠标停住再按查词修饰键（Shift / Ctrl / Alt）就地查词；同一位置重复按 / 连按不重复查；
+// 鼠标离开视口 / 失焦 / 翻页 / 滚动 / VN 切屏后不误查；键盘光标（caret）模式扩选不受影响。
+// Run from any cwd: node <path>/reader_stationary_hover_lookup_behavior_test.js
+const assert = require('node:assert/strict');
+const vm = require('node:vm');
+const { engineFile, engineFiles } = require('../helpers/reader_engine_js.cjs');
+const { installEventBridge } = require('../helpers/webview_event_bridge_fake.js');
+
+const selectionSrc = engineFile('selection');
+const coreAndModesSrc = engineFiles('core', 'mode_paginated', 'mode_continuous');
+const vnSrc = engineFile('mode_vn');
+
+function extractMethod(source, name, occurrence = 0) {
+  const marker = `  ${name}: function(`;
+  let start = -1;
+  for (let i = 0; i <= occurrence; i++) start = source.indexOf(marker, start + 1);
+  assert(start >= 0, `missing production method ${name} #${occurrence}`);
+  const lineEnd = source.indexOf('\n', start);
+  const line = source.slice(start, lineEnd).replace(/,\s*$/, '');
+  if (line.endsWith('}')) return line.slice(`  ${name}: `.length);
+  const end = source.indexOf('\n  }', start);
+  assert(end > start, `missing end of ${name}`);
+  return source.slice(start + `  ${name}: `.length, end + 4);
+}
+
+function createDocAndWindow(opts = {}) {
+  const docListeners = {};
+  const winListeners = {};
+  const frames = [];
+  const calls = { select: [], handler: [] };
+  let resolveAck = null;
+
+  const doc = {
+    activeElement: null,
+    addEventListener(type, fn) {
+      (docListeners[type] ||= []).push(fn);
+    },
+    createElement(tag) {
+      return {
+        nodeType: 1,
+        tagName: String(tag).toUpperCase(),
+        className: '',
+        children: [],
+        appendChild(c) { this.children.push(c); return c; },
+      };
+    },
+  };
+
+  const win = {
+    innerWidth: 800,
+    innerHeight: 600,
+    scrollX: 0,
+    scrollY: 0,
+    __fushiHostHoverLookup: !!opts.hostLeg,
+    __hoverAutoLookup: !!opts.auto,
+    __fushiHoverKey: opts.hoverKey || 'shiftKey',
+    __fushiHoverKeyName: opts.hoverKeyName,
+    __fushiTapGate: { chrome: true, lookup: true, maxLen: 400 },
+    fushiCaret: { active: false },
+    addEventListener(type, fn) {
+      (winListeners[type] ||= []).push(fn);
+    },
+    getSelection: () => null,
+    getComputedStyle: () => ({ writingMode: 'horizontal-tb' }),
+    flutter_inappwebview: {
+      callHandler(name, ...args) {
+        calls.handler.push([name, ...args]);
+        return Promise.resolve(null);
+      },
+    },
+  };
+  installEventBridge(win);
+
+  const sandbox = vm.createContext({
+    window: win,
+    document: doc,
+    Node: { ELEMENT_NODE: 1, TEXT_NODE: 3 },
+    NodeFilter: { SHOW_TEXT: 4, FILTER_ACCEPT: 1, FILTER_REJECT: 2, FILTER_SKIP: 3 },
+    CSS: { highlights: { set() {}, delete() {} } },
+    Highlight: function() {},
+    requestAnimationFrame: (fn) => { frames.push(fn); return frames.length; },
+    console,
+    Date,
+    Math,
+  });
+
+  vm.runInContext(selectionSrc, sandbox, { filename: 'selection.js' }); // NOSONAR
+
+  // Wrap selectText to observe lookups deterministically while keeping real
+  // selection.clearSelection / clearSelectionOnViewportChange intact.
+  const realSelection = win.fushiSelection;
+  realSelection.hideSelectionHandles = () => {};
+  realSelection.clearSelectionRubyHighlights = () => {};
+  realSelection.clearHighlightWrappers = () => {};
+  realSelection.textSelectedSeq = 0;
+  realSelection.lastTextSelectedAck = null;
+  realSelection.selectText = function(x, y, maxLen, fromHover) {
+    calls.select.push([x, y, maxLen, fromHover]);
+    if (opts.noAck) return 'word';
+    this.textSelectedSeq++;
+    this.lastTextSelectedAck = new Promise((r) => { resolveAck = r; });
+    return 'word';
+  };
+
+  win.__fushiInstallHoverLookup();
+
+  function fireDoc(type, ev = {}) {
+    for (const fn of (docListeners[type] || [])) fn(ev);
+  }
+  function fireWin(type, ev = {}) {
+    for (const fn of (winListeners[type] || [])) fn(ev);
+  }
+  function move(x, y, mods = {}) {
+    fireDoc('mousemove', {
+      clientX: x,
+      clientY: y,
+      shiftKey: !!mods.shiftKey,
+      ctrlKey: !!mods.ctrlKey,
+      altKey: !!mods.altKey,
+      metaKey: !!mods.metaKey,
+    });
+  }
+  function keydown(key, extra = {}) {
+    fireDoc('keydown', {
+      key,
+      repeat: !!extra.repeat,
+      isComposing: !!extra.isComposing,
+      shiftKey: extra.shiftKey ?? (key === 'Shift'),
+      ctrlKey: extra.ctrlKey ?? (key === 'Control'),
+      altKey: extra.altKey ?? (key === 'Alt'),
+      metaKey: extra.metaKey ?? (key === 'Meta'),
+      target: extra.target || null,
+    });
+  }
+  function flushFrames() {
+    const list = frames.splice(0);
+    for (const fn of list) fn();
+    return list.length;
+  }
+  async function ack() {
+    if (!resolveAck) return;
+    const r = resolveAck;
+    resolveAck = null;
+    r(null);
+    await Promise.resolve();
+    await Promise.resolve();
+  }
+
+  return { win, doc, sandbox, calls, fireDoc, fireWin, move, keydown, flushFrames, ack };
+}
+
+async function testStationaryLookupAndDedup() {
+  // 1) 鼠标先停在字上（未按 Shift），再按 Shift → 就地查词一次；同位置连按 / repeat / 微抖不重复查。
+  const h = createDocAndWindow();
+  h.move(120, 80, { shiftKey: false });
+  h.flushFrames();
+  assert.deepEqual(h.calls.select, [], 'moving without Shift must not look up');
+
+  h.keydown('Shift');
+  h.flushFrames();
+  assert.deepEqual(h.calls.select, [[120, 80, 400, true]],
+    'pressing Shift over stationary pointer must look up at last pointer position');
+  await h.ack();
+
+  // repeat: true must not re-lookup
+  h.keydown('Shift', { repeat: true });
+  h.flushFrames();
+  assert.equal(h.calls.select.length, 1, 'auto-repeat Shift keydown must not duplicate lookup');
+
+  // releasing & pressing Shift again at exact same position must not duplicate lookup
+  h.keydown('Shift');
+  h.flushFrames();
+  assert.equal(h.calls.select.length, 1, 'pressing Shift again at same position must not duplicate lookup');
+
+  // host fallback trigger at exact same position must also deduplicate
+  assert.equal(typeof h.win.__fushiTriggerHoverLookup, 'function',
+    'must expose __fushiTriggerHoverLookup for Flutter-focused host path');
+  assert.equal(h.win.__fushiTriggerHoverLookup(), false,
+    'host trigger at already-looked-up position must deduplicate');
+  h.flushFrames();
+  assert.equal(h.calls.select.length, 1);
+
+  // tiny jitter (< 8px) with Shift held must not duplicate lookup
+  h.move(122, 81, { shiftKey: true });
+  h.flushFrames();
+  assert.equal(h.calls.select.length, 1, 'jitter < 8px after Shift lookup must not duplicate');
+
+  // moving to a new word without Shift, then pressing Shift -> looks up new position
+  h.move(260, 140, { shiftKey: false });
+  h.keydown('Shift');
+  h.flushFrames();
+  assert.equal(h.calls.select.length, 2);
+  assert.deepEqual(h.calls.select[1], [260, 140, 400, true]);
+  await h.ack();
+}
+
+async function testHostTriggerWhenFlutterFocused() {
+  // 2) 非 macOS 平台焦点在 Flutter（DOM 收不到 keydown）：宿主调 __fushiTriggerHoverLookup 就地查一次。
+  const h = createDocAndWindow();
+  h.move(180, 220, { shiftKey: false });
+  assert.equal(h.win.__fushiTriggerHoverLookup(), true);
+  h.flushFrames();
+  assert.deepEqual(h.calls.select, [[180, 220, 400, true]]);
+  await h.ack();
+
+  // 同一位置再次由宿主触发不重复查
+  assert.equal(h.win.__fushiTriggerHoverLookup(), false);
+  h.flushFrames();
+  assert.equal(h.calls.select.length, 1);
+}
+
+async function testConfigurableModifiersAndCombos() {
+  // 3) 支持 Alt / Ctrl 配置，组合键和输入框不误查。
+  const alt = createDocAndWindow({ hoverKey: 'altKey', hoverKeyName: 'Alt' });
+  alt.move(100, 100);
+  alt.keydown('Shift');
+  alt.flushFrames();
+  assert.equal(alt.calls.select.length, 0, 'Shift must not trigger when modifier is Alt');
+  // Ctrl+Alt combo must not trigger
+  alt.keydown('Alt', { ctrlKey: true, altKey: true });
+  alt.flushFrames();
+  assert.equal(alt.calls.select.length, 0, 'Ctrl+Alt combo must not trigger lookup');
+  alt.keydown('Alt');
+  alt.flushFrames();
+  assert.deepEqual(alt.calls.select, [[100, 100, 400, true]]);
+  await alt.ack();
+
+  const ctrl = createDocAndWindow({ hoverKey: 'ctrlKey' }); // derives Control from ctrlKey
+  ctrl.move(140, 90);
+  ctrl.keydown('Control');
+  ctrl.flushFrames();
+  assert.deepEqual(ctrl.calls.select, [[140, 90, 400, true]]);
+  await ctrl.ack();
+
+  // Editable target must not trigger
+  const ed = createDocAndWindow();
+  ed.move(100, 100);
+  ed.keydown('Shift', { target: { nodeType: 1, tagName: 'INPUT', parentElement: null } });
+  ed.flushFrames();
+  assert.equal(ed.calls.select.length, 0, 'Shift inside INPUT must not trigger lookup');
+}
+
+async function testPointerInvalidationLeaveBlur() {
+  // 4) mouseleave / mouseout(relatedTarget=null) / blur 使坐标失效，不误查。
+  for (const invalidate of [
+    (h) => h.fireDoc('mouseleave', {}),
+    (h) => h.fireDoc('mouseout', { relatedTarget: null }),
+    (h) => h.fireWin('blur', {}),
+  ]) {
+    const h = createDocAndWindow();
+    h.move(100, 100);
+    invalidate(h);
+    h.keydown('Shift');
+    assert.equal(h.win.__fushiTriggerHoverLookup(), false);
+    h.flushFrames();
+    assert.equal(h.calls.select.length, 0, 'must not look up after pointer leaves / window blurs');
+  }
+}
+
+async function testCaretModeSelectionUnaffected() {
+  // 5) 键盘光标模式（caret）激活时，按下 Shift（准备 Shift+方向键扩选）完全不触发查词。
+  const h = createDocAndWindow();
+  h.move(150, 150);
+  h.win.fushiCaret.active = true;
+
+  h.keydown('Shift');
+  assert.equal(h.win.__fushiTriggerHoverLookup(), false);
+  h.flushFrames();
+  assert.equal(h.calls.select.length, 0, 'caret active must block stationary Shift lookup');
+
+  // 退出 caret 模式后，停住再按 Shift 恢复正常。
+  h.win.fushiCaret.active = false;
+  h.keydown('Shift');
+  h.flushFrames();
+  assert.deepEqual(h.calls.select, [[150, 150, 400, true]]);
+  await h.ack();
+}
+
+async function testHostLegYields() {
+  // 6) macOS（hostLeg=true）时 JS 腿不触发。
+  const h = createDocAndWindow({ hostLeg: true });
+  h.move(100, 100);
+  h.keydown('Shift');
+  assert.equal(h.win.__fushiTriggerHoverLookup(), false);
+  h.flushFrames();
+  assert.equal(h.calls.select.length, 0);
+}
+
+async function testPaginatedMode() {
+  // 7) 小说分页模式（paginated）：翻页（真实 _setPagePositionNow → _clearSelectionOnViewportChange）
+  //    使旧鼠标坐标失效；重新移入新页再按 Shift 正常就地查词。
+  const h = createDocAndWindow();
+  let pagePos = 0;
+  const reader = h.win.fushiReader = {
+    getPagePosition: () => pagePos,
+    assignPagePosition: (_ctx, pos) => { pagePos = pos; },
+  };
+  reader._clearSelectionOnViewportChange = vm.runInContext(
+    `(${extractMethod(coreAndModesSrc, '_clearSelectionOnViewportChange')})`,
+    h.sandbox,
+  );
+  reader._setPagePositionNow = vm.runInContext(
+    `(${extractMethod(coreAndModesSrc, '_setPagePositionNow')})`,
+    h.sandbox,
+  );
+
+  // 第 1 页：停住按 Shift 查词
+  h.move(110, 90);
+  h.keydown('Shift');
+  h.flushFrames();
+  assert.deepEqual(h.calls.select, [[110, 90, 400, true]]);
+  await h.ack();
+
+  // 翻到第 2 页：旧坐标必须失效，按 Shift 不得在旧坐标误查
+  reader._setPagePositionNow({ physicalMaxScroll: 2400 }, 800);
+  h.keydown('Shift');
+  assert.equal(h.win.__fushiTriggerHoverLookup(), false);
+  h.flushFrames();
+  assert.equal(h.calls.select.length, 1, 'paginated page turn must invalidate remembered pointer');
+
+  // 新页移动鼠标后停住再按 Shift：恢复查词
+  h.move(110, 90);
+  h.keydown('Shift');
+  h.flushFrames();
+  assert.equal(h.calls.select.length, 2);
+  await h.ack();
+}
+
+async function testContinuousMode() {
+  // 8) 小说连续滚动模式（continuous）：scroll / _onContinuousViewportScroll 使旧坐标失效；
+  //    重新移动鼠标停住再按 Shift 正常查词。
+  const h = createDocAndWindow();
+  let scrollPos = 0;
+  const reader = h.win.fushiReader = {
+    __selectionViewportScroll: 0,
+    _reanchorPending: false,
+    _geometryHoldValid: () => false,
+    _readContinuousScroll: () => scrollPos,
+    _noteEinkScroll() {},
+  };
+  reader._clearSelectionOnViewportChange = vm.runInContext(
+    `(${extractMethod(coreAndModesSrc, '_clearSelectionOnViewportChange')})`,
+    h.sandbox,
+  );
+  reader._onContinuousViewportScroll = vm.runInContext(
+    `(${extractMethod(coreAndModesSrc, '_onContinuousViewportScroll')})`,
+    h.sandbox,
+  );
+
+  h.move(200, 120);
+  h.keydown('Shift');
+  h.flushFrames();
+  assert.deepEqual(h.calls.select, [[200, 120, 400, true]]);
+  await h.ack();
+
+  // 原生滚轮/拖动滚动
+  scrollPos = 350;
+  reader._onContinuousViewportScroll();
+  h.keydown('Shift');
+  assert.equal(h.win.__fushiTriggerHoverLookup(), false);
+  h.flushFrames();
+  assert.equal(h.calls.select.length, 1, 'continuous scroll must invalidate remembered pointer');
+
+  // DOM scroll 事件本身也应使旧坐标失效（包括歌词容器等）
+  h.move(220, 140);
+  h.fireDoc('scroll', {});
+  h.keydown('Shift');
+  h.flushFrames();
+  assert.equal(h.calls.select.length, 1, 'DOM scroll event must invalidate remembered pointer');
+
+  // 重新移动鼠标后再按 Shift 正常查词
+  h.move(220, 140);
+  h.keydown('Shift');
+  h.flushFrames();
+  assert.equal(h.calls.select.length, 2);
+  await h.ack();
+}
+
+async function testVisualNovelMode() {
+  // 9) 小说视觉小说模式（vn）：切屏（真实 renderScreen）使旧坐标失效；
+  //    新屏移动鼠标停住再按 Shift 正常查词；caret 模式激活时不触发。
+  const h = createDocAndWindow();
+  const screenEl = {
+    scrollTop: 0,
+    scrollLeft: 0,
+    children: [],
+    replaceChildren() { this.children = []; },
+    appendChild(c) { this.children.push(c); return c; },
+  };
+  const vnReader = h.win.fushiReader = {
+    screens: [
+      { render: () => ({ nodeType: 1, text: 'screen0' }) },
+      { render: () => ({ nodeType: 1, text: 'screen1' }) },
+    ],
+    currentScreenIndex: 0,
+    screen: screenEl,
+    revealSpeed: 0,
+    revealComplete: true,
+    clearRevealTimer() {},
+    clearRevealRange() {},
+    clearCurrentSentenceAudioScreenTargets() {},
+    confirmScreenFits: () => true,
+    prewrapScreenSentenceAudioCues() {},
+    _updateScreenScrollable() {},
+    centerScreenInk() {},
+    setupReaderImages() {},
+    buildNodeOffsets() {},
+    applyCurrentScreenHighlights() {},
+    refreshSentenceAudioCuePresentation() {},
+    reportTextLeadsScreenCues() {},
+  };
+  vnReader.renderScreen = vm.runInContext(
+    `(${extractMethod(vnSrc, 'renderScreen')})`,
+    h.sandbox,
+  );
+
+  // 第 0 屏停住按 Shift 查词
+  h.move(160, 260);
+  h.keydown('Shift');
+  h.flushFrames();
+  assert.deepEqual(h.calls.select, [[160, 260, 400, true]]);
+  await h.ack();
+
+  // 切到第 1 屏：旧坐标必须失效
+  vnReader.renderScreen(1, true);
+  h.keydown('Shift');
+  assert.equal(h.win.__fushiTriggerHoverLookup(), false);
+  h.flushFrames();
+  assert.equal(h.calls.select.length, 1, 'VN screen switch must invalidate remembered pointer');
+
+  // 新屏移动鼠标停住按 Shift：正常查词
+  h.move(160, 260);
+  h.keydown('Shift');
+  h.flushFrames();
+  assert.equal(h.calls.select.length, 2);
+  await h.ack();
+}
+
+(async () => {
+  await testStationaryLookupAndDedup();
+  await testHostTriggerWhenFlutterFocused();
+  await testConfigurableModifiersAndCombos();
+  await testPointerInvalidationLeaveBlur();
+  await testCaretModeSelectionUnaffected();
+  await testHostLegYields();
+  await testPaginatedMode();
+  await testContinuousMode();
+  await testVisualNovelMode();
+  console.log('OK 9 reader stationary hover scenarios (paginated/continuous/vn)');
+})().catch((err) => {
+  console.error(err && err.stack || err);
+  process.exit(1);
+});

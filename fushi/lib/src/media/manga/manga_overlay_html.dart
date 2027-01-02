@@ -933,6 +933,10 @@ String mangaWindowDocument(
   String? readingModeLabel,
   // 悬停查词按住的键在 MouseEvent 上的字段名（HoverLookupModifier.jsEventFlag）。
   String hoverKey = 'shiftKey',
+  // 悬停查词按住的键的 KeyboardEvent.key（HoverLookupModifier.jsKeyName）。未传时由 hoverKey 推导。
+  String? hoverKeyName,
+  // BUG-2508 / Issue #6274：true = 宿主（Flutter）接管悬停查词（macOS），JS 悬停腿让路。
+  bool hostHoverLookup = false,
   bool enableMouseTextSelection = false,
   // 折叠屏书本姿态：双页之间留出的铰链缝（逻辑像素，见 fushiHingeGutterPx）。0 = 无缝。
   double spreadGutterPx = 0,
@@ -1314,7 +1318,7 @@ String mangaWindowDocument(
       '<script>$inlineSelectionJs</script>'
       '<script>'
       'window.__mangaDocumentGeneration=$documentGeneration;'
-      '${_mangaGestureJs(isWebtoon: isWebtoon, rtl: rtl, currentSpread: currentSpread, restoreFraction: restoreFraction, zoomPercent: zoomPercent, restZoomPercent: restZoomPercent ?? zoomPercent, zoomMinPercent: zoomMinPercent, zoomMaxPercent: zoomMaxPercent, zoomSensitivity: zoomSensitivity, pageAnimation: pageAnimation, pageAnimationSpeed: pageAnimationSpeed, followDrag: followDrag, swipeSensitivity: swipeSensitivity, tapZonePaging: tapZonePaging, tapZoneLayout: tapZoneLayout, disableZoomOut: disableZoomOut, animateDoubleTap: animateDoubleTap, invertHorizontal: invertHorizontal, invertVertical: invertVertical, invertBoth: invertBoth, doubleTapAnimationMs: doubleTapAnimationMs, splitWidePages: splitWidePages, rotateWidePages: rotateWidePages, autoZoomWidePages: autoZoomWidePages, panWidePages: panWidePages, zoomStartPosition: zoomStartPosition, preferences: preferences, hoverKey: hoverKey, cropBorders: cropBorders, scaleType: scaleType, longStripSidePadding: longStripSidePadding, isVerticalPaged: isVerticalPaged, enableMouseTextSelection: enableMouseTextSelection, fitImagesToDisplay: fitImagesToDisplay, spreadGutterPx: spreadGutterPx, bookRtl: spreadDirection == 'rtl', bubbleZoomOpenMs: bubbleZoomOpenMs, bubbleZoomCloseMs: bubbleZoomCloseMs, textStripLayout: textStripLayout, bubbleFocusLabel: bubbleFocusLabel, bubbleFocusResume: bubbleFocusResume, textStripEmptyLabel: textStripEmptyLabel, bubbleZoomCloseLabel: bubbleZoomCloseLabel)}'
+      '${_mangaGestureJs(isWebtoon: isWebtoon, rtl: rtl, currentSpread: currentSpread, restoreFraction: restoreFraction, zoomPercent: zoomPercent, restZoomPercent: restZoomPercent ?? zoomPercent, zoomMinPercent: zoomMinPercent, zoomMaxPercent: zoomMaxPercent, zoomSensitivity: zoomSensitivity, pageAnimation: pageAnimation, pageAnimationSpeed: pageAnimationSpeed, followDrag: followDrag, swipeSensitivity: swipeSensitivity, tapZonePaging: tapZonePaging, tapZoneLayout: tapZoneLayout, disableZoomOut: disableZoomOut, animateDoubleTap: animateDoubleTap, invertHorizontal: invertHorizontal, invertVertical: invertVertical, invertBoth: invertBoth, doubleTapAnimationMs: doubleTapAnimationMs, splitWidePages: splitWidePages, rotateWidePages: rotateWidePages, autoZoomWidePages: autoZoomWidePages, panWidePages: panWidePages, zoomStartPosition: zoomStartPosition, preferences: preferences, hoverKey: hoverKey, hoverKeyName: hoverKeyName ?? _mangaHoverKeyNameFor(hoverKey), hostHoverLookup: hostHoverLookup, cropBorders: cropBorders, scaleType: scaleType, longStripSidePadding: longStripSidePadding, isVerticalPaged: isVerticalPaged, enableMouseTextSelection: enableMouseTextSelection, fitImagesToDisplay: fitImagesToDisplay, spreadGutterPx: spreadGutterPx, bookRtl: spreadDirection == 'rtl', bubbleZoomOpenMs: bubbleZoomOpenMs, bubbleZoomCloseMs: bubbleZoomCloseMs, textStripLayout: textStripLayout, bubbleFocusLabel: bubbleFocusLabel, bubbleFocusResume: bubbleFocusResume, textStripEmptyLabel: textStripEmptyLabel, bubbleZoomCloseLabel: bubbleZoomCloseLabel)}'
       '$mangaDocumentReadySignalJs'
       '</script>'
       '</body></html>';
@@ -1398,8 +1402,17 @@ String _rootTransitionCss(
   }
 }
 
+String _mangaHoverKeyNameFor(String hoverKey) => switch (hoverKey) {
+  'ctrlKey' => 'Control',
+  'altKey' => 'Alt',
+  'metaKey' => 'Meta',
+  _ => 'Shift',
+};
+
 String _mangaGestureJs({
   String hoverKey = 'shiftKey',
+  String? hoverKeyName,
+  bool hostHoverLookup = false,
   required bool isWebtoon,
   required bool rtl,
   required int currentSpread,
@@ -2246,6 +2259,7 @@ String _mangaGestureJs({
   }
   document.addEventListener('pointerdown',_cancelDoubleTapZoom,{passive:true});
   window.__mangaSetZoom = function(percent){
+    if (typeof _invalidateHoverPointer === 'function') _invalidateHoverPointer();
     // 以视口顶部为锚：scrollY 是视觉坐标（随 ZOOM 线性伸缩），换算过之后
     // 「设置里改缩放」不再把 webtoon 跳到别的页。
     var anchorLayout = IS_WEBTOON ? window.scrollY / ZOOM : 0;
@@ -2261,6 +2275,7 @@ String _mangaGestureJs({
     if (!_currentPageSplits()) return false;
     var next = PAGE_HALF + (forward ? 1 : -1);
     if (next < 0 || next > 1) return false;
+    if (typeof _invalidateHoverPointer === 'function') _invalidateHoverPointer();
     PAGE_HALF = next;
     _applyPageHalf();
     return true;
@@ -2561,6 +2576,7 @@ String _mangaGestureJs({
   };
   function _applyTranslate(target){
     TURN_SERIAL++;
+    if (typeof _invalidateHoverPointer === 'function') _invalidateHoverPointer();
     if (typeof _bzViewportChanged === 'function') _bzViewportChanged();
     // 翻到含失败页的跨页 = 读者要看它：重取一次。
     _retryFailedPagesWhere(function(page){
@@ -2668,6 +2684,7 @@ String _mangaGestureJs({
   window.__mangaScrollToSpread = function(target, fraction){
     var page = document.querySelector('.manga-page[data-spread="'+target+'"]');
     if (!page) return;
+    if (typeof _invalidateHoverPointer === 'function') _invalidateHoverPointer();
     var from = CURRENT;
     // 纵向分页的换页同样复位缩放；条漫是一整条连续长图，缩放属于整条，不复位。
     // 必须在下面按 ZOOM 换算滚动目标之前。
@@ -3311,6 +3328,7 @@ String _mangaGestureJs({
   // spread 模式在 ZOOM<=1 时整页已放得下，_panBy 自然 no-op（静默无效，不回落成翻页，
   // 免得和翻页键语义打架）；webtoon 的上下平移恒等于滚动文档，任何倍率都有效。
   window.__mangaPanBy = function(fx, fy){
+    if (typeof _invalidateHoverPointer === 'function') _invalidateHoverPointer();
     _panBy(-window.innerWidth * fx, -window.innerHeight * fy);
   };
   // 松手速度（px/s，向下拖为正）：最近约 100ms 窗口内的平均速度。手指停住
@@ -3520,23 +3538,101 @@ String _mangaGestureJs({
   };
   window.__mangaBarrierHoverAt = function(x, y){
     try {
+      if (typeof HOVER_HOST !== 'undefined' && !HOVER_HOST && x >= 0 && y >= 0) {
+        hoverPointerX = x; hoverPointerY = y;
+        shiftHoverX = x; shiftHoverY = y;
+      }
       // Dart 只在显式查词意图（按住查词修饰键 / 开了悬停自动查词）下转发 barrier 悬停，
       // 显式查词优先于悬停放大（_bzHoverTrigger），这里不用再判放大。
       return _selectOcrChar(x, y, true);
     } catch (e) { return false; }
   };
-  // Desktop Shift-hover lookup: mirror the EPUB reader's hover path. Throttle by
-  // pointer distance so a stationary cursor does not repeat the same lookup.
+  // Desktop Shift-hover lookup: mirror the EPUB reader's hover path. Remember
+  // the last pointer position so pressing the lookup modifier over a stationary
+  // cursor looks up immediately (Issue #6274), deduplicate repeated presses at
+  // the same position, and invalidate on leave / blur / scroll / page turn.
   var shiftHoverX = -1, shiftHoverY = -1;
+  var hoverPointerX = -1, hoverPointerY = -1;
+  var HOVER_HOST = $hostHoverLookup;
+  var HOVER_LOOKUP_ON_HOVER = ${preferences.lookupOnHover};
+  var HOVER_KEY_DEFAULT = '$hoverKey';
+  var HOVER_KEY_NAME_DEFAULT = '${hoverKeyName ?? _mangaHoverKeyNameFor(hoverKey)}';
+  window.__fushiHoverKey = window.__fushiHoverKey || HOVER_KEY_DEFAULT;
+  window.__fushiHoverKeyName = window.__fushiHoverKeyName || HOVER_KEY_NAME_DEFAULT;
+  function _mangaHoverKeyFlag(){ return window.__fushiHoverKey || HOVER_KEY_DEFAULT; }
+  function _mangaHoverKeyName(){
+    if (window.__fushiHoverKeyName) return window.__fushiHoverKeyName;
+    var flag = _mangaHoverKeyFlag();
+    if (flag === 'ctrlKey') return 'Control';
+    if (flag === 'altKey') return 'Alt';
+    if (flag === 'metaKey') return 'Meta';
+    return 'Shift';
+  }
+  function _mangaIsEditableNode(node){
+    for (var n = node && node.nodeType === 1 ? node : node && node.parentElement;
+         n && n.nodeType === 1; n = n.parentElement) {
+      var tag = n.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || n.isContentEditable) return true;
+    }
+    return false;
+  }
+  function _mangaIsPureHoverModifierKeydown(e){
+    if (!e || e.repeat || e.isComposing) return false;
+    var flag = _mangaHoverKeyFlag();
+    if (e.key !== _mangaHoverKeyName()) return false;
+    if (flag !== 'shiftKey' && e.shiftKey) return false;
+    if (flag !== 'ctrlKey' && e.ctrlKey) return false;
+    if (flag !== 'altKey' && e.altKey) return false;
+    if (flag !== 'metaKey' && e.metaKey) return false;
+    return true;
+  }
+  function _invalidateHoverPointer(){
+    hoverPointerX = -1; hoverPointerY = -1;
+    shiftHoverX = -1; shiftHoverY = -1;
+  }
+  function _mangaTriggerHoverLookup(){
+    if (HOVER_HOST) return false;
+    if (hoverPointerX < 0 || hoverPointerY < 0) return false;
+    var dx = hoverPointerX - shiftHoverX, dy = hoverPointerY - shiftHoverY;
+    if (shiftHoverX >= 0 && dx * dx + dy * dy < 16) return false;
+    shiftHoverX = hoverPointerX; shiftHoverY = hoverPointerY;
+    return _selectOcrChar(hoverPointerX, hoverPointerY, true);
+  }
   document.addEventListener('mousemove', function(e){
-    if (!e.$hoverKey && !${preferences.lookupOnHover}) { shiftHoverX = -1; shiftHoverY = -1; return; }
+    if (HOVER_HOST) return;
+    if (e.clientX >= 0 && e.clientY >= 0) {
+      hoverPointerX = e.clientX; hoverPointerY = e.clientY;
+    } else {
+      _invalidateHoverPointer();
+      return;
+    }
+    var keyFlag = _mangaHoverKeyFlag();
+    var keyHeld = !!e[keyFlag];
+    if (!keyHeld && !HOVER_LOOKUP_ON_HOVER) { shiftHoverX = -1; shiftHoverY = -1; return; }
     if (typeof _bzBlocksHoverLookup === 'function' &&
-        _bzBlocksHoverLookup(e.clientX, e.clientY, !!e.ctrlKey, !!e.$hoverKey)) { shiftHoverX = -1; shiftHoverY = -1; return; }
+        _bzBlocksHoverLookup(e.clientX, e.clientY, !!e.ctrlKey, keyHeld)) { shiftHoverX = -1; shiftHoverY = -1; return; }
     var dx = e.clientX - shiftHoverX, dy = e.clientY - shiftHoverY;
     if (shiftHoverX >= 0 && dx * dx + dy * dy < 16) return;
     shiftHoverX = e.clientX; shiftHoverY = e.clientY;
     _selectOcrChar(e.clientX, e.clientY, true);
   }, {passive:true});
+  window.__mangaTriggerHoverLookup = _mangaTriggerHoverLookup;
+  window.__mangaInvalidateHoverPointer = _invalidateHoverPointer;
+  document.addEventListener('keydown', function(e){
+    if (HOVER_HOST) return;
+    if (!_mangaIsPureHoverModifierKeydown(e)) return;
+    if (_mangaIsEditableNode(e.target) || _mangaIsEditableNode(document.activeElement)) return;
+    _mangaTriggerHoverLookup();
+  }, true);
+  document.addEventListener('mouseleave', _invalidateHoverPointer);
+  document.addEventListener('mouseout', function(e){
+    if (!e || (!e.relatedTarget && !e.toElement)) _invalidateHoverPointer();
+  });
+  if (typeof window.addEventListener === 'function') {
+    window.addEventListener('blur', _invalidateHoverPointer);
+    window.addEventListener('scroll', _invalidateHoverPointer, {passive: true});
+  }
+  window.__mangaHoverLookupReady = true;
   // 点击热区翻页。此前漫画**没有任何点击翻页手段**：_onTap 命中不到 OCR 就只报
   // onTapEmpty（Dart 侧只回收焦点），触屏用户只能靠 swipe。
   //

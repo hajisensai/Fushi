@@ -915,6 +915,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
       // 改同一个 JS 全局，无需整章重注入。
       hoverAutoLookup: ReaderFushiSource.instance.hoverAutoLookup,
       hoverKey: ReaderFushiSource.instance.hoverLookupModifier.jsEventFlag,
+      hoverKeyName: ReaderFushiSource.instance.hoverLookupModifier.jsKeyName,
       // BUG-2508：macOS 由宿主腿接管悬停查词，关掉文档内 mousemove 腿（判据见
       // [hostOwnsWebViewHoverLookup]，只有 macOS；其余平台 JS 腿不动）。
       hostHoverLookup: hostOwnsWebViewHoverLookup,
@@ -1839,6 +1840,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
       // （[ScrollReported]），恢复期/歌词/未就绪/settle 窗一律不采（JS 侧已抑制
       // _reanchorPending 重锚瞬态）。
       case ReaderScrolled():
+        _selection.clearHover();
         _handleReaderScroll();
         return null;
 
