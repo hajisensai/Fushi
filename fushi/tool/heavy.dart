@@ -132,6 +132,7 @@ import 'sched/sched_stats.dart';
 import 'sched/sched_work.dart'
     show SchedAnalyzeWork, SchedGuestWork, SchedTestWork, SchedWork;
 import 'test_flow/bounded_log.dart';
+import 'test_flow/checkouts_now.dart';
 import 'test_flow/analyze_two_step.dart' show twoStepAnalyzeCommand;
 import 'test_flow/dist_plan.dart' show DistAnalyze, kDistAppPackage;
 import 'test_flow/heavy_analyze_label.dart';
@@ -189,6 +190,7 @@ Future<void> _main(List<String> args) async {
       heavyStateDir(),
       now: DateTime.now(),
     ).forEach(stdout.writeln);
+    checkoutsNow(Directory.current.path).forEach(stdout.writeln);
     exit(await schedPrintStatus(out: stdout.writeln));
   }
   if (outerOwn.isNotEmpty && outerOwn.first.startsWith('--stats')) {

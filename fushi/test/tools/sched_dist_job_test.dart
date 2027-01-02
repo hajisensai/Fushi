@@ -1767,6 +1767,92 @@ void main() {
       },
     );
 
+    test('each red is asked about again as soon as its own re-run is back, not '
+        'when everyone\'s is (BUG-7126)', () async {
+      makeRepo();
+      int? held;
+      int of(FakeHandle h, int id) => h.mores
+          .expand(
+            (({List<SchedUnit> units, Map<int, String> avoid}) m) => m.units,
+          )
+          .where((SchedUnit u) => u.path == h.pathOf(id))
+          .length;
+      final FakeClient client = FakeClient((FakeHandle h) {
+        int n = 0;
+        h.onMore = (List<SchedUnit> units, Map<int, String> avoid) {
+          for (final SchedUnit u in units) {
+            if (u.path == 'test/a_test.dart' && held == null) {
+              held = u.id; // a slow machine has this one
+              continue;
+            }
+            h.remoteBatch('again${n++}', kSchedLocalNode, <int>[u.id]);
+            if (u.path == 'test/b_test.dart' && of(h, u.id) == 3) {
+              h.remoteBatch('slow', kSchedLocalNode, <int>[held!]);
+            }
+          }
+        };
+        h.remoteBatch(
+          'r1',
+          'twin',
+          h.unitIds,
+          red: <String>{'test/a_test.dart', 'test/b_test.dart'},
+        );
+      });
+      expect(
+        await runTest(
+          client,
+          spec(),
+          platforms: <String, DistPlatform>{'twin': distHostPlatform()},
+        ),
+        1,
+      );
+      expect(
+        File('$repo/run/summary.md').readAsStringSync(),
+        allOf(contains('test/a_test.dart'), contains('test/b_test.dart')),
+      );
+      expect(printed.join('\n'), contains("every red is its machine's own"));
+    });
+
+    test('says once next to none of its suites waits for a machine, whatever '
+        'is still running (BUG-7126)', () async {
+      makeRepo();
+      final File said = File('$repo/run/$kHandedOutFile');
+      final List<bool> there = <bool>[];
+      final FakeClient client = FakeClient((FakeHandle h) {
+        Future<void> play() async {
+          final List<int> ids = h.unitIds;
+          h.emit(
+            SchedRemoteStarted(
+              task: 'r1',
+              node: 'self-mac',
+              slot: 0,
+              units: ids.take(2).toList(),
+            ),
+          );
+          await Future<void>.delayed(Duration.zero);
+          there.add(said.existsSync());
+          h.emit(
+            SchedRemoteStarted(
+              task: 'r2',
+              node: 'self-mac',
+              slot: 1,
+              units: ids.skip(2).toList(),
+            ),
+          );
+          await Future<void>.delayed(Duration.zero);
+          there.add(said.existsSync());
+          h.emit(const SchedRemoteLost(task: 'r1', node: 'self-mac', why: 'x'));
+          h.emit(const SchedRemoteLost(task: 'r2', node: 'self-mac', why: 'x'));
+          h.remoteBatch('r3', 'self-mac', ids);
+          h.emit(const SchedJobDone());
+        }
+
+        unawaited(play());
+      });
+      expect(await runTest(client, spec()), 0);
+      expect(there, <bool>[false, true]);
+    });
+
     // BUG-6868. `twin` is another machine of this platform, `other` one of
     // another; what a node says of the suite is scripted run by run.
     group('whose red is it', () {

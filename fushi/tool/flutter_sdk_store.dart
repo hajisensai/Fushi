@@ -73,6 +73,7 @@ import 'dart:typed_data';
 
 import 'patched_pub.dart' show deleteTree;
 import 'test_flow/flutter_sdk_paths.dart';
+import 'test_flow/said_lock.dart';
 import 'test_flow/self_program.dart' show selfDart;
 import 'test_flow/sha256_hex.dart';
 
@@ -1739,7 +1740,13 @@ Future<T> _withLock<T>(
   f.parent.createSync(recursive: true);
   final RandomAccessFile lock = f.openSync(mode: FileMode.append);
   try {
-    lock.lockSync(FileLock.blockingExclusive);
+    lockSaying(
+      lock,
+      path: f.path,
+      what: 'the Flutter SDK store\'s $name being built',
+      log: env.log,
+      environment: env.environment,
+    );
     return await body();
   } finally {
     lock.closeSync();
@@ -1756,11 +1763,17 @@ Future<T> _withStoreShared<T>(
   Future<T> Function() body,
 ) async {
   Directory(env.store).createSync(recursive: true);
-  final RandomAccessFile lock = File(
-    '${env.store}/$_gcLockName',
-  ).openSync(mode: FileMode.append);
+  final String lockPath = '${env.store}/$_gcLockName';
+  final RandomAccessFile lock = File(lockPath).openSync(mode: FileMode.append);
   try {
-    lock.lockSync(FileLock.blockingShared);
+    lockSaying(
+      lock,
+      path: lockPath,
+      what: 'the Flutter SDK store being cleaned up',
+      shared: true,
+      log: env.log,
+      environment: env.environment,
+    );
     return await body();
   } finally {
     lock.closeSync();

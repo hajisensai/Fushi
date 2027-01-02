@@ -14,9 +14,15 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$ROOT_DIR"
 
+# Each step, when it began and what it waits for, on record (tool/setup_steps.sh).
+# shellcheck source=setup_steps.sh
+. tool/setup_steps.sh
+setup_begin "$ROOT_DIR" tool/bootstrap.sh
+
 # Prebuilt third-party binaries (libmpv / ANGLE / libplacebo / FFmpegKit / LunaHook / jogamp ...)
 # are not in git: tool/vendored_binaries.json pins them, this restores + verifies them
 # (cached under ~/.cache/fushi/vendored-binaries; honours HTTPS_PROXY).
+setup_step "vendored binaries" "network; the lock of a download another checkout is at"
 echo "==> vendored binaries"
 if command -v python3 >/dev/null 2>&1 && python3 -c '' >/dev/null 2>&1; then
   python3 tool/vendored_binaries.py fetch
@@ -29,6 +35,7 @@ fi
 # it also builds this checkout's Flutter SDK entry (fushi/tool/flutter_sdk_store.dart:
 # the installed SDK + ci/patches/flutter-sdk, content-addressed in a machine-wide
 # store). Neither the pub cache nor the installed SDK is written.
+setup_step "patched packages and Flutter SDK entry" "the SDK store lock (another checkout builds the same entry); network the first time"
 echo "==> Patched packages + Flutter SDK entry"
 bash ci/apply-patches.sh
 
@@ -38,20 +45,24 @@ bash ci/apply-patches.sh
 fushi_use_sdk_entry "$ROOT_DIR"
 echo "Flutter SDK entry: $FLUTTER_ROOT"
 
+setup_step "pub get (root workspace)" "pub.dev"
 echo "==> flutter pub get (fushi/)"
-(cd fushi && flutter pub get)
+(cd fushi && fushi_flutter_tool pub get)
 
 # Packages outside the workspace resolution (the analyzer plugin): list and
 # reasons in the script.
+setup_step "pub get (packages of their own)" "pub.dev"
 bash tool/pub_get_standalone.sh
 
 # fushi/lib/i18n/strings.g.dart is not tracked: generate it from the i18n json
 # (stamped, a no-op when nothing changed).
+setup_step "generate i18n" "the lock of this checkout; this machine's CPU when the content store has none"
 echo "==> Generating i18n (fushi/tool/gen_i18n.dart)"
-# The SDK pub get just used (the entry, first on PATH now), not some other dart.
-"$(dirname "$(command -v flutter)")/dart" fushi/tool/gen_i18n.dart
+# The SDK pub get just used (the entry), not some other dart.
+"$(bash tool/pub_get_standalone.sh --print-dart)" fushi/tool/gen_i18n.dart
 # A later branch switch / merge deletes or outdates it again: post-checkout /
 # post-merge hooks regenerate it (marked block, existing hook lines kept).
+setup_step "git hooks"
 echo "==> git hooks (tool/git_hooks/install.sh)"
 sh tool/git_hooks/install.sh
 
@@ -70,9 +81,11 @@ fi
 if [ -n "${FUSHI_BOOTSTRAP_SKIP_NATIVE_COMPUTE:-}" ]; then
   echo "WARNING: skipped the native libraries (required); run bash tool/native_libs.sh before flutter build/test" >&2
 elif [ "${FUSHI_RELEASE_NATIVE:-}" = 1 ]; then
+  setup_step "native libraries" "another checkout building the same sources; else this machine's CPU (cargo)"
   echo "==> native libraries (release)"
   bash tool/native_libs.sh --release
 else
+  setup_step "native libraries" "another checkout building the same sources; else this machine's CPU (cargo)"
   echo "==> native libraries (tool/native_libs.sh)"
   bash tool/native_libs.sh
 fi

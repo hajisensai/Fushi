@@ -501,10 +501,11 @@ kUnscopedListings = <String, UnscopedListing>{
     reason: _toolRuntime,
   ),
   'fushi/tool/test_flow/local_gate_lock.dart': (
-    sites: 1,
+    sites: 2,
     reason:
         'reapDeadGateRuns 列门的锁目录（<git common dir>/fushi-local-gate/locks，'
-        '运行时给），找持有者已死的账本；被测时用 local_gate_lock_test 建的临时目录',
+        '运行时给），找持有者已死的账本；gatesNow 列同一个目录，'
+        '读在跑的门各自在做什么；被测时用 local_gate_lock_test 建的临时目录',
   ),
   'fushi/tool/worktree_seed/hook_downloads.dart': (
     sites: 1,

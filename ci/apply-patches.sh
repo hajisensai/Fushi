@@ -13,13 +13,27 @@ PATCHES_DIR="$SCRIPT_DIR/patches"
 ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 # Same SDK as the pub get that follows: FLUTTER_ROOT (bootstrap.ps1 / CI's
-# flutter-action set it) first, then the dart next to flutter on PATH.
+# flutter-action set it) first, then the dart next to flutter on PATH. The Dart
+# binary of that SDK, not its launcher: that one waits for the SDK's lock, which
+# every checkout on the machine shares, without a word and without end
+# (tool/pub_get_standalone.sh, BUG-7125). Only an SDK that has none yet starts
+# by its launcher, which fetches it.
 if [[ -n "${FLUTTER_ROOT:-}" && -x "${FLUTTER_ROOT//\\//}/bin/dart" ]]; then
-  dart="${FLUTTER_ROOT//\\//}/bin/dart"
+  sdk="${FLUTTER_ROOT//\\//}"
 elif command -v flutter >/dev/null 2>&1; then
-  dart="$(dirname "$(command -v flutter)")/dart"
+  sdk="$(dirname "$(dirname "$(command -v flutter)")")"
 else
+  sdk=
+fi
+# shellcheck source=../tool/git_hooks/git_env.sh
+. "$ROOT_DIR/tool/git_hooks/git_env.sh"
+if [[ -z "$sdk" ]]; then
   dart=dart
+elif dart="$(fushi_bundled_dart "$sdk")"; then
+  # As the launcher does for what it starts.
+  export FLUTTER_ROOT="${FLUTTER_ROOT:-$sdk}"
+else
+  dart="$sdk/bin/dart"
 fi
 echo "==> patched pub packages (fushi/tool/patched_pub.dart sync)"
 "$dart" "$ROOT_DIR/fushi/tool/patched_pub.dart" sync "--repo=$ROOT_DIR"

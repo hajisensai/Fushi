@@ -30,6 +30,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'setup_steps.dart' show setupTook;
+
 /// local_gate's exit code when another run of the same head holds the lock
 /// (EX_TEMPFAIL: try again once it is done). Distinct from every verdict /
 /// setup / usage / permission code of the gate.
@@ -115,6 +117,63 @@ class GateLockHolder {
       '${worktrees.isEmpty ? '' : ', worktrees ${worktrees.join(', ')}'}';
 }
 
+/// Something a run is or was at.
+class GateActivity {
+  GateActivity(this.what, this.start);
+
+  final String what;
+  final DateTime start;
+  DateTime? end;
+}
+
+const String _kNowSuffix = '.now';
+
+String _clock(DateTime t) =>
+    '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}:${t.second.toString().padLeft(2, '0')}';
+
+/// What every live run with a lock in [dir] is at: a line for the run and one
+/// for each thing it is at, with how long.
+///
+/// [held]: whether a live run holds the lock of a head; on POSIX a process
+/// cannot tell of its own.
+List<String> gatesNow(
+  Directory dir, {
+  DateTime? now,
+  bool Function(Directory dir, String sha) held = gateRunLockHeld,
+}) {
+  if (!dir.existsSync()) return const <String>[];
+  final DateTime at = now ?? DateTime.now();
+  String since(Object? iso) {
+    final DateTime? t = DateTime.tryParse('$iso');
+    return t == null ? '?' : setupTook(at.difference(t));
+  }
+
+  final List<String> lines = <String>[];
+  for (final File f in dir.listSync().whereType<File>()) {
+    final String name = f.uri.pathSegments.last;
+    if (!name.endsWith(_kNowSuffix)) continue;
+    final String sha = name.substring(0, name.length - _kNowSuffix.length);
+    if (!held(dir, sha)) continue;
+    final Object? j;
+    try {
+      j = jsonDecode(f.readAsStringSync());
+    } on Object {
+      continue; // being written
+    }
+    if (j is! Map<String, Object?>) continue;
+    lines.add(
+      'local gate of ${sha.substring(0, sha.length < 12 ? sha.length : 12)} '
+      '(pid ${j['pid']}), ${since(j['startedAt'])} so far',
+    );
+    for (final Object? a in j['now'] as List<Object?>? ?? const <Object?>[]) {
+      if (a is Map<String, Object?>) {
+        lines.add('  ${a['what']}: ${since(a['since'])}');
+      }
+    }
+  }
+  return lines;
+}
+
 /// The outcome of [acquireGateRunLock].
 sealed class GateLockAttempt {
   const GateLockAttempt();
@@ -152,6 +211,56 @@ class GateRunLock {
   /// releasing (killed, crashed): its worktrees are to be removed
   /// ([removeOwnedWorktree]) before this run sets up its own.
   final GateLockHolder? died;
+
+  final List<GateActivity> _activities = <GateActivity>[];
+
+  /// The run is at [what] from now on, beside whatever else it is at: on
+  /// record for `heavy.dart --status` ([gatesNow]) and for [timeTable].
+  void begin(String what) {
+    _activities.add(GateActivity(what, DateTime.now()));
+    _writeNow();
+  }
+
+  void end(String what) {
+    for (final GateActivity a in _activities.reversed) {
+      if (a.what != what || a.end != null) continue;
+      a.end = DateTime.now();
+      break;
+    }
+    _writeNow();
+  }
+
+  /// When each thing of the run began and how long it took, in order.
+  List<String> timeTable() => <String>[
+    for (final GateActivity a in _activities)
+      '${_clock(a.start)}  ${setupTook((a.end ?? DateTime.now()).difference(a.start)).padLeft(8)}  ${a.what}',
+  ];
+
+  // Apart from the ledger, whose rename a reader would be in the way of.
+  File get _nowFile => File(
+    _ledger.path.replaceFirst('.json', _kNowSuffix, _ledger.path.length - 5),
+  );
+
+  void _writeNow() {
+    try {
+      _nowFile.writeAsStringSync(
+        jsonEncode(<String, Object?>{
+          'pid': pid,
+          'startedAt': startedAt.toUtc().toIso8601String(),
+          'now': <Object?>[
+            for (final GateActivity a in _activities)
+              if (a.end == null)
+                <String, Object?>{
+                  'what': a.what,
+                  'since': a.start.toUtc().toIso8601String(),
+                },
+          ],
+        }),
+      );
+    } on FileSystemException {
+      // Only what it is at is missing from the status.
+    }
+  }
 
   final List<String> _owned = <String>[];
   bool _released = false;
@@ -193,6 +302,11 @@ class GateRunLock {
   void release() {
     if (_released) return;
     _released = true;
+    try {
+      _nowFile.deleteSync();
+    } on FileSystemException {
+      // None was written, or someone reads it: no run holds the lock any more.
+    }
     if (_owned.isEmpty) {
       if (_ledger.existsSync()) _ledger.deleteSync();
     } else {

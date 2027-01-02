@@ -184,6 +184,7 @@ import 'test_flow/heavy_exit_codes.dart' show kHeavyHopelessExit;
 import 'test_flow/heavy_job.dart' show heavyStateDir;
 import 'test_flow/heavy_offload.dart' show heavyOffloadConfig;
 import 'test_flow/hosted_queue.dart';
+import 'test_flow/setup_steps.dart';
 import 'test_flow/suite_timings.dart' show kSuiteTimingsPath, readHostedSkips;
 import 'test_flow/unit_status.dart';
 import 'test_flow/git_changed_paths.dart';
@@ -1238,9 +1239,11 @@ List<String> changedPackages(
 
 // ---- units of the full suite ----------------------------------------------
 
-/// How many units the local gate runs at once: the next unit starts while the
-/// previous one's last suites finish on one node, instead of the other nodes
-/// idling through that tail.
+/// How many units the local gate hands out at once: a unit stops counting once
+/// next to none of its suites waits for a machine any more
+/// ([LocalUnitQueue.feeding]), so that its tail -- the last suites, the re-runs
+/// of its reds, the merge-base comparison -- does not leave the machines without
+/// work.
 const int kLocalGateUnitConcurrency = 2;
 
 /// The regular expression main.yml's plan matches changed files against to
@@ -1646,9 +1649,62 @@ class LocalUnitQueue {
   bool get hasWork => _remaining.isNotEmpty;
   int _out = 0;
 
-  /// Units overlap, so that the tail of one does not hold the next up.
+  Future<void> Function()? _worker;
+  Completer<void>? _idle;
+  (Object, StackTrace)? _failed;
+  int _workers = 0;
+
+  /// [width] workers, each of which claims unit after unit, and one more for
+  /// each unit that is [feeding] no longer; done once all of them are.
   Future<void> runWorkers(Future<void> Function() worker) async {
-    await Future.wait(<Future<void>>[for (int w = 0; w < width; w++) worker()]);
+    _worker = worker;
+    final Completer<void> idle = _idle = Completer<void>();
+    for (int w = 0; w < width; w++) {
+      _startWorker();
+    }
+    await idle.future;
+    if (_failed case (final Object e, final StackTrace st)?) {
+      Error.throwWithStackTrace(e, st);
+    }
+  }
+
+  void _startWorker() {
+    _workers++;
+    unawaited(
+      _worker!()
+          .then<void>(
+            (_) {},
+            onError: (Object e, StackTrace st) => _failed ??= (e, st),
+          )
+          .whenComplete(() {
+            if (--_workers == 0) _idle!.complete();
+          }),
+    );
+  }
+
+  /// Runs [unit], a claimed one, and lets another worker start as soon as
+  /// [handedOut] is there: what is left of the unit then is its tail. True: the
+  /// worker of [unit] is to stop after it, the other one took its place.
+  Future<({T result, bool replaced})> feeding<T>(
+    File handedOut,
+    Future<T> Function() unit, {
+    Duration every = const Duration(seconds: 2),
+  }) async {
+    // A run of this head before left one.
+    if (handedOut.existsSync()) handedOut.deleteSync();
+    bool replaced = false;
+    final Timer look = Timer.periodic(every, (Timer t) {
+      if (!handedOut.existsSync()) return;
+      t.cancel();
+      if (!hasWork) return;
+      replaced = true;
+      _startWorker();
+    });
+    try {
+      return (result: await unit(), replaced: replaced);
+    } finally {
+      look.cancel();
+    }
   }
 
   /// [claim], and for a helper: while another of its units still runs, waits
@@ -2163,6 +2219,7 @@ Future<_Ran> _setUpWorktree({
   required GateRunLock lock,
   bool assistOnly = false,
   bool bootstrap = true,
+  String what = 'setup',
 }) async {
   // A path that is there already is not this run's to remove (its run id
   // makes it new unless --workdir named an existing one).
@@ -2174,6 +2231,50 @@ Future<_Ran> _setUpWorktree({
     return const _Ran(73, 'worktree path already exists');
   }
   lock.own(workdir);
+  // What it is at goes to the output and onto the record while it runs: the
+  // scripts' own output is in [log] only (BUG-7125).
+  lock.begin(what);
+  final SetupWatch watch = SetupWatch(
+    workdir,
+    (String line) => stdout.writeln('  [$what] $line'),
+  );
+  final Timer look = Timer.periodic(
+    const Duration(seconds: 2),
+    (_) => watch.look(),
+  );
+  try {
+    return await _setUp(
+      root: root,
+      workdir: workdir,
+      commit: commit,
+      log: log,
+      assistOnly: assistOnly,
+      bootstrap: bootstrap,
+    );
+  } finally {
+    look.cancel();
+    watch.look();
+    lock.end(what);
+    final SetupRun? run = readSetupRun(workdir);
+    if (run != null) {
+      final String table = run
+          .table(DateTime.now())
+          .map((String l) => '  [$what] $l\n')
+          .join();
+      stdout.write('  [$what] what each step took:\n$table');
+      log.writeAsStringSync(table, mode: FileMode.append);
+    }
+  }
+}
+
+Future<_Ran> _setUp({
+  required String root,
+  required String workdir,
+  required String commit,
+  required File log,
+  required bool assistOnly,
+  required bool bootstrap,
+}) async {
   _Ran setup = await _run(
     'git',
     <String>['worktree', 'add', '--detach', workdir, commit],
@@ -2763,6 +2864,7 @@ Future<int> _gate(LocalGateOptions o) async {
             commit: mergeBase,
             log: log,
             lock: lock,
+            what: 'setup of the merge base',
           );
           if (r.exitCode != 0) {
             stderr.writeln(
@@ -2934,6 +3036,9 @@ Future<int> _gate(LocalGateOptions o) async {
             final File list = File('${logs.path}/$runTag-again.txt')
               ..writeAsStringSync('${again.join('\n')}\n');
             _fresh(outAgain);
+            final String againWhat =
+                '$runTag: ${again.length} suite(s) again without a cloud machine';
+            lock.begin(againWhat);
             final _Ran r2 = await _runDistTest(
               o,
               dart,
@@ -2946,6 +3051,7 @@ Future<int> _gate(LocalGateOptions o) async {
               cwd: app,
               log: log,
             );
+            lock.end(againWhat);
             final GateDistRun second = readGateDistRun(
               Directory(outAgain),
               filtered: package == null,
@@ -2993,6 +3099,9 @@ Future<int> _gate(LocalGateOptions o) async {
               suites: suites,
             );
           }
+          final String compareWhat =
+              '$runTag: ${head.red.length} red suite(s) at the merge base';
+          lock.begin(compareWhat);
           final List<GateRed> reds = await compareTests(
             item: item,
             head: head,
@@ -3000,6 +3109,7 @@ Future<int> _gate(LocalGateOptions o) async {
             log: log,
             tag: tag,
           );
+          lock.end(compareWhat);
           // A red suite is pre-existing only when every failing test of it is.
           for (final GateSuiteRun s in head.red) {
             final String subject = package == null
@@ -3032,10 +3142,13 @@ Future<int> _gate(LocalGateOptions o) async {
           final File log = File('${logs.path}/$name.log');
           if (log.existsSync()) log.deleteSync();
           GateVerdict v;
+          lock.begin(name);
           try {
             v = await body(log);
           } on Object catch (e) {
             v = GateVerdict.fail('local_gate error: $e');
+          } finally {
+            lock.end(name);
           }
           if (keys.containsKey(name)) v = v.copyWith(key: keys[name]);
           await settle(name, v, t);
@@ -3206,6 +3319,7 @@ Future<int> _gate(LocalGateOptions o) async {
             }
             if (units != null) {
               return _runUnits(
+                lock: lock,
                 watchGreen: watchGreen,
                 assistPlan: assistPlan,
                 assistTable: assistTable,
@@ -3494,6 +3608,8 @@ Future<int> _gate(LocalGateOptions o) async {
               : '  [gate] could not post after ${statuses.attempts} tries',
         );
       }
+      stdout.writeln('  where the time went (start, how long, what):');
+      lock.timeTable().forEach((String l) => stdout.writeln('  $l'));
       stdout.writeln(
         'LOCAL GATE: ${green ? 'PASSED' : 'FAILED'} - $sha in '
         '${_elapsed(wall.elapsed)}; '
@@ -4218,6 +4334,7 @@ Future<GateVerdict> _runUnits({
   required String dart,
   required Directory logs,
   required File log,
+  required GateRunLock lock,
   required Future<GateVerdict> Function(
     String tag,
     List<String> files,
@@ -4401,7 +4518,8 @@ Future<GateVerdict> _runUnits({
   final File timings = File(tablePath ?? '$app/$kSuiteTimingsPath');
   bool superseded = false;
   Future<void> worker() async {
-    while (queue.hasWork) {
+    bool replaced = false;
+    while (!replaced && queue.hasWork) {
       if (head != null && await head.moved()) {
         superseded = true;
         return;
@@ -4419,26 +4537,45 @@ Future<GateVerdict> _runUnits({
             runUnit(tag, shards[i], File('${logs.path}/$tag.log'), timings);
         final marker = watchGreen ? kGreenUnitFile : kHostedStartedFile;
         final signal = File('${logs.path}/dist-$tag/$marker');
-        final GateVerdict v = o.assistHosted && assistPlan != null
-            ? await whileAssisting(
-                signal: signal,
-                started: () => hostedTestsStarted(
-                  repo: o.repo,
-                  sha: sha,
-                  plan: assistPlan,
-                  index: i,
-                  total: total,
-                ),
-                run: run,
-              )
-            : watchGreen
-            ? await whileAssisting(
-                signal: signal,
-                head: head,
-                started: () => queue.confirmed(i),
-                run: run,
-              )
-            : await run();
+        final String label =
+            '${unitContext(i, total)} (${shards[i].length} suites)';
+        Future<GateVerdict> judged() async {
+          return o.assistHosted && assistPlan != null
+              ? await whileAssisting(
+                  signal: signal,
+                  started: () => hostedTestsStarted(
+                    repo: o.repo,
+                    sha: sha,
+                    plan: assistPlan,
+                    index: i,
+                    total: total,
+                  ),
+                  run: run,
+                )
+              : watchGreen
+              ? await whileAssisting(
+                  signal: signal,
+                  head: head,
+                  started: () => queue.confirmed(i),
+                  run: run,
+                )
+              : await run();
+        }
+
+        final ({GateVerdict result, bool replaced}) ran;
+        lock.begin(label);
+        try {
+          ran = o.assistHosted
+              ? (result: await judged(), replaced: false)
+              : await queue.feeding(
+                  File('${logs.path}/dist-$tag/$kHandedOutFile'),
+                  judged,
+                );
+        } finally {
+          lock.end(label);
+        }
+        replaced = ran.replaced;
+        final GateVerdict v = ran.result;
         if (watchGreen && head?.superseded == true) {
           superseded = true;
           return;

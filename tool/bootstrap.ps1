@@ -214,6 +214,7 @@ $pathNote
 . (Join-Path $PSScriptRoot 'git_bash.ps1')
 # flutter / pub get 失败时按真实原因给提示（版本缓存 / 启动锁 / 网络）。
 . (Join-Path $PSScriptRoot 'flutter_failure_hint.ps1')
+. (Join-Path $PSScriptRoot 'setup_steps.ps1')
 
 # --- 代理解析 --------------------------------------------------------------
 function Get-ProxyFromEnv {
@@ -337,6 +338,10 @@ function Get-ProxyHelpText {
 "@
 }
 
+# 每一步何时开始、在等什么都记下来（tool/setup_steps.ps1）；从 setup_worktree.ps1 进来的并进它那份。
+$setupMine = Start-SetupRecord -Root $root -What 'tool/bootstrap.ps1'
+trap { if ($setupMine) { Stop-SetupRecord -Mine $true -ExitCode 1 }; break }
+Write-SetupStep '找 Flutter SDK 与代理'
 $flutter = Resolve-FlutterExe -RepoRoot $root
 Write-Host "flutter: $flutter" -ForegroundColor DarkGray
 
@@ -354,6 +359,7 @@ if ($proxy) {
 # 同一时刻 pub get 自带重试仍然 45s 跑通）。拿它拦下能跑的环境是纯粹的倒退，
 # 所以这里只把话说在前面，真判死刑交给 pub get 自己。
 if (-not $env:FUSHI_BOOTSTRAP_SKIP_NETCHECK) {
+    Write-SetupStep '预检 pub.dev' '网络（最多 10 秒）'
     if (-not (Test-PubDevReachable -ProxyUrl $proxy)) {
         if ($proxy) {
             Write-Warning "预检没连通 pub.dev（经代理 $proxy，来源: $($resolved.Source)，10s 超时）。可能只是抖动，继续往下跑；接下来若 pub get 报网络错误，先确认该代理进程还活着、端口没变。"
@@ -370,6 +376,7 @@ if (-not $env:FUSHI_BOOTSTRAP_SKIP_NETCHECK) {
 # tool/vendored_binaries.json 钉 path / sha256 / URL，tool/vendored_binaries.py 按原路径取回并逐个校验，
 # 已对上的只算一遍 sha256；下载件缓存在 %LOCALAPPDATA%\fushi\vendored-binaries，所有 worktree 共用。
 # 放在代理解析之后：python 的 urllib 认 HTTPS_PROXY / HTTP_PROXY。
+Write-SetupStep '取预编译二进制' '网络；同一份正由别的 worktree 下载时等它的锁'
 & (Join-Path $PSScriptRoot 'vendored_binaries.ps1')
 
 # 打过补丁的第三方包（单一真值 ci/apply-patches.sh → fushi/tool/patched_pub.dart）必须在
@@ -378,6 +385,7 @@ if (-not $env:FUSHI_BOOTSTRAP_SKIP_NETCHECK) {
 # 建好本 checkout 的 Flutter SDK 条目（fushi/tool/flutter_sdk_store.dart）、修复旧分支留在
 # pub cache 里的补丁残留。用 Git Bash 跑（见 Resolve-GitBash；绝不用 WSL bash）。
 $gitBash = Resolve-GitBash
+Write-SetupStep '补丁包与 Flutter SDK 条目' '条目仓的锁（别的 worktree 在建同一份）；第一次建要联网'
 Write-Host "Patched packages + Flutter SDK patches... (bash: $gitBash)" -ForegroundColor Cyan
 # apply-patches.sh 选 dart、找建 SDK 条目的来源 SDK 时优先认 FLUTTER_ROOT、否则取 PATH 上的
 # flutter —— 钉成上面选中的那份，否则条目从 PATH 上的旧版本建（版本不符会直接报错）。
@@ -418,7 +426,11 @@ Write-Host "Flutter SDK entry: $flutterSdkRoot" -ForegroundColor DarkGray
 # packages/fushi_core 自己解析却拿到 3.5.2，包测试验证的依赖版本和生产跑的不是
 # 同一个。改用 workspace 后各包的 pubspec.lock 由 pub 自动删除，再逐个 pub get
 # 既是浪费也会重新制造 stray files。
+Write-SetupStep 'pub get（根 workspace）' 'pub.dev'
 Write-Host "pub get: workspace root" -ForegroundColor Cyan
+$flutterTool = @(Get-FushiFlutterTool -SdkRoot $env:FLUTTER_ROOT)
+$flutterProgram = $flutterTool[0]
+$flutterArgs = @($flutterTool | Select-Object -Skip 1) + @('pub', 'get')
 Push-Location $root
 # 输出照常打到控制台，同时收下来：失败时按输出与 SDK 状态判原因。PS 5.1 里原生命令的
 # stderr 经 2>&1 会包成 ErrorRecord，$ErrorActionPreference=Stop 下会直接中断，这里临时放开。
@@ -426,7 +438,7 @@ $pubLines = New-Object System.Collections.Generic.List[string]
 $previousEap = $ErrorActionPreference
 $ErrorActionPreference = 'Continue'
 try {
-    & $flutter pub get 2>&1 | ForEach-Object { $text = "$_"; $pubLines.Add($text); Write-Host $text }
+    & $flutterProgram @flutterArgs 2>&1 | ForEach-Object { $text = "$_"; $pubLines.Add($text); Write-Host $text }
     $pubExit = $LASTEXITCODE
 }
 finally {
@@ -446,6 +458,7 @@ Write-Host "`nWorkspace resolved (single lockfile at repo root)." -ForegroundCol
 
 # 不参加 workspace 统一求解的包（analyzer 插件 packages/fushi_lints：它的门与包测试要
 # 自己的 package_config）各自解析，清单与原因在 tool/pub_get_standalone.sh。
+Write-SetupStep 'pub get（各自求解的包）' 'pub.dev'
 Write-Host "Resolving standalone packages... (bash: $gitBash)" -ForegroundColor Cyan
 Push-Location $root
 try {
@@ -462,7 +475,8 @@ if ($standaloneExit -ne 0) {
 
 # fushi/lib/i18n/strings.g.dart 不入库：由 i18n json 生成（slang + dart format，带戳记，
 # 输入没变秒退）。用 pub get 那份 SDK 的 dart。
-$dartExe = Join-Path (Split-Path -Parent $flutter) $(if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) { 'dart.bat' } else { 'dart' })
+$dartExe = Get-FushiSdkDart -SdkRoot $flutterSdkRoot
+Write-SetupStep '生成 i18n' '本检出的生成锁；没命中内容仓时是本机 CPU'
 Write-Host "Generating i18n (fushi/tool/gen_i18n.dart)..." -ForegroundColor Cyan
 Push-Location $root
 try {
@@ -482,8 +496,10 @@ if ($SkipNativeCompute -or $env:FUSHI_BOOTSTRAP_SKIP_NATIVE_COMPUTE) {
     Write-Warning "已跳过 Rust 原生库（硬依赖）：flutter build / test 之前必须跑 tool/native_libs.ps1（或 native/<crate>/ 下对应平台的 build_* 脚本）。"
 }
 else {
+    Write-SetupStep 'Rust 原生库' '同一份源码正由别的 worktree 编时等它；否则本机 CPU（cargo）'
     & (Join-Path $PSScriptRoot 'native_libs.ps1') -GitBash $gitBash
 }
+Stop-SetupRecord -Mine $setupMine
 
 Write-Host "`nBootstrap complete. Build with, e.g.:" -ForegroundColor Green
 Write-Host "  cd fushi; & '$flutter' build windows --release"

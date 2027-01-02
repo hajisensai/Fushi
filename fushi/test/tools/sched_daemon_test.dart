@@ -3160,9 +3160,12 @@ void main() {
       'what a node\'s batches take besides their tests is measured, the '
       'cloud machines\' together, and kept over a restart (BUG-6447)',
       () async {
-        _FakeCloud cloud(String name) =>
-            _FakeCloud(name)
-              ..says.add('{"success":true,"type":"done","time":4000}');
+        _FakeCloud cloud(String name) => _FakeCloud(name)
+          // A Linux node's last line is not its runner's (BUG-7123).
+          ..says.addAll(<String>[
+            '{"success":true,"type":"done","time":4000}',
+            '{"type":"fushiReads","data":"H4sI"}',
+          ]);
         final List<_FakeCloud> nodes = <_FakeCloud>[
           cloud('cloud-1'),
           cloud('cloud-2'),

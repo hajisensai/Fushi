@@ -46,6 +46,7 @@ import 'package:crypto/crypto.dart';
 import 'baked_secrets.dart';
 import 'i18n_source.dart';
 import 'import_graph.dart';
+import 'test_flow/said_lock.dart';
 import 'test_flow/step_processes.dart';
 
 const String _stampName = 'fushi_gen_i18n.stamp';
@@ -98,7 +99,11 @@ Future<void> main(List<String> args) async {
   final File lockFile = File('${app.path}/.dart_tool/fushi_gen_i18n.lock');
   lockFile.parent.createSync(recursive: true);
   final RandomAccessFile lock = lockFile.openSync(mode: FileMode.append);
-  lock.lockSync(FileLock.blockingExclusive);
+  lockSaying(
+    lock,
+    path: lockFile.path,
+    what: 'the i18n sources of this checkout being generated',
+  );
   try {
     for (final File f in ensureBakedSecretFiles(app)) {
       stdout.writeln(
