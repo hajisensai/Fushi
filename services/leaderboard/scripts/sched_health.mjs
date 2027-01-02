@@ -16,12 +16,12 @@ import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSyn
 import { connect } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
+import { runCli } from '../../../tool/env_proxy.mjs';
 import {
   DEV_CLI_ORIGIN, contentHash, feedbackInsertStatement, normalizeSubmission, ticketHash,
 } from '../src/feedback.js';
 import { hex, randomId, sha256 } from '../src/util.js';
-import { enableEnvProxy, envFetch } from './env_proxy.mjs';
 import { devAccountSql, inlineSql, pickDevAccount, sqlText } from './feedback.mjs';
 import { d1, d1Write } from './wrangler.mjs';
 
@@ -295,7 +295,7 @@ const throughWrangler = {
 };
 
 /** D1 的 HTTP 接口：会话机器上没有 wrangler。 */
-export function throughApi(env, fetchIt = envFetch(env)) {
+export function throughApi(env, fetchIt = fetch) {
   const toml = readFileSync(fileURLToPath(new URL('../wrangler.toml', import.meta.url)), 'utf8');
   const id = /database_id\s*=\s*"([0-9a-f-]{36})"/.exec(toml)[1];
   const url = `https://api.cloudflare.com/client/v4/accounts/${env.CLOUDFLARE_ACCOUNT_ID}/d1/database/${id}/query`;
@@ -447,12 +447,4 @@ async function main(argv) {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  Promise.resolve().then(() => {
-    enableEnvProxy();
-    return main(process.argv.slice(2));
-  }).catch((error) => {
-    console.error(plain(error.message));
-    process.exitCode = 1;
-  });
-}
+await runCli(import.meta.url, () => main(process.argv.slice(2)), (error) => console.error(plain(error.message)));

@@ -12,7 +12,7 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { wranglerProxyEnv } from './env_proxy.mjs';
+import { proxiedEnv } from '../../../tool/env_proxy.mjs';
 
 export const SERVICE_DIR = fileURLToPath(new URL('..', import.meta.url));
 export const DATABASE = 'fushi-leaderboard';
@@ -28,6 +28,16 @@ function toText(value) {
 function tailText(text, limit = OUTPUT_LIMIT) {
   if (text.length <= limit) return text;
   return `…（前略 ${text.length - limit} 字符）\n${text.slice(-limit)}`;
+}
+
+/**
+ * 去掉 wrangler 鉴权失败后自动附的 whoami（登录邮箱、账户名与账户 id）：报错会进公开仓库的 Actions 日志。
+ * wrangler 先报错、最后才打这一段，所以从它的第一行起全部略去。
+ * @param {string} text
+ * @returns {string}
+ */
+function dropWhoami(text) {
+  return text.replace(/^Getting User settings[\s\S]*/m, '（账户信息已略去，要看就在本机跑 wrangler whoami）');
 }
 
 function trimBlankEdges(text) {
@@ -65,8 +75,8 @@ export function wranglerBin(serviceDir = SERVICE_DIR) {
 export function formatWranglerError(args, res) {
   const cmd = args.slice(0, 3).join(' ');
   const code = res.status ?? res.signal ?? 'unknown';
-  const stdout = trimBlankEdges(toText(res.stdout));
-  const stderr = trimBlankEdges(toText(res.stderr));
+  const stdout = trimBlankEdges(dropWhoami(toText(res.stdout)));
+  const stderr = trimBlankEdges(dropWhoami(toText(res.stderr)));
   const parts = [`wrangler ${cmd} 失败（${code}）`];
   if (stdout.trim()) parts.push(`stdout:\n${tailText(stdout)}`);
   if (stderr.trim()) parts.push(`stderr:\n${tailText(stderr)}`);
@@ -77,15 +87,15 @@ export function formatWranglerError(args, res) {
 /**
  * 执行本目录锁定的 wrangler；非零退出时抛出的 Error 同时附带 stdout / stderr 原文。
  * @param {string[]} args
- * @param {{binary?: boolean, serviceDir?: string, spawn?: typeof spawnSync}} [opts]
+ * @param {{binary?: boolean, serviceDir?: string, spawn?: typeof spawnSync, env?: Record<string, string | undefined>}} [opts]
  * @returns {string|Buffer}
  */
-export function wrangler(args, { binary = false, serviceDir = SERVICE_DIR, spawn = spawnSync } = {}) {
+export function wrangler(args, { binary = false, serviceDir = SERVICE_DIR, spawn = spawnSync, env = process.env } = {}) {
   const bin = wranglerBin(serviceDir);
   const fullArgs = args.includes('--config') ? args : [...args, '--config', join(serviceDir, 'wrangler.toml')];
   const res = spawn(process.execPath, [bin, ...fullArgs], {
     cwd: serviceDir,
-    env: wranglerProxyEnv(process.env),
+    env: proxiedEnv(env),
     encoding: binary ? 'buffer' : 'utf8',
     maxBuffer: 64 * 1024 * 1024,
   });
@@ -525,7 +535,14 @@ export function diagnoseMissingMigrations({
 }
 
 function enrichSchemaError(err, opts) {
-  const diag = diagnoseMissingMigrations({ ...opts, err });
+  let diag;
+  try {
+    diag = diagnoseMissingMigrations({ ...opts, err });
+  } catch (diagErr) {
+    // 诊断只是附加说明：它自己出错时原始报错照样完整抛出，诊断的错附在后面。
+    err.message += `\n缺失迁移诊断失败：${diagErr.message}`;
+    return err;
+  }
   if (!diag) return err;
   const wrapped = new Error(`${diag.summary}\n${err.message}`);
   wrapped.stdout = err.stdout;

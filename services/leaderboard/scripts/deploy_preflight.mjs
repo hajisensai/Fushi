@@ -15,8 +15,8 @@
 // 退出码：0 = 放行；1 = 拒绝。
 
 import { readdirSync } from 'node:fs';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-import { enableEnvProxy, envFetch } from './env_proxy.mjs';
+import { fileURLToPath } from 'node:url';
+import { runCli } from '../../../tool/env_proxy.mjs';
 import { DATABASE, parseWranglerJsonValue, wrangler } from './wrangler.mjs';
 
 const CONFIG = fileURLToPath(new URL('../wrangler.toml', import.meta.url));
@@ -65,6 +65,16 @@ export function regressions({ applied, files, message, compareStatus }) {
 }
 
 /**
+ * 一条 Actions 注解。注解只认一行，多行内容要按 GitHub 的写法转义，否则只剩第一行。
+ * @param {'error'|'warning'} level
+ * @param {string} text
+ * @returns {string}
+ */
+export function annotation(level, text) {
+  return `::${level}::${text.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A')}`;
+}
+
+/**
  * 跑本目录锁定的 wrangler，取 stdout 里的 JSON（前面可能有提示行）；非零退出时带上 stdout 与 stderr 原文。
  * @param {string[]} args
  * @param {{serviceDir?: string, spawn?: Function}} [opts]
@@ -82,7 +92,7 @@ export function wranglerJson(args, opts = {}) {
 async function compareCommits(base, head) {
   const { GITHUB_REPOSITORY: repo, GITHUB_TOKEN: token } = process.env;
   if (!repo) throw new Error('缺 GITHUB_REPOSITORY');
-  const res = await envFetch()(`https://api.github.com/repos/${repo}/compare/${base}...${head}?per_page=1`, {
+  const res = await fetch(`https://api.github.com/repos/${repo}/compare/${base}...${head}?per_page=1`, {
     headers: { Accept: 'application/vnd.github+json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
   });
   return res.ok ? (await res.json()).status : null;
@@ -110,17 +120,9 @@ async function main(argv) {
     return 0;
   }
   const allow = process.env.ALLOW_REGRESS === 'true';
-  for (const p of problems) console.log(`::${allow ? 'warning' : 'error'}::${p}`);
+  for (const p of problems) console.log(annotation(allow ? 'warning' : 'error', p));
   if (!allow) console.log('先把线上的改动合进要部署的版本；确实要回滚就勾 allow_regress 重跑。');
   return allow ? 0 : 1;
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
-  try {
-    enableEnvProxy();
-    process.exitCode = await main(process.argv);
-  } catch (e) {
-    console.log(`::error::部署前置核对失败：${e instanceof Error ? e.message : String(e)}`);
-    process.exitCode = 1;
-  }
-}
+await runCli(import.meta.url, () => main(process.argv), (e) => console.log(annotation('error', `部署前置核对失败：${e.message}`)));

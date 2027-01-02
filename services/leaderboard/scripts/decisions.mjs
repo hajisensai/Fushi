@@ -50,7 +50,8 @@
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
+import { runCli } from '../../../tool/env_proxy.mjs';
 import {
   ADD_NOTE_SQL, DECISION_FILE_TYPES, DECISION_ID_RE, DECISION_LIMITS, DECISION_VERDICTS,
   INSERT_DECISION_SQL, DECISIONS_BY_IDS_SQL, NOTES_BY_IDS_SQL, SET_FILES_SQL, SET_VERDICT_SQL, blockDecisionPlan, cleanDecisionText,
@@ -58,7 +59,6 @@ import {
   insertDecisionArgs, normalizeDecision, parseBlocking, parseChoices, parseDecisionFiles, unblockDecisionPlan,
 } from '../src/decisions.js';
 import { parseArgv } from './cli_args.mjs';
-import { enableEnvProxy, envFetch } from './env_proxy.mjs';
 import { BUCKET, inlineSql, r2WhereArgs } from './feedback.mjs';
 import { d1, d1Write, wrangler } from './wrangler.mjs';
 
@@ -424,7 +424,7 @@ export const DEFAULT_DECISIONS_URL = 'https://rank.fushi.moe';
  * 不需要 Cloudflare 凭据；校验与 SQL 在服务端，与 wrangler 模式同一份。
  * @param {{token: string, base?: string, fetchImpl?: typeof fetch}} opts
  */
-export function httpBackend({ token, base = DEFAULT_DECISIONS_URL, fetchImpl = envFetch() }) {
+export function httpBackend({ token, base = DEFAULT_DECISIONS_URL, fetchImpl = globalThis.fetch }) {
   const root = base.replace(/\/+$/, '');
   async function call(method, path, { body, bytes, type } = {}) {
     const headers = { Authorization: `Bearer ${token}`, Accept: 'application/json' };
@@ -524,7 +524,7 @@ export function httpBackend({ token, base = DEFAULT_DECISIONS_URL, fetchImpl = e
 export function pickBackend(flags, env = process.env, wranglerOpts = {}) {
   const token = (env.FUSHI_DECISIONS_TOKEN || '').trim();
   if (flags.local || flags.wrangler || !token) return wranglerBackend(flags.local ? '--local' : '--remote', wranglerOpts);
-  return httpBackend({ token, base: env.FUSHI_DECISIONS_URL || DEFAULT_DECISIONS_URL, fetchImpl: envFetch(env) });
+  return httpBackend({ token, base: env.FUSHI_DECISIONS_URL || DEFAULT_DECISIONS_URL });
 }
 
 const HELP = readFileSync(fileURLToPath(import.meta.url), 'utf8')
@@ -631,12 +631,4 @@ export async function main(argv, out = console.log, deps = {}) {
   out(HELP);
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  Promise.resolve().then(() => {
-    enableEnvProxy();
-    return main(process.argv.slice(2));
-  }).catch((e) => {
-    console.error(`错误：${e.message}`);
-    process.exit(1);
-  });
-}
+await runCli(import.meta.url, () => main(process.argv.slice(2)), (e) => console.error(`错误：${e.message}`));

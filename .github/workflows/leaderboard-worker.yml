@@ -13,19 +13,35 @@ on:
     types: [opened, synchronize, reopened, closed]
     paths:
       - 'services/leaderboard/**'
-      # test/feedback_repo_bugs.test.js 端到端跑这个 CI 脚本。
+      # 测试用到的目录外文件，漏列由 test/workflow_paths.test.js 判红。
+      - 'tool/env_proxy.mjs'
       - 'tool/bug_feedback_sync.mjs'
-      # test/wire_contract.test.js 核对 app 侧由契约生成的常量文件。
+      - 'tool/bug_status_samples.json'
+      - 'tool/claude_usage_upload.mjs'
+      - 'tool/agent_usage_detail.mjs'
+      - 'tool/install_claude_usage_upload.ps1'
       - 'packages/fushi_engine/lib/feedback/feedback_wire.g.dart'
+      - 'packages/fushi_compute/test/fixtures/archive/**'
+      - 'native/fushi_compute/testdata/kindle/**'
+      - 'native/fushi_music/tests/fixtures/library/Formats/**'
+      - '.github/workflows/leaderboard-worker-deploy.yml'
       - '.github/workflows/leaderboard-worker.yml'
   push:
     branches: ['develop']
     paths:
       - 'services/leaderboard/**'
-      # test/feedback_repo_bugs.test.js 端到端跑这个 CI 脚本。
+      # 测试用到的目录外文件，漏列由 test/workflow_paths.test.js 判红。
+      - 'tool/env_proxy.mjs'
       - 'tool/bug_feedback_sync.mjs'
-      # test/wire_contract.test.js 核对 app 侧由契约生成的常量文件。
+      - 'tool/bug_status_samples.json'
+      - 'tool/claude_usage_upload.mjs'
+      - 'tool/agent_usage_detail.mjs'
+      - 'tool/install_claude_usage_upload.ps1'
       - 'packages/fushi_engine/lib/feedback/feedback_wire.g.dart'
+      - 'packages/fushi_compute/test/fixtures/archive/**'
+      - 'native/fushi_compute/testdata/kindle/**'
+      - 'native/fushi_music/tests/fixtures/library/Formats/**'
+      - '.github/workflows/leaderboard-worker-deploy.yml'
       - '.github/workflows/leaderboard-worker.yml'
 
 permissions:

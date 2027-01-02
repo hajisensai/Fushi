@@ -19,8 +19,7 @@
 
 import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
-import { enableEnvProxy, envFetch } from './env_proxy.mjs';
+import { runCli } from '../../../tool/env_proxy.mjs';
 
 const DEFAULT_BASE = 'https://rank.fushi.moe';
 const DEFAULT_OUT = 'D:\\fushi-train\\data\\donations';
@@ -159,7 +158,7 @@ async function writeAtomic(path, data) {
  * 同步一次。fetchFn 可注入（测试）；`auth` 是完整的 Authorization 头值。
  * @returns {Promise<{downloaded: string[], removed: string[], failed: string[], unchanged: number}>}
  */
-export async function pullContent({ out, base, auth, fetchFn = envFetch() }) {
+export async function pullContent({ out, base, auth, fetchFn = fetch }) {
   await mkdir(out, { recursive: true });
   const headers = { Authorization: auth };
   const res = await fetchFn(`${base}/v1/admin/srs-donations/content`, { headers });
@@ -233,12 +232,4 @@ async function main() {
   if (r.failed.length) process.exit(1);
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  Promise.resolve().then(() => {
-    enableEnvProxy();
-    return main();
-  }).catch((e) => {
-    console.error(e && e.message ? e.message : e);
-    process.exit(1);
-  });
-}
+await runCli(import.meta.url, main);
