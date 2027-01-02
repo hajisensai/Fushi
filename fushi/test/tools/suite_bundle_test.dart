@@ -116,6 +116,8 @@ flutter:
     final Set<String> digests = <String>{};
     final List<String> differ = <String>[];
     int failed = 0;
+    int staleChecked = 0;
+    final List<int> baseManifestBytes = theirs.first.manifestBytes!;
     for (int n = 0; n < all.length; n++) {
       final String state = states.keys.elementAt(n);
       final SuiteInputs i = await all[n].inputs();
@@ -146,8 +148,22 @@ flutter:
           sdkAssets(material: true).where((String a) => a.contains('/')),
         ),
       );
+      // Every valid deletion of a bundled asset makes the pre-deletion
+      // flutter_tools AssetManifest.bin stale on disk.
+      if (state.startsWith('without ') &&
+          i.bundleOf('fushi').manifest.length < theirs.first.manifest.length) {
+        staleChecked++;
+        all[n].writeBytes(
+          'fushi/build/unit_test_assets/AssetManifest.bin',
+          baseManifestBytes,
+        );
+        if (i.bundleMismatch('fushi') == null) {
+          differ.add('$state: stale AssetManifest.bin was not detected');
+        }
+      }
     }
     expect(differ, isEmpty);
+    expect(staleChecked, greaterThanOrEqualTo(4));
     expect(failed, greaterThan(5));
     // One key for all that fail would be none.
     expect(digests, hasLength(failed));

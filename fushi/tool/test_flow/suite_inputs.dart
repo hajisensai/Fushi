@@ -54,6 +54,32 @@ const String kSuiteEdgesFile = 'suite-edges-v3.json';
 /// [kSuiteEdgesFile].
 const String kSuiteCratesFile = 'suite-crates-v1.json';
 
+/// [SuiteUnkeyed.kind] when the on-disk (or worker-captured) asset bundle
+/// manifests disagree with what the current tree plans.
+const String kSuiteUnkeyedStaleBundle = 'stale bundle';
+
+/// Whether [checkout]/[package] currently has a generated Flutter unit-test
+/// asset bundle manifest on disk.
+bool checkoutHasUnitTestBundle(String checkout, String package) =>
+    File(
+      '$checkout/$package/build/unit_test_assets/AssetManifest.bin',
+    ).existsSync() ||
+    File(
+      '$checkout/$package/build/unit_test_assets/FontManifest.json',
+    ).existsSync();
+
+/// Why [package]'s on-disk `build/unit_test_assets/` makes a green test run
+/// uncacheable, or null when it matches [inputs]'s planned bundle (or does not
+/// exist). Fails closed when [inputs] is null or throws [SuiteUnkeyed].
+String? checkoutBundleMismatch(SuiteInputs? inputs, String package) {
+  if (inputs == null) return 'cannot verify $package asset bundle';
+  try {
+    return inputs.bundleMismatch(package);
+  } on SuiteUnkeyed catch (e) {
+    return '$e';
+  }
+}
+
 /// Why a suite's green cannot be remembered, or asked for.
 class SuiteUnkeyed implements Exception {
   const SuiteUnkeyed(this.kind, this.what);
@@ -1304,6 +1330,17 @@ class SuiteInputs {
     }
   }
 
+  /// What the package in [root] puts into `FontManifest.json`.
+  List<PlannedFont> placedFonts(String root, {String? dependency}) {
+    final DeclaredAssets? d = _assets[root];
+    if (d == null) throw SuiteUnkeyed('pubspec', '$root/pubspec.yaml: assets');
+    try {
+      return _rules.placeFonts(root, d, dependency: dependency);
+    } on FormatException catch (e) {
+      throw SuiteUnkeyed('pubspec', '$root/pubspec.yaml: ${e.message}');
+    }
+  }
+
   final Map<String, PlannedBundle> _bundles = <String, PlannedBundle>{};
 
   /// The bundle `flutter test` makes for the package in [root]: of what it
@@ -1324,13 +1361,130 @@ class SuiteInputs {
       final String p = todo.removeLast();
       if (needs.add(p)) todo.addAll(_dependencies![p]?.all ?? <String>[]);
     }
-    return PlannedBundle(<PlacedAsset>[
-      ...placedAssets(root),
-      for (final String p in needs)
-        if (p != name && _assets.containsKey(at[p]))
-          ...placedAssets(at[p]!, dependency: p),
-    ]);
+    return PlannedBundle(
+      <PlacedAsset>[
+        ...placedAssets(root),
+        for (final String p in needs)
+          if (p != name && _assets.containsKey(at[p]))
+            ...placedAssets(at[p]!, dependency: p),
+      ],
+      fonts: <PlannedFont>[
+        ...placedFonts(root),
+        for (final String p in needs)
+          if (p != name && _assets.containsKey(at[p]))
+            ...placedFonts(at[p]!, dependency: p),
+      ],
+    );
   }();
+
+  /// Why the actual asset bundle of [package] (`AssetManifest.bin`,
+  /// `FontManifest.json`) disagrees with what this tree plans ([bundleOf]), or
+  /// null when it matches (or when no bundle exists on disk and none was
+  /// captured by `suite_reads.sh`).
+  ///
+  /// `flutter_tools` `_needsRebuild` skips rewriting `build/unit_test_assets/`
+  /// when files are deleted from a declared directory, resolution variants are
+  /// removed, or a dependency pubspec changes: a suite that passed against such
+  /// a stale manifest must not be remembered for other worktrees.
+  String? bundleMismatch(
+    String package, {
+    Map<String, Uint8List?>? captured,
+    bool requireFontManifest = false,
+  }) {
+    final bool hasCaptured =
+        captured != null &&
+        (captured.containsKey('$package/AssetManifest.bin') ||
+            captured.containsKey('$package/FontManifest.json'));
+    return _checkBundle(
+      package,
+      captured: hasCaptured ? captured : null,
+      requireFontManifest: requireFontManifest,
+    );
+  }
+
+  String? _checkBundle(
+    String package, {
+    Map<String, Uint8List?>? captured,
+    required bool requireFontManifest,
+  }) {
+    final PlannedBundle planned = bundleOf(package);
+    final String manifestKey = '$package/AssetManifest.bin';
+    Uint8List? manifestBytes;
+    if (captured != null && captured.containsKey(manifestKey)) {
+      manifestBytes = captured[manifestKey];
+      if (manifestBytes == null) {
+        return '$package/build/unit_test_assets/AssetManifest.bin is missing '
+            'or unreadable';
+      }
+    } else if (content.root.isNotEmpty) {
+      final File file = File(
+        '${content.root}/$package/build/unit_test_assets/AssetManifest.bin',
+      );
+      if (file.existsSync()) {
+        try {
+          manifestBytes = file.readAsBytesSync();
+        } on FileSystemException catch (e) {
+          return '$package/build/unit_test_assets/AssetManifest.bin: $e';
+        }
+      }
+    }
+    if (manifestBytes != null) {
+      final Map<String, List<String>> disk;
+      try {
+        disk = decodeAssetManifestBin(manifestBytes);
+      } on FormatException catch (e) {
+        return '$package/build/unit_test_assets/AssetManifest.bin: '
+            '${e.message}';
+      }
+      final String? diff = planned.manifestMismatch(
+        disk,
+        isOutside: _outside.contains,
+      );
+      if (diff != null) return diff;
+    }
+
+    final String fontKey = '$package/FontManifest.json';
+    String? fontJson;
+    if (captured != null && captured.containsKey(fontKey)) {
+      final Uint8List? bytes = captured[fontKey];
+      if (bytes == null) {
+        if (requireFontManifest || planned.fonts.isNotEmpty) {
+          return '$package/build/unit_test_assets/FontManifest.json is missing '
+              'or unreadable';
+        }
+      } else {
+        try {
+          fontJson = utf8.decode(bytes);
+        } on FormatException catch (e) {
+          return '$package/build/unit_test_assets/FontManifest.json: '
+              '${e.message}';
+        }
+      }
+    } else if (content.root.isNotEmpty) {
+      final File file = File(
+        '${content.root}/$package/build/unit_test_assets/FontManifest.json',
+      );
+      if (file.existsSync()) {
+        try {
+          fontJson = file.readAsStringSync();
+        } on FileSystemException catch (e) {
+          return '$package/build/unit_test_assets/FontManifest.json: $e';
+        }
+      } else if (requireFontManifest &&
+          manifestBytes != null &&
+          planned.fonts.isNotEmpty) {
+        return '$package/build/unit_test_assets/FontManifest.json is missing';
+      }
+    }
+    if (fontJson != null) {
+      final String? diff = planned.fontManifestMismatch(
+        fontJson,
+        isOutside: _outside.contains,
+      );
+      if (diff != null) return diff;
+    }
+    return null;
+  }
 
   /// What the bundle of the package in [root] has under [name], as it is
   /// spelled there; empty for the bundle itself.
@@ -1443,6 +1597,16 @@ class SuiteInputs {
     }
     final Set<String> q = <String>{};
     final Set<String> made = reads.of(SuiteLook.made);
+    final Set<String> touchedBundles = <String>{};
+    final Set<String> touchedFontManifests = <String>{};
+    void noteBundle(String path) {
+      final RegExpMatch? m = _bundle.firstMatch(path);
+      if (m == null) return;
+      final String pkg = m.group(1)!;
+      touchedBundles.add(pkg);
+      if (m.group(2) == 'FontManifest.json') touchedFontManifests.add(pkg);
+    }
+
     // What the suite made, and what is inside such a directory.
     bool own(String path) {
       if (content.has(path)) return false;
@@ -1467,6 +1631,7 @@ class SuiteInputs {
       if (content.dirs.containsKey(path)) {
         q.add('t:$path');
       } else if (!own(path)) {
+        noteBundle(path);
         q.addAll(_derived(path));
       }
     }
@@ -1495,6 +1660,7 @@ class SuiteInputs {
         // Opened as a file is, by something that lists it afterwards.
         q.add('l:$path');
       } else if (!own(path)) {
+        noteBundle(path);
         q.addAll(_derived(path));
       }
     }
@@ -1536,6 +1702,7 @@ class SuiteInputs {
       if (content.dirs.containsKey(path)) {
         q.add('e:$path');
       } else if (!own(path)) {
+        noteBundle(path);
         q.addAll(_derived(path));
       }
     }
@@ -1546,7 +1713,18 @@ class SuiteInputs {
       if (content.dirs.containsKey(path)) {
         q.add('l:$path');
       } else if (!own(path)) {
+        noteBundle(path);
         q.addAll(_derived(path));
+      }
+    }
+    for (final String pkg in touchedBundles) {
+      if (bundleMismatch(
+            pkg,
+            captured: reads.bundleFiles,
+            requireFontManifest: touchedFontManifests.contains(pkg),
+          )
+          case final String why) {
+        throw SuiteUnkeyed(kSuiteUnkeyedStaleBundle, why);
       }
     }
     for (final String path in reads.of(SuiteLook.missing)) {

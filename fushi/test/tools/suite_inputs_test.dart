@@ -1,5 +1,7 @@
 // tests-for-changes: fushi/test/tools/**
+import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:test/test.dart';
 
@@ -152,6 +154,24 @@ flutter:
       for (final String f in named) {
         test('$f is gone', () => changes(() => c.delete(f)));
       }
+
+      test(
+        'a file in a declared directory or a resolution variant is gone while '
+        'siblings stay',
+        () async {
+          c.write('fushi/assets/deep/y.txt', '2');
+          await changes(() => c.delete('fushi/assets/deep/y.txt'));
+
+          c.write('fushi/assets/2.0x/one.txt', '2x');
+          await changes(() => c.delete('fushi/assets/2.0x/one.txt'));
+
+          c.write('fushi/assets/deep/2.0x/x.txt', '2x');
+          await changes(() => c.delete('fushi/assets/deep/2.0x/x.txt'));
+
+          c.write('fushi/assets/3.0x/scaled.png', '3x');
+          await changes(() => c.delete('fushi/assets/3.0x/scaled.png'));
+        },
+      );
 
       // What is in them only whoever reads it depends on; not so a shader.
       test('an asset is edited', () async {
@@ -527,6 +547,234 @@ flutter:
             reason: a,
           );
         }
+      });
+
+      test('stale AssetManifest.bin on disk after deleting an asset refuses to '
+          'record a green observation', () async {
+        c.write('fushi/pubspec.yaml', '''
+name: fushi
+flutter:
+  assets:
+    - assets/
+    - pics/one.png
+    - packages/eng/data/
+  fonts:
+    - family: F
+      fonts:
+        - asset: fonts/f.ttf
+''');
+        c.write(
+          'packages/eng/pubspec.yaml',
+          'name: eng\nflutter:\n  assets: [own/]\n  fonts:\n'
+              '    - family: EngF\n      fonts:\n        - asset: fonts/g.ttf\n',
+        );
+        c.write('fushi/pics/2.0x/one.png', '2x');
+        c.write('fushi/fonts/f.ttf', 'font');
+        c.write('packages/eng/lib/data/y.txt', 'y');
+        c.write('packages/eng/own/p.txt', 'p');
+        c.write('packages/eng/fonts/g.ttf', 'font');
+
+        final Map<String, List<String>> fullManifest = <String, List<String>>{
+          'assets/one.txt': <String>['assets/one.txt'],
+          'assets/two.txt': <String>['assets/two.txt'],
+          'pics/one.png': <String>['pics/one.png', 'pics/2.0x/one.png'],
+          'packages/eng/data/x.txt': <String>['packages/eng/data/x.txt'],
+          'packages/eng/data/y.txt': <String>['packages/eng/data/y.txt'],
+          'fonts/f.ttf': <String>['fonts/f.ttf'],
+          'packages/eng/own/x.txt': <String>['packages/eng/own/x.txt'],
+          'packages/eng/own/p.txt': <String>['packages/eng/own/p.txt'],
+          'packages/eng/fonts/g.ttf': <String>['packages/eng/fonts/g.ttf'],
+        };
+        const String fullFonts =
+            '[{"family":"F","fonts":[{"asset":"fonts/f.ttf"}]},'
+            '{"family":"packages/eng/EngF","fonts":[{"asset":"packages/eng/fonts/g.ttf"}]}]';
+        c.writeAssetManifest(fullManifest);
+        c.write('fushi/build/unit_test_assets/FontManifest.json', fullFonts);
+
+        final SuiteReads readManifest = suiteLooks(
+          looks: <SuiteLook, List<String>>{
+            SuiteLook.read: <String>[
+              'fushi/build/unit_test_assets/AssetManifest.bin',
+            ],
+          },
+        );
+        final SuiteReads readFonts = suiteLooks(
+          looks: <SuiteLook, List<String>>{
+            SuiteLook.read: <String>[
+              'fushi/build/unit_test_assets/FontManifest.json',
+            ],
+          },
+        );
+        final SuiteReads listAssets = suiteLooks(
+          looks: <SuiteLook, List<String>>{
+            SuiteLook.listed: <String>['fushi/build/unit_test_assets/assets'],
+          },
+        );
+        final SuiteReads unrelated = suiteLooks(
+          looks: <SuiteLook, List<String>>{
+            SuiteLook.read: <String>['docs/note.md'],
+          },
+        );
+
+        // Matches disk before any deletion: observing succeeds.
+        final SuiteInputs fresh = await c.inputs();
+        expect(fresh.observe(readManifest).questions, <String>['i:fushi']);
+        expect(fresh.observe(readFonts).questions, isEmpty);
+        expect(fresh.observe(listAssets).questions, <String>[
+          'a:fushi/build/unit_test_assets/assets',
+        ]);
+
+        // Deleting a file in a declared directory, a variant, a package asset
+        // directory file, or a dependency's own asset directory file leaves
+        // flutter_tools's old AssetManifest.bin on disk: refuse to record.
+        for (final String deleted in <String>[
+          'fushi/assets/two.txt',
+          'fushi/pics/2.0x/one.png',
+          'packages/eng/lib/data/y.txt',
+          'packages/eng/own/p.txt',
+        ]) {
+          final String saved = File('${c.path}/$deleted').readAsStringSync();
+          c.delete(deleted);
+          final SuiteInputs stale = await c.inputs();
+          expect(
+            () => stale.observe(readManifest),
+            throwsA(isA<SuiteUnkeyed>()),
+            reason: 'read AssetManifest.bin after deleting $deleted',
+          );
+          expect(
+            () => stale.observe(listAssets),
+            throwsA(isA<SuiteUnkeyed>()),
+            reason: 'list unit_test_assets/assets after deleting $deleted',
+          );
+          // A suite that never looked at the bundle is unaffected.
+          expect(stale.observe(unrelated).questions, <String>[
+            'b:docs/note.md',
+          ]);
+          c.write(deleted, saved);
+        }
+
+        // Removing a font from a dependency pubspec leaves both
+        // AssetManifest.bin and FontManifest.json stale on disk.
+        c.write(
+          'packages/eng/pubspec.yaml',
+          'name: eng\nflutter:\n  assets: [own/]\n',
+        );
+        final SuiteInputs staleFonts = await c.inputs();
+        expect(
+          () => staleFonts.observe(readManifest),
+          throwsA(isA<SuiteUnkeyed>()),
+          reason: 'read AssetManifest.bin after removing dependency font',
+        );
+        expect(
+          () => staleFonts.observe(readFonts),
+          throwsA(isA<SuiteUnkeyed>()),
+          reason: 'read FontManifest.json after removing dependency font',
+        );
+
+        // Outside-package assets/fonts in manifests do not cause false
+        // rejections, while corrupt manifests and whole-run helpers fail
+        // closed.
+        c.write(
+          '.dart_tool/package_config.json',
+          jsonEncode(<String, Object?>{
+            'configVersion': 2,
+            'packages': <Object?>[
+              <String, String>{
+                'name': 'fushi',
+                'rootUri': '../fushi',
+                'packageUri': 'lib/',
+              },
+              <String, String>{
+                'name': 'eng',
+                'rootUri': '../packages/eng',
+                'packageUri': 'lib/',
+              },
+              <String, String>{
+                'name': 'cupertino_icons',
+                'rootUri': 'file:///pub-cache/cupertino_icons',
+                'packageUri': 'lib/',
+              },
+            ],
+          }),
+        );
+        final Map<String, List<String>> withOutside = <String, List<String>>{
+          for (final MapEntry<String, List<String>> e in fullManifest.entries)
+            if (e.key != 'packages/eng/fonts/g.ttf') e.key: e.value,
+          'packages/cupertino_icons/assets/CupertinoIcons.ttf': <String>[
+            'packages/cupertino_icons/assets/CupertinoIcons.ttf',
+          ],
+        };
+        c.writeAssetManifest(withOutside);
+        c.write(
+          'fushi/build/unit_test_assets/FontManifest.json',
+          '[{"family":"F","fonts":[{"asset":"fonts/f.ttf"}]},'
+              '{"family":"packages/cupertino_icons/CupertinoIcons",'
+              '"fonts":[{"asset":"packages/cupertino_icons/assets/CupertinoIcons.ttf"}]}]',
+        );
+        final SuiteInputs okWithOutside = await c.inputs();
+        expect(checkoutHasUnitTestBundle(c.path, 'fushi'), isTrue);
+        expect(checkoutBundleMismatch(okWithOutside, 'fushi'), isNull);
+        expect(okWithOutside.observe(readManifest).questions, <String>[
+          'i:fushi',
+        ]);
+        expect(okWithOutside.observe(readFonts).questions, isEmpty);
+
+        // Worker-captured bundle files override local disk (remote runs where
+        // the coordinator disk differs from the worker checkout).
+        final Uint8List staleBytes = encodeTestAssetManifestBin(fullManifest);
+        final Uint8List freshBytes = encodeTestAssetManifestBin(withOutside);
+        final List<SuiteReads> parsedStale = parseSuiteReads(
+          'P\t1\tfushi/build/unit_test_assets/AssetManifest.bin\n'
+          'L\tsuite.reads\n'
+          'R\t1\n'
+          'B\tfushi\tAssetManifest.bin\t${base64.encode(staleBytes)}\n',
+        );
+        expect(
+          () => okWithOutside.observe(parsedStale.single),
+          throwsA(
+            isA<SuiteUnkeyed>().having(
+              (SuiteUnkeyed u) => u.kind,
+              'kind',
+              kSuiteUnkeyedStaleBundle,
+            ),
+          ),
+        );
+        // Corrupt on local disk, but worker-captured fresh bytes match: ok.
+        c.writeBytes('fushi/build/unit_test_assets/AssetManifest.bin', <int>[
+          1,
+          2,
+          3,
+        ]);
+        expect(checkoutBundleMismatch(okWithOutside, 'fushi'), isNotNull);
+        expect(
+          () => okWithOutside.observe(readManifest),
+          throwsA(isA<SuiteUnkeyed>()),
+        );
+        final List<SuiteReads> parsedFresh = parseSuiteReads(
+          'P\t1\tfushi/build/unit_test_assets/AssetManifest.bin\n'
+          'L\tsuite.reads\n'
+          'R\t1\n'
+          'B\tfushi\tAssetManifest.bin\t${base64.encode(freshBytes)}\n',
+        );
+        expect(okWithOutside.observe(parsedFresh.single).questions, <String>[
+          'i:fushi',
+        ]);
+        // Missing captured manifest ('-') or conflicting merges fail closed.
+        final List<SuiteReads> parsedMissing = parseSuiteReads(
+          'P\t1\tfushi/build/unit_test_assets/AssetManifest.bin\n'
+          'L\tsuite.reads\n'
+          'R\t1\n'
+          'B\tfushi\tAssetManifest.bin\t-\n',
+        );
+        expect(
+          () => okWithOutside.observe(parsedMissing.single),
+          throwsA(isA<SuiteUnkeyed>()),
+        );
+        parsedFresh.single.addAll(parsedStale.single);
+        expect(
+          () => okWithOutside.observe(parsedFresh.single),
+          throwsA(isA<SuiteUnkeyed>()),
+        );
       });
     });
 

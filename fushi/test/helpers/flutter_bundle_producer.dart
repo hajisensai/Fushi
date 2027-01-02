@@ -1,19 +1,24 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:path/path.dart' as p;
 
-import '../../tool/test_flow/suite_assets.dart' show PlannedBundle;
+import '../../tool/test_flow/suite_assets.dart'
+    show PlannedBundle, decodeAssetManifestBin;
 import '../../tool/test_flow/suite_inputs.dart' show SuiteInputs;
 import 'sdk_dart_executable.dart';
 
 /// What flutter_tools itself puts into a test run's asset bundle: the exit code
 /// of the build, name in the bundle -> file (absolute, `/`; null for one the
-/// tool writes), and the asset manifest, asset -> its variants.
+/// tool writes), the asset manifest, asset -> its variants, and the raw
+/// `AssetManifest.bin` / `FontManifest.json` bytes/text it wrote.
 typedef ProducedBundle = ({
   int exit,
   Map<String, String?> entries,
   Map<String, List<String>> manifest,
+  Uint8List? manifestBytes,
+  String? fontManifest,
 });
 
 /// Runs ManifestAssetBundle of the SDK these tests run on, as `flutter test`
@@ -47,6 +52,8 @@ List<ProducedBundle> produceBundles(
           'exit': final int exit,
           'entries': final Map<String, Object?> entries,
           'manifest': final Map<String, Object?> manifest,
+          'manifestBytes': final String? manifestB64,
+          'fontManifest': final String? fontManifest,
         })
           (
             exit: exit,
@@ -62,6 +69,10 @@ List<ProducedBundle> produceBundles(
                 (v! as List<Object?>).cast<String>().toList(),
               ),
             ),
+            manifestBytes: manifestB64 == null
+                ? null
+                : Uint8List.fromList(base64.decode(manifestB64)),
+            fontManifest: fontManifest,
           ),
   ];
   if (r.exitCode != 0 || out.length != projects.length) {
@@ -80,19 +91,30 @@ List<String> bundleDifferences(
   ProducedBundle theirs,
 ) {
   final PlannedBundle ours = i.bundleOf(package);
-  final String prefix = '${root.replaceAll(r'\', '/')}/';
+  final String rawPrefix = '${root.replaceAll(r'\', '/')}/';
+  final String resolvedPrefix =
+      '${Directory(root).resolveSymbolicLinksSync().replaceAll(r'\', '/')}/';
+  String? relOf(String at) {
+    if (at.startsWith(rawPrefix)) return at.substring(rawPrefix.length);
+    if (at.startsWith(resolvedPrefix)) {
+      return at.substring(resolvedPrefix.length);
+    }
+    return null;
+  }
+
   // Of the checkout; the rest is the SDK's and other packages'.
   final Map<String, String> files = <String, String>{
     for (final MapEntry<String, String?> e in theirs.entries.entries)
-      if (e.value case final String at when at.startsWith(prefix))
-        if (!at.contains('/.dart_tool/')) e.key: at.substring(prefix.length),
+      if (e.value case final String at)
+        if (!at.contains('/.dart_tool/'))
+          if (relOf(at) case final String rel) e.key: rel,
   };
   final Map<String, String> manifest = <String, String>{
     for (final String k in ours.manifest.keys)
       Uri.decodeFull(k):
           '${ours.manifest[k]!.map(Uri.decodeFull).toList()..sort()}',
   };
-  return <String>[
+  final List<String> diffs = <String>[
     for (final String k in <String>{...files.keys, ...ours.files.keys})
       if (files[k] != ours.files[k])
         '$k: ${ours.files[k]}, the tool has ${files[k]}',
@@ -107,6 +129,30 @@ List<String> bundleDifferences(
           ))
         'manifest $k: not ours',
   ];
+  if (theirs.manifestBytes case final Uint8List raw) {
+    final Map<String, List<String>> decoded = decodeAssetManifestBin(raw);
+    final Set<String> outsidePkgs = <String>{
+      for (final String k in theirs.manifest.keys)
+        if (!manifest.containsKey(k) && k.startsWith('packages/'))
+          k.split('/')[1],
+    };
+    if (ours.manifestMismatch(decoded, isOutside: outsidePkgs.contains)
+        case final String why) {
+      diffs.add('AssetManifest.bin decoder: $why');
+    }
+  }
+  if (theirs.fontManifest case final String fonts) {
+    final Set<String> outsidePkgs = <String>{
+      for (final String k in theirs.manifest.keys)
+        if (!manifest.containsKey(k) && k.startsWith('packages/'))
+          k.split('/')[1],
+    };
+    if (ours.fontManifestMismatch(fonts, isOutside: outsidePkgs.contains)
+        case final String why) {
+      diffs.add('FontManifest.json: $why');
+    }
+  }
+  return diffs;
 }
 
 /// Against the SDK's own packages, so no file of ours.
@@ -139,8 +185,10 @@ Future<void> main(List<String> args) => runInContext(() async {
       includeAssetsFromDevDependencies: true,
     );
     Object? manifest = <String, Object?>{};
+    String? manifestBytes;
     if (b.entries['AssetManifest.bin'] case final AssetBundleEntry m) {
       final List<int> bytes = await m.content.contentsAsBytes();
+      manifestBytes = base64.encode(bytes);
       manifest = <String, Object?>{
         for (final MapEntry<Object?, Object?> e
             in (const StandardMessageCodec().decodeMessage(
@@ -152,9 +200,15 @@ Future<void> main(List<String> args) => runInContext(() async {
           ],
       };
     }
+    String? fontManifest;
+    if (b.entries['FontManifest.json'] case final AssetBundleEntry f) {
+      fontManifest = utf8.decode(await f.content.contentsAsBytes());
+    }
     stdout.writeln('@@' + jsonEncode(<String, Object?>{
       'exit': exit,
       'manifest': manifest,
+      'manifestBytes': manifestBytes,
+      'fontManifest': fontManifest,
       'entries': <String, Object?>{
         for (final MapEntry<String, AssetBundleEntry> e in b.entries.entries)
           e.key: switch (e.value.content) {
