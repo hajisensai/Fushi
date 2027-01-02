@@ -1,0 +1,11 @@
+## BUG-7129 · 拿到本机槽才去等工作树锁，三分钟的测试占槽一小时
+- **报告**：2027-01-01（反馈 kRtG2GyQrg：同一工作树有人持锁，后来的测试批次占着本机槽空等）
+- **真实性**：✅ 真 bug。调度器只认自己登记的独占任务，不看 `<工作树>/.codex-test/heavy/worktree.lock`：
+  - `fushi/tool/sched/sched_entry.dart` `holdHere` 与 `fushi/tool/sched/sched_dist_job.dart` `_runLocal`、单任务 `runLocal` 都是先拿到槽和内存，再不限时地等锁（`fushi/tool/test_flow/heavy_job.dart` `takeHeavyWorktreeLock`）。持锁的是别的状态目录的调度器或不经调度器的程序时，槽就这么空占着。
+  - 同一把锁还有一处：`ensureHostNativeLibs` 在槽内替换原生库前也不限时地等它。
+- **[x] ① 已修复**
+  - 锁成为准入资源：调度器每次放行前看锁，被外面持着的工作树不放行要拿它的运行，不占槽、不占内存；锁放了就放行。
+  - 放行后才被人抢走的，客户端等 2 秒就把槽还回去（协议 `giveBack`），按原来的排队时刻重新排；不算失败。原生库准备时同样。
+  - 持锁者自己起的嵌套运行声明不拿锁，不被挡，不会父子互等。持锁进程死亡由系统放锁，没有要清的记录；锁文件与旧版本是同一个，新旧客户端混用时互斥不变。
+- **[x] ② 已加自动化测试** — `sched_worktree_lock_test.dart`（不占槽、真进程持锁后被杀、换调度器、嵌套运行、还槽重排）、`sched_dist_job_test.dart` 两条还槽用例、`sched_protocol_test.dart`。
+- **备注**：旧版调度器不认 `giveBack`，连着它的新客户端照旧占槽等锁，合入换代后消失。

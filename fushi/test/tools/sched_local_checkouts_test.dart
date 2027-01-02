@@ -18,7 +18,10 @@ class _Executor implements SchedLocalExecutor {
   _Executor(this.root);
   final String root;
   @override
-  Future<String?> prepare(void Function(String line) log) async => null;
+  Future<String?> prepare(
+    void Function(String line) log, {
+    Duration? lockWaitMax,
+  }) async => null;
   @override
   SchedLocalBatch start(SchedLocalBatchRequest request) =>
       throw UnimplementedError();

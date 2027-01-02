@@ -931,6 +931,9 @@ class SshSchedRemote implements SchedRemote, SchedPushes {
               r'''df -Pk "$HOME" | awk 'NR == 2 { printf "free_disk_gb=%d\n", $4 / 1048576 }'; '''
               r'''if [ -r /proc/meminfo ]; then awk '/^MemTotal:/ { printf "mem_total_mb=%d\n", $2 / 1024 }' /proc/meminfo; '''
               r'''else printf 'mem_total_mb=%s\n' "$(( $(sysctl -n hw.memsize 2>/dev/null || echo 0) / 1048576 ))"; fi '''
+              // How full its processors are (SchedProbe.loadMilli).
+              r'''; n=$(getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 0); '''
+              r'''{ cat /proc/loadavg 2>/dev/null || sysctl -n vm.loadavg 2>/dev/null | tr -d '{}'; } | awk -v n="$n" 'n > 0 { printf "load_milli=%d\n", $1 * 1000 / n }' '''
               '${installed == null ? '' : '; d=${schedTrustedScriptsDir(installed)}; '
                         r'''[ ! -f "$d/worker_prepare.sh" ] || printf 'prepare_missing=%s\n' "$(bash "$d/worker_prepare.sh" --missing 2>/dev/null < /dev/null)"; '''
                         // What its admission could grant with no fushi work
@@ -2532,6 +2535,7 @@ SchedProbe schedProbeOf(Map<String, String> hello, {bool shim = false}) {
       final int mb? when mb > 0 => mb,
       _ => null,
     },
+    loadMilli: int.tryParse(hello['load_milli'] ?? ''),
     executables: schedExesOf(hello['exes'], shim: shim),
     scripts: shim ? SchedWorkerScripts.fromHello(hello) : null,
     prepareMissing: switch (hello['prepare_missing']) {

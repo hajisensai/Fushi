@@ -331,6 +331,7 @@ void main() {
       'maxRunMs': 700000,
       'priority': 'gate',
       'urgent': 'every run hangs',
+      'locksWorktree': true,
       'soFar': SchedSoFar(
         begun: DateTime.fromMillisecondsSinceEpoch(1798720000000),
         avoid: const <int, Map<String, String>>{

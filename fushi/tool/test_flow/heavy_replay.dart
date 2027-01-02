@@ -20,6 +20,7 @@
 // Pure; unit-tested (test/tools/heavy_replay_test.dart).
 import 'dart:io';
 
+import '../sched/sched_cpu.dart' show schedCpuGuess, schedCpuMilli;
 import '../sched/sched_model.dart';
 import '../sched/sched_policy.dart';
 import 'dist_plan.dart' show DistPlatform;
@@ -31,11 +32,20 @@ import 'heavy_history.dart';
 typedef HeavyReplay = Map<int, Duration>;
 
 class _Job {
-  _Job(this.index, this.submitUs, this.ranMs, this.bookMb, this.kind, this.cwd);
+  _Job(
+    this.index,
+    this.submitUs,
+    this.ranMs,
+    this.bookMb,
+    this.kind,
+    this.cwd,
+    this.cpuMilli,
+  );
   final int index;
   final int submitUs;
   final int ranMs;
   final int bookMb;
+  final int cpuMilli;
   final String kind;
   final String? cwd;
 
@@ -56,13 +66,18 @@ class _Job {
 /// submitted, through [schedPlace]: one node (this machine) with [slots]
 /// regular slots, [lightSlots] light lanes for analyze and [budgetMb] of
 /// bookings (null: not limited by booking); run i books [books] i (default:
-/// [heavyReplayStaticBook]).
+/// [heavyReplayStaticBook]). With [cores] they also book the cores each kept busy
+/// ([heavyReplayCpuMilli]), and no more start than there are when [byCores].
+/// [load] hears how long how many were busy, in thousandths of a core.
 HeavyReplay replayHeavyHistory(
   List<HeavyHistoryEntry> entries, {
   required int slots,
   required int? budgetMb,
   List<int>? books,
   int lightSlots = kLightSlotCount,
+  int? cores,
+  bool byCores = true,
+  void Function(int cpuMilli, Duration during)? load,
 }) {
   final List<_Job> jobs = <_Job>[];
   for (int i = 0; i < entries.length; i++) {
@@ -77,6 +92,7 @@ HeavyReplay replayHeavyHistory(
         books?[i] ?? heavyReplayStaticBook(e),
         e.kind,
         e.cwd,
+        cores == null ? 0 : heavyReplayCpuMilli(e, cores),
       ),
     );
   }
@@ -98,6 +114,7 @@ HeavyReplay replayHeavyHistory(
     slots: slots,
     lightSlots: lightSlots,
     memBudgetMb: budgetMb,
+    cpuMilli: cores == null || !byCores ? null : cores * 1000,
   );
   final Map<String, _Job> byId = <String, _Job>{
     for (final _Job j in jobs) j.id: j,
@@ -133,6 +150,7 @@ HeavyReplay replayHeavyHistory(
                     ],
                     memMb: j.bookMb,
                     capMb: j.bookMb,
+                    cpuMilli: j.cpuMilli,
                     light: j.light,
                     worktreeExclusive: j.worktree,
                   ),
@@ -151,6 +169,7 @@ HeavyReplay replayHeavyHistory(
           slot: p.slot,
           units: p.units,
           memMb: p.memMb,
+          cpuMilli: p.cpuMilli,
           startedUs: now,
           // The replay's clock: a run takes what it took.
           estMs: j.ranMs,
@@ -170,7 +189,15 @@ HeavyReplay replayHeavyHistory(
       // never start.
       break;
     }
-    now = at > now ? at : now + 1;
+    final int then = at > now ? at : now + 1;
+    load?.call(
+      running.fold<int>(
+        0,
+        (int sum, SchedRunning r) => sum + byId[r.job]!.cpuMilli,
+      ),
+      Duration(microseconds: then - now),
+    );
+    now = then;
   }
   return waited;
 }
@@ -182,6 +209,13 @@ SchedJobKind _kindOf(String kind) => switch (kind) {
   'native' => SchedJobKind.native,
   'guest' => SchedJobKind.guest,
   _ => SchedJobKind.other,
+};
+
+/// The cores a run kept busy ([HeavyHistoryEntry.cpu]), in thousandths; of one
+/// from before that was on record its kind's guess.
+int heavyReplayCpuMilli(HeavyHistoryEntry e, int cores) => switch (e.cpu) {
+  final Duration cpu => schedCpuMilli(cpu, e.ran).clamp(1, cores * 1000),
+  null => schedCpuGuess(_kindOf(e.kind), cores),
 };
 
 /// The booking a run had when bookings were fixed per kind and closure: its

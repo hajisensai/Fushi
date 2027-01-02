@@ -62,6 +62,7 @@ class SchedLocalRun {
     this.infraError,
     this.cancelled = false,
     this.peakMb,
+    this.cpu,
   });
 
   final int exitCode;
@@ -77,6 +78,9 @@ class SchedLocalRun {
   /// Peak committed memory of the batch's process trees (Job Objects), when
   /// the OS says.
   final int? peakMb;
+
+  /// The processor time of all it ran, when the OS says.
+  final Duration? cpu;
 }
 
 /// One batch for [SchedLocalExecutor.start].
@@ -116,9 +120,14 @@ abstract class SchedLocalBatch {
 }
 
 /// Runs a job's local batches. [prepare] is called once before the first
-/// one; non-null is why this machine cannot run any.
+/// one; non-null is why this machine cannot run any. Past [lockWaitMax] (null:
+/// no bound) of waiting for the checkout's worktree lock, which only getting
+/// the native libraries ready needs, it throws [HeavyWaitTimeout].
 abstract class SchedLocalExecutor {
-  Future<String?> prepare(void Function(String line) log);
+  Future<String?> prepare(
+    void Function(String line) log, {
+    Duration? lockWaitMax,
+  });
 
   SchedLocalBatch start(SchedLocalBatchRequest request);
 }
@@ -157,7 +166,10 @@ class SchedLocalRunner implements SchedLocalExecutor {
   Future<void> _itestTurn = Future<void>.value();
 
   @override
-  Future<String?> prepare(void Function(String line) log) async {
+  Future<String?> prepare(
+    void Function(String line) log, {
+    Duration? lockWaitMax,
+  }) async {
     // pub workspace: the resolution lands in the workspace root's .dart_tool.
     if (!File('$repoRoot/.dart_tool/package_config.json').existsSync() &&
         !File(
@@ -186,6 +198,7 @@ class SchedLocalRunner implements SchedLocalExecutor {
       repoRoot: repoRoot,
       check: runHostNativeCaptured,
       prepare: (List<String> argv) => _prepareNativeLibs(argv, log),
+      waitMax: lockWaitMax,
       log: log,
     );
     log(native.message.split('\n').first);
@@ -749,6 +762,7 @@ class _LocalBatch implements SchedLocalBatch {
       infraError: cancelled ? 'cancelled' : infraError,
       cancelled: cancelled,
       peakMb: peak,
+      cpu: _processes.cpuTime?.call(),
     );
   }
 }

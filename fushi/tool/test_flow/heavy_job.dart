@@ -551,8 +551,31 @@ Duration? heavyRemainingWait(Duration? limit, Duration spent) {
   return spent >= limit ? Duration.zero : limit - spent;
 }
 
-/// Worktree lock files this process holds (lower-cased absolute paths).
+/// The checkouts whose worktree lock this process holds ([heavyWorktreeKey]).
 final Set<String> _heldWorktrees = <String>{};
+
+/// How long a run that was given a slot waits for its worktree's lock with it:
+/// as long as the lock may be passed from one to the next. Past that it gives
+/// the slot back and waits without one (BUG-7129).
+const Duration kHeavyWorktreeLockBrief = Duration(seconds: 2);
+
+/// Whether [root]'s worktree lock is held now, by anybody here. The scheduler
+/// asks this before it gives a run of that checkout a slot
+/// (sched_daemon.dart). The lock is the OS's: of a holder that died it is free.
+bool heavyWorktreeLockHeld(String root) {
+  if (_heldWorktrees.contains(heavyWorktreeKey(root))) return true;
+  final File f = File('$root/.codex-test/heavy/worktree.lock');
+  // Nobody ever took it: not made here.
+  if (!f.existsSync()) return false;
+  try {
+    final RandomAccessFile? mine = _tryLock(f);
+    mine?.closeSync();
+    return mine == null;
+  } on FileSystemException {
+    // The checkout went meanwhile, or nobody may open it: no one's lock.
+    return false;
+  }
+}
 
 /// A held worktree lock; [release] it when the writing is over (process
 /// death releases the OS lock anyway).
@@ -595,7 +618,7 @@ Future<HeavyWorktreeLock> takeHeavyWorktreeLock(
     ..createSync(recursive: true);
   final File info = File('${d.path}/worktree.json');
   final File lockFile = File('${d.path}/worktree.lock');
-  final String key = lockFile.absolute.path.toLowerCase();
+  final String key = heavyWorktreeKey(root);
   bool told = false;
   while (true) {
     if (callerGone != null && callerGone()) throw const HeavyCallerGone();

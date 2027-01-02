@@ -7090,6 +7090,25 @@ void main() {
       );
     });
 
+    test('a machine with more to run than processors counts as that much '
+        'slower, whatever it is that runs', () async {
+      final _FakeRemote r1 = _FakeRemote('r1', slots: 1);
+      final SchedDaemon d = await startDaemon(
+        place: schedPlace,
+        remotes: <SchedRemote>[r1],
+      );
+      await connect();
+      await _until(() => d.debugWorld().nodes.last.healthy);
+      final double idle = d.debugWorld().nodes.last.speed;
+      r1.loadMilli = 2500;
+      d.debugProbeAll();
+      await _until(() => d.debugWorld().nodes.last.speed > idle);
+      expect(d.debugWorld().nodes.last.speed, closeTo(idle * 2.5, 0.001));
+      r1.loadMilli = 400;
+      d.debugProbeAll();
+      await _until(() => d.debugWorld().nodes.last.speed == idle);
+    });
+
     test('a job whose measurement there is past the room waits for the node '
         '(unavailable, not "cannot run"), is never sent there to be '
         'refused, and is handed back after stalledFor', () async {
@@ -9197,6 +9216,9 @@ class _FakeRemote implements SchedRemote {
   /// What probe() reports as `mem_idle_mb` (SchedProbe.memIdleMb).
   int? memIdleMb;
 
+  /// What it reports as `load_milli` (SchedProbe.loadMilli).
+  int? loadMilli;
+
   /// What probe(executables: true) reports (null: the node cannot say).
   Set<String>? exes;
 
@@ -9277,6 +9299,7 @@ class _FakeRemote implements SchedRemote {
       flutterVersion: flutterVersion,
       memTotalMb: memTotalMb,
       memIdleMb: memIdleMb,
+      loadMilli: loadMilli,
       executables: executables ? exes : null,
       scripts: scripts,
     );

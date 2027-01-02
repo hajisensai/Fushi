@@ -2568,7 +2568,7 @@ void main() {
     test('probe asks flutter and df under the configured PATH', () async {
       t.reply = (_Call c) => _ok(
         'flutter=3.50.0\nfree_disk_gb=300\nmem_total_mb=16384\n'
-        'mem_idle_mb=11500\n',
+        'mem_idle_mb=11500\nload_milli=2300\n',
       );
       final SchedProbe p = await node.probe();
       // develop's worker files go first (once), then the probe proper.
@@ -2583,6 +2583,8 @@ void main() {
       expect(t.calls.last.step, contains('/worker_proc.sh'));
       expect(t.calls.last.step, contains('wp_mem_idle_mb'));
       expect(p.memIdleMb, 11500);
+      expect(t.calls.last.step, contains('load_milli='));
+      expect(p.loadMilli, 2300);
       expect(t.calls.last.step, startsWith('export PATH="\$HOME/flutter/bin'));
       expect(t.calls.last.step, contains('flutter --version'));
       expect(p.flutterVersion, '3.50.0');

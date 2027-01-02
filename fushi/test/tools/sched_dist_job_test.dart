@@ -103,12 +103,22 @@ class FakeHandle implements SchedJobHandle {
   @override
   bool localBegan(String task) => true;
 
+  /// Null: a scheduler from before kSchedGiveBackGeneration.
+  void Function(String task, bool noCopies)? onGiveBack;
+
+  @override
+  bool giveBack(String task, {bool noCopies = false}) {
+    onGiveBack?.call(task, noCopies);
+    return onGiveBack != null;
+  }
+
   @override
   void localDone(
     String task, {
     int? exitCode,
     Duration? ran,
     int? peakMb,
+    Duration? cpu,
     String? infra,
   }) {
     localDones.add((task: task, exitCode: exitCode));
@@ -241,12 +251,19 @@ class FakeLocal implements SchedLocalExecutor {
   final List<SchedLocalBatchRequest> started = <SchedLocalBatchRequest>[];
   void Function(SchedLocalBatchRequest request)? onStart;
 
+  /// What getting ready does first, under that bound on the worktree lock.
+  Future<void> Function(Duration? lockWaitMax)? onPrepare;
+
   /// prepare() waits for this when set.
   Completer<void>? prepareGate;
 
   @override
-  Future<String?> prepare(void Function(String line) log) async {
+  Future<String?> prepare(
+    void Function(String line) log, {
+    Duration? lockWaitMax,
+  }) async {
     prepares++;
+    await onPrepare?.call(lockWaitMax);
     await prepareGate?.future;
     return prepareError;
   }
@@ -299,7 +316,16 @@ class FakeLocal implements SchedLocalExecutor {
 
 /// One checkout for local batches that find the worktree taken, or none.
 class FakeCopies implements SchedLocalCopies {
-  FakeCopies(this.executor, {this.error, this.hang = false, this.ready = true});
+  FakeCopies(
+    this.executor, {
+    this.error,
+    this.hang = false,
+    this.ready = true,
+    this.frees = true,
+  });
+
+  /// The worktree is free once one was asked for.
+  final bool frees;
 
   /// Free as it is, without getting one ready first.
   final bool ready;
@@ -333,7 +359,7 @@ class FakeCopies implements SchedLocalCopies {
       throw const SchedCheckoutError('ended');
     }
     if (executor == null) {
-      onNone?.call();
+      if (frees) onNone?.call();
       if (error != null) throw SchedCheckoutError(error!);
       return null;
     }
@@ -981,6 +1007,79 @@ void main() {
         expect(await run(FakeCopies(null, error: 'no pub get')), 0);
         expect(here.started, hasLength(1));
         expect(printed.join('\n'), contains('no pub get'));
+      });
+
+      test('gives its slot back instead, and runs once it has one again '
+          '(BUG-7129)', () async {
+        if (!locks()) return;
+        final List<bool> given = <bool>[];
+        void back(FakeHandle h) => h.onGiveBack = (String task, bool no) {
+          given.add(no);
+          // What the scheduler waits for.
+          free();
+          h.emit(
+            SchedRunLocal(
+              task: 't2',
+              units: h.unitIds,
+              slot: 0,
+              childEnvironment: const <String, String>{},
+            ),
+          );
+        };
+        // It can have no checkout of its own; it has to be in the worktree.
+        expect(
+          await run(
+            FakeCopies(null, error: 'no pub get', frees: false),
+            then: back,
+          ),
+          0,
+        );
+        expect(
+          await run(
+            FakeCopies(FakeLocal()),
+            s: spec(worktreeOnly: true),
+            then: back,
+          ),
+          0,
+        );
+        expect(given, <bool>[true, true]);
+        expect(here.started, hasLength(1));
+        expect(handle.localDones.single.task, 't2');
+      });
+
+      test('also while its native libraries wait for the worktree', () async {
+        if (!locks()) return;
+        final List<Duration?> asked = <Duration?>[];
+        bool taken = true;
+        expect(
+          await run(
+            FakeCopies(FakeLocal()),
+            then: (FakeHandle h) {
+              here.onPrepare = (Duration? most) async {
+                asked.add(most);
+                if (taken) throw HeavyWaitTimeout('still busy');
+              };
+              h.onGiveBack = (String task, bool no) {
+                expect(no, isFalse);
+                taken = false;
+                h.emit(
+                  SchedRunLocal(
+                    task: 't2',
+                    units: h.unitIds,
+                    slot: 0,
+                    childEnvironment: const <String, String>{},
+                  ),
+                );
+              };
+            },
+          ),
+          0,
+        );
+        expect(asked, <Duration?>[
+          kHeavyWorktreeLockBrief,
+          kHeavyWorktreeLockBrief,
+        ]);
+        expect(handle.localDones.single.task, 't2');
       });
 
       test('a stop ends the preparation of its checkout', () async {
