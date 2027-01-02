@@ -95,6 +95,7 @@ import 'upgrade_lock.dart';
 import 'sql_functions.dart';
 import 'video_metadata_identity.dart';
 import 'sqlite_busy_timeout.dart';
+import 'read_only_connection.dart';
 import 'music_plugin_lock.dart';
 import 'media_source_util.dart';
 import 'source_content_fingerprint.dart';
@@ -1730,7 +1731,7 @@ base class FushiDatabase extends _$FushiDatabase
   /// 关库：先封口——此后发给本库的 SQL 不论出自哪里（登记过的后台工作、漏登记的写手、
   /// 晚到的异步续体）一律抛 [DatabaseWorkCancelledException]，不会再撞上已关的连接、
   /// 也不会有半截事务提交；再取消并等登记的后台工作退出（它们手里的 FFmpeg 子进程、
-  /// 网络请求同时被中断），最后关连接。
+  /// 网络请求同时被中断），最后关连接（含独立只读连接 isolate，等其句柄释放）。
   @override
   Future<void> close() async {
     // 解除根绑定、封口、开始取消后台工作都在调用 close 的那一刻同步做完，之间不让出：
@@ -1741,11 +1742,16 @@ base class FushiDatabase extends _$FushiDatabase
       forgetRoots: _bindsDefinedRootsOnOpen,
     );
     _prefsCore?.dispose();
+    _readOnlyClosed = true;
+    final Future<FushiReadOnlyConnection?>? pendingReadOnly = _readOnlyOpening;
+    final FushiReadOnlyConnection? openedReadOnly = _readOnlyConn;
+    _readOnlyConn = null;
     backgroundWork.seal();
     final Future<void> quiesced = quiesceBackgroundWork();
     await unbound;
     await quiesced;
     try {
+      await _closeReadOnlyConnection(pendingReadOnly, openedReadOnly);
       await super.close();
       // 等开库 isolate 真的退出（sqlite 连接已关、开库锁已放）：关库的调用方随后要换 /
       // 挪库文件（[runDatabaseSwap]），drift 的 close 在服务端收尾之前就返回。
@@ -1754,6 +1760,142 @@ base class FushiDatabase extends _$FushiDatabase
       writeGate.close();
     }
   }
+
+  // ── 独立只读连接（#5592 / BUG-5687） ──────────────────────────────
+  //
+  // 统计与列表类长查询走独立后台 isolate 的只读连接（PRAGMA query_only = ON），
+  // 避免在主连接上挡住 UI 短读与写事务。
+  // 严格不变量：
+  // 1) 损坏检测与侧车恢复阶梯必须先于只读连接打开：首次建只读连接前先等主连接完成
+  //    开库与迁移；
+  // 2) 事务内（_openPrefTxFrame() != null）与内存库一律走主连接，保证读己之写；
+  // 3) 单次只读查询有墙钟时长上限（[readOnlyQueryTimeout]），超时立即释放 WAL 快照；
+  // 4) close() 同步封口并等待只读 isolate 退出，Windows 换库/备份不留句柄。
+
+  FushiReadOnlyConnection? _readOnlyConn;
+  Future<FushiReadOnlyConnection?>? _readOnlyOpening;
+  bool _readOnlyClosed = false;
+  bool _primaryReadyForReadOnly = false;
+
+  /// 是否允许将统计与列表类长查询分流至独立只读连接（磁盘库默认 true；可关闭用于
+  /// 同套代码做前后基准对照）。
+  bool useReadOnlyConnection = true;
+
+  /// 单次只读查询的最长执行时长（默认 5 秒），避免长时间持有 WAL 读快照。
+  Duration readOnlyQueryTimeout = kDefaultReadOnlyQueryTimeout;
+
+  @visibleForTesting
+  int get readOnlyCompletedQueries => _readOnlyConn?.completedQueries ?? 0;
+
+  @visibleForTesting
+  bool get hasOpenReadOnlyConnection => _readOnlyConn?.isOpen ?? false;
+
+  bool get _canUseReadOnlyConnection =>
+      useReadOnlyConnection &&
+      !_readOnlyClosed &&
+      _dbFilePath != null &&
+      _openPrefTxFrame() == null;
+
+  Future<FushiReadOnlyConnection?> _ensureReadOnlyConnection() async {
+    if (!_canUseReadOnlyConnection) return null;
+    final FushiReadOnlyConnection? existing = _readOnlyConn;
+    if (existing != null && existing.isOpen) return existing;
+    return _readOnlyOpening ??= _openReadOnlyConnectionAfterPrimary()
+        .whenComplete(() {
+          _readOnlyOpening = null;
+        });
+  }
+
+  Future<FushiReadOnlyConnection?> _openReadOnlyConnectionAfterPrimary() async {
+    // 损坏检测与侧车恢复阶梯 + Drift 迁移必须在只读连接打开前全部跑完。
+    if (!_primaryReadyForReadOnly) {
+      await customSelect('SELECT 1').get();
+      _primaryReadyForReadOnly = true;
+    }
+    if (_readOnlyClosed || backgroundWork.isSealed) return null;
+    final String? path = _dbFilePath;
+    if (path == null) return null;
+    final FushiReadOnlyConnection conn = await FushiReadOnlyConnection.open(
+      path,
+    );
+    if (_readOnlyClosed || backgroundWork.isSealed) {
+      await conn.close();
+      return null;
+    }
+    return _readOnlyConn = conn;
+  }
+
+  Future<void> _closeReadOnlyConnection(
+    Future<FushiReadOnlyConnection?>? pending,
+    FushiReadOnlyConnection? opened,
+  ) async {
+    FushiReadOnlyConnection? conn = opened;
+    if (pending != null) {
+      try {
+        conn ??= await pending;
+      } catch (_) {}
+    }
+    if (conn != null) {
+      await conn.close();
+    }
+  }
+
+  /// 在独立只读连接上执行单条只读 SQL；若当前在事务内、为内存库或已禁用只读连接，
+  /// 返回 null 由调用方回落主连接。
+  Future<List<Map<String, Object?>>?> _trySelectReadOnly(
+    String sql, {
+    List<Object?> args = const <Object?>[],
+    Duration? timeout,
+  }) async {
+    if (backgroundWork.isSealed ||
+        (DatabaseWorkToken.current?.isCancelled ?? false)) {
+      throw DatabaseWorkCancelledException(
+        DatabaseWorkToken.current?.label ?? 'read-only-query',
+      );
+    }
+    if (!_canUseReadOnlyConnection) return null;
+    final FushiReadOnlyConnection? conn = await _ensureReadOnlyConnection();
+    if (conn == null) return null;
+    if (backgroundWork.isSealed ||
+        (DatabaseWorkToken.current?.isCancelled ?? false)) {
+      throw DatabaseWorkCancelledException(
+        DatabaseWorkToken.current?.label ?? 'read-only-query',
+      );
+    }
+    return conn.select(
+      sql,
+      args: args,
+      timeout: timeout ?? readOnlyQueryTimeout,
+    );
+  }
+
+  /// 把一条 Drift 单表 `SimpleSelectStatement` 分流至独立只读连接，并通过
+  /// [TableInfo.map] 还原强类型行对象；在事务内或内存库时无缝回落 `query.get()`。
+  Future<List<T>> _runReadOnlySelect<Tbl extends Table, T>(
+    SimpleSelectStatement<Tbl, T> query,
+    TableInfo<Tbl, T> table, {
+    Duration? timeout,
+  }) async {
+    if (!_canUseReadOnlyConnection) return query.get();
+    final GenerationContext ctx = query.constructQuery();
+    final List<Map<String, Object?>>? rows = await _trySelectReadOnly(
+      ctx.sql,
+      args: ctx.boundVariables,
+      timeout: timeout,
+    );
+    if (rows == null) return query.get();
+    return <T>[
+      for (final Map<String, Object?> row in rows) await table.map(row),
+    ];
+  }
+
+  /// 仅供集成测试 / 基准直接向只读连接发一条自定义只读 SQL。
+  @visibleForTesting
+  Future<List<Map<String, Object?>>?> selectReadOnlyForTesting(
+    String sql, {
+    List<Object?> args = const <Object?>[],
+    Duration? timeout,
+  }) => _trySelectReadOnly(sql, args: args, timeout: timeout);
 
   /// 见 [_OpenedConnectionRef]；只有按目录开的主库有。
   final _OpenedConnectionRef? _openedRef;

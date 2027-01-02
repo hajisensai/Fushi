@@ -191,7 +191,7 @@ mixin _FushiDbStatistics
     if (fromDateKey != null) {
       q.where((t) => t.dateKey.isBiggerOrEqualValue(fromDateKey));
     }
-    return q.get();
+    return (this as FushiDatabase)._runReadOnlySelect(q, readingStatistics);
   }
 
   /// 一本书（按统计行的 `title`）的全部逐日统计行。走 (title, dateKey) 唯一键的
@@ -342,7 +342,7 @@ mixin _FushiDbStatistics
     if (fromDateKey != null) {
       q.where((t) => t.dateKey.isBiggerOrEqualValue(fromDateKey));
     }
-    return q.get();
+    return (this as FushiDatabase)._runReadOnlySelect(q, videoWatchStatistics);
   }
 
   /// 一个视频的 legacy 逐日观看行：`book_uid` 命中，无身份行（NULL / ''）按
@@ -648,19 +648,23 @@ mixin _FushiDbStatistics
       return q;
     }
 
-    if (mediaKey == null) return base().get();
+    final FushiDatabase self = this as FushiDatabase;
+    if (mediaKey == null) return self._runReadOnlySelect(base(), studySegments);
     // 单媒体（HBK-AUDIT-042）：「身份行 OR 无身份同名行」拆成两支各自全等值的
     // 查询，每支都整段命中 idx_study_segments_profile_media 的
     // (profile_id, media_kind, media_key[, title]) 前缀。合成一个 OR 时 SQLite
     // 会把两支共有的 profile_id / media_kind 提到外面、OR 本身用不上索引，只能
     // 扫本 Profile 的全部段。两支按 media_key 互斥（mediaKey 非空时），拼起来
     // 不重不漏；mediaKey 为空时第二支是第一支的子集，不发。
-    final Future<List<StudySegmentRow>> byKey =
-        (base()..where((t) => t.mediaKey.equals(mediaKey))).get();
+    final Future<List<StudySegmentRow>> byKey = self._runReadOnlySelect(
+      base()..where((t) => t.mediaKey.equals(mediaKey)),
+      studySegments,
+    );
     if (orTitle == null || orTitle.isEmpty || mediaKey.isEmpty) return byKey;
-    final Future<List<StudySegmentRow>> byTitle =
-        (base()..where((t) => t.mediaKey.equals('') & t.title.equals(orTitle)))
-            .get();
+    final Future<List<StudySegmentRow>> byTitle = self._runReadOnlySelect(
+      base()..where((t) => t.mediaKey.equals('') & t.title.equals(orTitle)),
+      studySegments,
+    );
     final List<List<StudySegmentRow>> parts =
         await Future.wait<List<StudySegmentRow>>(
           <Future<List<StudySegmentRow>>>[byKey, byTitle],
@@ -918,12 +922,33 @@ mixin _FushiDbStatistics
   }) async {
     final int profile = profileId ?? await resolveActiveProfileId();
     final bool oneMedia = mediaKey != null && mediaKey.isNotEmpty;
+    final String sql =
+        'SELECT media_kind, media_key, MAX(title) AS title, date_key, '
+        'SUM(lookups) AS lookups FROM study_segments '
+        'WHERE profile_id = ? AND lookups > 0'
+        '${oneMedia ? ' AND media_key = ?' : ''} '
+        'GROUP BY media_kind, media_key, date_key';
+    final List<Map<String, Object?>>? roRows = await (this as FushiDatabase)
+        ._trySelectReadOnly(
+          sql,
+          args: <Object?>[profile, if (oneMedia) mediaKey],
+        );
+    if (roRows != null) {
+      return <LookupMiningCounterRow>[
+        for (final Map<String, Object?> row in roRows)
+          LookupMiningCounterRow(
+            id: 0,
+            bookKey: row['media_key'] as String,
+            title: row['title'] as String,
+            sourceType: row['media_kind'] as String,
+            dateKey: row['date_key'] as String,
+            lookupCount: (row['lookups'] as num).toInt(),
+            mineCount: 0,
+          ),
+      ];
+    }
     final List<QueryRow> rows = await customSelect(
-      'SELECT media_kind, media_key, MAX(title) AS title, date_key, '
-      'SUM(lookups) AS lookups FROM study_segments '
-      'WHERE profile_id = ? AND lookups > 0'
-      '${oneMedia ? ' AND media_key = ?' : ''} '
-      'GROUP BY media_kind, media_key, date_key',
+      sql,
       variables: <Variable<Object>>[
         Variable<int>(profile),
         if (oneMedia) Variable<String>(mediaKey),
@@ -959,12 +984,29 @@ mixin _FushiDbStatistics
     bool includeManual = true,
   }) async {
     final int scope = profileId ?? await resolveActiveProfileId();
+    final String sql =
+        'SELECT game_id, date_key, COALESCE(SUM(duration_seconds), 0) AS s '
+        'FROM galgame_sessions WHERE profile_id = ?'
+        '${fromDateKey == null ? '' : ' AND date_key >= ?'}'
+        "${includeManual ? '' : " AND device_id NOT LIKE '$kManualStudyDevicePrefix%'"} "
+        'GROUP BY game_id, date_key';
+    final List<Map<String, Object?>>? roRows = await (this as FushiDatabase)
+        ._trySelectReadOnly(
+          sql,
+          args: <Object?>[scope, if (fromDateKey != null) fromDateKey],
+        );
+    if (roRows != null) {
+      return <(String, String, int)>[
+        for (final Map<String, Object?> row in roRows)
+          (
+            row['game_id'] as String,
+            row['date_key'] as String,
+            (row['s'] as num).toInt(),
+          ),
+      ];
+    }
     final List<QueryRow> rows = await customSelect(
-      'SELECT game_id, date_key, COALESCE(SUM(duration_seconds), 0) AS s '
-      'FROM galgame_sessions WHERE profile_id = ?'
-      '${fromDateKey == null ? '' : ' AND date_key >= ?'}'
-      "${includeManual ? '' : " AND device_id NOT LIKE '$kManualStudyDevicePrefix%'"} "
-      'GROUP BY game_id, date_key',
+      sql,
       variables: <Variable<Object>>[
         Variable.withInt(scope),
         if (fromDateKey != null) Variable.withString(fromDateKey),
@@ -984,9 +1026,19 @@ mixin _FushiDbStatistics
   /// v113：游玩会话行上的游戏显示名快照（`game_id -> game_title`，只含非空快照，
   /// 即已从库移除的游戏）。统计读取端在库内反查不到游戏时用它显示名字。
   Future<Map<String, String>> getGalgameSessionTitles() async {
+    const String sql =
+        'SELECT game_id, MAX(game_title) AS title FROM galgame_sessions '
+        "WHERE game_title != '' GROUP BY game_id";
+    final List<Map<String, Object?>>? roRows = await (this as FushiDatabase)
+        ._trySelectReadOnly(sql);
+    if (roRows != null) {
+      return <String, String>{
+        for (final Map<String, Object?> row in roRows)
+          row['game_id'] as String: row['title'] as String,
+      };
+    }
     final List<QueryRow> rows = await customSelect(
-      'SELECT game_id, MAX(game_title) AS title FROM galgame_sessions '
-      "WHERE game_title != '' GROUP BY game_id",
+      sql,
       readsFrom: {galgameSessions},
     ).get();
     return <String, String>{
@@ -1530,12 +1582,25 @@ mixin _FushiDbStatistics
     required String toDateKey,
   }) async {
     final int profileId = await resolveActiveProfileId();
+    const String sql =
+        'SELECT date_key, COALESCE(SUM(duration_seconds), 0) AS total_seconds '
+        'FROM galgame_sessions '
+        'WHERE profile_id = ? AND game_id = ? '
+        'AND date_key >= ? AND date_key <= ? '
+        'GROUP BY date_key';
+    final List<Map<String, Object?>>? roRows = await (this as FushiDatabase)
+        ._trySelectReadOnly(
+          sql,
+          args: <Object?>[profileId, gameId, fromDateKey, toDateKey],
+        );
+    if (roRows != null) {
+      return <String, int>{
+        for (final Map<String, Object?> row in roRows)
+          row['date_key'] as String: (row['total_seconds'] as num).toInt(),
+      };
+    }
     final List<QueryRow> rows = await customSelect(
-      'SELECT date_key, COALESCE(SUM(duration_seconds), 0) AS total_seconds '
-      'FROM galgame_sessions '
-      'WHERE profile_id = ? AND game_id = ? '
-      'AND date_key >= ? AND date_key <= ? '
-      'GROUP BY date_key',
+      sql,
       variables: [
         Variable.withInt(profileId),
         Variable.withString(gameId),
@@ -2311,7 +2376,10 @@ mixin _FushiDbStatistics
   /// 逐行读取全部查词/制卡计数行（所有来源），供将来云聚合同步 materialize 快照。
   /// 写回用 [raiseLookupMiningCounters]（MAX 语义、幂等）。
   Future<List<LookupMiningCounterRow>> getAllLookupMiningCounters() =>
-      select(lookupMiningCounters).get();
+      (this as FushiDatabase)._runReadOnlySelect(
+        select(lookupMiningCounters),
+        lookupMiningCounters,
+      );
 
   /// 一本书 / 一个视频的查词 / 制卡计数行（不分来源）：`book_key` 命中，`book_key`
   /// 为空的旧行按 [orTitle] 回退（[orTitle] 为 null / 空 = 不回退）——与
@@ -2399,11 +2467,13 @@ mixin _FushiDbStatistics
 
   /// 全部制卡历史（不含释义），按 createdAt 倒序（最近在前；同一毫秒按 id 倒序）。
   Future<List<MinedSentenceRow>> getAllMinedSentences() =>
-      (select(minedSentences)..orderBy([
-            (t) => OrderingTerm.desc(t.createdAt),
-            (t) => OrderingTerm.desc(t.id),
-          ]))
-          .get();
+      (this as FushiDatabase)._runReadOnlySelect(
+        select(minedSentences)..orderBy([
+          (t) => OrderingTerm.desc(t.createdAt),
+          (t) => OrderingTerm.desc(t.id),
+        ]),
+        minedSentences,
+      );
 
   /// 制卡历史 [ids] 里还在的那些。
   Future<Set<int>> existingMinedSentenceIds(Iterable<int> ids) async {
