@@ -54,3 +54,9 @@ node tool/reader_pitch_headless/tcy_style_change_probe.mjs   # 退出码 0=全�
 - 验别的 Chromium 版本：`CHROME_PATH` 指向 Chrome for Testing 的 `chrome-headless-shell.exe`
   或 `chrome.exe`（版本表 `https://googlechromelabs.github.io/chrome-for-testing/`）。
 - `OUT_DIR=<目录>` 存每组换样式前后的整屏截图。
+
+## Linux 滚动停下后的清晰度探针（BUG-7111）
+
+`webkitgtk_scroll_rest_probe.py` 在真 WebKitGTK 里把页面滚到小数位置，读屏幕像素，比较带与不带
+`scroll_rest_alignment_js.h` 时的清晰度。只能在装了 WebKitGTK 4.1、python3-gi、Xvfb 的 Linux 上跑，
+命令与退出码见文件头。
