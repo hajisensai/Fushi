@@ -1189,45 +1189,33 @@ class FushiMastheadSwitch<T extends Object> extends StatelessWidget {
       ],
     );
 
-    if (headline) {
-      // 标题形态：选中项就是页名，与 [FushiMastheadTitle] 同一套让位
-      // （[FushiPageTitleMetrics.fitTitle]）：先整段缩字号（≤ 15%），还放不下
-      // 就把其余项折到下一行，不截断、不出省略号、不横滑。
-      return LayoutBuilder(
-        builder: (BuildContext context, BoxConstraints constraints) {
-          final FushiTitleFit fit = FushiPageTitleMetrics.fitTitle(
-            natural: natural,
-            room: constraints.maxWidth,
-          );
-          if (!fit.wrap) return row(fit.scale);
-          return Wrap(
-            crossAxisAlignment: WrapCrossAlignment.end,
-            children: <Widget>[
-              for (int i = 0; i < tabs.length; i++)
-                if (i == 0)
-                  item(i, fit.scale, wrap: true)
-                else
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.baseline,
-                    textBaseline: TextBaseline.alphabetic,
-                    children: <Widget>[
-                      separator(fit.scale),
-                      // 单项比整行还宽时按词换行，不越出。
-                      Flexible(child: item(i, fit.scale, wrap: true)),
-                    ],
-                  ),
-            ],
-          );
-        },
-      );
-    }
-    // 其余形态（宽窗副段）：整段等比缩小到放得下，不横滑——两三个字的切换
-    // 还要拖着看另一半很反直觉，也不能任它画到右边的动作按钮底下。
-    return FittedBox(
-      fit: BoxFit.scaleDown,
-      alignment: AlignmentDirectional.bottomStart,
-      child: row(1),
+    // 统一按页名同一套让位（[FushiPageTitleMetrics.fitTitle]）：先整段缩字号
+    // （不低于 [FushiPageTitleMetrics.minTitleScale]），还放不下就折到下一行；
+    // 不再用无下限的 FittedBox 把德语 / 俄语等长词缩成极小字号（#6294）。
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints constraints) {
+        final FushiTitleFit fit = FushiPageTitleMetrics.fitTitle(
+          natural: natural,
+          room: constraints.maxWidth,
+        );
+        if (!fit.wrap) return row(fit.scale);
+        return Wrap(
+          crossAxisAlignment: WrapCrossAlignment.end,
+          children: <Widget>[
+            for (int i = 0; i < tabs.length; i++)
+              if (i == 0)
+                item(i, fit.scale, wrap: true)
+              else
+                Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.end,
+                  children: <Widget>[
+                    separator(fit.scale),
+                    item(i, fit.scale, wrap: true),
+                  ],
+                ),
+          ],
+        );
+      },
     );
   }
 }
@@ -1332,12 +1320,20 @@ class _MastheadSwitchItemState extends State<_MastheadSwitchItem> {
               style: widget.style.copyWith(color: color),
               child: badge == null
                   ? label
+                  : widget.wrap
+                  ? Wrap(
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: <Widget>[
+                        label,
+                        _MastheadTabBadge(text: badge, scale: widget.fitScale),
+                      ],
+                    )
                   : Row(
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.baseline,
                       textBaseline: TextBaseline.alphabetic,
                       children: <Widget>[
-                        if (widget.wrap) Flexible(child: label) else label,
+                        label,
                         _MastheadTabBadge(text: badge, scale: widget.fitScale),
                       ],
                     ),

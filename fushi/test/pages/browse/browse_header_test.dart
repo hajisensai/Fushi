@@ -13,6 +13,12 @@ import 'package:fushi/src/utils/components/fushi_floating_chrome.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart'
     show FushiShellHeaderActions;
+import 'package:fushi/src/utils/components/fushi_masthead_scaffold.dart'
+    show FushiMastheadHeader;
+import 'package:fushi/src/utils/components/fushi_page_masthead.dart'
+    show FushiMastheadSwitch, fushiMastheadSwitchStyle;
+import 'package:fushi/src/utils/components/fushi_page_title_metrics.dart'
+    show FushiPageTitleMetrics;
 import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart'
     show FushiShellActionsSlot, FushiShellTitleScope;
 import 'package:fushi/src/utils/components/library_section_tab.dart';
@@ -305,4 +311,220 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  group('#6294 中/德/俄窄屏大标题缩放下限', () {
+    /// 计算 [RichText] 实际绘制字号（含 textScaler 与祖先 FittedBox / Transform 缩放）。
+    double effectiveDrawnFontSize(WidgetTester tester, Finder textFinder) {
+      final RenderParagraph paragraph = tester.renderObject<RenderParagraph>(
+        find.descendant(of: textFinder, matching: find.byType(RichText)).first,
+      );
+      final double baseSize = paragraph.text.style?.fontSize ?? 0;
+      final double scaledByTextScaler = paragraph.textScaler.scale(baseSize);
+      final Matrix4 transform = paragraph.getTransformTo(null);
+      final double paintScaleX = transform.storage[0].abs();
+      return scaledByTextScaler * paintScaleX;
+    }
+
+    for (final ({AppLocale locale, String label}) entry
+        in <({AppLocale locale, String label})>[
+          (locale: AppLocale.zhCn, label: 'zh-CN'),
+          (locale: AppLocale.de, label: 'de'),
+          (locale: AppLocale.ru, label: 'ru'),
+        ]) {
+      testWidgets(
+        '${entry.label} 手机宽度 360dp：浏览页大标题字号不低于 minTitleScale 下限且不溢出',
+        (WidgetTester tester) async {
+          await LocaleSettings.setLocale(entry.locale);
+          final String discoverLabel = t.library_view_discover;
+          final String sourcesLabel = t.media_import_segment_sources;
+          final String downloadsLabel = t.nav_downloads;
+
+          final FushiFloatingChromeController chrome =
+              FushiFloatingChromeController();
+          addTearDown(chrome.dispose);
+          final FushiShellActionsSlot slot = FushiShellActionsSlot();
+          addTearDown(slot.dispose);
+          slot.claim(
+            tester,
+            visible: true,
+            actions: FushiShellHeaderActions(
+              actions: <Widget>[
+                FushiIconButton(
+                  key: const ValueKey<String>('action'),
+                  icon: Icons.settings_outlined,
+                  tooltip: 'Settings',
+                  onTap: () {},
+                ),
+              ],
+            ),
+          );
+
+          final Widget localizedTabs = LibrarySectionTabs<String>(
+            key: const ValueKey<String>('tier-i18n'),
+            tabs: <LibrarySectionTab<String>>[
+              LibrarySectionTab<String>(
+                value: 'discover',
+                label: discoverLabel,
+              ),
+              LibrarySectionTab<String>(value: 'sources', label: sourcesLabel),
+              LibrarySectionTab<String>(
+                value: 'downloads',
+                label: downloadsLabel,
+              ),
+            ],
+            selected: 'discover',
+            onChanged: (_) {},
+            focusIdPrefix: 'browse-tab',
+            floating: true,
+          );
+
+          await pumpBrowseShell(
+            tester,
+            FushiShellTitleScope(
+              title: t.nav_browse,
+              actionsSlot: slot,
+              child: FushiFloatingChromeScope(
+                controller: chrome,
+                child: FushiFloatingChromeOverlay(
+                  masthead: true,
+                  chrome: FushiFloatingChromeBar(
+                    slot: slot,
+                    tabs: localizedTabs,
+                  ),
+                  child: const SizedBox.expand(),
+                ),
+              ),
+            ),
+            skin: BrowseSkin.fushi,
+            size: const Size(360, 800),
+          );
+          expect(tester.takeException(), isNull);
+
+          final double drawn = effectiveDrawnFontSize(
+            tester,
+            find.text(discoverLabel),
+          );
+          final double minExpected =
+              FushiPageTitleMetrics.phone.titleFontSize *
+              FushiPageTitleMetrics.minTitleScale;
+          expect(
+            drawn,
+            greaterThanOrEqualTo(minExpected - 0.5),
+            reason: '${entry.label} 浏览页大标题不应缩到 $minExpected 以下（实测 $drawn）',
+          );
+          expect(
+            tester.getRect(find.text(discoverLabel)).right,
+            lessThanOrEqualTo(360),
+          );
+        },
+      );
+    }
+
+    testWidgets(
+      '非标题态 FushiMastheadSwitch 在窄宽度德语/俄语下不无下限缩小（走 fitTitle 缩放下限 + 换行）',
+      (WidgetTester tester) async {
+        for (final AppLocale locale in <AppLocale>[
+          AppLocale.de,
+          AppLocale.ru,
+        ]) {
+          await LocaleSettings.setLocale(locale);
+          final String discoverLabel = t.library_view_discover;
+          final String sourcesLabel = t.media_import_segment_sources;
+          final String downloadsLabel = t.nav_downloads;
+
+          double? expectedBase;
+          await pumpBrowseShell(
+            tester,
+            Center(
+              child: SizedBox(
+                width: 220,
+                child: Builder(
+                  builder: (BuildContext context) {
+                    expectedBase = fushiMastheadSwitchStyle(
+                      context,
+                      compact: true,
+                    ).fontSize;
+                    return FushiMastheadSwitch<String>(
+                      tabs: <LibrarySectionTab<String>>[
+                        LibrarySectionTab<String>(
+                          value: 'discover',
+                          label: discoverLabel,
+                        ),
+                        LibrarySectionTab<String>(
+                          value: 'sources',
+                          label: sourcesLabel,
+                        ),
+                        LibrarySectionTab<String>(
+                          value: 'downloads',
+                          label: downloadsLabel,
+                        ),
+                      ],
+                      selected: 'discover',
+                      onChanged: (_) {},
+                    );
+                  },
+                ),
+              ),
+            ),
+            skin: BrowseSkin.fushi,
+            size: const Size(360, 800),
+          );
+          expect(tester.takeException(), isNull);
+          expect(
+            find.descendant(
+              of: find.byType(FushiMastheadSwitch<String>),
+              matching: find.byType(FittedBox),
+            ),
+            findsNothing,
+            reason: 'FushiMastheadSwitch 不应使用无下限 FittedBox 整体缩小',
+          );
+          final double drawn = effectiveDrawnFontSize(
+            tester,
+            find.text(discoverLabel),
+          );
+          final double minExpected =
+              expectedBase! * FushiPageTitleMetrics.minTitleScale;
+          expect(
+            drawn,
+            greaterThanOrEqualTo(minExpected - 0.5),
+            reason: '${locale.name} 非标题态切换不应缩到 $minExpected 以下（实测 $drawn）',
+          );
+        }
+      },
+    );
+
+    testWidgets('FushiMastheadHeader 二级页头在窄屏长德语/俄语标题下守住两行最小字号下限', (
+      WidgetTester tester,
+    ) async {
+      const List<String> longTitles = <String>[
+        'Einstellungen für Online-Quellen',
+        'Источники и настройки загрузки',
+      ];
+      for (final String title in longTitles) {
+        await pumpBrowseShell(
+          tester,
+          Align(
+            alignment: Alignment.topCenter,
+            child: FushiMastheadHeader(
+              title: title,
+              progress: 0,
+              leading: const SizedBox(width: 48, height: 48),
+              actions: const <Widget>[SizedBox(width: 48, height: 48)],
+            ),
+          ),
+          skin: BrowseSkin.fushi,
+          size: const Size(360, 800),
+        );
+        expect(tester.takeException(), isNull);
+        final double drawn = effectiveDrawnFontSize(tester, find.text(title));
+        expect(
+          drawn,
+          greaterThanOrEqualTo(
+            FushiPageTitleMetrics.phone.twoLineMinTitleFontSize - 0.5,
+          ),
+          reason: '长标题 "$title" 绘制字号不应低于两行最小字号（实测 $drawn）',
+        );
+      }
+    });
+  });
 }
