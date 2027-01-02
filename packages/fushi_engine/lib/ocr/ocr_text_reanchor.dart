@@ -16,6 +16,8 @@ library;
 import 'dart:math' as math;
 
 import 'package:characters/characters.dart';
+import 'package:fushi_compute/fushi_compute.dart'
+    show fullwidthAsciiToHalfwidth, katakanaToHiragana;
 
 import 'package:fushi_engine/ocr/manga_ocr_text_join.dart';
 import 'package:fushi_engine/ocr/ocr_line_layout.dart';
@@ -507,10 +509,9 @@ const String _plain =
 /// 形状——识别器与大模型最常在这些字上写法不同，但印的是同一个字。
 String _shape(String cluster) {
   if (cluster.length != 1) return cluster;
-  int c = cluster.codeUnitAt(0);
-  if (c >= 0xFF01 && c <= 0xFF5E) c -= 0xFEE0;
-  if (c >= 0x30A1 && c <= 0x30F6) c -= 0x60;
-  final String folded = String.fromCharCode(c);
+  final String folded = String.fromCharCode(
+    katakanaToHiragana(fullwidthAsciiToHalfwidth(cluster.codeUnitAt(0))),
+  );
   final int voiced = _voiced.indexOf(folded);
   if (voiced >= 0) return _plain[voiced];
   if ('-ー―—–‐‑─━|｜~〜～'.contains(folded)) return '-';
