@@ -19,8 +19,9 @@ description: >-
 # burst of Gradle saves.
 #
 # Trust model (actions/cache gives this for free via ref scoping; here it is explicit):
-#   * develop / main runs of THIS repository are trusted by every consumer, including
-#     the signed release build;
+#   * develop / main runs of THIS repository are trusted by every consumer, and so are
+#     releases started by hand on a commit of develop (its `ship-` tag); the signed release
+#     build takes only what release-desktop.yml built from develop code;
 #   * inside a pull_request run, artifacts produced by the same PR head (same head
 #     repository id + same head branch) are also accepted, so PR re-pushes reuse their
 #     own outputs. A fork can therefore only ever feed its own PR runs.
@@ -42,7 +43,7 @@ inputs:
     description: restore = destination directory; save = file or directory to upload.
     required: true
   require-desktop-push:
-    description: Accept only entries produced by a develop push of release-desktop.yml in this repository
+    description: Accept only entries release-desktop.yml built from a commit of develop, by a push or a release started by hand
     default: 'false'
 outputs:
   desktop-push:
@@ -88,37 +89,51 @@ runs:
           echo "::warning title=Native artifact store::artifact lookup failed for $STORE_NAME; building from source"
           finish
         fi
+        # Whether <run> is release-desktop.yml building code of develop: a push to it, or a release
+        # started by hand on it or on the `ship-` tag of one of its commits (cloud_release.dart; the
+        # tag may be deleted, so the commit the run records is looked up). The run need not be over,
+        # or green on its other platforms: an entry is uploaded only after its own build passed.
+        desktop_producer() {
+          local event branch sha origin status
+          IFS=$'\t' read -r event branch sha origin < <(gh api "repos/$REPO/actions/runs/$1" \
+            --jq 'select(.head_repository.id == .repository.id) | [.event, .head_branch, .head_sha, .repository.full_name + "/" + .path] | @tsv' < /dev/null) || return 1
+          [ "$origin" = "$REPO/.github/workflows/release-desktop.yml" ] || return 1
+          case "$event/$branch" in
+            push/develop|workflow_dispatch/develop) return 0 ;;
+            workflow_dispatch/ship-*) ;;
+            *) return 1 ;;
+          esac
+          status="$(gh api "repos/$REPO/compare/develop...$sha" --jq .status < /dev/null)" || return 1
+          [ "$status" = behind ] || [ "$status" = identical ]
+        }
+        # A release takes only what a release built: not an entry of a PR or of an unrelated
+        # workflow, even when it has the expected name. Nor does a PR count as a release.
+        if [ "$REQUIRE_DESKTOP_PUSH" = true ]; then
+          case "$GITHUB_EVENT_NAME" in
+            push|workflow_dispatch|release) ;;
+            *) echo "::notice::Not a release; building from source"; finish ;;
+          esac
+        fi
         pick=""
         while IFS=$'\t' read -r art_id repo_id head_repo_id head_branch run_id; do
           [ -n "${art_id:-}" ] || continue
           [ "$repo_id" = "$REPO_ID" ] || continue
-          if [ "$head_repo_id" = "$REPO_ID" ] && { [ "$head_branch" = "develop" ] || [ "$head_branch" = "main" ]; }; then
-            pick="$art_id"; src_run="$run_id"; break
+          if [ "$head_repo_id" = "$REPO_ID" ]; then
+            case "$REQUIRE_DESKTOP_PUSH/$head_branch" in
+              true/develop|*/ship-*) if desktop_producer "$run_id"; then pick="$art_id"; fi ;;
+              true/*) ;;
+              */develop|*/main) pick="$art_id" ;;
+            esac
           fi
-          if [ -n "$PR_HEAD_REF" ] && [ "$head_repo_id" = "$PR_HEAD_REPO_ID" ] && [ "$head_branch" = "$PR_HEAD_REF" ]; then
-            pick="$art_id"; src_run="$run_id"; break
+          if [ -z "$pick" ] && [ "$REQUIRE_DESKTOP_PUSH" != true ] && [ -n "$PR_HEAD_REF" ] &&
+              [ "$head_repo_id" = "$PR_HEAD_REPO_ID" ] && [ "$head_branch" = "$PR_HEAD_REF" ]; then
+            pick="$art_id"
           fi
+          if [ -n "$pick" ]; then src_run="$run_id"; break; fi
         done <<< "$rows"
         if [ -z "$pick" ]; then
           echo "No trusted artifact named $STORE_NAME; building from source."
           finish
-        fi
-
-        # A release consumer cannot use an entry of a PR, tag, dispatch or
-        # unrelated workflow even when the artifact has the expected name.
-        # Nor does a PR count as a release consumer. A manual release does:
-        # what it takes was built by a develop push from the same inputs.
-        # The producer run need not be over, or green on its other platforms:
-        # an entry is uploaded only after its own build and checks passed.
-        if [ "$REQUIRE_DESKTOP_PUSH" = true ]; then
-          case "$GITHUB_EVENT_NAME" in push|workflow_dispatch|release) release_event=true ;; *) release_event=false ;; esac
-          if [ "$release_event" != true ] || [ "$head_branch" != develop ] || [ "$head_repo_id" != "$REPO_ID" ] ||
-              ! producer="$(gh api "repos/$REPO/actions/runs/$src_run" \
-                --jq 'select(.event == "push" and .head_branch == "develop" and .head_repository.id == .repository.id) | .repository.full_name + "/" + .path')" ||
-              [ "$producer" != "$REPO/.github/workflows/release-desktop.yml" ]; then
-            echo "::notice::No verified develop desktop producer; building from source"
-            finish
-          fi
         fi
 
         work="$(to_posix "$RUNNER_TEMP")/native-store-restore/$STORE_NAME"
@@ -176,7 +191,7 @@ runs:
         FUSHI_CI_EFFECT: none
         STORE_NAME: ${{ inputs.name }}
         STORE_PATH: ${{ inputs.path }}
-        IS_TRUSTED_REF: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main') }}
+        IS_TRUSTED_REF: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/ship-')) }}
       run: |
         set -euo pipefail
         to_posix() { if command -v cygpath >/dev/null 2>&1; then cygpath -u "$1"; else printf '%s' "$1"; fi; }

@@ -38,7 +38,8 @@ GitHub 默认分支是 `develop`（用户 2026-11-25 拍板：开发分支才是
 - **谁要它**：Android（`publish-android` 直接要求 `tests` 成功）；桌面 / iOS / TestFlight（`release-desktop.yml` 的 `release-gate` job 跑 `tool/release_gate.py` 等同一提交的 `mark-publishable` 出结果，`testflight` 与 `publish` 都要它通过）；服务端（`tool/server_release_plan.py` 只挑带凭证、且到它为止最近一次 `server-gate.yml` 也绿的提交，缺记录不算绿，debug 取最新一个绿的、不往回退，显式指定通道而提交没过就拒绝）。
 - **没过时**：push 的提交不编桌面包；手动触发的 beta / formal 直接红，并写明怎么补。修好 `develop`、新提交过门后自动恢复发包。
 - **被顶掉的提交**：短时间内连续合并时，正在跑的那轮 `release.yml` 会跑完，还在排队的会被更新的 push 顶掉；被顶掉的提交没有凭证，也不编桌面包，由后面的提交发。
-- **同一提交不重测**：已带凭证的提交再触发 `release.yml`（手动 formal / beta）时由 `tool/ci_reuse_pr_results.py` 直接复用，不再跑一遍全量，所以取消「跳测试」不会让发版变慢。
+- **同一提交不重测**：已带凭证的提交再触发 `release.yml`（手动 formal / beta）时由 `tool/ci_reuse_pr_results.py` 直接复用，不再跑一遍全量，所以取消「跳测试」不会让发版变慢。没有凭证、但同一提交的另一轮 `release.yml` 测试已经跑绿的也直接认（2027-01-02）：调试版暂停时 push 那轮不编包，也就不写凭证，以前发测试版要把 9 片单测从头再跑一遍。
+- **手动发的版红了马上停**（2027-01-02）：`tests (checks)`（静态检查）排第一个；红一片，其余的片立刻取消，`stop-release` job 在 run 页面写出哪条红，撤掉同一次发版的 `release-desktop.yml` 和本 run 还在编的安卓包（`tool/release_stop.py`）。这两个 run 记成「取消」，红的 job 仍是红的。push 的不停，要看全所有的红。凭证的规则没变。守卫：`release_gate_guard_test.dart`。
 - 守卫：`fushi/test/build/release_gate_guard_test.dart`、`tool/release_gate_test.py`、`tool/server_release_plan_test.py`。
 
 ## 发包前的翻译
@@ -190,7 +191,7 @@ python3 tool/sign_update_manifest.py public-key update-manifest-spare.pem
 
 手动发版不能跳测试（2026-12-30 删掉了 `skip_tests`，见上「发包门」）。已经过门、各平台包也编好的 `develop` 提交发得最快：测试直接复用，包直接转正（见「编一次，转正」），只剩签名、公证、打包；测试版还要编安卓另外两种 ABI，正式版连这个也不用。
 
-- **原生库逐个复用**（2027-01-01）：桌面三个平台的发布包用到的 Rust 库打成一份存进原生库存储，里面记着每个库自己的源码键（`tool/native_release_store.py`）。改一个 crate 只重编那一个，其余照用；以前整组源码算一个名字，改一行就整组重编 8～10 分钟。只收本仓库 `develop` push 的 `release-desktop.yml` 产出的那份，手动发版也用它（以前手动发版一律从源码编），每个库用之前照样核对导出表。同一轮里 iOS 红了也不影响 Windows 的库被后面用。
+- **原生库逐个复用**（2027-01-01）：桌面三个平台的发布包用到的 Rust 库打成一份存进原生库存储，里面记着每个库自己的源码键（`tool/native_release_store.py`）。改一个 crate 只重编那一个，其余照用；以前整组源码算一个名字，改一行就整组重编 8～10 分钟。只收本仓库 `release-desktop.yml` 在 `develop` 的提交上产出的那份（push 的，或手动发版的：`develop` 或 `ship-` 标签，标签指的提交必须在 `develop` 里），每个库用之前照样核对导出表。手动发版也往里存（2027-01-02 起）：调试版暂停时没有 push 会编桌面，只认 push 的那份就一直是空的，每个测试版都把整组 Rust 库和 Linux 的 torrent 重编一遍（Linux 20～27 分钟，macOS、Windows 7～14 分钟）。同一轮里 iOS 红了也不影响 Windows 的库被后面用。
 - **桌面跟着 `release.yml` 走，但自己排队**（2027-01-01）：两条 workflow 以前各听各的 push、各排各的队，会落在不同提交上：桌面编完一小时却拿不到发包门，过了门的提交又没有桌面包。现在：
   - push 建出来的那条 `release-desktop.yml` run，第一次（`github.run_attempt` 为 1）每个 job 都跳过，几秒结束，不占机器。
   - 这个提交过了发包门，`release.yml` 的 `mark-publishable` 紧接着把那条 run 重跑一次，这次才编（`tool/release_desktop_start.py`）。所以桌面只编发得出去的提交，红的不占机器；代价是调试版的桌面包晚一轮测试的时间。手动发版不走这里：缺包照旧和测试并行现编。
@@ -283,16 +284,21 @@ dispatch 只收分支或标签，run 里每次检出也按那个名字取，所�
 **流程**：
 
 1. 准备好 `docs/release-notes/<版本>.md` 与 `fushi/pubspec.yaml` 版本号（公告在构建时就读进 job outputs，构建后改公告要重新 dispatch）。
-2. 触发（同一 ref 上两条一起 dispatch；要指定发哪些改动见[上一节](#发哪个提交)；不给 `tag_name` 时两条按同一 commit 算出同一个 `v<version>` / `v<version>-beta.<seq>`，落到同一个 Release）：
+2. 触发，在主人的电脑上（同一提交上两条一起 dispatch；要指定发哪些改动见[上一节](#发哪个提交)；不给 `tag_name` 时两条按同一 commit 算出同一个 `v<version>` / `v<version>-beta.<seq>`，落到同一个 Release）：
 
    ```bash
-   gh workflow run release.yml         --repo hajisensai/fushi --ref develop -f channel=formal
-   gh workflow run release-desktop.yml --repo hajisensai/fushi --ref develop -f channel=formal
+   cd fushi
+   dart tool/release_start.dart beta      # 或 formal；后面可跟必须包含的 PR / 提交
    ```
 
-   这样发的是 `develop` 顶端。要把试用过的测试版转正，用 `fushi-handoff release formal`，它会选那个提交。
+   云端会话没有 Actions 写权限，用 `fushi-handoff release beta`（或 `formal`），由主人的电脑代触发，走的是同一段代码，见 [cloud-units.md](cloud-units.md#发版-release)。不要直接敲 `gh workflow run` 发 beta / formal：那样不会先查下面这一步。
 
-   云端会话没有 Actions 写权限，改用 `fushi-handoff release formal`（或 `beta`），由主人的电脑代触发，见 [cloud-units.md](cloud-units.md#发版-release)。
+   **发版前先过静态检查**（2027-01-02）：触发之前先要到这个提交的静态检查（analyze、独立包 analyze）和目录枚举型守卫的结论，没过就什么都不触发、也不暂停调试版，直接说哪条红。起因是 2027-01-01 两轮测试版等了约半小时才报红，一轮漏登记、一轮静态检查没过。
+   - 先问 GitHub（`tool/release_static.py`）：已有凭证 `release-gate` 或 `release-static`、或同一内容的全量已跑绿，直接过；`release.yml` 的某个测试 / 构建 job 在这个提交的 push 那轮红过而没有哪轮绿过，直接拒绝（是机器的问题就重跑那个 job）。手动发的那轮只看静态检查红没红：别的片可能是偶发红，而那轮重跑不了（另一半已撤、`ship-` 标签会删），只能再叫一次发版，所以照下一条把守卫查一遍就放行。
+   - 都没有才在自己的机器上跑（`dart tool/local_gate.dart --release-static=<提交>`，经调度器），红的守卫再按 GitHub 的跑法复跑一次，只在自家机器上红的不拦。绿了写提交状态 `release-static`，下次不重跑；它只省这一步，不能代替 `release-gate`。
+   - 没查出来（没机器、跑到一半断了）也不触发，说明写「NOT KNOWN」，再叫一次即可。
+   - 检查期间 `develop` 又合了别的，发的仍是查过的那个提交（打 `ship-` 标签触发）。
+   - 代码与测试：`fushi/tool/test_flow/release_static.dart`、`fushi/test/tools/release_static_test.dart`、`fushi/test/tools/cloud_release_test.dart`。
 
 3. 看两条 run 都绿、同一个 Release 里各平台的包都在。
 
@@ -326,10 +332,10 @@ dispatch 只收分支或标签，run 里每次检出也按那个名字取，所�
   改动——`docs/**` 不在本 workflow 的 push `paths` 里，不会顺带触发一轮全量构建，随后单独 dispatch
   `testflight_only` 只跑一轮 iOS。
 
-- **GitHub Release 里的 `fushi-<版本>-ios.ipa` 仍是未签名包**，走的还是
-  `flutter build ios --release --no-codesign`。老用户自签侧载的就是它，不能换成
-  App Store 签名包。TestFlight 用的是另一次签名构建（手动 beta/formal，或每次 develop
-  debug push），产物不进 Release 资产 —— 代价是这种 run 下 iOS 构建两次。
+- **GitHub Release 里的 `fushi-<版本>-ios.ipa` 仍是未签名包**，从 `flutter build ipa --release
+  --no-codesign` 的归档直接打。老用户自签侧载的就是它，不能换成 App Store 签名包。TestFlight 的包由同一份
+  归档签名导出（手动 beta/formal，或每次 develop debug push），不进 Release 资产，也不再编第二遍
+  （见「iOS 包体积与崩溃符号」）。
 - macOS 走 **Developer ID + 公证**，不进 Mac App Store：`Release.entitlements` 已刻意
   去沙盒以支持应用内自动更新替换 `/Applications/fushi.app`，商店强制沙盒，两者不可兼得。
 
@@ -381,24 +387,26 @@ dispatch 只收分支或标签，run 里每次检出也按那个名字取，所�
 - **slang 不生成 flat map**（`fushi/slang.yaml` 的 `flat_map: false`，BUG-4640）：17 个
   `_flatMapFunction` 在 iOS 快照里占 15 MB，还会让 Windows gen_snapshot 爆栈（BUG-1589）。
   文案只走生成的 getter，`t['key']` 编译不过；守卫 `test/build/slang_flat_map_disabled_guard_test.dart`。
-- **两条 iOS 出包命令都 `--split-debug-info`、不 `--obfuscate`**（BUG-4655）：未签名包拆到
-  `build/ios/dart-symbols-unsigned`，TestFlight 包拆到 `build/ios/dart-symbols-testflight`，各按
-  发布序号上传 artifact `ios-dart-symbols-{unsigned,testflight}-<序号>`（与 `ios-dsyms-*` 同为 90 天）。
+- **整个 release 只编一次 iOS**（2027-01-02）：`flutter build ipa --release --no-codesign` 出一份归档
+  （`build/ios/archive/Runner.xcarchive`，不需要证书），侧载用的未签名 IPA 直接从它打包，App Store IPA 由
+  `tool/ios_sign_archive.py` 给同一份归档补上证书签名再 `xcodebuild -exportArchive`。此前为了让 Xcode 顺手签名，
+  同样的入口、版本号、dart-define 又整编一遍，发版每次多花 14～22 分钟。
+  - 先打侧载包、后签名：签名会改归档，缺小组件描述文件时还会拿掉扩展，侧载包不受影响。
+  - `exportArchive` 重签时 entitlement 取自归档里已有的签名，没签过就导出会**悄悄**丢掉推送、App Group、内存额度。
+    所以先逐个 bundle 签好，导出后 `check-ipa` 把包里的 entitlement、描述文件与版本号读回来核对，不一致就红。
+- **出包命令带 `--split-debug-info`、不 `--obfuscate`**（BUG-4655）：Dart 符号拆到 `build/ios/dart-symbols`，按
+  发布序号上传 artifact `ios-dart-symbols-<序号>`（与 `ios-dsyms-<序号>` 同为 90 天；侧载包与 TestFlight 包是同一个
+  二进制，各一份就够。2027-01-02 以前的构建分 `-unsigned-` / `-testflight-` 两份）。
   不混淆是因为仓里有 `runtimeType.toString()` 判断，混淆只多省 0.7 MB。
   代价：release 包里的 Dart 栈是 DWARF 形式（`*** *** ***` 头 + `#00 abs 0x… virt 0x… _kDartIsolateSnapshotInstructions+0x…`），
   诊断日志 / 反馈里看不到文件名行号；`ui_activity_probe` 的调用点归因在 iOS release 包上会退化成原始帧。
-  **还原**：按报告里的构建号下载对应 artifact（`gh run download <run-id> -n ios-dart-symbols-unsigned-<序号>`，
-  TestFlight 包换 `testflight`），把栈原文存成文件后
+  **还原**：按报告里的构建号下载对应 artifact（`gh run download <run-id> -n ios-dart-symbols-<序号>`），把栈原文存成文件后
   `flutter symbolize -i stack.txt -d app.ios-arm64.symbols`。原生帧（`Runner+偏移`）照旧用 `ios-dsyms-*` 的 dSYM。
 - **iOS 包里每个 Mach-O 都 `strip -x`**（`tool/ios_strip_local_symbols.sh`，BUG-4656）：只去本地符号，
   逐个比对 strip 前后的导出集合与 Runner 的 FFI 前缀计数，变了就让出包失败，之后再跑一遍 7 个
-  `verify_abi.sh`。崩溃符号化靠 dSYM，不受影响。
-  - 未签名 IPA：`flutter build ios` 是 Xcode build 动作（`DEPLOYMENT_POSTPROCESSING=NO`），Runner 的
-    `STRIP_STYLE=non-global` 不执行，嵌入的预编译 framework 也不 strip——在「Prepare unsigned iOS IPA
-    release asset」里 ditto 之后、zip 之前 strip（Mac 实测 −27.4 MB 原始、IPA zip −4.1 MB）。
-  - TestFlight：archive 动作下 Runner 已按 `STRIP_STYLE` 处理（实测再 strip 是空操作），但 CocoaPods
-    嵌的预编译 framework 原样进包（Harfbuzz、PDFium 等，再 strip 还能省 9.8 MB）。`flutter build ipa`
-    之后对归档里的 .app strip，再 `xcodebuild -exportArchive` 用同一份 ExportOptions 重签导出。
+  `verify_abi.sh`。崩溃符号化靠 dSYM，不受影响。在归档上做一次，打包与签名都在它之后：archive 动作下 Runner 已按
+  `STRIP_STYLE=non-global` 处理（实测再 strip 是空操作），但 CocoaPods 嵌的预编译 framework 原样进包（Harfbuzz、
+  PDFium 等，strip 能省 9.8 MB）。
 - **已知未修：dev_dependencies 插件的 framework 仍进 Release IPA**（integration_test 82 KB、
   flutter_native_splash 72 KB）。根因在 Flutter 3.47.6：release 构建只把它们从
   `GeneratedPluginRegistrant` 里滤掉（`flutter_tools/lib/src/flutter_plugins.dart:1410` 的 `releaseMode`

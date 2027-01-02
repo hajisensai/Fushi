@@ -3,16 +3,13 @@
 
 # 主屏小组件扩展（FushiWidgets.appex）在 Runner.xcodeproj 里的唯一定义。
 #
-#   ruby tool/apple/widgets_target.rb add   ios|macos   # 建 / 重建 target（幂等）
-#   ruby tool/apple/widgets_target.rb strip ios|macos   # CI：签不了扩展时整个摘掉
+#   ruby tool/apple/widgets_target.rb add ios|macos   # 建 / 重建 target（幂等）
 #
 # 源码在 fushi/apple/HomeWidgets/（两端共用），工程只引用它们：
 #   Extension/*.swift + Shared/*.swift + Extension/Localizable.xcstrings → FushiWidgets
 #   Shared/*.swift + FushiHomeWidgets.swift (+ macOS 的菜单栏) → Runner
 #
-# `add` 的结果入库（project.pbxproj）。`strip` 只在 CI 的 runner 上执行、不入库：描述
-# 文件里没有扩展的 App ID / App Group 时，带着扩展签名会让 TestFlight 整条失败，摘掉后
-# 主 app 照旧上传（见 .github/workflows/release-desktop.yml「Home screen widgets」）。
+# 结果入库（project.pbxproj）。签不了扩展时不改工程：iOS 由 tool/ios_sign_archive.py 把扩展从归档里拿掉。
 #
 # 依赖 xcodeproj gem（CocoaPods 自带）。Mac 上可用：
 #   GEM_HOME=$(ls -d /opt/homebrew/Cellar/cocoapods/*/libexec | head -1) ruby tool/apple/widgets_target.rb …
@@ -25,8 +22,8 @@ EMBED_PHASE = 'Embed Foundation Extensions'
 SHARED_GROUP = 'HomeWidgets'
 
 mode, platform = ARGV
-unless %w[add strip].include?(mode) && %w[ios macos].include?(platform)
-  warn 'usage: widgets_target.rb add|strip ios|macos'
+unless mode == 'add' && %w[ios macos].include?(platform)
+  warn 'usage: widgets_target.rb add ios|macos'
   exit 64
 end
 
@@ -71,14 +68,6 @@ def runner_shared_sources(platform)
   base = %w[Shared/FushiWidgetSnapshot.swift Shared/FushiActivityAttributes.swift
             Shared/FushiWidgetIntents.swift Shared/FushiOpenLinkIntent.swift FushiHomeWidgets.swift]
   platform == 'macos' ? base + %w[FushiMenuBarActivities.swift] : base
-end
-
-if mode == 'strip'
-  remove_target(project, runner)
-  # Runner 里的共用源码保留：它们不依赖扩展，App Group 不可用时 Dart 整段不写快照。
-  project.save
-  puts "stripped #{TARGET} from #{platform}"
-  exit 0
 end
 
 remove_target(project, runner)

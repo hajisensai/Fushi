@@ -221,11 +221,11 @@ jobs:
       # -force_load 会撞重复 std 符号。iOS 不能加载自带 dylib，以 staticlib 经 -force_load 链进
       # Runner；build_ios_staticlib.sh 顺带生成 xcconfig 片段，由 fushi/ios/Flutter/Release.xcconfig
       # 可选 include，给 OTHER_LDFLAGS 的 $(FUSHI_IOS_NATIVE_LDFLAGS)。
-      # 不挂 testflight_only 条件：未签名 IPA 与 TestFlight 签名 IPA 两条出包路径都要它。
+      # 不挂 testflight_only 条件：未签名 IPA 与 TestFlight 签名 IPA 都从同一份归档来，都要它。
       # P2P 互联与 SRS 复习都不属于 store_compliance.dart 的三类受限能力，App Store 包照带。
       # 失败口径同其它平台：构建失败即 job 失败；出包后逐个核对 Runner 导出了 fp2p_* 与 ffsrs_*
       # 符号（缺 ffsrs_* 的包装到手机上，复习页报「排程内核不可用」）。持久库存整个 prebuilt/ios
-      # （.a + 系统库清单 + 生成的 xcconfig）；命中只跳 Rust，两条出包路径上的 Runner 符号核对照跑。
+      # （.a + 系统库清单 + 生成的 xcconfig）；命中只跳 Rust，归档里 Runner 的符号核对照跑。
       - name: Restore iOS umbrella staticlib from native artifact store
         if: ${{ success() && (inputs.mode == 'pr' || steps.promote.outputs.hit != 'true') }}
         id: ios_native_store
@@ -266,7 +266,6 @@ jobs:
           set -euo pipefail
           bash native/fushi_ios_umbrella/build_ios_staticlib.sh device
 
-      # 只在上面那道 Release Runner 符号核对真跑过之后才存（testflight_only 的 run 不走它）。
       - name: Save iOS umbrella staticlib to native artifact store
         if: ${{ !cancelled() && steps.ios_umbrella_build.outcome == 'success' && steps.ios_native_store.outputs.hit != 'true' && github.event.inputs.testflight_only != 'true' }}
         env:
@@ -326,20 +325,25 @@ jobs:
           bash ../native/fushi_music/verify_abi.sh --ios "$bin" nm
           bash ../native/fushi_corpus/verify_abi.sh "$bin" nm
 
+      # 整个 release 只编这一次。未签名 IPA（侧载）与 App Store IPA 是同一份归档：前者直接打包，
+      # 后者在下面由 tool/ios_sign_archive.py 签好再导出。两者的编译输入本来就逐项相同（入口、
+      # 版本号、dart-define、插件），以前为了让 Xcode 顺手签名又整编一遍，发版每次多花 14～22 分钟。
+      # `--no-codesign` 的 `flutter build ipa` 只出归档、不导出 IPA，也不需要证书（fork 照常出包）。
+      #
       # BUG-4655：--split-debug-info 把 Dart AOT 的 CodeSourceMap 换成 DWARF 栈、调试信息拆到
       # 单独目录（App.framework 约 -15 MB）。不加 --obfuscate：只多省 0.7 MB，而仓里有按
       # runtimeType.toString() 判断的代码，混淆后会坏。Dart 栈还原用 `flutter symbolize`
       # + 下面按序号上传的 symbols（docs/agent/release.md「iOS 包体积与崩溃符号」）。
-      - name: Build iOS release app (no codesign)
-        if: ${{ success() && steps.ios_sdk.outcome == 'success' && github.event.inputs.testflight_only != 'true' && inputs.mode == 'release' && steps.promote.outputs.hit != 'true' }}
+      - name: Build iOS release archive (no codesign)
+        if: ${{ !cancelled() && steps.ios_sdk.outcome == 'success' && steps.ios_spm.outcome == 'success' && steps.ios_native_store.outcome == 'success' && (steps.ios_native_store.outputs.hit == 'true' || steps.ios_umbrella_build.outcome == 'success') && inputs.mode == 'release' && steps.promote.outputs.hit != 'true' }}
         id: ios_build
         env:
           FUSHI_CI_EFFECT: none
         working-directory: fushi
         run: >-
-          flutter build ios --release --no-codesign
+          flutter build ipa --release --no-codesign
           -t lib/main_ios.dart
-          --split-debug-info=build/ios/dart-symbols-unsigned
+          --split-debug-info=build/ios/dart-symbols
           --build-name "${{ steps.channel.outputs.apple_build_version_name }}"
           --build-number "${{ steps.channel.outputs.release_sequence }}"
           --dart-define="FUSHI_BUILD_VERSION=${{ steps.channel.outputs.build_version_name }}"
@@ -347,52 +351,78 @@ jobs:
       # 静态库 + -force_load 的失败形态是「链接成功、符号被 dead-strip / strip 掉」，
       # Release 配置下 dead-strip 与 strip 都开着，所以查的是真正要发出去的 Runner。
       - name: Verify fushi_p2p + fushi_fsrs + fushi_compute + fushi_web_core + fushi_rwkv + fushi_music + fushi_corpus symbols are linked into Runner (iOS release)
-        if: ${{ !cancelled() && steps.ios_build.outcome == 'success' && github.event.inputs.testflight_only != 'true' && inputs.mode == 'release' }}
+        if: ${{ !cancelled() && steps.ios_build.outcome == 'success' && inputs.mode == 'release' }}
         id: ios_release_symbols
         env:
           FUSHI_CI_EFFECT: none
         shell: bash
         run: |
           set -euo pipefail
-          bash native/fushi_p2p/verify_abi.sh fushi/build/ios/iphoneos/Runner.app/Runner nm
-          bash native/fushi_fsrs/verify_abi.sh fushi/build/ios/iphoneos/Runner.app/Runner nm
-          bash native/fushi_compute/verify_abi.sh --ios fushi/build/ios/iphoneos/Runner.app/Runner nm
-          bash native/fushi_web_core/verify_abi.sh fushi/build/ios/iphoneos/Runner.app/Runner nm
-          bash native/fushi_rwkv/verify_abi.sh fushi/build/ios/iphoneos/Runner.app/Runner nm
-          bash native/fushi_music/verify_abi.sh --ios fushi/build/ios/iphoneos/Runner.app/Runner nm
-          bash native/fushi_corpus/verify_abi.sh fushi/build/ios/iphoneos/Runner.app/Runner nm
+          runner=fushi/build/ios/archive/Runner.xcarchive/Products/Applications/Runner.app/Runner
+          bash native/fushi_p2p/verify_abi.sh "$runner" nm
+          bash native/fushi_fsrs/verify_abi.sh "$runner" nm
+          bash native/fushi_compute/verify_abi.sh --ios "$runner" nm
+          bash native/fushi_web_core/verify_abi.sh "$runner" nm
+          bash native/fushi_rwkv/verify_abi.sh "$runner" nm
+          bash native/fushi_music/verify_abi.sh --ios "$runner" nm
+          bash native/fushi_corpus/verify_abi.sh "$runner" nm
 
       # BUG-4102 / BUG-4075：iOS 崩溃诊断只给 `Runner+偏移` 与镜像 UUID，没有这一次构建的
       # dSYM 就无法符号化（Rust 静态库都链在 Runner 里）。按序号命名，取证时按报告里的构建号
-      # 与 `binary uuids` 对上。只是证据，不进 Release 资产（名字刻意不叫 desktop-artifacts-*）。
-      - name: Upload iOS release dSYMs (no codesign)
-        if: ${{ success() && github.event.inputs.testflight_only != 'true' && inputs.mode == 'release' && steps.promote.outputs.hit != 'true' }}
+      # 与 `binary uuids` 对上；侧载包与 TestFlight 包是同一个二进制，一份就够。
+      # 只是证据，不进 Release 资产（名字刻意不叫 desktop-artifacts-*）。
+      - name: Upload iOS release dSYMs
+        if: ${{ !cancelled() && steps.ios_build.outcome == 'success' && inputs.mode == 'release' }}
         env:
           FUSHI_CI_EFFECT: none
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ios-dsyms-unsigned-${{ steps.channel.outputs.release_sequence }}
-          path: fushi/build/ios/Release-iphoneos/*.dSYM
+          name: ios-dsyms-${{ steps.channel.outputs.release_sequence }}
+          path: fushi/build/ios/archive/Runner.xcarchive/dSYMs
           if-no-files-found: warn
           retention-days: 90
 
       # BUG-4655：Dart 侧的 dSYM——--split-debug-info 拆出来的 app.ios-arm64.symbols。没有它，
       # 诊断日志 / 反馈里的 Dart 栈只剩 `abs 0x… virt 0x…`，还原不了。与 dSYM 同保留期。
-      - name: Upload iOS release Dart symbols (no codesign)
-        if: ${{ success() && github.event.inputs.testflight_only != 'true' && inputs.mode == 'release' && steps.promote.outputs.hit != 'true' }}
+      - name: Upload iOS release Dart symbols
+        if: ${{ !cancelled() && steps.ios_build.outcome == 'success' && inputs.mode == 'release' }}
         env:
           FUSHI_CI_EFFECT: none
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ios-dart-symbols-unsigned-${{ steps.channel.outputs.release_sequence }}
-          path: fushi/build/ios/dart-symbols-unsigned
+          name: ios-dart-symbols-${{ steps.channel.outputs.release_sequence }}
+          path: fushi/build/ios/dart-symbols
           if-no-files-found: warn
           retention-days: 90
 
+      # BUG-4656：archive 动作下 Xcode 按 STRIP_STYLE=non-global 处理了 Runner（Mac 实测 strip -x
+      # 对它是空操作），但 CocoaPods 嵌入的预编译 framework（Harfbuzz / PDFium / WebRTC …）原样进包，
+      # 带着约 9.8 MB 本地符号表。对归档里的 .app 做 `strip -x`（只去本地符号，= STRIP_STYLE
+      # non-global；导出符号原样保留，DynamicLibrary.process().lookup 与 dlsym 要的都在）。在打包与
+      # 签名之前做一次，两个 IPA 都从这份来。strip 之后再核一遍真正发出去的 Runner。
+      - name: Strip local symbols from the iOS archive
+        if: ${{ !cancelled() && steps.ios_build.outcome == 'success' && steps.ios_release_symbols.outcome == 'success' && inputs.mode == 'release' }}
+        id: ios_strip
+        env:
+          FUSHI_CI_EFFECT: none
+        shell: bash
+        run: |
+          set -euo pipefail
+          app=fushi/build/ios/archive/Runner.xcarchive/Products/Applications/Runner.app
+          bash tool/ios_strip_local_symbols.sh "$app"
+          runner="$app/Runner"
+          bash native/fushi_p2p/verify_abi.sh "$runner" nm
+          bash native/fushi_fsrs/verify_abi.sh "$runner" nm
+          bash native/fushi_compute/verify_abi.sh --ios "$runner" nm
+          bash native/fushi_web_core/verify_abi.sh "$runner" nm
+          bash native/fushi_rwkv/verify_abi.sh "$runner" nm
+          bash native/fushi_music/verify_abi.sh --ios "$runner" nm
+          bash native/fushi_corpus/verify_abi.sh "$runner" nm
+
       - name: Prepare unsigned iOS IPA release asset
-        if: ${{ !cancelled() && steps.ios_build.outcome == 'success' && steps.ios_release_symbols.outcome == 'success' && github.event.inputs.testflight_only != 'true' && inputs.mode == 'release' }}
+        if: ${{ !cancelled() && steps.ios_strip.outcome == 'success' && github.event.inputs.testflight_only != 'true' && inputs.mode == 'release' }}
         working-directory: fushi
         shell: bash
         env:
@@ -400,7 +430,7 @@ jobs:
           BUILD_VERSION_NAME: ${{ steps.channel.outputs.build_version_name }}
         run: |
           set -euo pipefail
-          app_dir="build/ios/iphoneos/Runner.app"
+          app_dir="build/ios/archive/Runner.xcarchive/Products/Applications/Runner.app"
           out_dir="build/release-artifacts"
           payload_dir="$RUNNER_TEMP/fushi-ios-payload"
           if [ ! -d "$app_dir" ]; then
@@ -410,23 +440,6 @@ jobs:
           rm -rf "$payload_dir"
           mkdir -p "$payload_dir/Payload" "$out_dir"
           ditto "$app_dir" "$payload_dir/Payload/Runner.app"
-          # BUG-4656：`flutter build ios` 走的是 Xcode 的 build（不是 archive），
-          # DEPLOYMENT_POSTPROCESSING=NO，Runner 的 STRIP_STYLE=non-global 根本不执行；CocoaPods
-          # 嵌入的预编译 framework（Harfbuzz / PDFium / WebRTC …）两条路径都不 strip。这里对包里
-          # 每个 Mach-O 做 `strip -x`（只去本地符号，= STRIP_STYLE non-global；导出符号原样保留，
-          # DynamicLibrary.process().lookup 与 dlsym 要的都在），约 -27 MB。侧载工具会重签，
-          # strip 让未签名包里的签名失效无所谓。
-          bash "$GITHUB_WORKSPACE/tool/ios_strip_local_symbols.sh" "$payload_dir/Payload/Runner.app"
-          # strip 之后再核一遍真正发出去的 Runner：Dart 绑定 lookup 的每个 C 接口符号都还在、
-          # LINKEDIT 对齐仍合规。
-          runner="$payload_dir/Payload/Runner.app/Runner"
-          bash "$GITHUB_WORKSPACE/native/fushi_p2p/verify_abi.sh" "$runner" nm
-          bash "$GITHUB_WORKSPACE/native/fushi_fsrs/verify_abi.sh" "$runner" nm
-          bash "$GITHUB_WORKSPACE/native/fushi_compute/verify_abi.sh" --ios "$runner" nm
-          bash "$GITHUB_WORKSPACE/native/fushi_web_core/verify_abi.sh" "$runner" nm
-          bash "$GITHUB_WORKSPACE/native/fushi_rwkv/verify_abi.sh" "$runner" nm
-          bash "$GITHUB_WORKSPACE/native/fushi_music/verify_abi.sh" --ios "$runner" nm
-          bash "$GITHUB_WORKSPACE/native/fushi_corpus/verify_abi.sh" "$runner" nm
           rm -f "$out_dir"/fushi-*-ios.ipa
           (
             cd "$payload_dir"
@@ -437,13 +450,13 @@ jobs:
       # ---- App Store 签名 + TestFlight ---------------------------------
       # 上面的未签名 IPA 是 GitHub Release 资产，**保持不变**：老用户用自签工具
       # （AltStore / Sideloadly 等）侧载的就是它，换成 App Store 签名的包会直接
-      # 打断他们。TestFlight 走的是下面这个额外的签名 IPA（手动 beta/formal、
+      # 打断他们。TestFlight 走的是下面从同一份归档签出来的 IPA（手动 beta/formal、
       # testflight_only 与每次 develop debug push 才产出；build_only 的手动 dispatch
       # 也签一份但不传，用来在发版前先验签名链路），它不进 Release 资产。
       #
       # 每一项 Apple 凭据都是可选的：缺任何一项就整段跳过，未签名 IPA 照常发布，
       # fork 与无账号状态下发布链路不受影响（tool/check_release_policy.ps1 守卫
-      # 也依赖 `flutter build ios --release --no-codesign` 这条路径继续存在）。
+      # 也依赖 `flutter build ipa --release --no-codesign` 这条路径继续存在）。
       - name: Resolve Apple signing mode
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' && inputs.mode == 'release' && steps.promote.outputs.hit != 'true' }}
         id: signing
@@ -596,7 +609,7 @@ jobs:
           } >> "$GITHUB_ENV"
           echo "Apple Distribution identity: $IDENTITY"
 
-      - name: Install provisioning profile and signing xcconfig
+      - name: Install provisioning profiles and select entitlements
         if: ${{ !cancelled() && steps.signing.outcome == 'success' && steps.signing.outputs.signed == 'true' && inputs.mode == 'release' }}
         id: ios_profile
         shell: bash
@@ -625,39 +638,19 @@ jobs:
           fi
           mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
           cp "$PROFILE_PATH" "$HOME/Library/MobileDevice/Provisioning Profiles/$PROFILE_UUID.mobileprovision"
-          # 手动签名设置写进 ios/Flutter/Release.xcconfig（gitignore 之外的模板文件，
-          # 只在 runner 上追加，不入库）。这是 Runner **target** 的 base configuration，
-          # 在 Xcode 的优先级里高于 project 级设置 —— 而 project.pbxproj 恰好在
-          # project 级钉了 CODE_SIGN_IDENTITY[sdk=iphoneos*] = "iPhone Developer"，
-          # CI 钥匙串里没有这张证书。带条件的赋值只能被同样带条件的赋值压过，
-          # 所以两种写法都写一遍。改 pbxproj 或用 xcodebuild 命令行全局覆盖都会
-          # 波及 CocoaPods 的 pod target（use_frameworks! 下它们也要签名），
-          # 这条路径只作用于 Runner 工程。
-          {
-            echo ""
-            echo "// Injected by .github/workflows/release-desktop.yml for the TestFlight build."
-            echo "CODE_SIGN_STYLE = Manual"
-            echo "DEVELOPMENT_TEAM = $APPLE_TEAM_ID"
-            echo "PROVISIONING_PROFILE_SPECIFIER = $PROFILE_NAME"
-            echo "CODE_SIGN_IDENTITY = Apple Distribution"
-            echo "CODE_SIGN_IDENTITY[sdk=iphoneos*] = Apple Distribution"
-            echo "OTHER_CODE_SIGN_FLAGS = \$(inherited) --keychain $IOS_KEYCHAIN_PATH"
-          } >> fushi/ios/Flutter/Release.xcconfig
           # fushi/ios/Runner/Runner.entitlements 列出 app 要的全部 entitlement，但描述文件
-          # 没授予的任何一项签进去 codesign 都直接失败（App ID 勾了能力还要重新生成描述
-          # 文件并更新 IOS_PROVISIONING_PROFILE_BASE64）。所以逐项对照描述文件：授予了才
-          # 保留，没授予就从 runner 上这份 Runner.entitlements 删掉（不入库）；至少剩一项
-          # 才接入 CODE_SIGN_ENTITLEMENTS。FushiWidgets 扩展的 entitlements 同一规则，对照的
-          # 是扩展自己那份描述文件（app.fushi.reader.widgets）。
+          # 没授予的任何一项都签不进去（App ID 勾了能力还要重新生成描述文件并更新
+          # IOS_PROVISIONING_PROFILE_BASE64）。所以逐项对照描述文件：授予了才保留，没授予就从
+          # runner 上这份 Runner.entitlements 删掉（不入库）。FushiWidgets 扩展的 entitlements 同一
+          # 规则，对照的是扩展自己那份描述文件（app.fushi.reader.widgets）。两份文件里的 $(…) 是
+          # Xcode 的变量，codesign 不展开，这里换成实际值；漏换一个，签名脚本就红。
           ENTITLEMENTS_FILE="fushi/ios/Runner/Runner.entitlements"
           WIDGETS_ENTITLEMENTS_FILE="fushi/ios/FushiWidgets/FushiWidgets.entitlements"
-          WIRE_ENTITLEMENTS=0
           # APNs 推送（反馈回复）：值取描述文件里的（App Store 描述文件 = production），
           # 不在仓库里写死。
           APS_ENV="$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:aps-environment' "$PROFILE_PLIST" 2>/dev/null || true)"
           if [ -n "$APS_ENV" ]; then
-            echo "FUSHI_APS_ENVIRONMENT = $APS_ENV" >> fushi/ios/Flutter/Release.xcconfig
-            WIRE_ENTITLEMENTS=1
+            /usr/libexec/PlistBuddy -c "Set :aps-environment $APS_ENV" "$ENTITLEMENTS_FILE"
             echo "APNs push entitlement enabled (aps-environment=$APS_ENV)"
           else
             /usr/libexec/PlistBuddy -c 'Delete :aps-environment' "$ENTITLEMENTS_FILE"
@@ -667,7 +660,6 @@ jobs:
           # 堆吃满后任何分配都 abort；这项 entitlement 让系统给更大的地址空间。
           EXTENDED_VA="$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:com.apple.developer.kernel.extended-virtual-addressing' "$PROFILE_PLIST" 2>/dev/null || true)"
           if [ "$EXTENDED_VA" = "true" ]; then
-            WIRE_ENTITLEMENTS=1
             echo "Extended virtual addressing entitlement enabled"
           else
             /usr/libexec/PlistBuddy -c 'Delete :com.apple.developer.kernel.extended-virtual-addressing' "$ENTITLEMENTS_FILE"
@@ -677,7 +669,6 @@ jobs:
           # 默认额度下被 jetsam 杀；授予后 ASR 内存门槛按更高的额度放行原模型。
           INCREASED_MEM="$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:com.apple.developer.kernel.increased-memory-limit' "$PROFILE_PLIST" 2>/dev/null || true)"
           if [ "$INCREASED_MEM" = "true" ]; then
-            WIRE_ENTITLEMENTS=1
             echo "Increased memory limit entitlement enabled"
           else
             /usr/libexec/PlistBuddy -c 'Delete :com.apple.developer.kernel.increased-memory-limit' "$ENTITLEMENTS_FILE"
@@ -686,8 +677,8 @@ jobs:
           # 主屏小组件 / Live Activity（FushiWidgets 扩展）的 App Group：主 app 描述文件带
           # group 才保留这项；扩展那份描述文件（app.fushi.reader.widgets）也逐项对照它的
           # entitlement（App Group 是扩展唯一的 entitlement，也是扩展能读快照的前提）。缺任何
-          # 一样就把这项从 Runner.entitlements 删掉，并把扩展 target 从工程里摘掉
-          # （tool/apple/widgets_target.rb strip），主 app 照常上传，小组件不出现。
+          # 一样就把这项从 Runner.entitlements 删掉，签名脚本也就拿不到扩展的描述文件、会把扩展从归档里
+          # 拿掉，主 app 照常上传，小组件不出现（侧载包早已打好，不受影响）。
           APP_GROUP=group.app.fushi.reader
           WIDGETS_BUNDLE_ID="${PROFILE_BUNDLE_ID}.widgets"
           WIDGETS=false
@@ -710,41 +701,24 @@ jobs:
                 cp "$W_PATH" "$HOME/Library/MobileDevice/Provisioning Profiles/$W_UUID.mobileprovision"
                 WIDGETS=true
               fi
-              rm -f "$W_PATH" "$W_PLIST"
+              rm -f "$W_PLIST"
             fi
           else
             WIDGETS_NOTE="main profile has no App Group $APP_GROUP"
           fi
-          if [ "$WIDGETS" = true ]; then
-            WIRE_ENTITLEMENTS=1
-          else
-            /usr/libexec/PlistBuddy -c 'Delete :com.apple.security.application-groups' "$ENTITLEMENTS_FILE"
-            GEM_HOME="$(gem env gemdir)" ruby fushi/tool/apple/widgets_target.rb strip ios
-            echo "::notice title=Home screen widgets not signed::$WIDGETS_NOTE. The TestFlight build ships without the widget extension (docs/agent/apple-signing.md「主屏小组件」)."
-          fi
-          if [ "$WIRE_ENTITLEMENTS" = 1 ]; then
-            echo "CODE_SIGN_ENTITLEMENTS = Runner/Runner.entitlements" >> fushi/ios/Flutter/Release.xcconfig
-            plutil -lint "$ENTITLEMENTS_FILE"
-          fi
           WIDGETS_EXPORT=""
           if [ "$WIDGETS" = true ]; then
-            # 扩展 target 的 base configuration；与 Runner 同一张证书，各自一份描述文件。
-            # 扩展 entitlements 里剩下的项（App Group）上面已对照扩展描述文件确认过。
+            /usr/libexec/PlistBuddy -c "Set :com.apple.security.application-groups:0 $APP_GROUP" "$ENTITLEMENTS_FILE"
+            /usr/libexec/PlistBuddy -c "Set :com.apple.security.application-groups:0 $APP_GROUP" "$WIDGETS_ENTITLEMENTS_FILE"
             plutil -lint "$WIDGETS_ENTITLEMENTS_FILE"
-            {
-              echo ""
-              echo "// Injected by .github/workflows/release-desktop.yml for the TestFlight build."
-              echo "CODE_SIGN_STYLE = Manual"
-              echo "DEVELOPMENT_TEAM = $APPLE_TEAM_ID"
-              echo "PROVISIONING_PROFILE_SPECIFIER = $WIDGETS_PROFILE_NAME"
-              echo "CODE_SIGN_IDENTITY = Apple Distribution"
-              echo "CODE_SIGN_IDENTITY[sdk=iphoneos*] = Apple Distribution"
-              echo "OTHER_CODE_SIGN_FLAGS = \$(inherited) --keychain $IOS_KEYCHAIN_PATH"
-              echo "CODE_SIGN_ENTITLEMENTS = FushiWidgets/FushiWidgets.entitlements"
-            } >> fushi/ios/Flutter/FushiWidgets.xcconfig
             WIDGETS_EXPORT="<key>${WIDGETS_BUNDLE_ID}</key><string>${WIDGETS_PROFILE_NAME}</string>"
+            echo "widgets-bundle-id=$WIDGETS_BUNDLE_ID" >> "$GITHUB_OUTPUT"
             echo "Home screen widgets enabled (App Group $APP_GROUP, profile $WIDGETS_PROFILE_NAME)"
+          else
+            /usr/libexec/PlistBuddy -c 'Delete :com.apple.security.application-groups' "$ENTITLEMENTS_FILE"
+            echo "::notice title=Home screen widgets not signed::$WIDGETS_NOTE. The TestFlight build ships without the widget extension (docs/agent/apple-signing.md「主屏小组件」)."
           fi
+          plutil -lint "$ENTITLEMENTS_FILE"
           cat > "$RUNNER_TEMP/ExportOptions.plist" <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -768,99 +742,40 @@ jobs:
           # heredoc 的缩进由 YAML 块标量统一剥掉，但这个文件是签名链路的唯一入口，
           # 写坏了报错发生在 xcodebuild 深处，先在这里把格式问题挡下来。
           plutil -lint "$RUNNER_TEMP/ExportOptions.plist"
-          rm -f "$PROFILE_PATH" "$PROFILE_PLIST"
+          rm -f "$PROFILE_PLIST"
           echo "profile: $PROFILE_NAME ($PROFILE_UUID) bundle=$PROFILE_BUNDLE_ID expires=$PROFILE_EXPIRY"
 
-      # BUG-4655：同未签名构建，拆 Dart 调试信息、不混淆；符号目录与上面分开（两次构建的
-      # App.framework 不保证同一个 build id），按序号单独上传。
-      - name: Build signed iOS App Store IPA
-        if: ${{ !cancelled() && steps.ios_sdk.outcome == 'success' && steps.ios_cert.outcome == 'success' && steps.ios_profile.outcome == 'success' && steps.ios_native_store.outcome == 'success' && (steps.ios_umbrella_build.outcome == 'success' || steps.ios_native_store.outputs.hit == 'true') && steps.signing.outputs.signed == 'true' && inputs.mode == 'release' }}
+      # 给归档补上证书签名再导出，不重新编译。exportArchive 会按 ExportOptions 用发行证书重签每个
+      # 嵌套 bundle，entitlement 取自归档里已有的签名——归档没签过的话，导出的包会悄悄没有推送、
+      # App Group 和内存额度。所以先由 tool/ios_sign_archive.py 逐个 bundle 签好，导出之后再把
+      # 包里的 entitlement 与版本号读回来核对，不一致就红。
+      - name: Sign the iOS archive and export the App Store IPA
+        if: ${{ !cancelled() && steps.ios_strip.outcome == 'success' && steps.ios_cert.outcome == 'success' && steps.ios_profile.outcome == 'success' && steps.signing.outputs.signed == 'true' && inputs.mode == 'release' }}
         id: ios_signed_build
         env:
           FUSHI_CI_EFFECT: none
-        working-directory: fushi
-        run: >-
-          flutter build ipa --release
-          -t lib/main_ios.dart
-          --split-debug-info=build/ios/dart-symbols-testflight
-          --export-options-plist "$RUNNER_TEMP/ExportOptions.plist"
-          --build-name "${{ steps.channel.outputs.apple_build_version_name }}"
-          --build-number "${{ steps.channel.outputs.release_sequence }}"
-          --dart-define="FUSHI_BUILD_VERSION=${{ steps.channel.outputs.build_version_name }}"
-
-      - name: Verify fushi_p2p + fushi_fsrs + fushi_compute + fushi_web_core + fushi_rwkv + fushi_music + fushi_corpus symbols are linked into Runner (App Store archive)
-        if: ${{ !cancelled() && steps.ios_signed_build.outcome == 'success' && steps.signing.outputs.signed == 'true' && inputs.mode == 'release' }}
-        env:
-          FUSHI_CI_EFFECT: none
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          WIDGETS_BUNDLE_ID: ${{ steps.ios_profile.outputs.widgets-bundle-id }}
         shell: bash
         run: |
           set -euo pipefail
-          runner=fushi/build/ios/archive/Runner.xcarchive/Products/Applications/Runner.app/Runner
-          bash native/fushi_p2p/verify_abi.sh "$runner" nm
-          bash native/fushi_fsrs/verify_abi.sh "$runner" nm
-          bash native/fushi_compute/verify_abi.sh --ios "$runner" nm
-          bash native/fushi_web_core/verify_abi.sh "$runner" nm
-          bash native/fushi_rwkv/verify_abi.sh "$runner" nm
-          bash native/fushi_music/verify_abi.sh --ios "$runner" nm
-          bash native/fushi_corpus/verify_abi.sh "$runner" nm
-
-      # BUG-4656：archive 动作下 Xcode 按 STRIP_STYLE=non-global 处理了 Runner（Mac 实测 strip -x
-      # 对它是空操作），但 CocoaPods 嵌入的预编译 framework（Harfbuzz / PDFium / inappwebview …）
-      # 原样进包，带着约 9.8 MB 本地符号表。对归档里的 .app 同样 strip -x，再从归档重新导出：
-      # exportArchive 按 ExportOptions 用发行证书重签每个嵌套 bundle，strip 让旧签名失效无妨。
-      # 脚本会核对每个二进制导出符号不变，之后再核一遍 Runner 的 C ABI。
-      - name: Strip local symbols from signed iOS archive and re-export IPA
-        if: ${{ !cancelled() && steps.ios_signed_build.outcome == 'success' && steps.signing.outputs.signed == 'true' && inputs.mode == 'release' }}
-        env:
-          FUSHI_CI_EFFECT: none
-        working-directory: fushi
-        shell: bash
-        run: |
-          set -euo pipefail
-          archive=build/ios/archive/Runner.xcarchive
-          app="$archive/Products/Applications/Runner.app"
-          bash "$GITHUB_WORKSPACE/tool/ios_strip_local_symbols.sh" "$app"
-          runner="$app/Runner"
-          bash "$GITHUB_WORKSPACE/native/fushi_p2p/verify_abi.sh" "$runner" nm
-          bash "$GITHUB_WORKSPACE/native/fushi_fsrs/verify_abi.sh" "$runner" nm
-          bash "$GITHUB_WORKSPACE/native/fushi_compute/verify_abi.sh" --ios "$runner" nm
-          bash "$GITHUB_WORKSPACE/native/fushi_web_core/verify_abi.sh" "$runner" nm
-          bash "$GITHUB_WORKSPACE/native/fushi_rwkv/verify_abi.sh" "$runner" nm
-          bash "$GITHUB_WORKSPACE/native/fushi_music/verify_abi.sh" --ios "$runner" nm
-          bash "$GITHUB_WORKSPACE/native/fushi_corpus/verify_abi.sh" "$runner" nm
-          rm -rf build/ios/ipa
-          xcodebuild -exportArchive -archivePath "$archive" -exportPath build/ios/ipa -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist"
-          python3 "$GITHUB_WORKSPACE/ci/ios_sdk.py" build/ios/ipa/*.ipa
+          archive=fushi/build/ios/archive/Runner.xcarchive
+          ipa_dir=fushi/build/ios/ipa
+          record="$RUNNER_TEMP/ios-signed-bundles.json"
+          signer=(--app "$RUNNER_TEMP/fushi.mobileprovision" fushi/ios/Runner/Runner.entitlements)
+          if [ -n "$WIDGETS_BUNDLE_ID" ]; then
+            signer+=(--extension "$WIDGETS_BUNDLE_ID" "$RUNNER_TEMP/fushi-widgets.mobileprovision" fushi/ios/FushiWidgets/FushiWidgets.entitlements)
+          fi
+          python3 tool/ios_sign_archive.py sign --archive "$archive" --identity "$IOS_SIGN_IDENTITY" \
+            --keychain "$IOS_KEYCHAIN_PATH" --team "$APPLE_TEAM_ID" --record "$record" "${signer[@]}"
+          rm -rf "$ipa_dir"
+          xcodebuild -exportArchive -archivePath "$archive" -exportPath "$ipa_dir" -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist"
+          python3 tool/ios_sign_archive.py check-ipa --record "$record" "$ipa_dir"/*.ipa
+          python3 ci/ios_sdk.py "$ipa_dir"/*.ipa
           # App Store 2.5.19: the exact package that goes to TestFlight must not contain any
           # store-restricted feature (docs/agent/ios-store-split.md). A finding fails this step,
           # so the upload below never runs.
-          python3 "$GITHUB_WORKSPACE/tool/ios_store_scan.py" build/ios/ipa/*.ipa
-
-      # TestFlight 用户跑的是这份归档里的 Runner（与上面未签名包不是同一个二进制、UUID 不同），
-      # 它的 dSYM 单独存（BUG-4102 / BUG-4075）。
-      - name: Upload signed iOS archive dSYMs
-        if: ${{ success() && steps.signing.outputs.testflight == 'true' && inputs.mode == 'release' }}
-        env:
-          FUSHI_CI_EFFECT: none
-        continue-on-error: true
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ios-dsyms-testflight-${{ steps.channel.outputs.release_sequence }}
-          path: fushi/build/ios/archive/Runner.xcarchive/dSYMs
-          if-no-files-found: warn
-          retention-days: 90
-
-      - name: Upload signed iOS archive Dart symbols
-        if: ${{ success() && steps.signing.outputs.testflight == 'true' && inputs.mode == 'release' }}
-        env:
-          FUSHI_CI_EFFECT: none
-        continue-on-error: true
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ios-dart-symbols-testflight-${{ steps.channel.outputs.release_sequence }}
-          path: fushi/build/ios/dart-symbols-testflight
-          if-no-files-found: warn
-          retention-days: 90
+          python3 tool/ios_store_scan.py "$ipa_dir"/*.ipa
 
       # TestFlight 上传是不可回收的外发，搬到下面的 `testflight` job：它先过
       # 发包门，这里只把签名 IPA 交给它。artifact 名刻意不叫

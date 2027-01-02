@@ -7,6 +7,9 @@
 //
 //   cd fushi
 //   dart tool/local_gate.dart --pr=5002 --assist-hosted  # queued units only
+//   dart tool/local_gate.dart --release-static=develop  # analysis + guards
+//                                       # of a commit about to be released
+//                                       # (test_flow/release_static.dart)
 //   dart tool/local_gate.dart --assist-release  # shards of the full run a
 //                          # develop commit waits with (release_assist.dart)
 //   dart tool/local_gate.dart --pr=5002          # a pull request's head commit
@@ -197,6 +200,7 @@ import 'test_flow/local_gate_status.dart';
 import 'test_flow/merge_permission.dart';
 import 'test_flow/pre_push_selection.dart' show kCiSkippedPackages;
 import 'test_flow/release_assist.dart';
+import 'test_flow/release_static.dart';
 import 'test_flow/shared_jobs.dart';
 import 'tests_for_changes.dart'
     show
@@ -223,7 +227,8 @@ const String _usage =
     'usage: dart tool/local_gate.dart (--pr=<N> | --ref=<ref>) [--base=<ref>] '
     '[--repo=owner/name] [--only=format,browser-extension,analyze,tests,packages] '
     '[--workdir=DIR] [--keep] [--dry-run] [--no-status] [--keep-hosted] [--assist-hosted]\n'
-    '       dart tool/local_gate.dart --assist-release [--repo=owner/name] [--dry-run]';
+    '       dart tool/local_gate.dart --assist-release [--repo=owner/name] [--dry-run]\n'
+    '       dart tool/local_gate.dart --release-static=<sha|develop> [--repo=owner/name] [--no-status]';
 
 /// The command line.
 class LocalGateOptions {
@@ -241,6 +246,7 @@ class LocalGateOptions {
     this.assistHosted = false,
     this.assistCloud = true,
     this.assistRelease = false,
+    this.releaseStatic,
   });
 
   /// Throws [FormatException] for anything it does not take.
@@ -257,6 +263,7 @@ class LocalGateOptions {
     bool cancelHosted = true;
     bool assistHosted = false;
     bool assistRelease = false;
+    String? releaseStatic;
     bool explicitItems = false;
     for (int i = 0; i < args.length; i++) {
       final String a = args[i];
@@ -314,11 +321,36 @@ class LocalGateOptions {
         assistHosted = true;
       } else if (a == '--assist-release') {
         assistRelease = true;
+      } else if (a.startsWith('--release-static=')) {
+        releaseStatic = value('--release-static');
+        if (!RegExp(r'^(develop|[0-9a-f]{7,40})$').hasMatch(releaseStatic)) {
+          throw FormatException(
+            '--release-static takes a commit or develop, not "$releaseStatic"',
+          );
+        }
       } else if (a == '--keep-hosted') {
         cancelHosted = false;
       } else {
         throw FormatException('unknown argument "$a"');
       }
+    }
+    if (releaseStatic != null) {
+      if (args.any(
+        (String a) =>
+            !a.startsWith('--release-static=') &&
+            !a.startsWith('--repo=') &&
+            a != '--no-status',
+      )) {
+        throw const FormatException(
+          'only --repo= and --no-status go with --release-static',
+        );
+      }
+      return LocalGateOptions(
+        repo: repo,
+        postStatus: postStatus,
+        cancelHosted: false,
+        releaseStatic: releaseStatic,
+      );
     }
     if (assistRelease) {
       if (pr != null ||
@@ -394,6 +426,10 @@ class LocalGateOptions {
   /// Assistance for the full run of a develop commit in release.yml
   /// (test_flow/release_assist.dart) instead of a pull request's.
   final bool assistRelease;
+
+  /// The commit of develop whose analysis and guards are asked for before it
+  /// is released ([_releaseStatic]).
+  final String? releaseStatic;
 
   /// This run on the owner's own machines only.
   LocalGateOptions withoutCloud() => LocalGateOptions(
@@ -2064,7 +2100,11 @@ Future<void> main(List<String> args) async {
     exitCode = 64;
     return;
   }
-  exitCode = o.assistRelease ? await _assistRelease(o) : await _gate(o);
+  exitCode = o.releaseStatic != null
+      ? await _releaseStatic(o)
+      : o.assistRelease
+      ? await _assistRelease(o)
+      : await _gate(o);
 }
 
 /// Whether the files [changed] (repository-relative) can affect a test of the
@@ -3652,6 +3692,215 @@ Future<int> _gate(LocalGateOptions o) async {
     // Only this run's own worktrees (its ledger), however the run ends.
     for (final String w in lock.owned) {
       if (o.keep || await removeOwnedWorktree(root, w)) lock.disown(w);
+    }
+    lock.release();
+  }
+}
+
+/// `--release-static=` (test_flow/release_static.dart): whether the release of a
+/// commit would go red on the analysis or a guard. 0: it would not; 1: it
+/// would, and on what; 70: could not be found out; 75: another run of it is
+/// going; 77: not a commit of develop. What GitHub found out already
+/// (tool/release_static.py) is not run again.
+Future<int> _releaseStatic(LocalGateOptions o) async {
+  final String root = _git(Directory.current.path, <String>[
+    'rev-parse',
+    '--show-toplevel',
+  ]);
+  _git(root, <String>[
+    'fetch',
+    '--quiet',
+    'origin',
+    '+refs/heads/develop:refs/remotes/origin/develop',
+  ]);
+  const String develop = 'refs/remotes/origin/develop';
+  final String sha = _git(root, <String>[
+    'rev-parse',
+    '--verify',
+    '${o.releaseStatic == 'develop' ? develop : o.releaseStatic}^{commit}',
+  ]);
+  if (Process.runSync(
+        'git',
+        <String>['merge-base', '--is-ancestor', sha, develop],
+        workingDirectory: root,
+        stdoutEncoding: utf8,
+        stderrEncoding: utf8,
+      ).exitCode !=
+      0) {
+    stderr.writeln('RELEASE STATIC: $sha is not on develop');
+    return kLocalGateNotPermitted;
+  }
+  final Directory logs = Directory(
+    '${Directory.systemTemp.path}/fushi-local-gate/'
+    'static-${sha.substring(0, 12)}',
+  )..createSync(recursive: true);
+  final File log = File('${logs.path}/static.log');
+  final ProcessResult asked = await Process.run(
+    Platform.isWindows ? 'python' : 'python3',
+    <String>['tool/release_static.py', sha],
+    workingDirectory: Directory(_toolApp).parent.path,
+    environment: <String, String>{'GITHUB_REPOSITORY': o.repo},
+    stdoutEncoding: utf8,
+    stderrEncoding: utf8,
+  );
+  if (asked.exitCode != 0) {
+    stderr.writeln('RELEASE STATIC: NOT KNOWN\n${asked.stderr}');
+    return 70;
+  }
+  final Map<String, dynamic> known =
+      jsonDecode('${asked.stdout}') as Map<String, dynamic>;
+  switch (known['state']) {
+    case 'passed':
+      stdout.writeln('RELEASE STATIC: PASSED - ${known['why']}');
+      return 0;
+    case 'red':
+      stderr.writeln('RELEASE STATIC: RED on GitHub\n${known['why']}');
+      return 1;
+  }
+
+  final String commonDir = _git(root, <String>[
+    'rev-parse',
+    '--path-format=absolute',
+    '--git-common-dir',
+  ]);
+  // Its own lock: whoever helps the full run of this commit meanwhile
+  // (--assist-release) is not in the way, nor is this to them.
+  final Directory locks = Directory(
+    '${gateLocksDir(commonDir).parent.path}/static-locks',
+  );
+  final GateLockAttempt attempt = acquireGateRunLock(dir: locks, sha: sha);
+  if (attempt is! GateLockAcquired) {
+    stderr.writeln('RELEASE STATIC: another run of $sha is going');
+    return kLocalGateAlreadyRunning;
+  }
+  final GateRunLock lock = attempt.lock;
+  try {
+    await lock.reapDied(root);
+    await reapDeadGateRuns(dir: locks, root: root, except: sha);
+    final String workdir =
+        '${Directory(commonDir).parent.parent.path}/fushi-wt/'
+        'local-gate-${sha.substring(0, 12)}-${lock.runId}';
+    final _Ran setup = await _setUpWorktree(
+      root: root,
+      workdir: workdir,
+      commit: sha,
+      log: log,
+      lock: lock,
+    );
+    if (setup.exitCode != 0) {
+      stderr.writeln('RELEASE STATIC: NOT KNOWN\nsetup failed, ${log.path}');
+      return 70;
+    }
+    final String app = '$workdir/fushi';
+    final String dart = Platform.resolvedExecutable;
+
+    Future<ReleaseStatic> analyze() async {
+      final Directory out = Directory('${logs.path}/dist-analyze');
+      _fresh(out.path);
+      final _Ran r = await _runDistTest(
+        o,
+        dart,
+        <String>['--analyze', '--output-dir=${out.path}'],
+        cwd: app,
+        log: File('${logs.path}/analyze.log'),
+      );
+      final GateVerdict v = judgeDistAnalyze(r.exitCode, r.output);
+      return judgeReleaseAnalyze(
+        ok: v.ok,
+        summary: v.summary,
+        output: r.output,
+      );
+    }
+
+    Future<ReleaseStatic> standalone() async {
+      final _Ran r = await _run(
+        resolveBash(),
+        <String>['tool/analyze_standalone.sh'],
+        cwd: workdir,
+        log: File('${logs.path}/standalone.log'),
+      );
+      return judgeReleaseStandalone(exitCode: r.exitCode, output: r.output);
+    }
+
+    Future<ReleaseStatic> guards() async {
+      final _Ran listed = await _run(
+        dart,
+        <String>['tool/tests_for_changes.dart', '--scope-guards'],
+        cwd: app,
+        log: log,
+      );
+      return judgeReleaseGuards(
+        listed.exitCode == 0
+            ? (parsePathList(listed.output)..sort())
+            : const <String>[],
+        run: (List<String> files, {required bool hosted}) async {
+          final String tag = hosted ? 'guards-hosted' : 'guards';
+          final Directory out = Directory('${logs.path}/dist-$tag');
+          _fresh(out.path);
+          final File list = File('${logs.path}/$tag.txt')
+            ..writeAsStringSync('${files.join('\n')}\n');
+          final _Ran r = await _runDistTest(
+            o,
+            dart,
+            <String>[
+              if (hosted) '--as-hosted',
+              '--files-from=${list.path}',
+              '--output-dir=${out.path}',
+              '--exclude-tags',
+              'golden',
+            ],
+            cwd: app,
+            log: File('${logs.path}/$tag.log'),
+          );
+          final GateVerdict v = judgeDistTest(r.exitCode, r.output);
+          return (
+            ok: v.ok,
+            summary: v.summary,
+            suites: readGateDistRun(out, filtered: true).suites,
+          );
+        },
+      );
+    }
+
+    final ReleaseStatic found = (await Future.wait(<Future<ReleaseStatic>>[
+      if (known['analysis'] != true) ...<Future<ReleaseStatic>>[
+        analyze(),
+        standalone(),
+      ],
+      guards(),
+    ])).reduce((ReleaseStatic a, ReleaseStatic b) => a + b);
+    for (final String r in found.red) {
+      stderr.writeln('RED $r');
+    }
+    for (final String u in found.unknown) {
+      stderr.writeln('NOT KNOWN $u');
+    }
+    if (!found.green) {
+      stderr.writeln('RELEASE STATIC: NOT PASSED, logs in ${logs.path}');
+      return found.exitCode;
+    }
+    stdout.writeln('RELEASE STATIC: PASSED - ran here');
+    if (!o.postStatus) return 0;
+    // So that the next ask need not run it again; without it, it only does.
+    final ProcessResult wrote = await runGh(<String>[
+      'api',
+      '-X',
+      'POST',
+      'repos/${o.repo}/statuses/$sha',
+      '-f',
+      'state=success',
+      '-f',
+      'context=$kReleaseStaticContext',
+      '-f',
+      'description=analyze and guards green on our machines',
+    ]);
+    if (wrote.exitCode != 0) {
+      stderr.writeln('could not write $kReleaseStaticContext: ${wrote.stderr}');
+    }
+    return 0;
+  } finally {
+    for (final String w in lock.owned) {
+      if (await removeOwnedWorktree(root, w)) lock.disown(w);
     }
     lock.release();
   }

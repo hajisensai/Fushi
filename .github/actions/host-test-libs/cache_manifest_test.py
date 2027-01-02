@@ -1,11 +1,15 @@
 """Exercise the host cache receipt with real registry paths and isolated payloads."""
 import json
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
 
 import cache_manifest as cache
+
+
+TOOLS = {"gcc": "gcc 15", "ldd": "ldd 2.43"}
 
 
 class HostCacheTest(unittest.TestCase):
@@ -14,7 +18,7 @@ class HostCacheTest(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.stage = Path(temp.name)
         self.env = {"ImageOS": "linux", "ImageVersion": "1", "RUNNER_ARCH": "X64"}
-        self.prefix, self.entries = cache.plan(cache.ROOT, "linux", "1.0.0", self.env)
+        self.prefix, self.entries = cache.plan(cache.ROOT, "linux", "1.0.0", self.env, TOOLS)
         self.pair = next(n for n, v in self.entries.items() if len(v["paths"]) == 2)
         self.others = set(self.entries) - {self.pair}
         self.assertTrue(self.others)
@@ -106,18 +110,47 @@ class HostCacheTest(unittest.TestCase):
                     if shared in cache.registry.source_paths(cache.ROOT, crates, c)}
         self.assertGreater(len(expected), 1)
         with patch.object(cache.registry, "tree_key", changed):
-            prefix, current = cache.plan(cache.ROOT, "linux", "1.0.0", self.env)
+            prefix, current = cache.plan(cache.ROOT, "linux", "1.0.0", self.env, TOOLS)
         self.assertEqual(prefix, self.prefix)
         self.assertEqual(set(cache.hits(self.stage, current)), set(current) - expected)
 
-    def test_toolchain_or_image_change_invalidates_every_library(self):
-        for pin, env in [("1.1.0", self.env), ("1.0.0", dict(self.env, ImageVersion="2")),
-                         ("1.0.0", dict(self.env, RUSTFLAGS="-C opt-level=2"))]:
-            prefix, current = cache.plan(cache.ROOT, "linux", pin, env)
+    def test_toolchain_change_invalidates_every_library(self):
+        for pin, env, tools in [("1.1.0", self.env, TOOLS),
+                                ("1.0.0", dict(self.env, ImageOS="other"), TOOLS),
+                                ("1.0.0", dict(self.env, RUSTFLAGS="-C opt-level=2"), TOOLS),
+                                ("1.0.0", self.env, dict(TOOLS, gcc="gcc 16")),
+                                ("1.0.0", self.env, dict(TOOLS, ldd="ldd 2.44"))]:
+            prefix, current = cache.plan(cache.ROOT, "linux", pin, env, tools)
             self.assertNotEqual(prefix, self.prefix)
             self.assertFalse(cache.hits(self.stage, current))
         with self.assertRaises(ValueError):
-            cache.plan(cache.ROOT, "linux", "1.0.0", {})
+            cache.plan(cache.ROOT, "linux", "1.0.0", {}, TOOLS)
+
+    def test_two_linux_images_with_the_same_compilers_share_the_libraries(self):
+        """A rollout runs two image versions at once; the plan job restores what the other saved."""
+        real = subprocess.run
+
+        def tools(versions):
+            def run(command, **kw):
+                if command[0] == "git":  # the sources' part of the key
+                    return real(command, **kw)
+                if command[0] not in versions:
+                    raise FileNotFoundError(command[0])
+                return subprocess.CompletedProcess(command, 0, versions[command[0]] + "\nmore\n", "")
+            return patch.object(cache.subprocess, "run", run)
+
+        newer = dict(self.env, ImageVersion="2")
+        with tools(TOOLS):
+            first = cache.plan(cache.ROOT, "linux", "1.0.0", self.env)
+            self.assertEqual(first, cache.plan(cache.ROOT, "linux", "1.0.0", newer))
+        with tools(dict(TOOLS, gcc="gcc 16")):
+            self.assertNotEqual(first[0], cache.plan(cache.ROOT, "linux", "1.0.0", newer)[0])
+        with tools({}), self.assertRaises(ValueError):
+            cache.plan(cache.ROOT, "linux", "1.0.0", self.env)
+        # Xcode / Visual Studio come with the image and have no version of their own here.
+        for platform in ("macos", "windows"):
+            self.assertNotEqual(cache.plan(cache.ROOT, platform, "1.0.0", self.env)[0],
+                                cache.plan(cache.ROOT, platform, "1.0.0", newer)[0])
 
 
 if __name__ == "__main__":

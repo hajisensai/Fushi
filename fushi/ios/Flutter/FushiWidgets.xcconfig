@@ -1,6 +1,5 @@
 // FushiWidgets（主屏小组件 / Live Activity / 控制中心控件）扩展的 base configuration。
-// Debug / Release / Profile 共用这一份；CI 签 TestFlight 时只往这里追加扩展自己的手动签名
-// （.github/workflows/release-desktop.yml「Install provisioning profile and signing xcconfig」）。
+// Debug / Release / Profile 共用这一份；CI 编译时不签名，扩展由 tool/ios_sign_archive.py 在归档上签。
 //
 // 版本号必须与主 app 完全一致（App Store 校验 CFBundleVersion / ShortVersionString），
 // 所以同样从 flutter 生成的 Generated.xcconfig 取。

@@ -115,9 +115,9 @@ void main() {
     }
     expect(
       checked,
-      greaterThanOrEqualTo(7),
+      greaterThanOrEqualTo(6),
       reason:
-          '发布构建点少于预期（Windows / macOS / iOS / IPA / 三条 APK）——'
+          '发布构建点少于预期（Windows / macOS / iOS / 三条 APK；iOS 两种包出自同一次编译）——'
           '要么有构建被删了，要么 --build-name 换了写法让这条守卫扫空',
     );
   });
@@ -177,7 +177,7 @@ void main() {
         reason: 'iOS/IPA 构建把带预发布段的版本名喂给了 CFBundleShortVersionString',
       );
     }
-    expect(appleBuilds, 2, reason: 'iOS 构建点应为 no-codesign 与签名 IPA 两处');
+    expect(appleBuilds, 1, reason: 'iOS 只编一次，两个 IPA 出自同一份归档');
   });
 
   test('Dart 侧确实读这个 define（两侧名字必须同时改）', () {

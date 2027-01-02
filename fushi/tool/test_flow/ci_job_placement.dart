@@ -187,6 +187,10 @@ const Map<String, CiPlacement> kCiJobPlacement = <String, CiPlacement>{
   ),
   'release.yml/tests': CiPlacement.ours(_linux, note: _full),
   'release.yml/suite-timings': CiPlacement.hosted(CiHosted.run, '合并分片的耗时'),
+  'release.yml/stop-release': CiPlacement.hosted(
+    CiHosted.run,
+    '测试红了就撤掉这次发版剩下的构建',
+  ),
   'release.yml/build': _packages,
   'release.yml/publish-android': CiPlacement.hosted(CiHosted.publish, '发布 APK'),
   'release.yml/mark-publishable': CiPlacement.hosted(
@@ -232,6 +236,10 @@ const Map<String, CiPlacement> kCiJobPlacement = <String, CiPlacement>{
     '推 develop',
   ),
   'actions-cache-warm.yml/rwkv-weights': CiPlacement.hosted(
+    CiHosted.run,
+    '写 Actions 缓存',
+  ),
+  'actions-cache-warm.yml/android-arm64-libs': CiPlacement.hosted(
     CiHosted.run,
     '写 Actions 缓存',
   ),

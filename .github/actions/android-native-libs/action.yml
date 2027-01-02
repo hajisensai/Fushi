@@ -184,7 +184,7 @@ runs:
         exit "$failed"
     - name: Stage verified Android arm64 libraries
       id: stage
-      if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/develop' && steps.binary.outputs.key != '' && steps.candidates.outputs.cache-hit != 'true' }}
+      if: ${{ success() && github.event_name != 'pull_request' && github.ref == 'refs/heads/develop' && steps.binary.outputs.key != '' && steps.candidates.outputs.cache-hit != 'true' }}
       shell: bash
       env:
         FUSHI_CI_EFFECT: none

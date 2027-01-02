@@ -166,43 +166,30 @@ debug 包在 TestFlight 里的短版本与 beta 相同（Apple 只收三段）�
 
 ### GitHub Release 资产不受影响
 
-Release 里挂的 `fushi-<版本>-ios.ipa` **仍然是未签名包**，走的还是原来的
-`flutter build ios --release --no-codesign` + 手工打 Payload。老用户用 AltStore /
-Sideloadly 自签侧载的就是它，换成 App Store 签名包会直接打断他们。TestFlight 用的是
-另外一次签名构建（手动 beta/formal，或每次 develop debug push），产物不进 Release 资产。
+Release 里挂的 `fushi-<版本>-ios.ipa` **仍然是未签名包**：`flutter build ipa --release
+--no-codesign` 的归档 + 手工打 Payload。老用户用 AltStore /
+Sideloadly 自签侧载的就是它，换成 App Store 签名包会直接打断他们。TestFlight 的包由
+同一份归档签名导出（手动 beta/formal，或每次 develop debug push），不进 Release 资产。
 
-代价是这种 run 下 iOS 会构建两次（每条 develop debug push 都多这一趟，2026-11-02 用户接受）。
+iOS 每次只编一遍（2027-01-02 起；此前签名包要再编一遍，多花 14～22 分钟）。
 
 ## 实现要点（改之前先读）
 
-### iOS 签名设置为什么写进 `ios/Flutter/Release.xcconfig`
+### iOS 签名为什么不交给 Xcode 的编译
 
-`Runner.xcodeproj` 在 **project 级**钉了
-`CODE_SIGN_IDENTITY[sdk=iphoneos*] = "iPhone Developer"`，CI 钥匙串里没有这张证书。
-Xcode 的优先级是「命令行 > target 设置 > **target 的 xcconfig** > project 设置」，
-而 `Flutter/Release.xcconfig` 正是 Runner **target** 的 base configuration，
-所以往它追加就能压过 project 级的钉死值。
+归档在没有证书的情况下编出来（`--no-codesign`），之后才由 `tool/ios_sign_archive.py` 签：从里到外逐个
+bundle `codesign`，app 与扩展各放各的描述文件和 entitlement，再 `xcodebuild -exportArchive`。这样侧载包与
+TestFlight 包共用一次编译。签名设置不写进工程，也不在 runner 上往 xcconfig 追加（守卫
+`ios_entitlements_profile_gating_guard_test.dart`）。
 
-两个坑：
+- entitlement 文件里的 `$(FUSHI_APS_ENVIRONMENT)`、`$(FUSHI_APP_GROUP)` 是 Xcode 的变量，`codesign` 不展开，
+  由「Install provisioning profiles and select entitlements」换成实际值；残留一个脚本就红。
+- `application-identifier`、team、`get-task-allow`、`beta-reports-active` 取自描述文件，不写进 entitlement 文件。
+- 没有描述文件的扩展直接从归档里拿掉（连同它的 dSYM）。
+- 导出后 `check-ipa` 读回每个 bundle 的 entitlement、描述文件和版本号，与签进去的逐项比。
 
-1. **带条件的赋值只能被同样带条件的赋值压过**。只写 `CODE_SIGN_IDENTITY = ...`
-   压不住 `CODE_SIGN_IDENTITY[sdk=iphoneos*]`，两种写法都要写。
-2. **不要用 `xcodebuild` 命令行传签名设置**。命令行优先级最高，但会同时作用到
-   CocoaPods 的 pod target 上；Hibiki 的 Podfile 用了 `use_frameworks!`，pod
-   target 也要签名，会撞出 "Provisioning profile doesn't match target"。
-   xcconfig 只作用于 Runner 工程，Pods 工程有自己的 xcconfig。
-
-验证方式（不需要完整构建）：
-
-```bash
-cd fushi/ios
-xcodebuild -project Runner.xcodeproj -target Runner -configuration Release \
-  -sdk iphoneos -showBuildSettings \
-  | grep -E "CODE_SIGN_IDENTITY|CODE_SIGN_STYLE|DEVELOPMENT_TEAM|PROVISIONING_PROFILE_SPECIFIER"
-```
-
-追加 xcconfig 后这里必须显示 `Apple Distribution` / `Manual` / 你的 Team ID /
-描述文件名，显示 `iPhone Developer` 就说明覆盖没生效。
+脚本的用例（`tool/ios_sign_archive_test.py`）在 macOS 上会用临时签名真跑一遍 `codesign`；发行证书那一段只有
+CI 有，改动后先用 `build_only=true` 跑一次（密钥齐全时会签、不会传）。
 
 ### macOS 是构建后重签，不是构建时签
 
@@ -284,8 +271,8 @@ iOS 的主屏 / 锁屏小组件、灵动岛（Live Activity）、控制中心控
 `fushi/tool/apple/widgets_target.rb add ios|macos` 生成，源码在 `fushi/apple/HomeWidgets/`。
 
 **iOS 一次性配置（Apple Developer 后台；2026-11-04 用户已配好 App Group、App ID、两份描述文件与
-`IOS_WIDGETS_PROVISIONING_PROFILE_BASE64`，CI 按此签扩展）**，缺任何一步，CI 都会**摘掉扩展**（`widgets_target.rb
-strip ios`）再签，TestFlight 照常上传、只是没有小组件，job 打一条 notice，不会红：
+`IOS_WIDGETS_PROVISIONING_PROFILE_BASE64`，CI 按此签扩展）**，缺任何一步，CI 都会**把扩展从归档里拿掉**
+（`tool/ios_sign_archive.py`）再签，TestFlight 照常上传、只是没有小组件，job 打一条 notice，不会红：
 
 1. Identifiers → App Groups → **+** → `group.app.fushi.reader`。
 2. Identifiers → `app.fushi.reader` → 勾 **App Groups** → Configure 选中上面的组 → Save。
@@ -296,19 +283,17 @@ strip ios`）再签，TestFlight 照常上传、只是没有小组件，job 打�
    描述文件都带这个组，写入 `IOS_PROVISIONING_PROFILE_BASE64` 和
    `IOS_WIDGETS_PROVISIONING_PROFILE_BASE64`。
 
-**CI 怎么判**（`release-desktop.yml`「Install provisioning profile and signing xcconfig」）：
+**CI 怎么判**（`release-desktop.yml`「Install provisioning profiles and select entitlements」）：
 `Runner.entitlements` 里的每一项都只在描述文件本身带它时才签进去，和 `aps-environment` 同一套
-规矩——描述文件没有的项先从 runner 上的副本里 `PlistBuddy Delete` 掉，剩下至少一项才接入
-`CODE_SIGN_ENTITLEMENTS`（守卫 `ios_entitlements_profile_gating_guard_test.dart`、
+规矩——描述文件没有的项先从 runner 上的副本里 `PlistBuddy Delete` 掉，再签（守卫 `ios_entitlements_profile_gating_guard_test.dart`、
 `feedback_push_wiring_guard_test.dart`）。扩展的 `FushiWidgets.entitlements` 同一规则，对照的是扩展
-自己那份描述文件。两份描述文件都带 App Group 时才保留这项，往 `ios/Flutter/FushiWidgets.xcconfig`
-追加扩展自己的手动签名，并在 ExportOptions 里登记扩展的描述文件；缺任何一份就删掉这项并把扩展
-target 整个摘掉（`tool/apple/widgets_target.rb strip ios`）。
+自己那份描述文件。两份描述文件都带 App Group 时才保留这项，把扩展自己的描述文件
+交给签名脚本，并在 ExportOptions 里登记它；缺任何一份就删掉这项，签名脚本随之把扩展从归档里拿掉。
 
 扩展 target 在 `project.pbxproj` 里**不得在 target 级写签名设置**（`CODE_SIGN_STYLE` /
 `PROVISIONING_PROFILE_SPECIFIER` / `DEVELOPMENT_TEAM` / `CODE_SIGN_IDENTITY`），与 Runner 一样：
-target 级优先于 base configuration，写了 `CODE_SIGN_STYLE = Automatic` 就会盖掉 CI 追加到
-`FushiWidgets.xcconfig` 的 `Manual`，签名构建报「FushiWidgets is automatically signed, but
+target 级优先于 base configuration，写了 `CODE_SIGN_STYLE = Automatic` 就会盖掉本地写在
+`FushiWidgets.xcconfig` 里的 `Manual`，签名构建报「FushiWidgets is automatically signed, but
 provisioning profile … has been manually specified」（守卫 `apple_widgets_signing_guard_test.dart`）。
 
 **build_only 也签**：手动 dispatch 带 `build_only=true` 且 Apple 密钥齐全时，ios job 照常构建签名
@@ -348,9 +333,8 @@ Xcode 变量）。脚本先用 `plutil -convert xml1` 重新序列化（丢掉 X
    清单」重写 `IOS_PROVISIONING_PROFILE_BASE64`（`tool/apple_signing_secrets.sh`）。
    `release-desktop.yml` 解出描述文件后对 `Runner.entitlements` 里的**每一项**逐个对照：
    描述文件授予了才保留（`aps-environment` 的值取描述文件里的，App Store 描述文件是
-   `production`），没授予就在 runner 上把那一项删掉；至少剩一项才往 `Release.xcconfig` 追加
-   `CODE_SIGN_ENTITLEMENTS = Runner/Runner.entitlements`——**描述文件没授予的 entitlement 签进去，
-   codesign 会直接失败**，所以这一步不能写死在工程里。同一机制也管
+   `production`），没授予就在 runner 上把那一项删掉——**描述文件没授予的 entitlement
+   签不进去**，所以这一步不能写死在工程里。同一机制也管
    `com.apple.developer.kernel.extended-virtual-addressing`（BUG-4013，App ID 勾
    「Extended Virtual Addressing」后同样要重新生成描述文件；缺失时 CI 打 warning）与
    `com.apple.developer.kernel.increased-memory-limit`（BUG-4758，App ID 勾

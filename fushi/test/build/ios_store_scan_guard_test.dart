@@ -22,7 +22,7 @@ void main() {
   test('扫描的就是上传的那份 IPA，且在重新导出之后、上传之前', () {
     final List<YamlMap> steps = workflowDirectSteps('_build-ios.yml', 'ios');
     final int scan = steps.indexWhere(
-      (YamlMap s) => '${s['run']}'.contains('tool/ios_store_scan.py"'),
+      (YamlMap s) => '${s['run']}'.contains('tool/ios_store_scan.py '),
     );
     final int upload = steps.indexWhere(
       (YamlMap s) => s['name'] == 'Upload signed TestFlight IPA artifact',
@@ -33,7 +33,8 @@ void main() {
     expect('${steps[upload]['if']}', contains('success()'));
     final String run = '${steps[scan]['run']}';
     expect(run, contains('set -euo pipefail'));
-    expect(run, contains('ios_store_scan.py" build/ios/ipa/*.ipa'));
+    expect(run, contains('ipa_dir=fushi/build/ios/ipa\n'));
+    expect(run, contains(r'ios_store_scan.py "$ipa_dir"/*.ipa'));
     expect(steps[upload]['with']['path'], 'fushi/build/ios/ipa/*.ipa');
     expect(
       run.indexOf('ios_store_scan.py'),

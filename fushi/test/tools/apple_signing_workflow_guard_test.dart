@@ -175,7 +175,6 @@ void main() {
     }
     expect(entry['jobs']['ios']['if'], isNot(contains('testflight_only')));
     for (final String step in const [
-      'Build iOS release app (no codesign)',
       'Prepare unsigned iOS IPA release asset',
       'Upload iOS IPA artifact',
     ]) {
@@ -226,13 +225,13 @@ void main() {
   test('GitHub Release 的 iOS 资产仍是 no-codesign 包', () {
     expect(
       ios
-          .stepRun('Build iOS release app (no codesign)')
-          .contains('flutter build ios --release --no-codesign'),
+          .stepRun('Build iOS release archive (no codesign)')
+          .contains('flutter build ipa --release --no-codesign'),
       isTrue,
       reason: '未签名 IPA 是侧载用户的唯一入口，不能被签名包顶掉',
     );
-    // 上传到 Release 的 artifact 必须来自未签名产物目录，而不是 flutter build ipa
-    // 的输出（build/ios/ipa）。
+    // 上传到 Release 的 artifact 必须来自未签名产物目录，而不是签名导出的
+    // build/ios/ipa。
     expect(
       ios.namedStep('Upload iOS IPA artifact')['with']['path'] ==
           'fushi/build/release-artifacts/fushi-*-ios.ipa',
@@ -363,8 +362,8 @@ void main() {
     const String macosSigned = "steps.signing.outputs.macos_signed == 'true'";
     const Map<String, String> gate = <String, String>{
       'Import iOS distribution certificate': iosSigned,
-      'Install provisioning profile and signing xcconfig': iosSigned,
-      'Build signed iOS App Store IPA': iosSigned,
+      'Install provisioning profiles and select entitlements': iosSigned,
+      'Sign the iOS archive and export the App Store IPA': iosSigned,
       'Upload to TestFlight': "needs.ios.outputs.testflight == 'true'",
       'Import Developer ID certificate': macosSigned,
       'Sign macOS app with Developer ID': macosSigned,

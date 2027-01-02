@@ -1,10 +1,10 @@
 // iOS entitlement 与描述文件的对应关系（源码扫描守卫，BUG-4013 起）。
 //
 // `ios/Runner/Runner.entitlements` 列出 app 要的全部 entitlement（APNs 推送、扩展虚拟地址
-// 空间）。描述文件没授予的任何一项签进去，codesign 直接失败、TestFlight 整条断；反过来
-// 不接入这份文件，扩展虚拟地址空间就永远不生效，iOS 上地址空间吃满照旧 abort（BUG-4013）。
+// 空间）。描述文件没授予的任何一项都签不进去、TestFlight 整条断；反过来不按这份文件签，
+// 扩展虚拟地址空间就永远不生效，iOS 上地址空间吃满照旧 abort（BUG-4013）。
 // 所以 `release-desktop.yml` 必须对**每一个** key 逐项看描述文件：授予就留、没授予就从
-// runner 上这份文件删掉，至少剩一项才接入 CODE_SIGN_ENTITLEMENTS。这里钉住这个不变式：
+// runner 上这份文件删掉，再把变量换成实际值交给 tool/ios_sign_archive.py。这里钉住这个不变式：
 // 往 Runner.entitlements 加 key 却忘了在 workflow 里加对应探测 / 删除，这个测试就红。
 import 'dart:io';
 
@@ -25,10 +25,12 @@ void main() {
   ).readAsStringSync().replaceAll('\r\n', '\n');
   final List<YamlMap> steps = workflowSteps('release-desktop.yml', 'ios');
   String signingStep() {
-    const String name = 'Install provisioning profile and signing xcconfig';
+    const String name = 'Install provisioning profiles and select entitlements';
     expect(
       steps.stepIndex(name),
-      lessThan(steps.stepIndex('Build signed iOS App Store IPA')),
+      lessThan(
+        steps.stepIndex('Sign the iOS archive and export the App Store IPA'),
+      ),
     );
     return steps.stepRun(name);
   }
@@ -76,10 +78,6 @@ void main() {
         step,
         contains('ENTITLEMENTS_FILE="fushi/ios/Runner/Runner.entitlements"'),
       );
-      final int wire = step.indexOf(
-        'echo "CODE_SIGN_ENTITLEMENTS = Runner/Runner.entitlements"',
-      );
-      expect(wire, isNonNegative);
       for (final String key in entitlementKeys()) {
         final int probe = step.indexOf(
           "Print :Entitlements:$key' \"\$PROFILE_PLIST\"",
@@ -87,7 +85,6 @@ void main() {
         final int drop = step.indexOf("Delete :$key' \"\$ENTITLEMENTS_FILE\"");
         expect(probe, isNonNegative, reason: '$key 没有对照描述文件');
         expect(drop, greaterThan(probe), reason: '$key 描述文件没授予时没有删掉');
-        expect(wire, greaterThan(drop), reason: '$key 要在接入前处理');
       }
     },
   );
@@ -111,11 +108,26 @@ void main() {
           );
       expect(probed, isTrue, reason: '$plist 没有按 \$APP_GROUP 核对 App Group');
     }
-    // 没授予：删掉这项并把扩展整个摘掉，不能只删 key 留下读不到快照的扩展。
+    // 没授予：删掉这项，扩展也不交给签名脚本（它把没有描述文件的扩展整个拿掉），
+    // 不能只删 key 留下读不到快照的扩展。
     final int drop = step.indexOf("Delete :$appGroup' \"\$ENTITLEMENTS_FILE\"");
-    final int strip = step.indexOf('widgets_target.rb strip ios');
     expect(drop, isNonNegative);
-    expect(strip, greaterThan(drop));
+    final int enabled = step.lastIndexOf(
+      r'if [ "$WIDGETS" = true ]; then',
+      drop,
+    );
+    final int output = step.indexOf(r'echo "widgets-bundle-id=');
+    expect(enabled, isNonNegative);
+    expect(output, allOf(greaterThan(enabled), lessThan(drop)));
+    expect('widgets-bundle-id='.allMatches(step), hasLength(1));
+    final YamlMap sign = steps.namedStep(
+      'Sign the iOS archive and export the App Store IPA',
+    );
+    expect(
+      sign['env']['WIDGETS_BUNDLE_ID'],
+      r'${{ steps.ios_profile.outputs.widgets-bundle-id }}',
+    );
+    expect(sign['run'], contains(r'if [ -n "$WIDGETS_BUNDLE_ID" ]; then'));
   });
 
   test('every widgets extension entitlement is probed in its own profile', () {
@@ -128,42 +140,55 @@ void main() {
         .toList();
     expect(keys, isNotEmpty);
     final String step = signingStep();
-    final int wire = step.indexOf(
-      'echo "CODE_SIGN_ENTITLEMENTS = FushiWidgets/FushiWidgets.entitlements"',
-    );
-    expect(wire, isNonNegative);
-    expect(
-      step.lastIndexOf(r'if [ "$WIDGETS" = true ]; then', wire),
-      isNonNegative,
-      reason: '扩展 entitlements 只在扩展描述文件通过对照后才接入',
-    );
     for (final String key in keys) {
       final int probe = step.indexOf("Print :Entitlements:$key' \"\$W_PLIST\"");
       expect(probe, isNonNegative, reason: '$key 没有对照扩展描述文件');
-      expect(wire, greaterThan(probe), reason: '$key 要在接入前对照');
     }
   });
 
-  test('entitlements are wired only when the profile grants at least one', () {
-    final String step = signingStep();
-    final int wire = step.indexOf(
-      'echo "CODE_SIGN_ENTITLEMENTS = Runner/Runner.entitlements"',
-    );
-    expect(wire, isNonNegative);
-    expect(
-      step.lastIndexOf(r'if [ "$WIRE_ENTITLEMENTS" = 1 ]; then', wire),
-      greaterThan(step.lastIndexOf('Delete :', wire)),
-    );
-    // 扩展虚拟地址空间：只认描述文件里的 true；缺失时打 warning（不静默）。
-    expect(step, contains(r'if [ "$EXTENDED_VA" = "true" ]; then'));
-    expect(
-      step,
-      contains('::warning title=Extended virtual addressing missing::'),
-    );
-    // 工程本身不得无条件接入（与 feedback_push_wiring_guard_test 同一不变式）。
-    expect(
-      File('ios/Runner.xcodeproj/project.pbxproj').readAsStringSync(),
-      isNot(contains('CODE_SIGN_ENTITLEMENTS')),
-    );
-  });
+  test(
+    'every build variable of the entitlements is replaced before signing',
+    () {
+      final String step = signingStep();
+      // codesign 不展开 Xcode 变量；ios_sign_archive.py 见到残留的 $( 会红。
+      const Map<String, String> values = <String, String>{
+        r'$(FUSHI_APS_ENVIRONMENT)': r'Set :aps-environment $APS_ENV',
+        r'$(FUSHI_APP_GROUP)':
+            r'Set :com.apple.security.application-groups:0 $APP_GROUP',
+      };
+      for (final (String path, String file) in <(String, String)>[
+        ('ios/Runner/Runner.entitlements', r'"$ENTITLEMENTS_FILE"'),
+        (
+          'ios/FushiWidgets/FushiWidgets.entitlements',
+          r'"$WIDGETS_ENTITLEMENTS_FILE"',
+        ),
+      ]) {
+        final Set<String> used = RegExp(r'\$\([^)]*\)')
+            .allMatches(maskHtmlComments(File(path).readAsStringSync()))
+            .map((RegExpMatch m) => m[0]!)
+            .toSet();
+        expect(used, isNotEmpty);
+        for (final String variable in used) {
+          expect(values, contains(variable), reason: '$path: $variable');
+          expect(
+            step,
+            contains('"${values[variable]}" $file'),
+            reason: '$path: $variable',
+          );
+        }
+      }
+      // 扩展虚拟地址空间：只认描述文件里的 true；缺失时打 warning（不静默）。
+      expect(step, contains(r'if [ "$EXTENDED_VA" = "true" ]; then'));
+      expect(
+        step,
+        contains('::warning title=Extended virtual addressing missing::'),
+      );
+      // 签名与编译无关：签名设置不写进工程，也不在 runner 上追加 xcconfig。
+      expect(step, isNot(contains('.xcconfig')));
+      expect(
+        File('ios/Runner.xcodeproj/project.pbxproj').readAsStringSync(),
+        isNot(contains('CODE_SIGN_ENTITLEMENTS')),
+      );
+    },
+  );
 }

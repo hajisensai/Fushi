@@ -85,11 +85,11 @@ void main() {
         .where((Object? p) => int.tryParse('$p') != null)
         .length;
     expect(all, <String>[
+      'checks',
       'packages-largest',
       'packages-second',
       'packages-rest',
       for (int i = 0; i < units; i++) '$i',
-      'checks',
     ]);
     expect(step('signed')['run'], contains(' --total=$units '));
     expect(

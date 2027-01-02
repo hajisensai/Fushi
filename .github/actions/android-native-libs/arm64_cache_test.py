@@ -23,7 +23,10 @@ class Arm64CacheTest(unittest.TestCase):
         prefix, entries = cache.plan(cache.ROOT, self.env)
         self.assertTrue(entries)
         self.assertTrue(all("/android/arm64-v8a/" in path for path in entries))
-        for field in ("ImageVersion", "RUSTFLAGS", "RUNNER_ARCH"):
+        # Two image versions with the same NDK run side by side during a rollout.
+        self.assertEqual((prefix, entries),
+                         cache.plan(cache.ROOT, dict(self.env, ImageVersion="2")))
+        for field in ("ImageOS", "RUSTFLAGS", "RUNNER_ARCH"):
             changed = cache.plan(cache.ROOT, dict(self.env, **{field: "changed"}))
             self.assertNotEqual(prefix, changed[0])
             self.assertTrue(set(entries.values()).isdisjoint(changed[1].values()))

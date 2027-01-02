@@ -4,10 +4,9 @@
 <dict>
 	<!--
 		本文件列出 app 要的全部 entitlement，**默认不接入构建**：工程里没有设
-		CODE_SIGN_ENTITLEMENTS。描述文件没授予的任何一项签进去 codesign 都直接失败，所以
-		.github/workflows/release-desktop.yml 在 TestFlight 构建时逐项对照描述文件：授予了才
-		保留，没授予就在 runner 上把那一项从本文件删掉；至少剩一项才往 Release.xcconfig 追加
-		CODE_SIGN_ENTITLEMENTS = Runner/Runner.entitlements。模拟器构建例外：Debug.xcconfig /
+		CODE_SIGN_ENTITLEMENTS。描述文件没授予的任何一项都签不进去，所以
+		.github/workflows/_build-ios.yml 签 TestFlight 包之前逐项对照描述文件：授予了才保留，
+		没授予就在 runner 上把那一项从本文件删掉；剩下的由 tool/ios_sign_archive.py 签进归档。模拟器构建例外：Debug.xcconfig /
 		Release.xcconfig 的 `CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]` 无条件接入（模拟器不校验
 		描述文件，App Group 才能在模拟器上让小组件读到快照）。
 
@@ -41,8 +40,8 @@
 
 		与上面各项同一套规矩：真机签名时 CI 逐项核对描述文件，描述文件里没有的 key 先从本文件
 		删掉再签（`PlistBuddy -c "Delete :…"`，只改 runner 上的副本）；两份描述文件
-		（app.fushi.reader / app.fushi.reader.widgets）都带这个 group 时才保留，否则连扩展一起摘掉
-		（tool/apple/widgets_target.rb strip ios）。
+		（app.fushi.reader / app.fushi.reader.widgets）都带这个 group 时才保留，否则签名脚本把扩展
+		一起从归档里拿掉。
 	-->
 	<key>com.apple.security.application-groups</key>
 	<array>

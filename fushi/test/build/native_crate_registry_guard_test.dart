@@ -1102,7 +1102,7 @@ void main() {
         test('${c.name}：iOS Runner 的符号核对', () {
           expect(
             RegExp(
-              'native/${c.name}/verify_abi\\.sh${c.platform('ios')!.without.isEmpty ? '' : ' --ios'} fushi/build/ios/iphoneos/Runner\\.app/Runner nm',
+              'native/${c.name}/verify_abi\\.sh${c.platform('ios')!.without.isEmpty ? '' : ' --ios'} "\\\$runner" nm',
             ).hasMatch(entries['release-desktop.yml']!['ios']!.runs),
             isTrue,
             reason: 'release-desktop.yml 没核对 iOS Runner 里 ${c.name} 的符号',

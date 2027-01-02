@@ -768,7 +768,17 @@ void main() {
         if (flow == file) {
           expect(saves, isEmpty);
         } else {
-          expect(saves.single['if'], contains("github.event_name == 'push'"));
+          // 调试版暂停时没有 push 会走到这里：手动发版也得存，否则每个测试版都从头编。
+          expect(
+            ci.ciConditionConjuncts(saves.single['if'] as String),
+            contains(
+              "(github.ref == 'refs/heads/develop' || startsWith(github.ref, 'refs/tags/ship-'))",
+            ),
+          );
+          expect(
+            saves.single['if'],
+            isNot(contains("github.event_name == 'push'")),
+          );
           expect(
             saves.single['if'],
             contains("steps.native_build.outputs.packaged-new == 'true'"),
@@ -806,8 +816,6 @@ void main() {
       for (final predicate in [
         r'"$REPO/.github/workflows/release-desktop.yml"',
         '.repository.full_name + "/" + .path',
-        '.event == "push"',
-        '.head_branch == "develop"',
         '.head_repository.id == .repository.id',
       ]) {
         expect(body, contains(predicate));
@@ -819,9 +827,13 @@ void main() {
 # Only the metadata transport and archive unpack are fixtures.
 gh() {
   case "$*" in
-    *actions/runs/77*) echo "$PRODUCER" ;;
+    *actions/runs/66*) printf 'workflow_dispatch\tship-9\tc9\t%s\n' "$PRODUCER" ;;
+    *actions/runs/77*) [ -n "$PRODUCER" ] && printf '%s\t%s\tc1\t%s\n' "$EVENT" "$BRANCH" "$PRODUCER" ;;
+    *compare/develop...c1*) echo "$ANCESTRY" ;;
+    *compare/develop...c9*) echo diverged ;;
     *artifacts/11/zip*) echo zip ;;
-    *actions/artifacts*) printf '11\t123\t%s\t%s\t77\n' "$OWNER" "$BRANCH" ;;
+    # The newest entry is of a commit develop never had: passed over, not trusted, no dead end.
+    *actions/artifacts*) printf '10\t123\t123\tship-9\t66\n11\t123\t%s\t%s\t77\n' "$OWNER" "$BRANCH" ;;
     *) exit 1 ;;
   esac
 }
@@ -852,10 +864,20 @@ unzip() {
         'pull-request',
         'manual',
         'tag',
+        'made-by-hand',
+        'made-on-ship-tag',
+        'ship-tag-off-develop',
+        'made-by-a-release',
         'corrupt',
         'extra',
       ]) {
-        final hit = <String>{'hit', 'manual', 'tag'}.contains(scenario);
+        final hit = <String>{
+          'hit',
+          'manual',
+          'tag',
+          'made-by-hand',
+          'made-on-ship-tag',
+        }.contains(scenario);
         final result = Process.runSync(
           resolveBash(),
           ['restore.sh'],
@@ -879,7 +901,17 @@ unzip() {
                 ? 'refs/tags/v1'
                 : 'refs/heads/develop',
             'OWNER': scenario == 'foreign' ? '456' : '123',
-            'BRANCH': scenario == 'branch' ? 'main' : 'develop',
+            'BRANCH': scenario == 'branch'
+                ? 'main'
+                : scenario.contains('ship-tag')
+                ? 'ship-1'
+                : 'develop',
+            'EVENT': scenario == 'made-by-a-release'
+                ? 'release'
+                : scenario.contains('ship-tag') || scenario == 'made-by-hand'
+                ? 'workflow_dispatch'
+                : 'push',
+            'ANCESTRY': scenario == 'ship-tag-off-develop' ? 'ahead' : 'behind',
             'PRODUCER': scenario == 'other-workflow'
                 ? 'fixture/repo/.github/workflows/main.yml'
                 : scenario == 'untrusted-run'
