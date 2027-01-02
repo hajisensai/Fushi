@@ -1,14 +1,25 @@
 // 反馈样本文件附件（槽位 f0..f2，拍板台 PLFh2VXDcN / ZbLcRNOvKU）：扩展名白名单 + 魔数、
 // 原文件名清洗、流式写大附件池、开发者只能作附件下载（文本类可纯文本查看）、反馈人取不回、到期清理。
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { call, makeEnv, nextIp, registerUser } from './harness.js';
+import { BASE, call, makeEnv, nextIp, registerUser } from './harness.js';
+import worker from '../src/worker.js';
 import { FEEDBACK_LIMITS, purgeFeedbackVideos } from '../src/feedback.js';
-import { FILE_NAME_MAX, fileDisposition, headMatches, parseFileName } from '../src/feedback_files.js';
+import { FILE_HEAD_BYTES, FILE_NAME_MAX, fileDisposition, headMatches, parseFileName } from '../src/feedback_files.js';
 
 const NOW = Date.UTC(2026, 10, 16, 12);
 const DAY = 24 * 3600 * 1000;
 const basic = { Authorization: `Basic ${btoa('admin:pw')}` };
 const enc = (s) => new TextEncoder().encode(s);
+const KINDLE_FIXTURES_DIR = new URL('../../../native/fushi_compute/testdata/kindle/', import.meta.url);
+const KINDLE_FIXTURES = [
+  'novel_kf7.mobi',
+  'novel_joint.mobi',
+  'novel_kf8.azw3',
+  'comic_kf7.mobi',
+  'comic_joint.mobi',
+  'comic_kf8.azw3',
+];
 
 const MD = enc('# 复现步骤\n\n1. 导入这本书\n2. 翻到第三章\n');
 function zipHead(n = 64) {
@@ -20,6 +31,13 @@ function mdictHead() {
   const b = new Uint8Array(64);
   b.set([0, 0, 0x10, 0x00], 0);
   b.set(new Uint8Array([...'<Dictionary'].flatMap((c) => [c.charCodeAt(0), 0])), 4);
+  return b;
+}
+function mobiHead(tag = 'BOOKMOBI', { length = 78, prefix = null } = {}) {
+  const b = new Uint8Array(length);
+  if (prefix) b.set(prefix, 0);
+  const tagBytes = enc(tag);
+  b.set(tagBytes.subarray(0, Math.max(0, length - 60)), 60);
   return b;
 }
 
@@ -118,6 +136,87 @@ describe('样本文件上传', () => {
     expect(env.MEDIA.store.size).toBe(0);
     expect(row(env, f.id).has_video).toBe(0);
     expect((await putFile(env, f, MD)).status).toBe(201);
+  });
+
+  it('Kindle 书（.mobi / .azw / .azw3）：核对 PalmDB 偏移 60..68 魔数，合法放行（含真实 calibre 样本与分块流）、伪造 415 not_a_mobi', async () => {
+    const env = makeEnv();
+    const dev = await makeDev(env);
+    const f = (await submit(env)).data;
+    const realAzw3 = readFileSync(new URL('novel_kf8.azw3', KINDLE_FIXTURES_DIR));
+
+    // f0: 合法 .mobi（PalmDOC TEXtREAd）；f1: 合法 .azw（BOOKMOBI）；f2: 真实 calibre .azw3（按 16 字节分块流上传，跨过 64 字节边界读满 68 字节）
+    expect((await putFile(env, f, mobiHead('TEXtREAd'), { slot: 'f0', name: 'old.mobi' })).status).toBe(201);
+    expect((await putFile(env, f, mobiHead('BOOKMOBI'), { slot: 'f1', name: 'legacy.azw' })).status).toBe(201);
+    const chunked = new ReadableStream({
+      start(controller) {
+        for (let i = 0; i < realAzw3.length; i += 16) {
+          controller.enqueue(realAzw3.subarray(i, i + 16));
+        }
+        controller.close();
+      },
+    });
+    const realNow = Date.now;
+    Date.now = () => NOW;
+    let streamRes;
+    try {
+      streamRes = await worker.fetch(new Request(`${BASE}/v1/feedback/${f.id}/attachments/f2`, {
+        method: 'PUT',
+        duplex: 'half',
+        body: chunked,
+        headers: {
+          'X-Fushi-Ticket': f.ticket,
+          'X-Fushi-File-Name': encodeURIComponent('sample.azw3'),
+          'Content-Length': String(realAzw3.length),
+          'CF-Connecting-IP': nextIp(),
+        },
+      }), env);
+    } finally {
+      Date.now = realNow;
+    }
+    expect(streamRes.status).toBe(201);
+    const [a0, a1, a2] = JSON.parse(row(env, f.id).attachments);
+    expect([a0.ext, a1.ext, a2.ext]).toEqual(['mobi', 'azw', 'azw3']);
+    expect(env.MEDIA.store.get(a2.key).bytes).toEqual(new Uint8Array(realAzw3));
+
+    // 开发者取回一律作附件下载，?view=text 也不渲染。
+    const dl = await call(env, 'GET', `/v1/dev/feedback/${f.id}/attachments/f2?view=text`, { key: dev.key, account: dev.id, now: NOW });
+    expect(dl.status).toBe(200);
+    expect(dl.res.headers.get('Content-Type')).toBe('application/octet-stream');
+    expect(dl.res.headers.get('Content-Disposition')).toBe(
+      `attachment; filename="fushi-${f.id}-f2.azw3"; filename*=UTF-8''sample.azw3`,
+    );
+
+    // 伪造或截断的 .mobi / .azw / .azw3 一律 415 not_a_mobi，不扣预算不占配额。
+    const g = (await submit(env)).data;
+    const spentBefore = mediaSpent(env);
+    const bytesBefore = videoBytes(env);
+    const storeBefore = env.MEDIA.store.size;
+    for (const [name, body] of [
+      ['fake.mobi', enc('<html><body>not a mobi</body></html>'.repeat(3))],
+      ['fake.azw', zipHead(80)],
+      ['fake.azw3', mobiHead('BOOKMOBI', { length: 64 })],
+      ['kfx.azw3', new Uint8Array([...enc('CONT'), ...new Uint8Array(74)])],
+    ]) {
+      const r = await putFile(env, g, body, { name });
+      expect(r.status, name).toBe(415);
+      expect(r.data.error, name).toBe('not_a_mobi');
+    }
+    expect(mediaSpent(env)).toBe(spentBefore);
+    expect(videoBytes(env)).toBe(bytesBefore);
+    expect(env.MEDIA.store.size).toBe(storeBefore);
+    expect(row(env, g.id).has_video).toBe(0);
+  });
+
+  it('文本转书纯文本格式（.rst / .org / .log）按纯文本收下，二进制冒充 415 not_a_text', async () => {
+    const env = makeEnv();
+    const f = (await submit(env)).data;
+    expect((await putFile(env, f, enc('Chapter 1\n=========\n\nHello\n'), { slot: 'f0', name: 'book.rst' })).status).toBe(201);
+    expect((await putFile(env, f, enc('* Heading\n\nBody\n'), { slot: 'f1', name: 'notes.org' })).status).toBe(201);
+    expect((await putFile(env, f, enc('[INFO] started\n'), { slot: 'f2', name: 'trace.log' })).status).toBe(201);
+    const g = (await submit(env)).data;
+    const bad = await putFile(env, g, zipHead(), { name: 'fake.rst' });
+    expect(bad.status).toBe(415);
+    expect(bad.data.error).toBe('not_a_text');
   });
 
   it('每 IP 每天样本文件字节单独一份额度（拍板台 left3660）：超了 429 upload_quota_daily，视频不受影响', async () => {
@@ -233,6 +332,25 @@ describe('feedback_files 纯函数', () => {
     expect(headMatches('wav', enc('RIFF\0\0\0\0AVI '))).toBe(false);
     expect(headMatches('bmff', enc('\0\0\0\u0018ftypM4A '))).toBe(true);
     expect(headMatches('ebml', new Uint8Array([0x1a, 0x45, 0xdf, 0xa3]))).toBe(true);
+    expect(headMatches('mobi', mobiHead('BOOKMOBI'))).toBe(true);
+    expect(headMatches('mobi', mobiHead('bookmobi'))).toBe(true);
+    expect(headMatches('mobi', mobiHead('TEXtREAd'))).toBe(true);
+    expect(headMatches('mobi', mobiHead('BOOKMOBI', { length: 68 }))).toBe(true);
+    // 书名（offset 0..32）恰巧以 PK 或 <!DOCTYPE 开头仍是合法 PalmDB。
+    expect(headMatches('mobi', mobiHead('BOOKMOBI', { prefix: new Uint8Array([0x50, 0x4b, 0x03, 0x04]) }))).toBe(true);
+    expect(headMatches('mobi', mobiHead('BOOKMOBI', { prefix: enc('<!DOCTYPE html>') }))).toBe(true);
+    for (const fixture of KINDLE_FIXTURES) {
+      const head = readFileSync(new URL(fixture, KINDLE_FIXTURES_DIR)).subarray(0, FILE_HEAD_BYTES);
+      expect(headMatches('mobi', head), fixture).toBe(true);
+    }
+    expect(headMatches('mobi', mobiHead('BOOKMOBI', { length: 64 }))).toBe(false);
+    expect(headMatches('mobi', new Uint8Array(78))).toBe(false);
+    expect(headMatches('mobi', mobiHead('textread'))).toBe(false);
+    expect(headMatches('mobi', zipHead(80))).toBe(false);
+    expect(headMatches('mobi', enc('%PDF-1.7'.padEnd(80, ' ')))).toBe(false);
+    expect(headMatches('mobi', new Uint8Array([0xea, ...enc('DRMION'), 0xee, ...new Uint8Array(70)]))).toBe(false);
+    expect(headMatches('mobi', new Uint8Array([...enc('TPZ0'), ...new Uint8Array(74)]))).toBe(false);
+    expect(headMatches('mobi', new Uint8Array([...enc('CONT'), ...new Uint8Array(74)]))).toBe(false);
     expect(headMatches('nope', enc('x'))).toBe(false);
   });
 
