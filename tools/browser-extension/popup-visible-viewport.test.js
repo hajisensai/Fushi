@@ -107,6 +107,7 @@ function load({ innerHeight = 450, visibleHeight, zoom = 1, tipSize } = {}) {
     popupBridgeSource,
     sliceFunction('function uiText(element) {'),
     sliceFunction('function __fushiVisibleViewportHeight(){'),
+    sliceFunction('function __fushiClientRect(element){'),
     sliceFunction('function closeImageLightbox() {'),
     sliceFunction('function openImageLightbox(imageUrl, alt) {'),
     sliceBetween('let __fushiBtnTipEl = null;', 'function __fushiHideButtonTip('),

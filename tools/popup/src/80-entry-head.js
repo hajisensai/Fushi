@@ -68,7 +68,7 @@ window.fushiSetHostChrome = function (state) {
 
 function __fushiCallHostAction(action, anchor) {
     const rect = anchor && typeof anchor.getBoundingClientRect === 'function'
-        ? anchor.getBoundingClientRect() : { left: 0, top: 0, width: 0, height: 0 };
+        ? __fushiClientRect(anchor) : { left: 0, top: 0, width: 0, height: 0 };
     return __fushiPopupBridge.callHandler('popupHostAction',
         { action, x: rect.left, y: rect.top, width: rect.width, height: rect.height });
 }
@@ -689,10 +689,10 @@ function __fushiPlaceMoreMenu() {
 function __fushiFollowMoreMenu() {
     const state = __fushiMoreMenu;
     if (!state) return;
-    const rect = state.header.__fushiHead.more.getBoundingClientRect();
+    const rect = __fushiClientRect(state.header.__fushiHead.more);
     if (Math.abs(rect.top - state.anchorTop) < 1) return;
     const scroller = __fushiPopupScroller();
-    const bottom = __fushiIsDocScroller(scroller) ? window.innerHeight : scroller.getBoundingClientRect().bottom;
+    const bottom = __fushiIsDocScroller(scroller) ? window.innerHeight : __fushiClientRect(scroller).bottom;
     if (rect.bottom <= __fushiHeadLine() || rect.top >= bottom) {
         __fushiCloseMoreMenu();
         return;
@@ -726,7 +726,7 @@ function __fushiOpenMoreMenu(header) {
     window.__fushiPopupModalDepth = (window.__fushiPopupModalDepth || 0) + 1;
     head.more.setAttribute('aria-expanded', 'true');
     window.addEventListener('resize', __fushiPlaceMoreMenu);
-    __fushiMoreMenu = { menu, header, onDocPointerDown, anchorTop: head.more.getBoundingClientRect().top };
+    __fushiMoreMenu = { menu, header, onDocPointerDown, anchorTop: __fushiClientRect(head.more).top };
     __fushiRenderMoreMenu();
     if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => menu.classList.add('visible'));
     else menu.classList.add('visible');
@@ -767,8 +767,8 @@ function __fushiMoreItems(menu) {
 function __fushiFocusMoreItem(menu, item) {
     if (!item) return;
     try { item.focus({ preventScroll: true }); } catch (_) { /* no-op */ }
-    const box = menu.getBoundingClientRect();
-    const rect = item.getBoundingClientRect();
+    const box = __fushiClientRect(menu);
+    const rect = __fushiClientRect(item);
     const scale = menu.offsetHeight ? box.height / menu.offsetHeight : 1;
     if (rect.top < box.top + 8) menu.scrollTop -= (box.top + 8 - rect.top) / scale;
     else if (rect.bottom > box.bottom - 8) menu.scrollTop += (rect.bottom - box.bottom + 8) / scale;
@@ -779,13 +779,13 @@ function __fushiFocusMoreItem(menu, item) {
 function __fushiMoreNeighbor(menu, from, dir) {
     const items = __fushiMoreItems(menu);
     if (!from || !items.includes(from)) return items[0] || null;
-    const a = from.getBoundingClientRect();
+    const a = __fushiClientRect(from);
     const [ax, ay] = [a.left + a.width / 2, a.top + a.height / 2];
     let best = null;
     let score = Infinity;
     for (const item of items) {
         if (item === from) continue;
-        const r = item.getBoundingClientRect();
+        const r = __fushiClientRect(item);
         const dx = r.left + r.width / 2 - ax;
         const dy = r.top + r.height / 2 - ay;
         const main = { left: -dx, right: dx, up: -dy, down: dy }[dir];

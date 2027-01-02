@@ -694,11 +694,10 @@ test('HTML / MDX 多列表格导出：外包滚动容器、合并单个 style（
     // 内表不得再套第二层滚动容器，但仍获默认表格样式。
     assert.notEqual(styleMapOf(innerTable.parentElement).get('overflow-x'), 'auto',
       `${label}: 嵌套在 <td> 里的子表不应套第二层横向滚动容器`);
-    assert.equal(styleMapOf(innerTable).get('border-collapse'), 'collapse');
+    assert.equal(styleMapOf(innerTable).get('max-width'), '100%');
 
     // 外表词典原有 inline style 必须合并保留（后写胜出）。
     const outerStyle = styleMapOf(outerTable);
-    assert.equal(outerStyle.get('border-collapse'), 'collapse');
     assert.equal(outerStyle.get('max-width'), '100%');
     assert.equal(outerStyle.get('box-sizing'), 'border-box');
     assert.equal(outerStyle.get('width'), '100%', `${label}: 词典原 width:100% 不能被重复 style 冲掉`);
@@ -713,12 +712,12 @@ test('HTML / MDX 多列表格导出：外包滚动容器、合并单个 style（
     assert.equal(styleMapOf(ths[1]).get('width'), '30%');
     assert.equal(styleMapOf(ths[1]).get('text-align'), 'center');
     assert.equal(styleMapOf(ths[3]).get('display'), 'none', `${label}: 隐藏表头列的 display:none 必须保留`);
-    assert.equal(styleMapOf(ths[0]).get('font-weight'), 'bold');
     assert.equal(styleMapOf(ths[0]).get('box-sizing'), 'border-box');
     assert.equal(styleMapOf(ths[0]).get('overflow-wrap'), 'break-word');
 
-    assert.equal(styleMapOf(outerTable.querySelector('thead')).get('font-weight'), 'bold');
-    assert.equal(styleMapOf(outerTable.querySelector('tfoot')).get('font-weight'), 'bold');
+    assertDefaultLookNotInlined(outerContainer, label);
+    assert.match(html, /<style>[^<]*\.fushi-dict-table td \{[^<]*border-style:solid/,
+      `${label}: 表格默认外观必须随字段附成样式表`);
 
     const tds = outerTable.querySelectorAll('td');
     assert.equal(tds[0].getAttribute('rowspan'), '2');
@@ -726,6 +725,17 @@ test('HTML / MDX 多列表格导出：外包滚动容器、合并单个 style（
     assert.equal(styleMapOf(tds[5]).get('display'), 'none');
   }
 });
+
+// 边框 / 内边距 / 粗体这些默认外观内联了就会压过词典自己的 CSS（#6394 审查）；级联结果本身由
+// fushi/test/anki/popup_table_export_cascade_harness.mjs 在真 Chrome 里核对。
+function assertDefaultLookNotInlined(container, label) {
+  for (const element of container.querySelectorAll('table,thead,tfoot,th,td')) {
+    const style = styleMapOf(element);
+    for (const property of ['border-collapse', 'border-style', 'border-width', 'padding', 'vertical-align', 'font-weight']) {
+      assert.equal(style.get(property), undefined, `${label}: <${element.tagName}> 不得内联默认 ${property}`);
+    }
+  }
+}
 
 test('{popup-selection-html} 选区含表格或表内裸片段：补齐外层 <table>、滚动容器与单元格样式', () => {
   const { doc, api } = createPopupRuntime([]);
@@ -748,8 +758,8 @@ test('{popup-selection-html} 选区含表格或表内裸片段：补齐外层 <t
     const container = table.parentElement;
     assert.equal(styleMapOf(container).get('overflow-x'), 'auto', '屏幕 .gloss-sc-table-container 导出时必须补齐横向滚动护栏');
     assert.equal(styleMapOf(container).get('max-width'), '100%');
-    assert.equal(styleMapOf(table).get('border-collapse'), 'collapse');
-    assert.equal(styleMapOf(table.querySelector('th')).get('font-weight'), 'bold');
+    assertDefaultLookNotInlined(container, '{popup-selection-html}');
+    assert.match(html, /<style>[^<]*\.fushi-popup-selection \.gloss-sc-td \{[^<]*border-style:solid/);
     assert.equal(styleMapOf(table.querySelector('td')).get('overflow-wrap'), 'break-word');
     // 不应重复套两层滚动容器。
     assert.notEqual(styleMapOf(container.parentElement).get('overflow-x'), 'auto');
@@ -771,7 +781,9 @@ test('{popup-selection-html} 选区含表格或表内裸片段：补齐外层 <t
     assert.ok(table.querySelector('thead') && table.querySelector('tbody'),
       '补回的 <table> 必须把相邻的 thead 与 tbody 收进同一张表，保持列对齐');
     assert.equal(styleMapOf(table.parentElement).get('overflow-x'), 'auto');
-    assert.equal(styleMapOf(table).get('border-collapse'), 'collapse');
+    // 弹窗里没有默认边框的表格（HTML/MDX 词典，不带 .gloss-sc-*）进卡也不凭空多出来。
+    assertDefaultLookNotInlined(table.parentElement, '{popup-selection-html}');
+    assert.ok(!html.includes('<style>'));
   }
 
   // 场景 C：单行内选中多个单元格，Range.cloneContents() 只交出裸 <td>。

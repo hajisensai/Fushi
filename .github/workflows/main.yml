@@ -512,10 +512,10 @@ jobs:
       working-directory: tools/browser-extension
       run: node --test *.test.js
 
-    # popup.js 的拆分 / 拼装（tools/popup/README.md）：模块边界、搬回 src、不盖掉改动。
+    # popup.js 的拆分 / 拼装（tools/popup/README.md）：模块边界、搬回 src、不盖掉改动；以及制卡表格导出。
     - name: Run popup source-split tests
       if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.reuse.outputs.run != 'false' }}
-      run: node --test tools/popup/build-popup.test.mjs
+      run: node --test tools/popup/*.test.mjs
 
     # JS behavior tests (jsdom) for the reader/audiobook WebView bridge. The Dart
     # source-scan guards can't execute compareDocumentPosition semantics; this runs

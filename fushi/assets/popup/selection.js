@@ -422,7 +422,12 @@ window.fushiSelection = {
     // [node] 的字框相对客户区坐标被除掉的倍数：标准引擎恒为 1；旧 WebKit 是节点到根
     // （跨 shadow 宿主）一路 CSS zoom 的乘积（zoom 不继承，computed 值就是各自写的那个）。
     rectSpaceZoom(node) {
-        if (this.clientRectsZoomed()) return 1;
+        return this.clientRectsZoomed() ? 1 : this.effectiveZoomOf(node);
+    },
+
+    // [node] 的有效 CSS zoom：自己与全部祖先（跨 shadow 宿主）的 zoom 之积，也就是它的
+    // 1 layout px 画出来是几个客户区 px（不含 transform）。
+    effectiveZoomOf(node) {
         let zoom = 1;
         let el = node?.nodeType === Node.ELEMENT_NODE ? node : node?.parentElement;
         for (let guard = 0; el && guard < 512; guard++) {
@@ -446,8 +451,10 @@ window.fushiSelection = {
     // 定位嵌套弹窗、给弹窗里按视口算位置的浮层用。返回普通对象（DOMRect 的同名字段）。
     rectToClientSpace(node, rect) {
         const zoom = this.rectSpaceZoom(node);
-        const scrollX = zoom === 1 ? 0 : (window.scrollX || 0);
-        const scrollY = zoom === 1 ? 0 : (window.scrollY || 0);
+        // 跳转条可能画在外层文档里（弹窗在 iframe 里时）：滚动量取节点自己那个文档的。
+        const view = node?.ownerDocument?.defaultView || window;
+        const scrollX = zoom === 1 ? 0 : (view.scrollX || 0);
+        const scrollY = zoom === 1 ? 0 : (view.scrollY || 0);
         const left = (rect.left + scrollX) * zoom - scrollX;
         const top = (rect.top + scrollY) * zoom - scrollY;
         const right = (rect.right + scrollX) * zoom - scrollX;

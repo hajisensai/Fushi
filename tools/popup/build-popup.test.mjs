@@ -20,6 +20,24 @@ test('src 按字节拼装出 fushi/assets/popup/popup.js', () => {
   assert.equal(result.ok, true, `popup.js drifted: ${JSON.stringify(result)}`);
 });
 
+// 旧 WebKit 的 getBoundingClientRect / Range 框除过 CSS zoom（BUG-4753），与视口、事件坐标、宿主坐标
+// 混用就偏。弹窗里量框只有 __fushiClientRect / __fushiClientRangeRect 两个出口；沙箱 frame 的文档自己
+// 不带 zoom，里面注入的脚本除外。
+test('弹窗只经客户区换算的出口量元素框', () => {
+  const sandbox = /const DICT_SANDBOX_HELPER_JS = `[\s\S]*?\n\}\)\(\);`;/;
+  assert.match(sourceOf('00-core.js'), sandbox);
+  const raw = [];
+  for (const { name, source } of modules) {
+    const code = source.replace(sandbox, '').split('\n');
+    code.forEach((line, i) => {
+      if (/^\s*(?:\/\/|\*|\/\*)/.test(line) || !/\.getBoundingClientRect\(/.test(line)) return;
+      const fn = code.slice(0, i).reverse().map((l) => /^function (\w+)/.exec(l)).find(Boolean);
+      raw.push(`${name}:${fn && fn[1]}`);
+    });
+  }
+  assert.deepEqual(raw, ['00-core.js:__fushiClientRect', '00-core.js:__fushiClientRangeRect']);
+});
+
 test('目录 + 内容内搜索、跳转条各归各的模块', () => {
   const core = sourceOf('00-core.js');
   const interactions = sourceOf('70-interactions.js');

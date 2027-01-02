@@ -237,7 +237,7 @@ test("HTML / MDX 表格导出并在 Anki 卡片中重新解析：外包滚动容
     assert.notEqual(inner.parentElement.style.overflowX, "auto");
 
     assert.equal(outer.className, "nlt");
-    assert.equal(outer.style.borderCollapse, "collapse");
+    assert.equal(outer.style.borderCollapse, "");
     assert.equal(outer.style.width, "100%");
     assert.equal(outer.style.tableLayout, "fixed");
 
@@ -275,5 +275,28 @@ test("{popup-selection-html} 选区含表内裸 thead/tbody：经 HTML5 重解�
   assert.equal(table.querySelectorAll("tbody td").length, 3);
   assert.equal(table.parentElement.style.overflowX, "auto");
   assert.equal(table.parentElement.style.maxWidth, "100%");
-  assert.equal(table.style.borderCollapse, "collapse");
+  assert.equal(table.style.borderCollapse, "");
+});
+
+test("{popup-selection-html} 在表格里拖选：补回的是那张表自己的空壳，词典按表格 class 写的规则照常命中", () => {
+  const win = createPopup([], { "辞典": ".nlt td { border: none; }" });
+  const doc = win.document;
+  const host = doc.createElement("div");
+  host.setAttribute("data-dictionary", "辞典");
+  host.innerHTML =
+    '<table class="nlt" id="t1" onclick="x()" data-fushi-entry="0" style="width:80%"><tbody>' +
+    "<tr><td>A</td><td>B</td></tr><tr><td>C</td><td>D</td></tr></tbody></table>";
+  doc.body.append(host);
+  const rows = host.querySelectorAll("tr");
+  const range = doc.createRange();
+  range.setStart(rows[0].cells[1].firstChild, 0);
+  range.setEnd(rows[1].cells[0].firstChild, 1);
+  const html = win.snapshotSelectionHtml({ rangeCount: 1, isCollapsed: false, getRangeAt: () => range });
+
+  const table = parseAsCard(html).querySelector("table");
+  assert.ok(table);
+  assert.equal(table.className, "nlt");
+  assert.equal(table.style.width, "80%");
+  for (const name of ["id", "onclick", "data-fushi-entry"]) assert.equal(table.hasAttribute(name), false, name);
+  assert.equal(table.rows.length, 2);
 });
