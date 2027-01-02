@@ -1,8 +1,9 @@
 // ===== 词条头一行 + 「⋯」菜单（查词弹窗重设计第一批，A 排法）=====
 // 弹窗只有一排按钮：词条头第一行 = [后退] 词头 读音 发音 … 常驻按钮 制卡 ⋯ 关闭。它自己就是顶栏，
 // 吸在滚动区顶上（popup.css position:sticky），宿主不再另画一条。
-//   · 每个词条的头都带完整结构，看着哪个词条就由哪个头挂 .is-active 露出全部按钮；其余只露发音与
-//     制卡。按钮留在自己的 .entry 里，「作用于正在看的词条」是结构保证的，不靠搬 DOM。
+//   · 每个词条的头都露出自己的整排按钮，按钮留在自己的 .entry 里，作用于哪个词条是结构保证的。
+//     后退 / 关闭管的是整个弹窗，只画在正在看的那个词条（.is-active）上；别的词条给关闭留着空位，
+//     各词条的按钮上下对齐，换到哪个词条都不挪。
 //   · 吸住时挂 .is-stuck：词头变小、读音跟在后面。第一行高度恒定（--fushi-head-height），第二行
 //     （.entry-header-meta）是它下面的普通内容、随正文滚走，所以收缩不改布局高度、不会跳动。
 //   · 按钮三档（常驻 / 更多 / 隐藏）由宿主注入的 window.__fushiHeaderButtons 定；「更多」与放不下的
@@ -475,10 +476,11 @@ function __fushiUpdateEntryHeads() {
             if (wasStuck) __fushiScheduleHeadLayout(header);
         }
     });
+    __fushiFollowMoreMenu();
 }
 
 // ---------- 「⋯」菜单 ----------
-var __fushiMoreMenu = null; // { menu, header, onDocPointerDown }
+var __fushiMoreMenu = null; // { menu, header, onDocPointerDown, anchorTop }
 var __fushiMoreSentence = null; // { text, promise }：本次查词所在的句子
 
 // 本次查词所在的句子：宿主直接给的 / 源文本条 / 问宿主。拿不到是空串。目录的「和原句有关」同一个来源。
@@ -667,6 +669,22 @@ function __fushiPlaceMoreMenu() {
     if (__fushiMoreMenu) __fushiTocPositionMenu(__fushiMoreMenu.menu, __fushiMoreMenu.header.__fushiHead.more, 320);
 }
 
+// 没吸顶的词条头会随正文滚动：菜单跟着自己的「⋯」走，「⋯」滚出可见区就收起。
+function __fushiFollowMoreMenu() {
+    const state = __fushiMoreMenu;
+    if (!state) return;
+    const rect = state.header.__fushiHead.more.getBoundingClientRect();
+    if (Math.abs(rect.top - state.anchorTop) < 1) return;
+    const scroller = __fushiPopupScroller();
+    const bottom = __fushiIsDocScroller(scroller) ? window.innerHeight : scroller.getBoundingClientRect().bottom;
+    if (rect.bottom <= __fushiHeadLine() || rect.top >= bottom) {
+        __fushiCloseMoreMenu();
+        return;
+    }
+    state.anchorTop = rect.top;
+    __fushiPlaceMoreMenu();
+}
+
 function __fushiOpenMoreMenu(header) {
     const head = header.__fushiHead;
     __fushiCloseMoreMenu(true);
@@ -692,7 +710,7 @@ function __fushiOpenMoreMenu(header) {
     window.__fushiPopupModalDepth = (window.__fushiPopupModalDepth || 0) + 1;
     head.more.setAttribute('aria-expanded', 'true');
     window.addEventListener('resize', __fushiPlaceMoreMenu);
-    __fushiMoreMenu = { menu, header, onDocPointerDown };
+    __fushiMoreMenu = { menu, header, onDocPointerDown, anchorTop: head.more.getBoundingClientRect().top };
     __fushiRenderMoreMenu();
     if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => menu.classList.add('visible'));
     else menu.classList.add('visible');

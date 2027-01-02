@@ -130,12 +130,15 @@ const mine = h.querySelector('.mine-button');
 const filled = paint(mine);
 w.__replies.duplicateCheck = true; await mine.__fushiRefreshMineState(); await sleep(600);
 const card = cs(entries()[0].querySelector('.glossary-group'));
-return { rows: heads().map(row), bare, filled, mined: paint(mine), top: box(h).t, main: box(h.querySelector('.expression')).l,
+const columns = ['.favorite-button', '.mine-button', '.head-more'].map((s) => new Set(heads().map((x) => box(x.querySelector(s)).l)).size);
+return { rows: heads().map(row), columns, bare, filled, mined: paint(mine), top: box(h).t, main: box(h.querySelector('.expression')).l,
   card: [card.borderLeftWidth, card.borderBottomWidth, card.backgroundColor, card.boxShadow],
   tags: [...root().querySelectorAll('.entry-header-meta *')].filter((n) => paint(n) !== 'rgba(0, 0, 0, 0)' || cs(n).borderLeftWidth !== '0px').length,
   ruby: root().querySelectorAll('.entry-header ruby').length, errors: w.__errors };`,
   (r) => {
-    eq(r.rows, [['audio', 'favorite', 'mine', 'head-more', 'head-close'], ['audio', 'mine'], ['audio', 'mine']], '第一行的按钮');
+    const own = ['audio', 'favorite', 'mine', 'head-more'];
+    eq(r.rows, [[...own, 'head-close'], own, own], '每个词条都有整排按钮，关闭只画一颗');
+    eq(r.columns, [1, 1, 1], '各词条的同名按钮上下对齐');
     eq(r.bare, [], '静息时除制卡外无底无框');
     ok(r.filled !== 'rgba(0, 0, 0, 0)', '制卡是实心');
     eq(r.mined, 'rgba(0, 0, 0, 0)', '已制卡退成无底对勾');
@@ -182,7 +185,7 @@ const checkScroll = (zoom) => (r) => {
   eq(r.s.label, true, '词典名吸在词条头下面');
   eq(r.s.same, true, '收缩不改正文总高');
   eq(r.at, 1, '按钮换给正在看的词条');
-  ok(r.rows[1] >= 4 && r.rows[0] === 2 && r.rows[2] === 2, `只有一个词条露出整排：${r.rows}`);
+  eq(r.rows, [4, 5, 4], '每个词条都有整排按钮，关闭跟着正在看的词条');
   eq(r.fav, ['見出し1'], '收藏作用于正在看的词条');
   eq(r.handoff.at, 2, '交接');
   ok(r.handoff.top >= 0 && r.handoff.top <= 30 * zoom, `交接时按钮完整在屏上 ${r.handoff.top}`);
@@ -278,6 +281,39 @@ r.wide = meta().parentNode === active(); await scrollY(200); r.stuck = seen(meta
   eq([r.inline, r.narrow, r.wide], [true, true, true], '宽了并进第一行，窄了落到第二行');
   eq([r.h, r.stuck], [48, false], '并进来不增高，吸住后收起');
   eq(r.errors, [], '改宽度不报 ResizeObserver');
+});
+
+// 第二行在第一行里外量出的宽必须一样，否则临界宽度上「放得下 → 并进去 → 量宽了 → 放不下」每帧来回翻。
+add('meta-inline-stable', { width: 900 }, `
+await ready(3); const flips = []; let inlined = 0; let below = 0;
+const metas = entries().map((e) => e.querySelector('.entry-header-meta'));
+for (let width = 520; width <= 700; width += 4) {
+  d.documentElement.style.width = width + 'px'; await sleep(40);
+  let n = 0; const mo = new MutationObserver((l) => { n += l.length; });
+  metas.forEach((m) => mo.observe(m, { attributes: true, attributeFilter: ['class'] }));
+  await sleep(40); mo.disconnect(); if (n) flips.push([width, n]);
+  if (metas[1].classList.contains('is-inline')) inlined++; else below++;
+}
+return { flips, inlined, below, errors: w.__errors };`, (r) => {
+  ok(r.inlined > 5 && r.below > 5, `要扫过临界宽度 ${JSON.stringify(r)}`);
+  eq(r.flips, [], '宽度不变时第二行不来回换位置');
+  eq(r.errors, [], '页面报错');
+});
+
+// 不是正在看的词条，它头上的按钮也照常能用，作用于它自己。
+add('other-entry-buttons', { lines: 2, dicts: 1, height: 640 }, `
+await ready(3); const h = heads()[1]; const r = { other: active() !== h };
+const hit = (b) => { const x = box(b); return b.contains(root().elementFromPoint((x.l + x.r) / 2, (x.t + x.b) / 2)); };
+r.hit = ['.favorite-button', '.mine-button', '.head-more'].map((s) => hit(h.querySelector(s)));
+h.querySelector('.favorite-button').click(); await sleep(60);
+r.fav = w.__calls.filter((c) => c[0] === 'favoriteEntry').map((c) => c[1][0].expression);
+h.querySelector('.head-more').click(); await sleep(400);
+const near = () => Math.abs(box(menu()).t - box(h.querySelector('.head-more')).b) <= 16;
+r.near = near(); r.tiles = tiles(); d.body.style.paddingBottom = '900px'; await scrollY(20); r.follows = !!menu() && near();
+await scrollY(700); r.gone = !menu(); r.errors = w.__errors; return r;`, (r) => {
+  eq([r.other, r.hit, r.fav], [true, [true, true, true], ['見出し1']], '按钮点得到、作用于自己的词条');
+  eq([r.near, r.follows, r.gone], [true, true, true], '菜单贴着自己的 ⋯，跟着滚，滚走就收');
+  ok(r.tiles.length > 0, '菜单有内容'); eq(r.errors, [], '页面报错');
 });
 
 // BUG-4106：第二行并进 / 落下会改被观察的词条头自身尺寸，写若发生在 ResizeObserver 回调里，每次
