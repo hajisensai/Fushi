@@ -100,7 +100,10 @@ void main() {
         'widget.onPointerHover',
       );
       final Expression detector = callsNamed(barrier, 'GestureDetector').single;
-      expect(namedArgumentOf(listener, 'child'), same(detector));
+      // 中间只隔一层报进入 / 离开的 MouseRegion（BUG-7119）。
+      final Expression region = callsNamed(barrier, 'MouseRegion').single;
+      expect(namedArgumentOf(listener, 'child'), same(region));
+      expect(namedArgumentOf(region, 'child'), same(detector));
       expect(namedArgumentOf(detector, 'onTapUp'), isNotNull);
     });
 
