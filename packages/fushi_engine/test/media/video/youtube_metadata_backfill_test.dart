@@ -585,6 +585,7 @@ void main() {
       await seedPlaceholder(0);
       bool online = false;
       int calls = 0;
+      final Completer<void> seventh = Completer<void>();
       Completer<void>? hold;
       final YoutubeMetadataBackfill backfill = YoutubeMetadataBackfill(
         db,
@@ -592,6 +593,7 @@ void main() {
         clock: () => now,
         fetchMetadata: (String url) async {
           calls++;
+          if (calls == 7) seventh.complete();
           final bool reachable = online;
           await hold?.future;
           if (!reachable) throw const SocketException('offline');
@@ -619,9 +621,7 @@ void main() {
       // 主动刷新真的发出请求；它在途时网络恢复、用户又刷新一次。
       hold = Completer<void>();
       backfill.trigger(retryFailed: true);
-      while (calls < 7) {
-        await Future<void>.delayed(const Duration(milliseconds: 2));
-      }
+      await seventh.future;
       backfill.trigger();
       backfill.trigger(retryFailed: true);
       online = true;
