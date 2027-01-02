@@ -32,6 +32,7 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 
+import 'git_changed_paths.dart';
 import 'heavy_budget.dart';
 import 'heavy_exit_codes.dart';
 
@@ -522,22 +523,7 @@ Future<List<String>> heavyChangedFiles(
   String after,
 ) async {
   try {
-    final ProcessResult r = await Process.run('git', <String>[
-      '-C',
-      checkout,
-      'diff-tree',
-      '--no-commit-id',
-      '--name-only',
-      '-r',
-      '-z',
-      before,
-      after,
-    ], stdoutEncoding: utf8);
-    if (r.exitCode != 0) return const <String>[];
-    return <String>[
-      for (final String p in '${r.stdout}'.split('\x00'))
-        if (p.isNotEmpty) p,
-    ]..sort();
+    return (await gitChangedPathsSince(checkout, before, after))..sort();
   } on Object {
     return const <String>[];
   }
