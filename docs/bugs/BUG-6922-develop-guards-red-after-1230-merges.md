@@ -6,6 +6,9 @@
   - `fushi/test/settings/m3e_design_system_static_test.dart`：`fushi/lib/src/media/download_tasks/download_task_card.dart` 直接用 `surfaceContainerHighest`。
   - `fushi/test/startup/app_model_domain_access_ratchet_test.dart`：`fushi/lib/src/pages/implementations/reader_fushi/lyrics.part.dart` 经 AppModel 直取域服务 9 → 10 处。
   - `fushi/test/build/real_async_wait_ratchet_guard_test.dart`：`leaderboard_ui_test.dart` 30 → 31、`live_transcript_test.dart` 0 → 5、`collection_directory_season_rescrape_test.dart` 0 → 1 处墙钟等待。
-- **[ ] ① 未修复** — 各按守卫给出的写法改源码，不放宽账本。
+- **[x] ① 已修复** — 2027-01-02 对照 `develop@748568c31b0` 复核：
+  - `1dc6de4c3db` 让捐赠测试直接从 `fushi_card.dart` 引入 `FushiCard`，只从原库取 `FushiCardTone`。多余导入见 BUG-6930。
+  - `0550f099571` 让长文收起走 `FushiFocusScroll.ensureVisible`，`c2bb5cd04b2` 将下载卡的非墨水屏占位色改用 `FushiDesignTokens.of(context).surfaces.overlay`。
+  - `ef941696455` 让歌词页直接取 `defaultTargetPlatform`，并让排行榜、跟读测试用 `pumpRealUntil` 等目标状态。`1ccc958d3c0` 同样替换了合集重刮测试里的延时轮询。
 - **[x] ② 已有自动化测试** — 就是上面这些守卫与 analyze。
-- **备注**：开着的 PR #6025、#6022 也改到其中的文件，修之前先看它们合没合。
+- **验证**：[develop CI 53241470268](https://github.com/hajisensai/Fushi/actions/runs/53241470268) 的 checks 和测试分片均通过。
