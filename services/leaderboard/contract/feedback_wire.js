@@ -38,8 +38,8 @@ export const FEEDBACK_WIRE = Object.freeze({
   minePageMax: 50,
   dailyQuotaError: 'upload_quota_daily',
   fileExtensions: Object.freeze([
-    'txt', 'md', 'markdown', 'srt', 'ass', 'ssa', 'vtt', 'lrc', 'json', 'csv', 'tsv',
-    'epub', 'cbz', 'zip', 'pdf', 'mdx', 'mdd',
+    'txt', 'md', 'markdown', 'rst', 'org', 'log', 'srt', 'ass', 'ssa', 'vtt', 'lrc', 'json', 'csv', 'tsv',
+    'epub', 'mobi', 'azw', 'azw3', 'cbz', 'zip', 'pdf', 'mdx', 'mdd',
     'mp3', 'aac', 'm4a', 'm4b', 'flac', 'ogg', 'opus', 'wav',
     'mp4', 'm4v', 'mov', 'mkv', 'webm', 'avi',
   ]),

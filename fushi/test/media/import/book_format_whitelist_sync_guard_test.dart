@@ -7,17 +7,20 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/media/drag_drop/drop_classification.dart';
 import 'package:fushi/src/media/audiobook/audiobook_material_service.dart';
 import 'package:fushi/src/media/discovery/user_servers/opds/opds_feed.dart';
+import 'package:fushi/src/media/drag_drop/drop_classification.dart';
 import 'package:fushi/src/media/import/android_open_with.dart';
 import 'package:fushi/src/media/import/external_book.dart';
+import 'package:fushi/src/media/source_library/source_library_scanner.dart';
 import 'package:fushi_engine/epub/epub_container.dart';
+import 'package:fushi_engine/feedback/feedback_models.dart';
+import 'package:fushi_engine/media/audiobook/text_to_epub.dart';
 import 'package:fushi_engine/media/book_archive/book_archive_import.dart';
+import 'package:fushi_engine/media/discovery/discovery_models.dart';
 import 'package:fushi_engine/media/import/import_carrier.dart';
 import 'package:fushi_engine/media/manga/manga_archive_probe.dart';
 import 'package:path/path.dart' as p;
-import 'package:fushi/src/media/source_library/source_library_scanner.dart';
 
 import '../../helpers/dart_decl_ast.dart';
 import '../../helpers/source_corpus.dart';
@@ -103,6 +106,54 @@ void main() {
           reason:
               '书籍框选择器白名单漏了 .$ext：用户在书架点「导入书籍」'
               '根本选不中这个文件。',
+        );
+      }
+    });
+
+    test('反馈样本文件白名单覆盖全部可导入书籍格式（安全面刻意排除的除外）', () {
+      // 安全面刻意不收：浏览器或系统打开即可能执行脚本的标记类
+      // （见 services/leaderboard/src/feedback_files.js 文件头说明）。
+      const Set<String> feedbackUnsafeBookExts = <String>{
+        'html',
+        'htm',
+        'xhtml',
+        'xml',
+      };
+      final Set<String> allImportableBookExts = <String>{
+        ...singleFileBookExts,
+        ...kScanBookExtensions,
+        ...kDragBookExtensions,
+        ...TextToEpub.supportedExtensions,
+        for (final String ext in kBookArchiveMemberExtensions) ext.substring(1),
+        for (final OpdsFileType type in OpdsFileType.values)
+          if (type.importable && type.kind == DiscoveryMediaKind.novel)
+            type.extension.substring(1),
+      };
+      final List<String> missing =
+          allImportableBookExts
+              .difference(feedbackUnsafeBookExts)
+              .difference(FeedbackLimits.fileExtensions)
+              .toList()
+            ..sort();
+      expect(
+        missing,
+        isEmpty,
+        reason:
+            '新增可导入书籍格式 ${missing.join(', ')} 未纳入应用内反馈白名单：'
+            '请同步更新 services/leaderboard/contract/feedback_wire.js、'
+            'services/leaderboard/src/feedback_files.js，'
+            '并运行 node services/leaderboard/scripts/gen_dart_wire.mjs。',
+      );
+      for (final String ext in feedbackUnsafeBookExts) {
+        expect(
+          FeedbackLimits.fileExtensions,
+          isNot(contains(ext)),
+          reason: '安全面排除的标记格式 .$ext 不应进入反馈样本文件白名单。',
+        );
+        expect(
+          allImportableBookExts,
+          contains(ext),
+          reason: '安全排除列表里的 .$ext 已不在可导入书籍格式中，请清理。',
         );
       }
     });
