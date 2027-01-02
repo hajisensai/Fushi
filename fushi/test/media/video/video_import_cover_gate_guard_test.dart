@@ -93,16 +93,21 @@ void main() {
     // 共用）；对话框的 _importStreamUrl 只经门面动手。
     final String stream = DartSource(dialogSource).bodyCode('importUrl');
     _expectOrdered(stream, <String>[
+      // 联网取标题和缩略图在封面门外（BUG-7116），门内只发布暂存文件。
+      '_fetchYoutubeImport(',
       '_runVideoImportCoverMutation(',
       'admitRemoteReferences(',
       // URL 的身份就是 streamVideoBookUid（与网页视频站 / 选集同一身份）：同一视频再导入
       // 复用已有条目。
       'VideoUidIdentity(streamVideoBookUid(url))',
       '_admitAutoFrameCoverWrite(',
-      '_resolveYoutubeImportCover(',
+      '_publishYoutubeCover(',
       '_commitAutoFrameCoverWrite(',
     ]);
-    expect(stream, contains('downloadCover: coverMetaStore != null'));
+    expect(
+      compactCode(stream),
+      contains('if(coverMetaStore!=null){coverPath=await_publishYoutubeCover('),
+    );
     final String dialogStream = DartSource(
       dialogSource,
     ).bodyCode('_importStreamUrl');
@@ -113,15 +118,15 @@ void main() {
     expect(dialogStream, isNot(contains('admitRemoteReferences(')));
   });
 
-  test('YouTube 受保护或 maintenance 路径只取标题、不派生封面文件', () {
+  test('YouTube 受保护来源只取标题、不下载封面', () {
     final String youtube = DartSource(
       dialogSource,
-    ).bodyCode('_resolveYoutubeImportCover');
+    ).bodyCode('_fetchYoutubeImport');
     _expectOrdered(youtube, <String>[
       'resolveYoutubeMetadata(url)',
-      'if (!downloadCover) return null',
-      'AppPaths.videoCoversDirectory()',
-      'downloadVideoCoverToPath(',
+      '_admitAutoFrameCoverWrite(',
+      'if (admitted == null) return (title: title, stagedCover: null)',
+      'stageRemoteVideoCover(',
     ]);
   });
 

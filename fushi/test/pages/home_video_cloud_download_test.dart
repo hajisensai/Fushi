@@ -11,6 +11,7 @@ import 'package:fushi/src/models/home_tab.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
+import 'package:fushi_engine/media/video/metadata/video_scrape_operation_gate.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi/src/media/video/video_library_section.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
@@ -267,6 +268,11 @@ void main() {
     );
     // 下载委托 client.getRemoteVideo 拉整文件（勿双重导入：只建单行）。
     expect(cloud.downloadedUids, contains('cloud/vid1'));
+    // 云端封面在封面门外下载（BUG-7116），校验后发布并写回行。
+    expect(cloud.coverGateIdleWhileDownloading, isTrue);
+    final String cover = rootRegistry.localPathOrEmpty(row.coverPath);
+    expect(cover, endsWith('.cover.jpg'));
+    expect(File(cover).readAsBytesSync(), kTinyJpeg);
   });
 
   // #4：云视频占位卡**短按**（点卡片本体，非右上角下载按钮）也要触发下载——云后端视频
@@ -530,6 +536,12 @@ void main() {
   });
 }
 
+/// 最小的完整 JPEG（封面发布前要过完整性校验）。
+const List<int> kTinyJpeg = <int>[
+  0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, //
+  0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01, 0xFF, 0xD9,
+];
+
 /// 云视频目录 client 的 fake（[CloudRemoteVideoClient] 是具体类，用 implements 覆盖
 /// 三个公共方法 + backend getter；私有下载细节不参与接口）。
 class _FakeCloudRemoteVideoClient implements CloudRemoteVideoClient {
@@ -593,6 +605,9 @@ class _FakeCloudRemoteVideoClient implements CloudRemoteVideoClient {
     onProgress?.call(1.0);
   }
 
+  /// 下载封面那一刻封面门是否空着（null = 没下载过封面）。
+  bool? coverGateIdleWhileDownloading;
+
   @override
   Future<bool> getRemoteVideoCover(
     String uid,
@@ -600,8 +615,9 @@ class _FakeCloudRemoteVideoClient implements CloudRemoteVideoClient {
     void Function(double progress)? onProgress,
   }) async {
     // 写一张占位封面并返回 true → 登记时用云封面，不落到 ffmpeg 抽帧（测试确定性）。
+    coverGateIdleWhileDownloading = VideoCoverMutationGate.debugIsIdle;
     await destination.create(recursive: true);
-    await destination.writeAsBytes(<int>[1, 2, 3]);
+    await destination.writeAsBytes(kTinyJpeg);
     return true;
   }
 }

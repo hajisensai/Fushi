@@ -286,6 +286,7 @@ import 'package:fushi/src/media/video/metadata/video_scrape_runtime.dart';
 import 'package:fushi_engine/media/video/library/video_library_maintenance.dart';
 import 'package:fushi_engine/media/music/library/music_library_projection.dart';
 import 'package:fushi_engine/media/video/library/video_library_projection.dart';
+import 'package:fushi_engine/media/video/youtube_metadata_backfill.dart';
 import 'package:fushi_engine/media/video/subtitle/embedded_reference_subtitle_sync.dart';
 import 'package:fushi_engine/media/tracking/media_tracking_repository.dart';
 import 'package:fushi_engine/media/tracking/tracking_provider.dart'
@@ -1239,6 +1240,11 @@ class AppModel
             onHistoryLoaded: notifyListeners,
             isLowMemory: () => prefsRepo.lowMemoryMode,
           ),
+    );
+    // YouTube 在线视频元数据补取绑这一代连接：关闭开始时停掉在途补取并释放引用。
+    session.onClosing(
+      () => YoutubeMetadataBackfill.release(database),
+      label: 'youtubeMetadataBackfill',
     );
     // 视频库行读缓存绑这一代连接：关闭开始时撤（停表级监听、关快照流）。
     session.onClosing(
