@@ -692,7 +692,10 @@ jobs:
               # pub cannot see sibling fixtures, source readers or directory scans.
               readers="$(python3 fushi/tool/ci_package_selection.py --readers "$pkg" "$CHANGED_PACKAGES")"
               if [[ -z "$readers" ]]; then continue; fi
-              if [[ "$readers" != '*' ]]; then mapfile -t targets <<< "$readers"; fi
+              # No mapfile: this step also runs on macOS nodes, whose /bin/bash is 3.2.
+              if [[ "$readers" != '*' ]]; then
+                while IFS= read -r target; do targets+=("$target"); done <<< "$readers"
+              fi
             fi
             matched=$((matched + 1))
             group=rest

@@ -142,6 +142,8 @@ void main() {
       ('release-desktop.yml', 'testflight'),
       ('build-multiplatform.yml', 'macos'),
       ('build-multiplatform.yml', 'ios'),
+      // 「Run package tests」由自己的 Mac 代跑（tool/test_flow/shared_jobs.dart）。
+      ('main.yml', 'package-tests'),
     ];
     final RegExp setU = RegExp(r'^\s*set\s+-[a-zA-Z]*u', multiLine: true);
     final RegExp emptyArrayInit = RegExp(r'\b([A-Za-z_][A-Za-z0-9_]*)=\(\)');
