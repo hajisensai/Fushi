@@ -546,7 +546,9 @@ _peelOneWrapper(List<String> argv) {
       }
       i++;
     }
-    if (i >= argv.length) return null;
+    // heavy_exec.mjs does not start a PowerShell script as it is: it says which
+    // PowerShell runs it, and only it knows.
+    if (i >= argv.length || argv[i].toLowerCase().endsWith('.ps1')) return null;
     return (
       inner: argv.sublist(i),
       wrapper: 'heavy_exec.mjs',

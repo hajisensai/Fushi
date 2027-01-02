@@ -154,23 +154,29 @@ export function isSchedulerPrefix(value) {
     isHeavyClientInvocation(tokens, { prefixOnly: true, allowVarExe: true });
 }
 
-/** Expands single-variable words in [rawWords] using [vars], matching POSIX unquoted vs quoted semantics. */
-export function expandCommandWords(rawWords, vars) {
+/** [said], the words of a command as it reads them, with those of [rawWords] that are one variable of [vars] expanded
+ * as POSIX does it, quoted or not. [said] itself when none is: the command is then what the line says, whatever else
+ * the line sets. */
+export function expandCommandWords(rawWords, vars, said) {
+  const isKnown = (w) => {
+    const m = /^(?:\$\{?([A-Za-z_]\w*)\}?|"\$\{?([A-Za-z_]\w*)\}?")$/.exec(w.text);
+    return m !== null && vars.has(m[1] ?? m[2]);
+  };
+  if (!rawWords.some(isKnown)) return said;
   const out = [];
-  for (const span of rawWords) {
-    const raw = typeof span === 'string' ? span : span.text;
+  for (const [i, { text: raw }] of rawWords.entries()) {
     const unquoted = /^\$\{?([A-Za-z_]\w*)\}?$/.exec(raw);
-    if (unquoted !== null && vars?.has(unquoted[1])) {
+    if (unquoted !== null && vars.has(unquoted[1])) {
       const val = vars.get(unquoted[1]).value;
       for (const part of wordSpans(val)) out.push(bareWord(part.text));
       continue;
     }
     const dquoted = /^"\$\{?([A-Za-z_]\w*)\}?"$/.exec(raw);
-    if (dquoted !== null && vars?.has(dquoted[1])) {
+    if (dquoted !== null && vars.has(dquoted[1])) {
       out.push(vars.get(dquoted[1]).value);
       continue;
     }
-    out.push(bareWord(raw));
+    out.push(said[i]);
   }
   return out;
 }

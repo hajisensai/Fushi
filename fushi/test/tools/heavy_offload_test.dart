@@ -821,6 +821,33 @@ void main() {
       },
     );
 
+    test(
+      'a PowerShell script stays with the layer that says how to start it',
+      () {
+        const String exec = '/repo/tool/claude_hooks/heavy_exec.mjs';
+        for (final String script in <String>[
+          'tool/x.ps1',
+          r'D:\r\tool\X.PS1',
+        ]) {
+          final List<String> typed = <String>['node', exec, script, '-All'];
+          expect(unwrapHeavyCommand(typed).command, typed);
+          // The layers around that one go.
+          final HeavyUnwrappedCommand outer = unwrapHeavyCommand(<String>[
+            _dart,
+            'tool/heavy.dart',
+            '--',
+            ...typed,
+          ]);
+          expect(outer.command, typed);
+          expect(outer.wrappers, <String>['heavy.dart']);
+        }
+        expect(
+          unwrapHeavyCommand(<String>['node', exec, 'bash', 'x.sh']).command,
+          <String>['bash', 'x.sh'],
+        );
+      },
+    );
+
     test('mergeHeavyOwnOptions keeps outer options ahead of inner ones', () {
       expect(
         mergeHeavyOwnOptions(

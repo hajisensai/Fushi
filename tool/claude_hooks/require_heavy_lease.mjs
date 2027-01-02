@@ -348,7 +348,7 @@ export function bareHeavyRuns(command, cwd = process.cwd(), session = false, pow
     const said = words.map((w) => bare(w.text));
     keepSet(set, said, text);
     dir = dirAfter(said, dir);
-    const expanded = powershell || !c.vars?.size ? said : expandCommandWords(words, c.vars);
+    const expanded = powershell ? said : expandCommandWords(words, c.vars, said);
     const tool = exeName(expanded[0] ?? '') === 'fvm' ? expanded.slice(1) : expanded;
     if (!tool.length) continue;
     const client = sessionClient(tool);

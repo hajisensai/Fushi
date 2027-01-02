@@ -8,7 +8,7 @@ import { test } from 'node:test';
 
 import { checkoutOf, dartOf, directReason, routeFor, schedulerOf } from './heavy_exec.mjs';
 import { LIST } from './heavy_guest.mjs';
-import { answer, findBareHeavyCommand, rerouted, splitSegments } from './require_heavy_lease.mjs';
+import { answer, bareHeavyRuns, findBareHeavyCommand, rerouted, splitSegments } from './require_heavy_lease.mjs';
 import { slicedToolInput } from './subagent_wait_slice.mjs';
 
 // Model a fresh agent command, not a subprocess of this test's lease or CI.
@@ -635,6 +635,16 @@ test('only registered guests and Fushi may use the snapshot path', (t) => {
   assert.equal(directReason(['cargo', 'test'], own, { FUSHI_HEAVY_LEASE: '1' }), 'inside a scheduled run');
 });
 
+test('a variable the command does not use leaves it as it was typed: another project can still be asked about', () => {
+  const literal = (command) => bareHeavyRuns(command, '/elsewhere').map((r) => [r.words.join(' '), r.literal]);
+  for (const line of ['cargo test', 'X=1; cargo test', 'export X="a b"; cargo test "a b"', 'X=1; cargo test "$Y"']) {
+    const [[, was]] = literal(line);
+    assert.equal(was, true, line);
+  }
+  // What the shell makes of it is not what was typed.
+  assert.deepEqual(literal('C=cargo; $C test'), [['cargo test', false]]);
+});
+
 test('variables holding heavy.dart or scheduler runners are not double-wrapped, while cleared variables and bypasses are still caught', () => {
   const runner = 'R';
   for (const cmd of [
@@ -668,6 +678,15 @@ test('variables holding heavy.dart or scheduler runners are not double-wrapped, 
   ]) {
     assert.notEqual(rerouted(cmd, { runner }), null, cmd);
   }
+  // A run a variable holds, whole or its tool alone.
+  for (const [cmd, want] of [
+    ['CMD="flutter test test/a_test.dart"; $CMD', 'CMD="flutter test test/a_test.dart"; node "R" $CMD'],
+    ['F=flutter; $F test test/a_test.dart', 'F=flutter; node "R" $F test test/a_test.dart'],
+    ['F=flutter; "$F" test test/a_test.dart', 'F=flutter; node "R" "$F" test test/a_test.dart'],
+  ]) {
+    assert.equal(rerouted(cmd, { runner }), want, cmd);
+  }
+  assert.equal(rerouted('CMD="git status"; $CMD', { runner }), null);
   // Bypassing the scheduler through a heavy variable or light client is still refused.
   const says = (command) => answer({ tool_name: 'Bash', cwd: '/x', tool_input: { command } })?.hookSpecificOutput;
   for (const cmd of [
