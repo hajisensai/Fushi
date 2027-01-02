@@ -27,6 +27,7 @@ import 'package:fushi_engine/srs/srs_mining_target.dart';
 import 'package:fushi_engine/stats/study_goal_language.dart'
     show StudyGoalUnitChoice;
 import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/models/theme_notifier.dart' show buildEinkColorScheme;
 import 'package:fushi/src/leaderboard/leaderboard_service.dart';
 import 'package:fushi/src/pages/implementations/collections_page.dart';
 import 'package:fushi/src/pages/implementations/home_pending_cards_notice.dart';
@@ -1206,6 +1207,61 @@ void main() {
       find.byKey(const ValueKey<String>('home-continue-row')),
       findsNothing,
     );
+  });
+
+  testWidgets('墨水屏窄网格默认 2×3：「继续」长标题内层主卡不被裁切且完全落在横滑行上方（#6350）', (
+    WidgetTester tester,
+  ) async {
+    useSize(tester, const Size(390, 844));
+    final ThemeData einkTheme = buildFushiThemeData(
+      scheme: buildEinkColorScheme(Brightness.light),
+      textTheme: Typography.material2021().black,
+      eink: true,
+      shell: const FushiShellTheme(contentLayout: ShellContentLayout.grid),
+    );
+    final Widget app = ProviderScope(
+      overrides: <Override>[
+        platformServicesProvider.overrideWithValue(platformServices),
+        ankiRepositoryProvider.overrideWithValue(ankiRepository),
+        appProvider.overrideWith((ref) => appModel),
+        ...bookStreamOverrides(
+          books: <MediaItem>[
+            readingBook('long-1', '这是一个在手机窄屏上会换行到两行的非常长的书名标题示例', position: 42),
+            readingBook('second', '第二本在读书', position: 20),
+          ],
+          lastReadAt: const <String, int>{'long-1': 2, 'second': 1},
+        ),
+      ],
+      child: TranslationProvider(
+        child: MaterialApp(
+          theme: einkTheme,
+          home: Scaffold(
+            body: HomeDashboardPage(
+              videoRepo: VideoBookRepository(db),
+              serverContinueLoader: () async =>
+                  const <ServerContinueCandidate>[],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpWidget(app);
+    await pumpDashboard(tester);
+
+    expect(tester.takeException(), isNull);
+    expect(gridKind(tester), HomeGridKind.compact);
+    expect(hero(), findsOneWidget);
+    expect(
+      find.ancestor(of: hero(), matching: find.byType(HomeWidgetOverflowClip)),
+      findsNothing,
+    );
+    final Rect cell = tester.getRect(find.byKey(continueCardKey));
+    final Rect heroRect = tester.getRect(heroCard());
+    final Rect rowRect = tester.getRect(
+      find.byKey(const ValueKey<String>('home-continue-row')),
+    );
+    expect(heroRect.bottom, lessThanOrEqualTo(rowRect.top + 0.01));
+    expect(heroRect.bottom, lessThanOrEqualTo(cell.bottom + 0.01));
   });
 
   testWidgets('「今日」宽格：今日字数大字 + 今日时长', (WidgetTester tester) async {

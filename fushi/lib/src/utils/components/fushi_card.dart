@@ -348,10 +348,15 @@ class _FushiCardState extends State<FushiCard>
           curve: fushiMd3StateCurve,
           decoration: ShapeDecoration(
             color: color,
-            shape: surfaceShape.copyWith(side: side),
+            shape: surfaceShape,
             shadows: elevated
                 ? fushiM3eCardShadow(context, t.clamp(0.0, 1.0))
                 : null,
+          ),
+          // 描边画在前景层（与 Apple 分支一致）：padding 为 0 且内容铺满卡面
+          // （如剧照主卡）时，画在背景层会被封面与渐变整块盖住。
+          foregroundDecoration: ShapeDecoration(
+            shape: surfaceShape.copyWith(side: side),
           ),
           child: Material(
             type: MaterialType.transparency,
