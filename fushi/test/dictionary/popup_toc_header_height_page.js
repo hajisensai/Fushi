@@ -111,7 +111,7 @@
       await frames(3);
       buttons()[0].click();
       await frames(3);
-      const rows = [root, document].flatMap((r) => Array.from(r.querySelectorAll('.fushi-toc-menu.visible .fushi-toc-row')));
+      const rows = Array.from(__fushiAudioMenuMount().querySelectorAll('.fushi-toc-menu.visible .fushi-toc-list .fushi-toc-row'));
       const at = rows.findIndex((r) => r.classList.contains('is-current'));
       const expanded = buttons()[0].getAttribute('aria-expanded');
       buttons()[0].click();
