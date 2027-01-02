@@ -73,10 +73,18 @@ export 'sched_source.dart';
 Directory schedStateDir([Map<String, String>? environment]) =>
     Directory('${heavyStateDir(environment).path}/sched');
 
-/// Asks for a checkout's scope: `private`, or `shared`. The latter lets a
-/// checkout behind develop use the shared daemon as a client of its own
-/// generation; it lets no unreleased code start or replace it ([schedScope]).
+/// Asks for a checkout's scope: `private`, `shared`, or [kSchedScopeTest].
+/// `shared` lets a checkout behind develop use the shared daemon as a client of
+/// its own generation; it lets no unreleased code start or replace it.
+/// [kSchedScopeTest] lets tests explicitly run unreleased code as the shared
+/// daemon of an isolated FUSHI_HEAVY_DIR (ignored for the machine's own state
+/// directory) ([schedScope]).
 const String kSchedScopeEnv = 'FUSHI_SCHED_SCOPE';
+
+/// Value of [kSchedScopeEnv] by which tests explicitly let unreleased code lead
+/// a scheduler in an isolated FUSHI_HEAVY_DIR (never the machine's own state
+/// directory).
+const String kSchedScopeTest = 'test';
 
 /// The ref whose sched/sched_generation.json names the released scheduler.
 const String kSchedReleasedRef = 'origin/develop';
@@ -519,8 +527,11 @@ class SchedScope {
 /// Shared, and [SchedScope.leads]:
 ///  - the checkout's [kSchedGeneration] and [schedBehaviourHash] are what the
 ///    newest of [released] records, or it is the export of that;
-///  - its FUSHI_HEAVY_DIR is another one than the machine's (a test's state,
-///    isolated already: its daemon serves nobody else).
+///  - its FUSHI_HEAVY_DIR is another one than the machine's and the caller
+///    explicitly asked for [kSchedScopeEnv]=[kSchedScopeTest] (a test's
+///    isolated state). FUSHI_HEAVY_DIR alone still judges release eligibility
+///    as usual so unreleased code never retires a released daemon running
+///    there.
 ///
 /// Shared, as a client only:
 ///  - it was released once ([schedFormerlyReleased]), and another one is by
@@ -559,10 +570,14 @@ SchedScope schedScope({
   );
   final String asked = env[kSchedScopeEnv] ?? '';
   final bool private = asked == 'private';
-  if (!private && _ownHeavyDir(env)) {
-    return shared('FUSHI_HEAVY_DIR names a state of its own', leads: true);
-  }
   if (toolDir == null) return shared('no tool/sched.dart to build from');
+  if (asked == kSchedScopeTest && _ownHeavyDir(env)) {
+    return shared(
+      '$kSchedScopeEnv=$kSchedScopeTest with FUSHI_HEAVY_DIR: '
+      'isolated test state',
+      leads: true,
+    );
+  }
   String whyPrivate = '$kSchedScopeEnv=private';
   SchedReleased? newest;
   if (!private) {
@@ -623,6 +638,10 @@ SchedScope schedScope({
       whyPrivate =
           '$whyPrivate, and $kSchedScopeEnv=shared lets only that one be the '
           'machine\'s';
+    } else if (asked == kSchedScopeTest) {
+      whyPrivate =
+          '$whyPrivate, and $kSchedScopeEnv=$kSchedScopeTest takes effect '
+          'only with a FUSHI_HEAVY_DIR of its own';
     }
   }
   final String key = sha256
