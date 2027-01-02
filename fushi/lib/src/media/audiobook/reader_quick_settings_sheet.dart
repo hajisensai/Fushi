@@ -166,6 +166,7 @@ class ReaderQuickSettingsSheet extends StatefulWidget {
     this.onOpenAudiobookStudio,
     this.onPickAlignment,
     this.onTranscribe,
+    this.onStartTts,
     this.onStopTts,
     this.onOpenTtsVoices,
     this.onSwitchTtsVoice,
@@ -315,6 +316,9 @@ class ReaderQuickSettingsSheet extends StatefulWidget {
 
   /// 有声书面板「资源」页：对当前音频做设备端转录生成字幕。null = 本机不支持。
   final VoidCallback? onTranscribe;
+
+  /// 从当前位置开始实时 TTS 朗读（[ReaderAudiobookPanel.onStartTts]，#6286）。
+  final VoidCallback? onStartTts;
 
   /// TTS 朗读会话：停止朗读 / 打开朗读声音设置（[ReaderAudiobookPanel] 同名参数）。
   final VoidCallback? onStopTts;
@@ -1694,6 +1698,7 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
       onOpenAudiobookStudio: widget.onOpenAudiobookStudio,
       onPickAlignment: widget.onPickAlignment,
       onTranscribe: widget.onTranscribe,
+      onStartTts: widget.onStartTts,
       onStopTts: widget.onStopTts,
       onOpenTtsVoices: widget.onOpenTtsVoices,
       onSwitchTtsVoice: widget.onSwitchTtsVoice,

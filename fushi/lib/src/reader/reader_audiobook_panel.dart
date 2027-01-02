@@ -93,6 +93,7 @@ class ReaderAudiobookPanel extends StatefulWidget {
     this.onOpenAudiobookStudio,
     this.onPickAlignment,
     this.onTranscribe,
+    this.onStartTts,
     this.onStopTts,
     this.onOpenTtsVoices,
     this.onSwitchTtsVoice,
@@ -133,6 +134,10 @@ class ReaderAudiobookPanel extends StatefulWidget {
   final VoidCallback? onOpenAudiobookStudio;
   final VoidCallback? onPickAlignment;
   final VoidCallback? onTranscribe;
+
+  /// 从当前位置开始实时 TTS 朗读（#6286）：挂着部分合成有声书时，未合成章节
+  /// 仍可一键切回 TTS 实时朗读；null = 当前不支持或已在 TTS 朗读中。
+  final VoidCallback? onStartTts;
 
   /// TTS 朗读会话的「停止朗读」/「朗读声音」（录音有声书时不用）。
   final VoidCallback? onStopTts;
@@ -419,17 +424,29 @@ class _ReaderAudiobookPanelState extends State<ReaderAudiobookPanel>
             children: <Widget>[
               Expanded(
                 child: LayoutBuilder(
-                  builder: (BuildContext context, BoxConstraints inner) =>
-                      _buildList(
-                        context,
-                        ctrl,
-                        pinned: readerAudiobookPanelPinsHero(
-                          inner.maxHeight,
-                          textScale:
-                              MediaQuery.textScalerOf(context).scale(16) / 16,
-                          voiceRow: tts,
-                        ),
+                  builder: (BuildContext context, BoxConstraints inner) {
+                    final int currentEntry =
+                        resolveCurrentTocEntry(
+                          widget.toc,
+                          widget.currentSection,
+                          widget.currentCharOffset,
+                        ) ??
+                        -1;
+                    final bool unsynthesizedCurrent =
+                        _isCurrentChapterUnsynthesized(ctrl, currentEntry);
+                    return _buildList(
+                      context,
+                      ctrl,
+                      currentEntry: currentEntry,
+                      unsynthesizedCurrent: unsynthesizedCurrent,
+                      pinned: readerAudiobookPanelPinsHero(
+                        inner.maxHeight,
+                        textScale:
+                            MediaQuery.textScalerOf(context).scale(16) / 16,
+                        voiceRow: tts || unsynthesizedCurrent,
                       ),
+                    );
+                  },
                 ),
               ),
               ?_buildSource(ctrl, maxHeight: outer.maxHeight / 2),
@@ -440,11 +457,27 @@ class _ReaderAudiobookPanelState extends State<ReaderAudiobookPanel>
     );
   }
 
+  /// 本书已挂非 TTS 有声书且有部分章节带音频，但阅读器当前章没有音频（#6286：
+  /// TTS 工作室只合成了几章，翻到未合成章节时直接给出切回 TTS 朗读与续合成入口）。
+  bool _isCurrentChapterUnsynthesized(
+    AudiobookPlayerController? ctrl,
+    int currentEntry,
+  ) =>
+      ctrl != null &&
+      TtsReadAlong.forController(ctrl) == null &&
+      widget.onStartTts != null &&
+      currentEntry >= 0 &&
+      currentEntry < _starts.length &&
+      _starts[currentEntry] == null &&
+      _starts.any((int? ms) => ms != null);
+
   /// 面板唯一的竖向滚动：头部（色块 + 传输键 + 播放工具）、吸顶的分段、列表。
   /// [pinned] 时头部也钉住；高度不够就跟着列表一起滚走。
   Widget _buildList(
     BuildContext context,
     AudiobookPlayerController? ctrl, {
+    required int currentEntry,
+    required bool unsynthesizedCurrent,
     required bool pinned,
   }) {
     // 从钉住的头部底下滚过去的行要被挡住：铺面板自己的底色。
@@ -465,17 +498,11 @@ class _ReaderAudiobookPanelState extends State<ReaderAudiobookPanel>
                   readerPanelStagger(1, _buildTransport(ctrl)),
                   readerPanelStagger(2, _buildTools(ctrl)),
                   ?_buildVoiceRow(ctrl),
+                  if (unsynthesizedCurrent) ?_buildUnsynthesizedTtsRow(),
                 ],
         ),
       ),
     );
-    final int currentEntry =
-        resolveCurrentTocEntry(
-          widget.toc,
-          widget.currentSection,
-          widget.currentCharOffset,
-        ) ??
-        -1;
     // 没有目录时只有字幕可列；没有音频时只有目录可列。
     final ReaderAudiobookListTab tab = ctrl == null
         ? ReaderAudiobookListTab.chapters
@@ -1097,6 +1124,61 @@ class _ReaderAudiobookPanelState extends State<ReaderAudiobookPanel>
     );
   }
 
+  /// 当前章节不在已合成/录制有声书覆盖范围内时，直接在头部工具下方露出
+  /// 「从当前位置朗读」与「制作有声书」快捷操作（#6286）。
+  Widget? _buildUnsynthesizedTtsRow() {
+    final VoidCallback? onStartTts = widget.onStartTts;
+    if (onStartTts == null) return null;
+    final VoidCallback? onStudio = widget.onOpenAudiobookStudio;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        kReaderPanelInset,
+        0,
+        kReaderPanelInset,
+        8,
+      ),
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: <Widget>[
+          FushiPressScale(
+            child: FushiChoiceChip(
+              key: const ValueKey<String>(
+                'fushi_audiobook_panel_unsynthesized_tts_chip',
+              ),
+              avatar: const FushiIcon(FushiIcons.voice, size: 18),
+              label: Text(
+                t.audiobook_tts_read_from_here,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              selected: false,
+              showCheckmark: false,
+              onSelected: (_) => _closeThen(onStartTts),
+            ),
+          ),
+          if (onStudio != null)
+            FushiPressScale(
+              child: FushiChoiceChip(
+                key: const ValueKey<String>(
+                  'fushi_audiobook_panel_unsynthesized_studio_chip',
+                ),
+                avatar: const FushiIcon(FushiIcons.audiobook, size: 18),
+                label: Text(
+                  t.audiobook_studio_title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                selected: false,
+                showCheckmark: false,
+                onSelected: (_) => _closeThen(onStudio),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
   /// 底部固定的一行「音频与字幕」，点开在它上方展开来源操作（都先关面板再做）。没有
   /// 音频、也没有任何操作时不画。
   Widget? _buildSource(
@@ -1117,6 +1199,13 @@ class _ReaderAudiobookPanelState extends State<ReaderAudiobookPanel>
     );
     final List<Widget> actions = <Widget>[
       if (tts == null) ...<Widget>[
+        if (widget.onStartTts case final VoidCallback run)
+          action(
+            'tts_start',
+            FushiIcons.voice,
+            t.audiobook_tts_read_from_here,
+            run,
+          ),
         if (widget.onPickAlignment case final VoidCallback run)
           action(
             'alignment',

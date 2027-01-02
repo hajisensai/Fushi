@@ -32,6 +32,17 @@ extension _ReaderTtsExtension on _ReaderFushiPageState {
     subtitleBookUid: _audioCues.srtBookUid,
   );
 
+  /// 本书能不能从阅读器直接起 TTS 实时朗读（#6286）：听书模块开着且正文是书籍
+  /// （非纯字幕书）即可；即使已挂了部分合成有声书，未合成章节也能切到 TTS 朗读。
+  bool get _canStartTtsReading =>
+      _moduleVisibility.isEnabled(ModuleId.listening) &&
+      _session.book != null &&
+      (_audioCues.srtBookUid == null ||
+          isPairedSrtBookRow(
+            uid: _audioCues.srtBookUid!,
+            bookKey: widget.bookKey,
+          ));
+
   /// 没挂有声书时听书入口（顶栏按钮 / 快捷键 B / 底栏）弹的选择。
   Future<void> _openListenEntry() async {
     if (!_moduleVisibility.isEnabled(ModuleId.listening)) return;
@@ -250,9 +261,13 @@ extension _ReaderTtsExtension on _ReaderFushiPageState {
     if (!_moduleVisibility.isEnabled(ModuleId.listening)) return;
     final EpubBook? book = _session.book;
     if (book == null) return;
+    await _ttsServices.seedBuiltinVoiceIfUnset();
+    if (!mounted) return;
     await appModel.audioCtrl.initialiseHandler();
     if (!mounted) return;
     final AudiobookSession session = appModel.audiobookHost.audiobookSession;
+    final bool hadNonTtsAudiobook =
+        _audiobook.controller != null && _ttsReadAlong == null;
     _detachAudioSlotFromReader(session);
 
     final TtsStartAtReader here = TtsStartAtReader(
@@ -315,6 +330,9 @@ extension _ReaderTtsExtension on _ReaderFushiPageState {
         case TtsStartProblem.voiceIncomplete:
           await _openTtsVoiceSettings();
       }
+      if (hadNonTtsAudiobook && mounted && _audiobook.controller == null) {
+        await _resolveAudioSlot();
+      }
       return;
     } on Exception catch (e, stack) {
       ErrorLogService.instance.log('ReaderFushi.startTts', e, stack);
@@ -323,6 +341,9 @@ extension _ReaderTtsExtension on _ReaderFushiPageState {
           msg: t.audiobook_tts_start_failed,
           severity: ToastSeverity.error,
         );
+      }
+      if (hadNonTtsAudiobook && mounted && _audiobook.controller == null) {
+        await _resolveAudioSlot();
       }
       return;
     }
@@ -378,7 +399,8 @@ extension _ReaderTtsExtension on _ReaderFushiPageState {
     _onCueChanged();
   }
 
-  /// 停止朗读（面板「停止朗读」）：停会话，本页回到无有声书状态。
+  /// 停止朗读（面板「停止朗读」）：停 TTS 会话；若本书本来就有合成/录制有声书，
+  /// 重新解析挂回（暂停态，不自动起播），让已合成章节照常可播（#6286）。
   Future<void> _stopTtsReading() async {
     final AudiobookSession session = appModel.audiobookHost.audiobookSession;
     if (_ttsReadAlong == null) return;
@@ -390,6 +412,8 @@ extension _ReaderTtsExtension on _ReaderFushiPageState {
     }
     final InAppWebViewController? web = _controller;
     if (web != null && mounted) await AudiobookBridge.highlight(web);
+    if (!mounted) return;
+    await _resolveAudioSlot();
     if (mounted) _rebuild(() {});
   }
 }
