@@ -556,6 +556,12 @@ window.__fushiHoverPointerEntered(80, 90);
 ${srsCardLookupGateScript(tap: true, hover: false, hostHover: false, open: false)}
 fireDoc('keydown', { key: 'Shift', shiftKey: true, repeat: false });
 assert.deepEqual(selects.slice(2), [[80, 90, true]]);
+// 关窗自己就要复位锚，不靠「宿主报过离开」顺带清掉
+${srsCardLookupGateScript(tap: true, hover: false, hostHover: false, open: true)}
+${srsCardLookupGateScript(tap: true, hover: false, hostHover: false, open: false)}
+fireDoc('keydown', { key: 'Shift', shiftKey: true, repeat: false });
+assert.deepEqual(selects.slice(3), [[80, 90, true]]);
+selects.length = 3;
 // 离开后不误查；宿主说离开之后迟到的 mousemove 不得复活位置
 fireDoc('mousemove', { clientX: 140, clientY: 90, shiftKey: false });
 fireDoc('mouseleave', {});
