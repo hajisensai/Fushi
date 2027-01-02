@@ -1,15 +1,11 @@
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'package:fushi/src/shortcuts/context_menu_trigger.dart'
-    show ShortcutBindingScope;
 import 'package:fushi/src/shortcuts/input_binding.dart'
-    show WheelDirection, activeModifierKeys, domMouseButtonFromPointerButtons;
-import 'package:fushi/src/shortcuts/shortcut_action.dart' show ShortcutAction;
-import 'package:fushi/src/shortcuts/shortcut_surface.dart'
-    show ShortcutSurface, WheelShortcutInput;
-import 'package:fushi/src/shortcuts/surface_shortcut_dispatch.dart'
-    show resolveDictionaryPopupWheelAction, runDictionaryPopupShortcut;
+    show domMouseButtonFromPointerButtons;
+import 'package:fushi/src/shortcuts/popup_wheel_dispatch.dart'
+    show tryDispatchDictionaryPopupWheelSignal;
+import 'package:fushi/src/shortcuts/shortcut_surface.dart' show ShortcutSurface;
 import 'package:fushi/src/utils/misc/swipe_dismiss_threshold.dart'
     show isTouchLikePointer, swipeDismissThreshold;
 
@@ -272,31 +268,15 @@ class _LookupDismissBarrierState extends State<LookupDismissBarrier> {
   /// 指针在弹窗矩形之外的滚轮：先问查词弹窗动作，没命中才交给宿主（见
   /// [LookupDismissBarrier.shortcutSurface]）。
   void _onPointerSignal(PointerSignalEvent event) {
-    if (event is PointerScrollEvent) {
-      final ShortcutAction? popupAction = _popupWheelAction(event);
-      if (popupAction != null) {
-        // 经 resolver 认领：同一次滚动只执行这一个弹窗动作（一格滚轮 = 一次动作），祖先
-        // 里登记了 resolver 的滚动容器不再滚；宿主的滚轮语义（滚动关窗、关窗翻页）也不跑。
-        GestureBinding.instance.pointerSignalResolver.register(
+    if (event is PointerScrollEvent &&
+        tryDispatchDictionaryPopupWheelSignal(
+          context,
           event,
-          (PointerSignalEvent _) => runDictionaryPopupShortcut(popupAction),
-        );
-        return;
-      }
+          hostSurface: widget.shortcutSurface,
+        )) {
+      return;
     }
     widget.onPointerSignal?.call(event);
-  }
-
-  ShortcutAction? _popupWheelAction(PointerScrollEvent event) {
-    final WheelDirection? direction = WheelDirection.fromScrollDy(
-      event.scrollDelta.dy,
-    );
-    if (direction == null) return null;
-    return resolveDictionaryPopupWheelAction(
-      ShortcutBindingScope.of(context),
-      widget.shortcutSurface,
-      WheelShortcutInput(direction, modifiers: activeModifierKeys()),
-    );
   }
 
   @override

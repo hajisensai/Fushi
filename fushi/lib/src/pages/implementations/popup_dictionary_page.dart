@@ -243,9 +243,18 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
       appModel.prefsRepo.dictionaryFontSize /
       appModel.prefsRepo.defaultDictionaryFontSize;
 
+  void _onShortcutRegistryChanged() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void initState() {
     super.initState();
+    listenTo(
+      appModel.shortcutRegistry,
+      _onShortcutRegistryChanged,
+      slot: #shortcuts,
+    );
     _preloadCardImage();
     _sourceTextCollapsed = widget.sourceTextCollapsed;
     _searchController = TextEditingController(text: widget.searchTerm);
@@ -955,6 +964,7 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
     safe: popupJumpSafeArea(context, screen),
     selection: selection,
     visible: !lookupPopupHiddenByDialog,
+    shortcutSurface: dictionaryPopupInputSurface,
     // [card] 已让过键盘，再让一次不变。
     builder: (BuildContext context, Rect card) =>
         KeyboardAvoidingPositioned(rect: card, screen: screen, child: content),
@@ -1295,6 +1305,7 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
     final Widget layer = DictionaryPopupLayer(
       // 本页的弹窗栈由 [_popup] 登记为弹窗动作的执行体（栈顶可见层）。
       shortcutRouting: DictionaryPopupShortcutRouting.stack,
+      shortcutSurface: dictionaryPopupInputSurface,
       onLookupMined: () {
         final DictionaryPopupLookup lookup = _popup.lookupOf(entry);
         return (Map<String, String> fields, MinePopupResult result) {

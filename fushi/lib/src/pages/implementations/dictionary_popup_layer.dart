@@ -11,8 +11,11 @@ import 'package:flutter/gestures.dart'
         PointerPanZoomEndEvent,
         PointerPanZoomStartEvent,
         PointerPanZoomUpdateEvent,
+        PointerScrollEvent,
+        PointerSignalEvent,
         kPrimaryButton;
-import 'package:flutter/services.dart' show KeyDownEvent, KeyEvent;
+import 'package:flutter/services.dart'
+    show KeyDownEvent, KeyEvent, LogicalKeyboardKey;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi/src/dictionary/dictionary_file_health.dart';
 import 'package:fushi/src/lookup/popup_jump/popup_jump_frame.dart';
@@ -44,10 +47,17 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/src/reader/fushi_layout_runtime.dart';
 import 'package:fushi/src/reader/popup_swipe_close_script.dart'
     show PopupSelectionChangedNotification;
+import 'package:fushi/src/shortcuts/gamepad_service.dart'
+    show focusedEditableText;
 import 'package:fushi/src/shortcuts/input_binding.dart';
+import 'package:fushi/src/shortcuts/popup_wheel_dispatch.dart'
+    show tryDispatchDictionaryPopupWheelSignal;
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart' show ShortcutSurface;
 import 'package:fushi/src/shortcuts/mouse_binding_dispatch.dart'
     show dispatchClaimedMouseAction;
+import 'package:fushi/src/webview/webview_pointer_scroll_interceptor.dart'
+    show WebViewPointerScrollInterceptScope;
 import 'package:fushi/src/utils/components/fushi_deferred_loading.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/lookup/lookup_refine.dart';
@@ -580,10 +590,15 @@ class DictionaryPopupEntryBinding extends StatefulWidget {
     required this.controller,
     required this.entry,
     required this.builder,
+    this.shortcutListenable,
   });
 
   final DictionaryPopupController controller;
   final DictionaryPopupEntry entry;
+
+  /// 快捷键注册表变更通知：用户在弹窗打开期间改键时，就地重建本层以同步
+  /// `inputSpec` 等派生配置。
+  final Listenable? shortcutListenable;
 
   /// 产出这一层（[Positioned]）的构造器；每次 controller 变化（[entry] 仍在栈内）
   /// 与宿主重建时调用，读的是 controller / entry 的当前状态。
@@ -603,6 +618,7 @@ class _DictionaryPopupEntryBindingState
   void initState() {
     super.initState();
     listenTo(widget.controller, _onControllerChanged, slot: #controller);
+    listenTo(widget.shortcutListenable, _onControllerChanged, slot: #shortcuts);
   }
 
   @override
@@ -610,6 +626,13 @@ class _DictionaryPopupEntryBindingState
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.controller, widget.controller)) {
       listenTo(widget.controller, _onControllerChanged, slot: #controller);
+    }
+    if (!identical(oldWidget.shortcutListenable, widget.shortcutListenable)) {
+      listenTo(
+        widget.shortcutListenable,
+        _onControllerChanged,
+        slot: #shortcuts,
+      );
     }
   }
 
@@ -663,6 +686,7 @@ Widget parkedPopupLayer({
   EdgeInsets reserve = EdgeInsets.zero,
   Widget Function(Widget child)? wrapJumpBar,
   bool jumpBar = true,
+  ShortcutSurface? shortcutSurface,
 }) {
   return _ParkedPopupPositioned(
     key: key,
@@ -676,6 +700,7 @@ Widget parkedPopupLayer({
     reserve: reserve,
     wrapJumpBar: wrapJumpBar,
     jumpBar: jumpBar,
+    shortcutSurface: shortcutSurface,
     child: child,
   );
 }
@@ -810,6 +835,7 @@ class _ParkedPopupPositioned extends StatelessWidget {
     required this.reserve,
     required this.wrapJumpBar,
     required this.jumpBar,
+    required this.shortcutSurface,
     required this.child,
   });
 
@@ -823,6 +849,7 @@ class _ParkedPopupPositioned extends StatelessWidget {
   final EdgeInsets reserve;
   final Widget Function(Widget child)? wrapJumpBar;
   final bool jumpBar;
+  final ShortcutSurface? shortcutSurface;
   final Widget child;
 
   @override
@@ -842,6 +869,7 @@ class _ParkedPopupPositioned extends StatelessWidget {
       visible: visible,
       enabled: jumpBar,
       wrapBar: wrapJumpBar,
+      shortcutSurface: shortcutSurface,
       builder: (BuildContext context, Rect card) =>
           _buildCard(context, card, avoid),
     );
@@ -1513,6 +1541,7 @@ class DictionaryPopupLayer extends StatelessWidget {
     this.refineSource = '',
     this.refineTokenizer = defaultLookupRefineTokenizer,
     this.shortcutRouting = DictionaryPopupShortcutRouting.webView,
+    this.shortcutSurface,
     super.key,
   });
 
@@ -1521,6 +1550,11 @@ class DictionaryPopupLayer extends StatelessWidget {
   /// 透传给 [DictionaryPopupWebView.shortcutRouting]：谁把这层登记为查词弹窗动作的执行体。
   /// controller 管的层传 [DictionaryPopupShortcutRouting.stack]。
   final DictionaryPopupShortcutRouting shortcutRouting;
+
+  /// 本层所在宿主页面的快捷键界面（如小说 / 漫画 / 视频）。指针停在弹窗内做滚轮
+  /// 快捷键（默认 `Alt+滚轮` = 上 / 下一个词条）时，按与弹窗外 [LookupDismissBarrier]
+  /// 同一张分派计划解析。null = 仅按弹窗自身域解析。
+  final ShortcutSurface? shortcutSurface;
   final bool isSearching;
 
   /// 拍板台 Um72dWD9Cz（方案 B）：「查不到」时的词块 / 修改框换词入口
@@ -1971,8 +2005,42 @@ class DictionaryPopupLayer extends StatelessWidget {
     // 底层合成的网页档（视频站点）里查词框画在 WebView2 子窗口上面：登记成输入区，
     // 否则点击全落进网页（underlay_composition.dart）。
     return UnderlayInputRegion(
-      child: _maybeWrapHostKeyInput(
-        _maybeWrapHostPointerInput(_maybeWrapResizeGrip(shell)),
+      child: _wrapPopupWheelInput(
+        context,
+        _maybeWrapHostKeyInput(
+          _maybeWrapHostPointerInput(_maybeWrapResizeGrip(shell)),
+        ),
+      ),
+    );
+  }
+
+  /// 指针停在弹窗内时的滚轮快捷键拦截（默认 `Alt+滚轮` = 上 / 下一个词条）。
+  ///
+  /// 与弹窗外的 `LookupDismissBarrier` 共用 [tryDispatchDictionaryPopupWheelSignal]：
+  ///   * 通过 [WebViewPointerScrollInterceptScope] 在 Windows WebView2 / Linux WPE
+  ///     转发前就地截断（WebView2 `SendMouseInput` 协议位无 Alt 位，直接转发会丢修饰键；
+  ///     Linux 同步截断防止与 WPE 内层 `popup.js` 双触发，并覆盖沙箱 `<iframe>` 释义）；
+  ///   * 外层 [Listener] 兜住非 WebView 区域（兜底条、边框、空态盖板等）。
+  ///
+  /// 祖先结构恒定（不按条件增删，只在实际回调内按 [shortcutRouting] 门控），避免
+  /// WebView 平台视图搬家（反馈 5hnsRtTrQj）。
+  Widget _wrapPopupWheelInput(BuildContext context, Widget child) {
+    bool handleWheel(PointerScrollEvent event) {
+      if (shortcutRouting == DictionaryPopupShortcutRouting.none) return false;
+      return tryDispatchDictionaryPopupWheelSignal(
+        context,
+        event,
+        hostSurface: shortcutSurface,
+      );
+    }
+
+    return Listener(
+      onPointerSignal: (PointerSignalEvent event) {
+        if (event is PointerScrollEvent) handleWheel(event);
+      },
+      child: WebViewPointerScrollInterceptScope(
+        onPointerScroll: handleWheel,
+        child: child,
       ),
     );
   }
@@ -2003,6 +2071,12 @@ class DictionaryPopupLayer extends StatelessWidget {
         // 只在按下沿触发：关词典是一次性动作，按住不该逐层关掉整条弹窗栈
         // （与 JS 桥的 `forwardRepeats: false` 同语义）。
         if (event is! KeyDownEvent) return KeyEventResult.ignored;
+        // 弹窗子树里的 Flutter 输入框持焦时（如查不到时的「修改」输入框），除 Esc 外的
+        // 按键归输入框自己，不抢走用户输入（与 JS 桥放行 INPUT/TEXTAREA/SELECT 同口径）。
+        if (focusedEditableText() != null &&
+            event.logicalKey != LogicalKeyboardKey.escape) {
+          return KeyEventResult.ignored;
+        }
         // 兜底条的按钮持 Flutter 焦点时，方向键是
         // 按钮间遍历、Enter / 空格是激活——属于控件自己，不截走交给宿主；与 JS 桥
         // 放行输入框 / 键盘聚焦控件同一条原则。
@@ -2012,6 +2086,7 @@ class DictionaryPopupLayer extends StatelessWidget {
         }
         final String? token = dictionaryPopupKeyToken(
           key: event.logicalKey,
+          physicalKey: event.physicalKey,
           modifiers: activeModifierKeys(),
           spec: inputSpec,
         );
@@ -2328,6 +2403,7 @@ class DictionaryPopupLayer extends StatelessWidget {
           child: DictionaryPopupLayoutView(
             result: result!,
             resourceSource: resourceSource,
+            shortcutSurface: shortcutSurface,
             onTextSelected: onTextSelected,
             onLinkClick: onLinkClick,
             onMineEntry: mining == null

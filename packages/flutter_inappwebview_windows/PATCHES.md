@@ -434,3 +434,45 @@ native handler (always threw `MissingPluginException`).
   `webViewEnvironmentId` when supplied.
 - Tests: `test/clear_all_cache_test.dart`, guard group in
   `fushi/test/widgets/inappwebview_windows_native_guards_test.dart`.
+
+## Host pointer-scroll interceptor before `SendMouseInput` (Issue #6277, 2027-01-02)
+
+WebView2 composition mode forwards mouse wheels via
+`ICoreWebView2CompositionController::SendMouseInput`, whose
+`COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS` enum has no `Alt` bit (and
+`VirtualKeyState` only tracks mouse buttons). When the pointer hovers inside
+the in-app dictionary popup on Windows while the keyboard stays in Flutter,
+`Alt+wheel` (the default prev/next-entry shortcut) therefore arrived at DOM
+`wheel` listeners with `altKey: false` and degenerated into ordinary scrolling,
+while hovering outside the popup hit `LookupDismissBarrier` in Flutter and
+worked.
+
+- `lib/src/in_app_webview/custom_platform_view.dart`: added
+  `WebViewPointerScrollInterceptor` (`InheritedWidget`, exported from
+  `lib/src/in_app_webview/main.dart`). On `PointerScrollEvent`,
+  `CustomPlatformView` asks `WebViewPointerScrollInterceptor.maybeConsume`
+  before forwarding `_setScrollDelta`, and otherwise registers `_setScrollDelta`
+  with `GestureBinding.instance.pointerSignalResolver` so a single wheel event
+  cannot fire both WebView scrolling and an ancestor fallback handler.
+
+## Keyboard modifiers on every forwarded mouse event (#6277 follow-up, 2027-01-02)
+
+Measured with a standalone composition-controller probe (WebView2 159): the DOM
+modifiers of a `SendMouseInput` event are its `virtualKeys` bits OR'ed with the
+key-state table of the *browser process UI thread*. Ctrl held in the host
+thread's table alone never reached the page. Since the WebView now claims the
+wheel in `pointerSignalResolver`, page scripts are the only place Ctrl+wheel
+zoom can be handled, so the modifiers must travel with the event.
+
+- `lib/src/in_app_webview/custom_platform_view.dart`:
+  `webView2KeyboardModifiersOf` encodes Ctrl / Shift as
+  `COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS` bits; `setCursorPos`,
+  `setPointerButton` and wheel `setScrollDelta` carry it. Trackpad pan / fling
+  pass 0 (zooming on a trackpad is the pinch path, `setPinchDelta`).
+- `windows/custom_platform_view/custom_platform_view.cc`,
+  `windows/in_app_webview/in_app_webview.{h,cpp}`: the mask is reduced to the two
+  keyboard bits and OR'ed into `virtualKeys_.state()` for that one event; it is
+  never stored, so it cannot get stuck.
+- Tests: `test/mouse_keyboard_modifiers_test.dart`, guard in
+  `fushi/test/widgets/inappwebview_windows_native_guards_test.dart`, real DOM
+  check in `fushi/integration_test/webview_wheel_units_itest.dart`.

@@ -44,7 +44,7 @@ List<String> lyricsKeyBridgeTokens(FushiShortcutRegistry registry) => <String>[
   if (token == kLyricsKeyBridgeSpaceToken) {
     return (space: true, binding: null);
   }
-  final InputBinding? binding = InputBinding.deserialize(token);
+  final InputBinding? binding = InputBinding.fromBridgeToken(token);
   if (binding == null) return null;
   if (binding.key == LogicalKeyboardKey.space && binding.modifiers.isEmpty) {
     return (space: true, binding: null);

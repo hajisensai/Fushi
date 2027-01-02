@@ -1592,6 +1592,7 @@ mixin DictionaryPageMixin {
       key: ObjectKey(entry),
       controller: controller,
       entry: entry,
+      shortcutListenable: mixinAppModel.shortcutRegistry,
       builder: () => _buildNestedPopupLayerFor(
         entry: entry,
         index: index,
@@ -1690,6 +1691,7 @@ mixin DictionaryPageMixin {
         -rootOverlayScreenOrigin(context),
       ),
       wrapJumpBar: wrapContent,
+      shortcutSurface: dictionaryPopupInputSurface,
       child: _wrapPopupContent(
         wrapContent,
         _withPopupSettingsPanel(
@@ -1697,6 +1699,7 @@ mixin DictionaryPageMixin {
           builder: (VoidCallback? openSettings) => DictionaryPopupLayer(
             // 调用方的弹窗栈 controller 登记为弹窗动作的执行体（栈顶可见层）。
             shortcutRouting: DictionaryPopupShortcutRouting.stack,
+            shortcutSurface: dictionaryPopupInputSurface,
             onLookupMined: () {
               final DictionaryPopupLookup lookup = controller.lookupOf(entry);
               return (Map<String, String> fields, MinePopupResult result) {

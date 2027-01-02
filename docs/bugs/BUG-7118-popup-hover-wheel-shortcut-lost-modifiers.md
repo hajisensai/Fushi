@@ -1,0 +1,11 @@
+## BUG-7118 · Windows 网页区滚轮丢修饰键：弹窗内 Alt+滚轮只滚动、WebView 先认领后复习页 Ctrl+滚轮失效
+- **报告**：2027-01-02（#6277 与 PR #6416：Windows 鼠标停在查词弹窗内时 Alt+滚轮不切词条；后半段是合流审查发现）
+- **真实性**：✅ 真 bug。WebView2 合成模式的鼠标事件由宿主经 `SendMouseInput` 转发，`packages/flutter_inappwebview_windows/windows/in_app_webview/in_app_webview.cpp` 只填鼠标键位（`VirtualKeyState`）。独立小探针（composition controller，WebView2 159）实测：DOM 的修饰键 = 事件自带虚拟键位 ∪ **浏览器进程 UI 线程**的键状态表；只在宿主线程键表里按下 Ctrl / Shift / Alt，页面看到的全是 false。键盘留在 Flutter 时修饰键就到不了页面。两个后果：
+  - Alt 没有协议位，`Alt+滚轮` 在弹窗内退化成普通滚动。
+  - PR #6416 让 WebView 先向 `pointerSignalResolver` 认领滚轮后，复习页外层的 Ctrl+滚轮监听（`fushi/lib/src/pages/implementations/srs/srs_review_page.dart` `srs-card-surface`）在 WebView 卡面上拿不到事件，只剩页面脚本（`srs_card_face.dart` `srsCardMetricsScript`，要求 `e.ctrlKey`）这条路，而 Ctrl 没有送进去。
+- **[x] ① 已修复** —
+  - 弹窗滚轮绑定收成一个派发口 `popup_wheel_dispatch.dart`，弹窗外、弹窗各表面、Windows / Linux 平台视图转发前共用（PR #6416）。
+  - Windows fork 的每个鼠标事件（移动 / 按下 / 抬起 / 滚轮）都带当前 Ctrl / Shift（`webView2KeyboardModifiersOf`），与 Linux fork 的 BUG-6385 同一语义；修饰键随事件传、不在 native 存，不会粘住。所有 WebView 的 Ctrl+滚轮、Shift 悬停由此不再取决于键盘焦点在哪边。
+  - 同类盘点（外层靠 resolver 认领、里面有 WebView 的宿主）：复习页卡面 → 走页面脚本；Fushi 卡片释义窄版式 → 页面脚本本就把滚轮转给外层（此前会滚两次，现在一次）；Anki 字段预览 `anki_field_value_view.dart` 高度跟内容走、自己不滚 → 改成不认领，滚轮留给外层列表。视频站点音量、字幕面板、双页滚轮是裸 `Listener`，不受认领次序影响。
+- **[x] ② 已加自动化测试** — `fushi/test/shortcuts/popup_hover_prev_next_shortcut_test.dart`、`packages/flutter_inappwebview_windows/test/mouse_keyboard_modifiers_test.dart`、`fushi/test/srs/srs_review_card_gestures_test.dart`「Ctrl+滚轮缩放卡面」、`fushi/test/anki/anki_field_value_view_wheel_test.dart`、`fushi/test/widgets/inappwebview_windows_native_guards_test.dart`；真 DOM 断言在 `fushi/integration_test/webview_wheel_units_itest.dart`。
+- **备注**：触控板两指平移 / 惯性故意不带 Ctrl（每帧一个小增量，页面按事件数逐档缩放会连跳几十档），触控板缩放走捏合。没有在真机上用物理键盘复测。

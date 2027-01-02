@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart' show LogicalKeyboardKey;
+import 'package:flutter/services.dart'
+    show LogicalKeyboardKey, PhysicalKeyboardKey;
 
 import 'package:fushi/src/focus/webview_key_bridge.dart';
 import 'package:fushi/src/lookup/lookup_overlay_navigator.dart';
@@ -88,7 +89,7 @@ DictionaryPopupInputSpec dictionaryPopupInputSpecFor({
   ]) {
     final ShortcutBindingSet bindings = registry.bindingsFor(action);
     for (final InputBinding kb in bindings.keyboardBindings) {
-      final String token = kb.serialize();
+      final String token = kb.bridgeToken;
       if (!keys.contains(token)) keys.add(token);
     }
     for (final MouseBinding mb in bindings.mouseBindings) {
@@ -129,7 +130,7 @@ DictionaryPopupInputSpec withPopupArrowPageTurnKeys(
       KeyboardShortcutInput(arrow, modifiers: const <ModifierKey>{}),
     );
     if (!pageTurnActions.contains(bound)) continue;
-    final String token = InputBinding(key: arrow).serialize();
+    final String token = InputBinding(key: arrow).bridgeToken;
     if (keys.contains(token)) continue;
     keys.add(token);
   }
@@ -177,7 +178,7 @@ DictionaryPopupInputSpec dictionaryPopupInputSpecArrowPageTurn({
 ShortcutInput? dictionaryPopupTokenInput(String token) {
   final MouseBinding? mouse = MouseBinding.deserialize(token);
   if (mouse != null) return MouseShortcutInput(mouse.button);
-  final InputBinding? keyboard = InputBinding.deserialize(token);
+  final InputBinding? keyboard = InputBinding.fromBridgeToken(token);
   if (keyboard != null) return KeyboardShortcutInput.binding(keyboard);
   return null;
 }
@@ -279,10 +280,25 @@ String? dictionaryPopupKeyToken({
   required LogicalKeyboardKey key,
   required Set<ModifierKey> modifiers,
   required DictionaryPopupInputSpec spec,
+  PhysicalKeyboardKey? physicalKey,
 }) {
   if (spec.keyTokens.isEmpty) return null;
-  final String token = InputBinding(key: key, modifiers: modifiers).serialize();
-  return spec.keyTokens.contains(token) ? token : null;
+  final String raw = InputBinding(key: key, modifiers: modifiers).bridgeToken;
+  if (spec.keyTokens.contains(raw)) return raw;
+  if (physicalKey != null) {
+    final LogicalKeyboardKey normalized = InputBinding.normalizeCapturedKey(
+      logicalKey: key,
+      physicalKey: physicalKey,
+    );
+    if (normalized != key) {
+      final String norm = InputBinding(
+        key: normalized,
+        modifiers: modifiers,
+      ).bridgeToken;
+      if (spec.keyTokens.contains(norm)) return norm;
+    }
+  }
+  return null;
 }
 
 /// 查词弹窗**顶栏里的 Flutter 控件**（阅读器有声控制、视频收藏星标等按钮）持键盘焦点时

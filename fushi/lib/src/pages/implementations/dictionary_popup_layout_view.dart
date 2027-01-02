@@ -19,6 +19,9 @@ import 'package:fushi/src/reader/font_language_scope.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/reader/fushi_layout_runtime.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
+import 'package:fushi/src/shortcuts/popup_wheel_dispatch.dart'
+    show tryDispatchDictionaryPopupWheelSignal;
+import 'package:fushi/src/shortcuts/shortcut_surface.dart' show ShortcutSurface;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -49,6 +52,7 @@ class DictionaryPopupLayoutView extends ConsumerStatefulWidget {
     this.onContentMetrics,
     this.onRenderError,
     this.onFallbackToWebView,
+    this.shortcutSurface,
     this.dictionaryDisplayNames = const <String, String>{},
   });
 
@@ -63,6 +67,7 @@ class DictionaryPopupLayoutView extends ConsumerStatefulWidget {
   onContentMetrics;
   final VoidCallback? onRenderError;
   final VoidCallback? onFallbackToWebView;
+  final ShortcutSurface? shortcutSurface;
   final Map<String, String> dictionaryDisplayNames;
 
   @override
@@ -435,7 +440,21 @@ class DictionaryPopupLayoutViewState
               return Listener(
                 onPointerSignal: (PointerSignalEvent event) {
                   if (event is! PointerScrollEvent) return;
-                  unawaited(_scrollBy(event.scrollDelta.dy));
+                  if (tryDispatchDictionaryPopupWheelSignal(
+                    context,
+                    event,
+                    hostSurface: widget.shortcutSurface,
+                  )) {
+                    return;
+                  }
+                  GestureBinding.instance.pointerSignalResolver.register(
+                    event,
+                    (PointerSignalEvent resolved) => unawaited(
+                      _scrollBy(
+                        (resolved as PointerScrollEvent).scrollDelta.dy,
+                      ),
+                    ),
+                  );
                 },
                 child: GestureDetector(
                   behavior: HitTestBehavior.opaque,

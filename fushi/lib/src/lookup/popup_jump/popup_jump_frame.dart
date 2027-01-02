@@ -9,6 +9,7 @@ import 'package:fushi/src/lookup/popup_jump/popup_jump_bar.dart';
 import 'package:fushi/src/lookup/popup_jump/popup_jump_controller.dart';
 import 'package:fushi/src/lookup/popup_jump/popup_jump_geometry.dart';
 import 'package:fushi/src/lookup/popup_jump/popup_jump_state.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart' show ShortcutSurface;
 import 'package:fushi/src/utils/state_resource_scope.dart';
 
 /// 铺满宿主 [Stack] 的一层：[builder] 建的卡片（自带 [Positioned] 的卡片）在下，跳转条在上。
@@ -27,6 +28,7 @@ class PopupJumpFrame extends StatefulWidget {
     this.enabled = true,
     this.selection,
     this.wrapBar,
+    this.shortcutSurface,
     super.key,
   });
 
@@ -47,6 +49,9 @@ class PopupJumpFrame extends StatefulWidget {
 
   /// 与宿主给卡片内容套的是同一个包装（视频页的悬停探针）：指针移到条上不算离开弹窗。
   final Widget Function(Widget child)? wrapBar;
+
+  /// 宿主界面的快捷键分派平面，供跳转条响应弹窗滚轮快捷键（如 `Alt+滚轮`）。
+  final ShortcutSurface? shortcutSurface;
 
   /// 按实际矩形建卡片；返回的根必须恒为同一种 [Positioned]。
   final Widget Function(BuildContext context, Rect card) builder;
@@ -178,6 +183,7 @@ class _PopupJumpFrameState extends State<PopupJumpFrame>
       state: state,
       config: fitted.config,
       side: placement.side,
+      shortcutSurface: widget.shortcutSurface,
       onCommand: source.jump,
       onDictionary: source.jumpToDictionary,
       onEntry: source.jumpToEntry,

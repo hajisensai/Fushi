@@ -268,7 +268,7 @@ String webVideoKeyBridgeScript(FushiShortcutRegistry registry) {
     for (final ShortcutAction action in actions)
       for (final InputBinding b
           in registry.bindingsFor(action).keyboardBindings)
-        b.serialize(),
+        b.bridgeToken,
   }.toList(growable: false);
   final List<String> keys = tokensOf(<ShortcutAction>[
     for (final ScopeLayer layer in ShortcutSurface.video.resolvedLayers)

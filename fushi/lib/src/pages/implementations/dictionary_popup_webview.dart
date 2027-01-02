@@ -3743,6 +3743,20 @@ JSON.stringify((function(){
     );
   }
 
+  /// 已挂上监听的快捷键注册表实例，避免无关依赖变化反复摘挂。
+  Listenable? _shortcutRegistry;
+
+  void _onShortcutsChanged() {
+    if (!mounted || !_ready || _controller == null) return;
+    final String wheelBindingsJson = popupWheelBindingsJson(
+      ref.read(appProvider).shortcutRegistry,
+    );
+    _controller!.evaluateJavascript(
+      source: 'window.__fushiPopupWheelBindings = $wheelBindingsJson;',
+    );
+    _setHostInputBridge();
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -3753,6 +3767,11 @@ JSON.stringify((function(){
       // 同一槽位重挂：换了 TickerMode 通知源时旧监听自动摘掉。
       listenTo(tickerMode, _syncOnStage, slot: #popupTickerMode);
       _syncOnStage();
+    }
+    final Listenable shortcutRegistry = ref.read(appProvider).shortcutRegistry;
+    if (!identical(shortcutRegistry, _shortcutRegistry)) {
+      _shortcutRegistry = shortcutRegistry;
+      listenTo(shortcutRegistry, _onShortcutsChanged, slot: #shortcuts);
     }
     _syncOwnRegistration();
     _jump.bind(PopupJumpScope.maybeOf(context));

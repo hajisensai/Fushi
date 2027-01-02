@@ -2326,7 +2326,8 @@ namespace flutter_inappwebview_plugin
   }
 
 
-  void InAppWebView::setCursorPos(double x, double y)
+  void InAppWebView::setCursorPos(double x, double y,
+    COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS modifiers)
   {
     if (!webViewCompositionController) {
       return;
@@ -2340,7 +2341,7 @@ namespace flutter_inappwebview_plugin
     // https://docs.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2?view=webview2-1.0.774.44
     webViewCompositionController->SendMouseInput(
       COREWEBVIEW2_MOUSE_EVENT_KIND::COREWEBVIEW2_MOUSE_EVENT_KIND_MOVE,
-      virtualKeys_.state(), 0, point);
+      virtualKeys_.state() | modifiers, 0, point);
   }
 
   void InAppWebView::setPointerUpdate(int32_t pointer,
@@ -2427,7 +2428,8 @@ namespace flutter_inappwebview_plugin
     }
   }
 
-  void InAppWebView::setPointerButtonState(InAppWebViewPointerButton button, bool is_down)
+  void InAppWebView::setPointerButtonState(InAppWebViewPointerButton button, bool is_down,
+    COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS modifiers)
   {
     if (!webViewCompositionController) {
       return;
@@ -2454,7 +2456,7 @@ namespace flutter_inappwebview_plugin
       kind = static_cast<COREWEBVIEW2_MOUSE_EVENT_KIND>(0);
     }
 
-    webViewCompositionController->SendMouseInput(kind, virtualKeys_.state(), 0,
+    webViewCompositionController->SendMouseInput(kind, virtualKeys_.state() | modifiers, 0,
       lastCursorPos_);
   }
 
@@ -2512,7 +2514,8 @@ namespace flutter_inappwebview_plugin
     // WebView2 → 弹窗「滚不动 / 很难滚」（鼠标一档 delta≈20→120 不受影响，每帧即过整单位）。
     // 这是 popup.js 的 TODO-1387 子像素残差修复够不到的更上游截断点：wheel 还没进 DOM 就没了。
     // 改为按轴累加被截掉的小数余量，小 delta 攒够整数 wheel 单位再发，绝不丢帧。
-    const bool pinch =
+    // 带 Ctrl 的纵向滚轮（捏合 / Ctrl+滚轮）是缩放，与滚动各记各的余量。
+    const bool pinch = !horizontal &&
       (extraKeys & COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_CONTROL) != 0;
     double& residual = pinch ? pinchResidual_
       : (horizontal ? scrollResidualX_ : scrollResidualY_);
@@ -2548,17 +2551,18 @@ namespace flutter_inappwebview_plugin
     }
   }
 
-  void InAppWebView::setScrollDelta(double delta_x, double delta_y)
+  void InAppWebView::setScrollDelta(double delta_x, double delta_y,
+    COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS modifiers)
   {
     if (!webViewCompositionController) {
       return;
     }
 
     if (delta_x != 0.0) {
-      sendScroll(delta_x, true);
+      sendScroll(delta_x, true, modifiers);
     }
     if (delta_y != 0.0) {
-      sendScroll(delta_y, false);
+      sendScroll(delta_y, false, modifiers);
     }
   }
 
