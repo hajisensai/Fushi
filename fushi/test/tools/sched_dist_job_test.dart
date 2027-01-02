@@ -1649,6 +1649,8 @@ void main() {
             h.mores.single;
         expect(more.units.single.path, 'test/b_test.dart');
         expect(more.units.single.id, isNot(h.idOf('test/b_test.dart')));
+        expect(more.units.single.confirms, isTrue);
+        expect(h.request.units.where((SchedUnit u) => u.confirms), isEmpty);
         expect(more.avoid, <int, String>{more.units.single.id: 'self-mac'});
         final String summary = File('$repo/run/summary.md').readAsStringSync();
         expect(

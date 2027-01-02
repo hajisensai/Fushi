@@ -227,6 +227,10 @@ const Map<String, CiPlacement> kCiJobPlacement = <String, CiPlacement>{
     CiHosted.publish,
     '推 develop',
   ),
+  'sched-generation-settle.yml/settle': CiPlacement.hosted(
+    CiHosted.publish,
+    '推 develop',
+  ),
   'actions-cache-warm.yml/rwkv-weights': CiPlacement.hosted(
     CiHosted.run,
     '写 Actions 缓存',

@@ -5942,6 +5942,53 @@ void main() {
       expect(first.whereType<SchedJobDone>(), isEmpty);
     });
 
+    test('a re-run that only confirms a red is handed back at once where the '
+        'one machine for it is off, and queues where that is merely busy; '
+        'what has to run waits for it either way (BUG-7094)', () async {
+      final _FakeRemote off = _FakeRemote('off')..ownWhy = 'paused';
+      final _FakeRemote busy = _FakeRemote('busy', slots: 1)
+        ..memTotalMb = 16384
+        ..shortOnce = (needMb: 1000, availMb: 2500, heldMb: 900, floorMb: 2048);
+      final SchedDaemon d = await startDaemon(
+        remotes: <SchedRemote>[off, busy],
+        busyBackoff: const Duration(minutes: 5),
+        stalledFor: const Duration(hours: 9),
+      );
+      final SchedClient c = await connect();
+      await _until(() => d.debugWorld().nodes.last.healthy);
+      List<SchedJobEvent> ask({required bool confirms, required String node}) =>
+          collect(
+            c.submit(
+              jobReq(
+                1,
+                localAllowed: false,
+                nodes: <String>{node},
+                unitList: <SchedUnit>[
+                  SchedUnit(
+                    id: 0,
+                    path: 'test/a_test.dart',
+                    weightMs: 1000,
+                    confirms: confirms,
+                  ),
+                ],
+              ),
+            ),
+          );
+      final List<SchedJobEvent> needed = ask(confirms: false, node: 'off');
+      final List<SchedJobEvent> rerun = ask(confirms: true, node: 'off');
+      await _until(() => rerun.whereType<SchedJobDone>().isNotEmpty);
+      expect(
+        rerun.whereType<SchedUnplaceable>().single.why,
+        allOf(contains('off: '), contains('does not wait')),
+      );
+      expect(needed.whereType<SchedUnplaceable>(), isEmpty);
+      // Turned down while another run held the memory there.
+      final List<SchedJobEvent> queued = ask(confirms: true, node: 'busy');
+      await _until(() => _memRest(d, 'busy') != null);
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(queued.whereType<SchedUnplaceable>(), isEmpty);
+    });
+
     test('a batch turned down for memory the machine did not have available '
         'even with nothing else admitted (its owner\'s programs held it) is '
         'still only a rest of the node, never a "cannot": after the backoff '

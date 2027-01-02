@@ -1,27 +1,39 @@
 #!/usr/bin/env bash
-# Refuses a commit that changes the scheduler and leaves the record of it
-# (fushi/tool/sched/sched_generation.json) behind: what is asked, and what to do
-# about it, is in fushi/tool/sched_generation.dart. Of the index, not of the
-# working tree: that is what will be committed. Called by secret_guard.sh
-# `staged`, which every installed pre-commit / pre-merge-commit runs.
+# Refuses a commit that gives the scheduler a number (kSchedGeneration in
+# fushi/tool/sched/sched_protocol.dart, "generation" in sched_generation.json).
+# develop does that after the merge (fushi/tool/sched_generation.dart); two
+# branches that each did it took the same one. A number that comes in with a
+# merge of develop is not new and passes. Of the index, not of the working tree:
+# that is what will be committed. Called by secret_guard.sh `staged`, which
+# every installed pre-commit / pre-merge-commit runs.
 set -euo pipefail
 
-# The scheduler is made of files under fushi/tool only.
-if git diff --cached --quiet -- 'fushi/tool/*.dart' 'fushi/tool/dist_test/*' 'fushi/tool/sched/*'; then
-  exit 0
-fi
-here="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-tmp="$(mktemp -d)"
-trap 'rm -rf "$tmp"' EXIT
-top="$(git rev-parse --show-toplevel)"
-(cd "$top" && git ls-files -z -- fushi/tool | git checkout-index -z --stdin --prefix="$tmp/")
+code=fushi/tool/sched/sched_protocol.dart
+record=fushi/tool/sched/sched_generation.json
+if git diff --cached --quiet -- "$code" "$record"; then exit 0; fi
 
-. "$here/tool/git_hooks/git_env.sh"
-fushi_drop_git_env
-if ! dart="$(fushi_sdk_dart "$here")"; then
-  echo "scheduler generation: no Dart SDK found, cannot check fushi/tool/sched/sched_generation.json (run tool/bootstrap first)" >&2
-  exit 1
-fi
-tool="$tmp/fushi/tool"
-if command -v cygpath >/dev/null 2>&1; then tool="$(cygpath -m "$tool")"; fi
-"$dart" "$here/fushi/tool/sched_generation.dart" "$tool"
+# The number in $1:<file> by the pattern $3, or nothing.
+number() {
+  git show "$1:$2" 2>/dev/null | sed -n "$3" | sed -n 1p || true
+}
+in_code='s/^const int kSchedGeneration = \([0-9][0-9]*\);.*/\1/p'
+in_record='s/.*"generation": *\([0-9][0-9]*\).*/\1/p'
+
+check() {
+  local file="$1" pattern="$2" now head newest=0 ref n
+  now="$(number '' "$file" "$pattern")"
+  head="$(number HEAD "$file" "$pattern")"
+  if [ -z "$now" ] || [ -z "$head" ] || [ "$now" = "$head" ]; then return 0; fi
+  for ref in MERGE_HEAD origin/develop; do
+    n="$(number "$ref" "$file" "$pattern")"
+    if [ -n "$n" ] && [ "$n" -gt "$newest" ]; then newest="$n"; fi
+  done
+  if [ "$now" -ge "$head" ] && [ "$now" -le "$newest" ]; then return 0; fi
+  echo "scheduler generation: $file says $now, and no branch numbers the scheduler (here: $head, newest on develop: $newest)." >&2
+  echo "develop gives it the next number after the merge. Take the change back:" >&2
+  echo "  git checkout HEAD -- $record    and kSchedGeneration = $head in $code" >&2
+  echo "Something only the new scheduler knows says since: kSchedSinceThis (fushi/tool/test_flow/sched_since_this.dart)." >&2
+  return 1
+}
+check "$code" "$in_code"
+check "$record" "$in_record"

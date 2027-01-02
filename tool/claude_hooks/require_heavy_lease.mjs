@@ -246,7 +246,7 @@ export function workspaceScript(words, dir) {
   let operand = words[0];
   if (['bash','sh','powershell','pwsh','python','python3','py','cmd'].includes(exe)) {
     let i = 1;
-    while (i < words.length && (/^-/.test(words[i]) || (exe === 'cmd' && /^\/[dcs]$/i.test(words[i])))) {
+    while (i < words.length && (/^-/.test(words[i]) || (exe === 'cmd' && /^\/\/?[dcs]$/i.test(words[i])))) {
       if (/^-(c|command|enc.*|lc|m)$/i.test(words[i])) return false;
       if (/^-(ep|executionpolicy)$/i.test(words[i])) i++;
       i++;

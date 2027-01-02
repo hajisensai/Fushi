@@ -833,13 +833,19 @@ class SchedOutlet {
     : never = null,
       noNode = false,
       stalled = null,
-      congested = false;
+      congested = false,
+      queues = false;
   const SchedOutlet.never(String this.never, {required this.noNode})
     : stalled = null,
-      congested = false;
-  const SchedOutlet.stalled(String this.stalled, {this.congested = false})
-    : never = null,
-      noNode = false;
+      congested = false,
+      queues = false;
+  const SchedOutlet.stalled(
+    String this.stalled, {
+    this.congested = false,
+    bool queues = false,
+  }) : queues = queues || congested,
+       never = null,
+       noNode = false;
 
   /// Why no node can ever run it.
   final String? never;
@@ -865,6 +871,10 @@ class SchedOutlet {
   /// (BUG-5969: three Mac-only suites of a local_gate were handed back NOT
   /// RUN after 600 s while the Mac was only busy with other gates' work).
   final bool congested;
+
+  /// With [stalled]: at least one node that could run it is kept from it only
+  /// by other work, whatever the others are.
+  final bool queues;
 
   bool get open => never == null && stalled == null;
 }
@@ -896,6 +906,7 @@ SchedOutlet schedUnitOutlet(
   }
   final List<String> why = <String>[];
   bool congested = true;
+  bool queues = false;
   for (final SchedNode n in nodes) {
     if (_nodeBar(job, n, now: false) != null ||
         _unitBar(job, unit, n, avoid: true) != null) {
@@ -904,11 +915,16 @@ SchedOutlet schedUnitOutlet(
     final String? bar = _nodeBar(job, n, now: true);
     if (bar == null) return const SchedOutlet.open();
     why.add('${n.name}: $bar');
-    if (!_congestedOnly(job, n)) congested = false;
+    if (_congestedOnly(job, n)) {
+      queues = true;
+    } else {
+      congested = false;
+    }
   }
   return SchedOutlet.stalled(
     '${unit.path}: no node may run it now (${why.join('; ')})',
     congested: congested && why.isNotEmpty,
+    queues: queues,
   );
 }
 
