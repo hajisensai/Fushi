@@ -1,12 +1,23 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart'
+    show
+        CatchClause,
+        ForStatement,
+        FunctionBody,
+        FunctionDeclaration,
+        IfStatement,
+        MethodInvocation,
+        TryStatement;
 import 'package:drift/native.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/fushi_server_controller.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
-import '../helpers/dart_decl_ast.dart' show DartSource;
+import '../helpers/ast_receiver.dart' show receiverOf;
+import '../helpers/dart_decl_ast.dart'
+    show DartSource, callsNamed, nodesOf, singleStatement;
 import '../support/app_host_test_assembly.dart';
 
 /// BUG-1573：互联 host 的启动/销毁生命周期 + 手动同步的逐通道隔离。
@@ -139,37 +150,68 @@ void main() {
     // 循环里必须有 per-channel catch，且「一条都没跑成」时必须把原异常抛回去
     // （否则 manual_sync_ui 的 `on SyncAuthError` 登出分支就永远走不到）。
     final File file = File('lib/src/sync/sync_auto_trigger.dart');
-    late final String manualBody;
+    late final FunctionBody manualBody;
 
     setUpAll(() {
       expect(file.existsSync(), isTrue, reason: '需从 fushi/ 包根运行');
-      manualBody = DartSource.file(file.path).bodyCode('runManualFullSync');
+      final DartSource source = DartSource.file(file.path);
+      final FunctionDeclaration manual =
+          source.declaration('runManualFullSync') as FunctionDeclaration;
+      expect(manual.returnType?.toSource(), 'Future<ManualSyncResult>');
+      manualBody = manual.functionExpression.body;
     });
 
     test('通道循环体被 try/catch 包住', () {
-      expect(
-        manualBody.contains('} catch (e, stack) {'),
-        isTrue,
-        reason: '一条通道失败不得让其余通道的 channelReports 一起被丢弃',
+      final ForStatement loop = nodesOf<ForStatement>(manualBody).singleWhere(
+        (ForStatement node) => callsNamed(
+          node.forLoopParts,
+          'enabledSyncChannelBackends',
+        ).isNotEmpty,
       );
+      final TryStatement guarded = nodesOf<TryStatement>(loop.body).singleWhere(
+        (TryStatement node) =>
+            callsNamed(node.body, '_runSyncChannel').isNotEmpty,
+      );
+      final CatchClause failure = guarded.catchClauses.singleWhere(
+        (CatchClause clause) => clause.exceptionType == null,
+      );
+      expect(failure.exceptionParameter?.name.lexeme, 'e');
+      expect(failure.stackTraceParameter?.name.lexeme, 'stack');
+      singleStatement(failure.body, 'firstError ??= e;');
+      singleStatement(failure.body, 'firstStack ??= stack;');
       expect(
-        manualBody.contains('merged.noteError('),
-        isTrue,
-        reason: '失败通道必须进汇总报告的 errors/authFailures，不许静默',
+        nodesOf<MethodInvocation>(failure.body).where(
+          (MethodInvocation call) =>
+              call.methodName.name == 'noteError' &&
+              receiverOf(call)?.toSource() == 'merged' &&
+              call.argumentList.arguments.last.toSource() == 'e',
+        ),
+        hasLength(1),
+        reason: '失败通道必须进汇总报告，不许静默',
       );
     });
 
     test('一条通道都没跑成时把原异常抛回 UI 层', () {
-      expect(
-        manualBody.contains('Error.throwWithStackTrace('),
-        isTrue,
-        reason: '全失败时必须保留原异常，否则 SyncAuthError 登出分支走不到',
+      final IfStatement empty = nodesOf<IfStatement>(manualBody).singleWhere(
+        (IfStatement node) =>
+            node.expression.toSource() == 'channelReports.isEmpty',
+      );
+      final IfStatement failed = nodesOf<IfStatement>(empty.thenStatement)
+          .singleWhere(
+            (IfStatement node) =>
+                node.expression.toSource() == 'firstError != null',
+          );
+      singleStatement(
+        failed.thenStatement,
+        'Error.throwWithStackTrace(firstError, firstStack ?? StackTrace.current);',
       );
     });
 
     test('有通道跑成时仍返回 completed + 逐通道报告', () {
-      expect(manualBody.contains('ManualSyncOutcome.completed'), isTrue);
-      expect(manualBody.contains('channelReports'), isTrue);
+      singleStatement(
+        manualBody,
+        'return ManualSyncResult(ManualSyncOutcome.completed, merged, channelReports);',
+      );
     });
   });
 }

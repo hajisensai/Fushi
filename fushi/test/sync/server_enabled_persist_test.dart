@@ -1,6 +1,7 @@
 import 'dart:io';
 
-import 'package:analyzer/dart/ast/ast.dart' show CatchClause, MethodInvocation;
+import 'package:analyzer/dart/ast/ast.dart'
+    show CatchClause, IfStatement, MethodDeclaration, MethodInvocation;
 import 'package:drift/native.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,7 +10,8 @@ import 'package:fushi/src/sync/fushi_server_controller.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
-import '../helpers/dart_decl_ast.dart' show DartSource, nodesOf, normalizeCode;
+import '../helpers/dart_decl_ast.dart'
+    show DartSource, nodesOf, singleStatement;
 import '../support/app_host_test_assembly.dart';
 
 FushiDatabase _memDb() => FushiDatabase.forTesting(NativeDatabase.memory());
@@ -85,35 +87,62 @@ void main() {
         final DartSource controller = DartSource.file(
           'lib/src/sync/fushi_server_controller.dart',
         );
-        expect(controller.bodyCode('start'), contains('_start()'));
+        const String owner = 'FushiSyncServerController';
+        final MethodDeclaration start =
+            controller.declaration('start', owner: owner) as MethodDeclaration;
+        expect(start.returnType?.toSource(), 'Future<FushiServerStartOutcome>');
+        expect(start.parameters?.parameters, isEmpty);
+        final MethodDeclaration stop =
+            controller.declaration('stop', owner: owner) as MethodDeclaration;
+        expect(stop.returnType?.toSource(), 'Future<void>');
+        expect(
+          nodesOf<MethodInvocation>(
+            start.body,
+          ).where((MethodInvocation call) => call.toSource() == '_start()'),
+          hasLength(1),
+        );
         final List<CatchClause> failures = nodesOf<CatchClause>(
-          controller.body('_start'),
+          controller.body('_start', owner: owner),
         );
         expect(
           failures.map((CatchClause c) => c.exceptionType?.toSource()),
           containsAll(<String>['SyncServerPortInUseException', 'Exception']),
         );
-        // 整段启动里写这个偏好的只能是成功路径上的 `(true)`：写在 catch 里、finally 里、
-        // 失败分支之后，或换成变量实参，都会抹掉用户意图。
-        final List<String> writes = <String>[
-          for (final String name in <String>['start', '_start'])
-            for (final MethodInvocation call in nodesOf<MethodInvocation>(
-              controller.body(name),
-            ))
-              if (call.methodName.name == 'setServerEnabled')
-                normalizeCode(call.argumentList.toSource()),
-        ];
-        expect(writes, everyElement('(true)'), reason: '启动失败不得抹掉用户意图');
-        for (final CatchClause failure in failures) {
-          expect(
-            nodesOf<MethodInvocation>(failure.body).where(
-              (MethodInvocation call) =>
-                  call.methodName.name == 'setServerEnabled',
-            ),
-            isEmpty,
-            reason: '启动失败不得改「是否开启」',
-          );
-        }
+        // 实际写入在编排和停机辅助方法里。核对整个控制器的写入位置，
+        // 防止只扫 start / _start 得到空集，也覆盖失败回滚中新加的写入。
+        expect(
+          nodesOf<MethodInvocation>(controller.typeDeclaration(owner)).where(
+            (MethodInvocation call) =>
+                call.methodName.name == 'setServerEnabled',
+          ),
+          hasLength(2),
+          reason: '只允许启动成功和显式停机各写一次，失败回滚不得改写开关',
+        );
+        final orchestration = controller.body(
+          '_startOrchestration',
+          owner: owner,
+        );
+        final bound = singleStatement(
+          orchestration,
+          'await _runtime.start(server);',
+        );
+        final enabled = singleStatement(
+          orchestration,
+          'await repo.setServerEnabled(true);',
+        );
+        expect(enabled.parent, same(bound.parent));
+        expect(enabled.offset, greaterThan(bound.offset));
+        final IfStatement disable =
+            nodesOf<IfStatement>(
+              controller.body('_stopHosting', owner: owner),
+            ).singleWhere(
+              (IfStatement node) =>
+                  node.expression.toSource() == 'persistDisabled',
+            );
+        singleStatement(
+          disable.thenStatement,
+          'await _repo.setServerEnabled(false);',
+        );
       },
     );
 
