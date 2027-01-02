@@ -5,6 +5,7 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:fushi_engine/media/video/metadata/assigned_directory_seasons.dart';
+import 'package:fushi_engine/media/video/metadata/nfo_path.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
 import 'package:fushi_engine/media/video/scraper/sidecar_scanner.dart';
 import 'package:fushi_engine/media/video/video_filename_parser.dart';
@@ -181,125 +182,50 @@ class VideoNfoReader {
   /// - [existingNfoPaths]：实际存在于磁盘上的关联 NFO 绝对路径集合（供后续仅针对真实存在
   ///   的文件查生成记录并做 XML 解析）。
   ///
-  /// [knownExistingNfoPaths] 非空时（例如来源扫描刚列完整棵目录树）不再扫目录：空表直接零
-  /// 系统调用返回，非空只 stat 这几条真实存在的 `.nfo` 路径。
+  /// 「某个候选 NFO 在不在」只由 `FileStat.statSync(候选路径)` 说了算，与
+  /// [newestModifiedAt] / [readForPaths] 同一口径：跟随符号链接，文件名的大小写与
+  /// Unicode 归一由文件系统自己判。列目录只用来整目录跳过一个 `.nfo` 都没有的目录，
+  /// 不拿列出来的名字或条目类型去对候选。
+  ///
+  /// [knownExistingNfoPaths] 非空时（例如来源扫描刚列完整棵目录树）不再列目录，含 `.nfo`
+  /// 的目录从这份清单推出；空表直接零系统调用返回。清单是列目录那一刻的快照，之后落盘的
+  /// NFO 不在里面，所以它不能证明「现在没有 NFO」：还没建档的作品不要传。
   static ({List<int?> newestModifiedMs, List<String> existingNfoPaths})
   probeWorksNfoStateSync(
     List<({String sourceRoot, List<String> videoPaths})> works, {
     List<String>? knownExistingNfoPaths,
   }) {
-    if (works.isEmpty) {
-      return (
-        newestModifiedMs: const <int?>[],
-        existingNfoPaths: const <String>[],
-      );
+    final List<int?> newest = List<int?>.filled(works.length, null);
+    if (works.isEmpty ||
+        (knownExistingNfoPaths != null && knownExistingNfoPaths.isEmpty)) {
+      return (newestModifiedMs: newest, existingNfoPaths: const <String>[]);
     }
-    if (knownExistingNfoPaths != null && knownExistingNfoPaths.isEmpty) {
-      return (
-        newestModifiedMs: List<int?>.filled(works.length, null),
-        existingNfoPaths: const <String>[],
-      );
+
+    // 只是筛目录用的键：一律折叠大小写，多放进来的目录由 stat 判，不会误收。
+    final Map<String, bool> nfoInDir = <String, bool>{
+      for (final String nfoPath in knownExistingNfoPaths ?? const <String>[])
+        p.dirname(p.normalize(p.absolute(nfoPath))).toLowerCase(): true,
+    };
+    // 视频所在目录列一次；没列过的纯祖先目录只有两个候选，直接 stat 更省。
+    bool mayHoldNfo(String dir, {required bool holdsVideos}) {
+      if (knownExistingNfoPaths != null) {
+        return nfoInDir.containsKey(dir.toLowerCase());
+      }
+      return nfoInDir[dir] ??
+          (!holdsVideos || (nfoInDir[dir] = _listsNfo(dir)));
     }
+
+    final Map<String, int?> modifiedMsByCandidate = <String, int?>{};
+    int? modifiedMsOf(String candidate) =>
+        modifiedMsByCandidate.putIfAbsent(candidate, () {
+          final FileStat stat = FileStat.statSync(candidate);
+          return stat.type == FileSystemEntityType.file
+              ? stat.modified.millisecondsSinceEpoch
+              : null;
+        });
 
     final bool isWindows = Platform.isWindows;
-    String keyOfNormalized(String norm) =>
-        isWindows ? norm.toLowerCase() : norm;
-
-    final Map<String, String> normRootCache = <String, String>{};
-    String normalizedRoot(String sourceRoot) => normRootCache.putIfAbsent(
-      sourceRoot,
-      () => p.normalize(p.absolute(sourceRoot)),
-    );
-
-    final Map<String, List<String>> ancestorDirsCache =
-        <String, List<String>>{};
-    List<String> ancestorDirs(String root, String rootKey, String dir) {
-      final String cacheKey = '$rootKey\u0000${keyOfNormalized(dir)}';
-      final List<String>? cached = ancestorDirsCache[cacheKey];
-      if (cached != null) return cached;
-      final List<String> chain = <String>[];
-      String current = dir;
-      while (_inside(root, current)) {
-        chain.add(current);
-        if (p.equals(current, root)) break;
-        final String parent = p.dirname(current);
-        if (p.equals(parent, current)) break;
-        current = parent;
-      }
-      ancestorDirsCache[cacheKey] = chain;
-      return chain;
-    }
-
-    final Map<String, ({String path, int modifiedMs})> existingByKey =
-        <String, ({String path, int modifiedMs})>{};
-    if (knownExistingNfoPaths != null) {
-      final Set<String> dirsWithNfo = <String>{};
-      for (final String nfoPath in knownExistingNfoPaths) {
-        final String norm = p.normalize(p.absolute(nfoPath));
-        final String key = keyOfNormalized(norm);
-        if (existingByKey.containsKey(key)) continue;
-        final FileStat stat = FileStat.statSync(norm);
-        if (stat.type != FileSystemEntityType.file) continue;
-        existingByKey[key] = (
-          path: norm,
-          modifiedMs: stat.modified.millisecondsSinceEpoch,
-        );
-        dirsWithNfo.add(keyOfNormalized(p.dirname(norm)));
-      }
-      if (existingByKey.isEmpty) {
-        return (
-          newestModifiedMs: List<int?>.filled(works.length, null),
-          existingNfoPaths: const <String>[],
-        );
-      }
-      final List<int?> newest = List<int?>.filled(works.length, null);
-      final Map<String, String> hitPaths = <String, String>{};
-      for (int i = 0; i < works.length; i++) {
-        final ({String sourceRoot, List<String> videoPaths}) work = works[i];
-        if (work.videoPaths.isEmpty) continue;
-        final String root = normalizedRoot(work.sourceRoot);
-        final String rootKey = keyOfNormalized(root);
-        final Set<String> seenDirs = <String>{};
-        int? maxMs;
-        void checkCandidate(String candidate) {
-          final String key = keyOfNormalized(candidate);
-          final ({String path, int modifiedMs})? hit = existingByKey[key];
-          if (hit == null) return;
-          hitPaths.putIfAbsent(key, () => hit.path);
-          final int? currentMax = maxMs;
-          if (currentMax == null || hit.modifiedMs > currentMax) {
-            maxMs = hit.modifiedMs;
-          }
-        }
-
-        for (final String videoPath in work.videoPaths) {
-          final String normVideo = p.normalize(p.absolute(videoPath));
-          final String parentDir = p.dirname(normVideo);
-          final String parentKey = keyOfNormalized(parentDir);
-          if (dirsWithNfo.contains(parentKey)) {
-            checkCandidate(p.setExtension(normVideo, '.nfo'));
-          }
-          if (seenDirs.add(parentKey)) {
-            for (final String anc in ancestorDirs(root, rootKey, parentDir)) {
-              if (!dirsWithNfo.contains(keyOfNormalized(anc))) continue;
-              checkCandidate(p.join(anc, 'tvshow.nfo'));
-              checkCandidate(p.join(anc, 'movie.nfo'));
-            }
-          }
-        }
-        newest[i] = maxMs;
-      }
-      return (
-        newestModifiedMs: newest,
-        existingNfoPaths: hitPaths.values.toList(growable: false),
-      );
-    }
-
-    // 独立调用（无扫描清单）：先按唯一父目录聚合要探测的目录集合（视频所在目录需检测
-    // 同名 `.nfo` / `tvshow.nfo` / `movie.nfo`，用一次 listSync；纯祖先目录只查
-    // `tvshow.nfo` / `movie.nfo`，直接两次 statSync）。若盘上完全不存在 `.nfo` 文件，
-    // 立即返回全 null，避免为成千上万条视频路径逐一拼装候选集。
-    final Map<String, String> normDirCache = <String, String>{};
+    final Map<String, String> parentDirCache = <String, String>{};
     String normalizedParentOf(String videoPath) {
       int sep = videoPath.lastIndexOf('/');
       if (isWindows) {
@@ -309,134 +235,71 @@ class VideoNfoReader {
       final String rawDir = (sep > 0 && (!isWindows || sep > 2))
           ? videoPath.substring(0, sep)
           : p.dirname(videoPath);
-      return normDirCache.putIfAbsent(
+      return parentDirCache.putIfAbsent(
         rawDir,
         () => p.normalize(p.absolute(rawDir)),
       );
     }
 
-    final Map<String, String> listDirs = <String, String>{};
-    final Map<String, String> statOnlyDirs = <String, String>{};
-    final List<Set<String>> workParentKeys = <Set<String>>[];
-    final List<String> workRoots = <String>[];
-    final List<String> workRootKeys = <String>[];
-    for (final ({String sourceRoot, List<String> videoPaths}) work in works) {
-      if (work.videoPaths.isEmpty) {
-        workParentKeys.add(const <String>{});
-        workRoots.add('');
-        workRootKeys.add('');
-        continue;
-      }
-      final String root = normalizedRoot(work.sourceRoot);
-      final String rootKey = keyOfNormalized(root);
-      workRoots.add(root);
-      workRootKeys.add(rootKey);
-      final Set<String> seenParents = <String>{};
-      for (final String videoPath in work.videoPaths) {
-        final String parentDir = normalizedParentOf(videoPath);
-        final String parentKey = keyOfNormalized(parentDir);
-        if (!seenParents.add(parentKey)) continue;
-        listDirs.putIfAbsent(parentKey, () => parentDir);
-        for (final String anc in ancestorDirs(root, rootKey, parentDir)) {
-          final String ancKey = keyOfNormalized(anc);
-          if (!listDirs.containsKey(ancKey)) {
-            statOnlyDirs.putIfAbsent(ancKey, () => anc);
-          }
-        }
-      }
-      workParentKeys.add(seenParents);
-    }
-
-    final Set<String> dirsWithNfo = <String>{};
-    for (final MapEntry<String, String> entry in listDirs.entries) {
-      final Directory dir = Directory(entry.value);
-      try {
-        if (!dir.existsSync()) continue;
-        for (final FileSystemEntity entity in dir.listSync(
-          followLinks: false,
-        )) {
-          final String entityPath = entity.path;
-          final int len = entityPath.length;
-          if (len < 4 ||
-              entityPath.substring(len - 4).toLowerCase() != '.nfo') {
-            continue;
-          }
-          if (entity is! File) continue;
-          final String norm = p.normalize(p.absolute(entityPath));
-          final FileStat stat = FileStat.statSync(norm);
-          if (stat.type != FileSystemEntityType.file) continue;
-          existingByKey[keyOfNormalized(norm)] = (
-            path: norm,
-            modifiedMs: stat.modified.millisecondsSinceEpoch,
-          );
-          dirsWithNfo.add(entry.key);
-        }
-      } on FileSystemException {
-        // 目录不可读或已删，视作无 NFO。
-      }
-    }
-    for (final MapEntry<String, String> entry in statOnlyDirs.entries) {
-      if (listDirs.containsKey(entry.key)) continue;
-      for (final String name in const <String>['tvshow.nfo', 'movie.nfo']) {
-        final String candidate = p.join(entry.value, name);
-        final FileStat stat = FileStat.statSync(candidate);
-        if (stat.type != FileSystemEntityType.file) continue;
-        existingByKey[keyOfNormalized(candidate)] = (
-          path: candidate,
-          modifiedMs: stat.modified.millisecondsSinceEpoch,
-        );
-        dirsWithNfo.add(entry.key);
-      }
-    }
-
-    if (existingByKey.isEmpty) {
-      return (
-        newestModifiedMs: List<int?>.filled(works.length, null),
-        existingNfoPaths: const <String>[],
-      );
-    }
-
-    final List<int?> newest = List<int?>.filled(works.length, null);
-    final Map<String, String> hitPaths = <String, String>{};
+    final Map<String, String> rootCache = <String, String>{};
+    final Map<(String, String), List<String>> ancestorCache =
+        <(String, String), List<String>>{};
     for (int i = 0; i < works.length; i++) {
       final ({String sourceRoot, List<String> videoPaths}) work = works[i];
-      if (work.videoPaths.isEmpty) continue;
-      final String root = workRoots[i];
-      final String rootKey = workRootKeys[i];
+      final String root = rootCache.putIfAbsent(
+        work.sourceRoot,
+        () => p.normalize(p.absolute(work.sourceRoot)),
+      );
       int? maxMs;
-      void checkCandidate(String candidate) {
-        final String key = keyOfNormalized(candidate);
-        final ({String path, int modifiedMs})? hit = existingByKey[key];
-        if (hit == null) return;
-        hitPaths.putIfAbsent(key, () => hit.path);
+      void check(String candidate) {
+        final int? modifiedMs = modifiedMsOf(candidate);
         final int? currentMax = maxMs;
-        if (currentMax == null || hit.modifiedMs > currentMax) {
-          maxMs = hit.modifiedMs;
+        if (modifiedMs != null &&
+            (currentMax == null || modifiedMs > currentMax)) {
+          maxMs = modifiedMs;
         }
       }
 
-      for (final String parentKey in workParentKeys[i]) {
-        final String parentDir = listDirs[parentKey]!;
-        for (final String anc in ancestorDirs(root, rootKey, parentDir)) {
-          if (!dirsWithNfo.contains(keyOfNormalized(anc))) continue;
-          checkCandidate(p.join(anc, 'tvshow.nfo'));
-          checkCandidate(p.join(anc, 'movie.nfo'));
+      final Set<String> seenParents = <String>{};
+      for (final String videoPath in work.videoPaths) {
+        final String parent = normalizedParentOf(videoPath);
+        if (mayHoldNfo(parent, holdsVideos: true)) {
+          check(p.setExtension(p.normalize(p.absolute(videoPath)), '.nfo'));
         }
-      }
-      if (workParentKeys[i].any(dirsWithNfo.contains)) {
-        for (final String videoPath in work.videoPaths) {
-          final String parentDir = normalizedParentOf(videoPath);
-          if (!dirsWithNfo.contains(keyOfNormalized(parentDir))) continue;
-          final String normVideo = p.normalize(p.absolute(videoPath));
-          checkCandidate(p.setExtension(normVideo, '.nfo'));
+        if (!seenParents.add(parent)) continue;
+        for (final String dir in ancestorCache.putIfAbsent((
+          root,
+          parent,
+        ), () => _dirsUpToRoot(root, parent))) {
+          if (!mayHoldNfo(dir, holdsVideos: false)) continue;
+          check(p.join(dir, 'tvshow.nfo'));
+          check(p.join(dir, 'movie.nfo'));
         }
       }
       newest[i] = maxMs;
     }
     return (
       newestModifiedMs: newest,
-      existingNfoPaths: hitPaths.values.toList(growable: false),
+      existingNfoPaths: <String>[
+        for (final MapEntry<String, int?> entry
+            in modifiedMsByCandidate.entries)
+          if (entry.value != null) entry.key,
+      ],
     );
+  }
+
+  /// [dir] 里有没有名字以 `.nfo` 结尾的条目（文件、符号链接都算）。目录在却列不出来时
+  /// 返回 true：列不出来证明不了没有，交给逐条 stat。
+  static bool _listsNfo(String dir) {
+    final Directory directory = Directory(dir);
+    if (!directory.existsSync()) return false;
+    try {
+      return directory
+          .listSync(followLinks: false)
+          .any((FileSystemEntity entity) => isNfoPath(entity.path));
+    } on FileSystemException {
+      return true;
+    }
   }
 
   /// 同步读取一部作品的外部 NFO（供后台 isolate 调用）。[generatedSha256ByKey] 为
@@ -603,16 +466,28 @@ class VideoNfoReader {
   /// `tvshow.nfo` / `movie.nfo`。
   static List<String> _workNfoCandidates(String root, String videoPath) {
     final List<String> candidates = <String>[p.setExtension(videoPath, '.nfo')];
-    String directory = p.dirname(p.normalize(p.absolute(videoPath)));
-    while (_inside(root, directory)) {
+    for (final String directory in _dirsUpToRoot(
+      root,
+      p.dirname(p.normalize(p.absolute(videoPath))),
+    )) {
       candidates.add(p.join(directory, 'tvshow.nfo'));
       candidates.add(p.join(directory, 'movie.nfo'));
-      if (p.equals(directory, root)) break;
-      final String parent = p.dirname(directory);
-      if (p.equals(parent, directory)) break;
-      directory = parent;
     }
     return candidates;
+  }
+
+  /// 自 [directory] 向上到 [root]（含两端）的各级目录；[directory] 不在 [root] 内为空。
+  static List<String> _dirsUpToRoot(String root, String directory) {
+    final List<String> dirs = <String>[];
+    String current = directory;
+    while (_inside(root, current)) {
+      dirs.add(current);
+      if (p.equals(current, root)) break;
+      final String parent = p.dirname(current);
+      if (p.equals(parent, current)) break;
+      current = parent;
+    }
+    return dirs;
   }
 
   Future<XmlDocument?> _readExternal(String path) async {

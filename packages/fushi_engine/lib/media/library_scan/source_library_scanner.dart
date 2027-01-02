@@ -112,6 +112,7 @@ import 'package:fushi_engine/media/video/metadata/video_scrape_operation_gate.da
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/media/collections/book_series_grouper.dart';
 import 'package:fushi_engine/media/video/video_folder_group_coordinator.dart';
+import 'package:fushi_engine/media/video/metadata/nfo_path.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_metadata_indexer.dart';
 import 'package:meta/meta.dart' show immutable, visibleForTesting;
 import 'package:fushi_engine/foundation/engine_log.dart';
@@ -3542,9 +3543,7 @@ class SourceLibraryScanner {
               !run.hasUnreadableDirectories
           ? <String>[
               for (final SourceFileEntry entry in run.entries)
-                if (!entry.isDirectory &&
-                    entry.path.toLowerCase().endsWith('.nfo'))
-                  entry.path,
+                if (!entry.isDirectory && isNfoPath(entry.path)) entry.path,
             ]
           : null;
       await VideoSourceMetadataIndexer(

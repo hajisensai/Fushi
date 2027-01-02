@@ -279,4 +279,52 @@ void main() {
       'Scanned NFO Title',
     );
   });
+
+  test('扫描清单列完之后才落盘的 NFO：首次建档照样读到，不被占位资料永久盖住', () async {
+    final Directory root = await Directory.systemTemp.createTemp(
+      'video_indexer_late_nfo_',
+    );
+    final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(() async {
+      await db.close();
+      if (root.existsSync()) await root.delete(recursive: true);
+    });
+    final ({int sourceId, List<int> collectionIds}) seeded =
+        await _seedVideoSource(db, root, shows: 3, episodesPerShow: 2);
+    final SourceLibraryRow source = (await db.getMediaSourceById(
+      seeded.sourceId,
+    ))!;
+    final VideoSourceMetadataIndexer indexer = VideoSourceMetadataIndexer(db);
+    Future<void> writeNfo(int show) => File(
+      p.join(root.path, 'Show 00$show', 'tvshow.nfo'),
+    ).writeAsString('<tvshow><title>NFO $show</title></tvshow>');
+    Future<String> title(int show) async =>
+        (await db.getVideoMetadataWorkByCollection(
+          seeded.collectionIds[show - 1],
+        ))!.title;
+
+    // 清单是空的，索引时盘上已经有了。
+    await writeNfo(1);
+    expect(
+      await indexer.index(source, scannedNfoPaths: const <String>[]),
+      isTrue,
+    );
+    expect(await title(1), 'NFO 1');
+    expect(await title(2), 'Show 002');
+
+    // 已建档与新作品混在一块、清单里只有别的作品的 NFO：新作品仍现探磁盘。
+    await (db.delete(
+      db.videoMetadataWorks,
+    )..where((t) => t.collectionId.equals(seeded.collectionIds[2]))).go();
+    await writeNfo(3);
+    expect(
+      await indexer.index(
+        source,
+        scannedNfoPaths: <String>[p.join(root.path, 'Show 001', 'tvshow.nfo')],
+      ),
+      isTrue,
+    );
+    expect(await title(3), 'NFO 3');
+    expect(await title(1), 'NFO 1');
+  });
 }

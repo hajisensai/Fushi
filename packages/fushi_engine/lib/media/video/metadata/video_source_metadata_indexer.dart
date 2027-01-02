@@ -142,6 +142,9 @@ Map<String, (int, int)?> _computeProvisionalEpisodeKeys(
   return result;
 }
 
+/// 一条本地特典该挂到哪部作品。只带键：标题、封面与「还在不在」写入时现读。
+typedef _LocalExtraBinding = ({String bookUid, int workId, String kind});
+
 typedef _SettledNfoCheck = ({
   String sourceRoot,
   List<String> videoPaths,
@@ -248,8 +251,13 @@ class VideoSourceMetadataIndexer {
   /// 加载资料。
   ///
   /// [scannedNfoPaths]：调用方（如刚完整递归列完本机目录树的 `SourceLibraryScanner`）
-  /// 已掌握来源根目录下的全部 `.nfo` 路径时传入；空列表表示盘上无任何 NFO，可完全跳过
-  /// NFO stat / 列目录。省略（null）时按目录探测磁盘 NFO。
+  /// 已掌握来源根目录下的全部 `.nfo` 路径时传入，已建档的作品据此免去列目录（空列表连
+  /// stat 都不做）。省略（null）时按目录探测磁盘 NFO。
+  ///
+  /// 这份清单是列目录那一刻的快照，到索引时中间隔着整个导入过程，期间落盘的 NFO 不在
+  /// 里面。已建档的作品漏看一轮没关系：那份 NFO 仍比作品行的 `updatedAt` 新，下一轮会
+  /// 读到。还没建档的作品漏看就是永久的——占位资料的 `updatedAt` 晚于它，以后都当成
+  /// 已经吃进去——所以那些作品建档前一律现探磁盘，不看清单。
   Future<bool> index(SourceLibraryRow source, {List<String>? scannedNfoPaths}) {
     if (source.mediaKind != SourceLibraryKind.video.dbValue ||
         source.transport != 'local' ||
@@ -303,6 +311,44 @@ class VideoSourceMetadataIndexer {
       );
     }
     return _probeWorksNfoState(input);
+  }
+
+  /// 一块作品的 NFO 状态，与 [targets] 同序。[scannedNfoPaths] 只对已建档
+  /// （[established]）的作品作数，其余现探磁盘（理由见 [index]）。
+  static Future<_NfoProbeOutput> _probeBlockNfoState(
+    List<_NfoProbeTarget> targets, {
+    required List<bool> established,
+    required int totalVideoPaths,
+    List<String>? scannedNfoPaths,
+  }) async {
+    if (scannedNfoPaths == null || !established.contains(false)) {
+      return _probeNfoState(
+        targets,
+        totalVideoPaths: totalVideoPaths,
+        scannedNfoPaths: scannedNfoPaths,
+      );
+    }
+    final List<int?> newest = List<int?>.filled(targets.length, null);
+    final Set<String> existing = <String>{};
+    for (final bool known in const <bool>[true, false]) {
+      final List<int> indices = <int>[
+        for (int i = 0; i < targets.length; i++)
+          if (established[i] == known) i,
+      ];
+      final _NfoProbeOutput part = await _probeNfoState(
+        <_NfoProbeTarget>[for (final int i in indices) targets[i]],
+        totalVideoPaths: totalVideoPaths,
+        scannedNfoPaths: known ? scannedNfoPaths : null,
+      );
+      for (int k = 0; k < indices.length; k++) {
+        newest[indices[k]] = part.newestModifiedMs[k];
+      }
+      existing.addAll(part.existingNfoPaths);
+    }
+    return (
+      newestModifiedMs: newest,
+      existingNfoPaths: existing.toList(growable: false),
+    );
   }
 
   Future<bool> _indexUnlocked(
@@ -448,8 +494,12 @@ class VideoSourceMetadataIndexer {
         totalBlockPaths += videoPaths.length;
       }
 
-      final _NfoProbeOutput probe = await _probeNfoState(
+      final _NfoProbeOutput probe = await _probeBlockNfoState(
         probeTargets,
+        established: <bool>[
+          for (final VideoSourceScrapeWork work in block)
+            known.of(work) != null,
+        ],
         totalVideoPaths: totalBlockPaths,
         scannedNfoPaths: scannedNfoPaths,
       );
@@ -597,7 +647,7 @@ class VideoSourceMetadataIndexer {
             )
           : _computeProvisionalEpisodeKeys(provisionalMembers);
 
-      final List<({int workId, bool written})> settledBlock =
+      final List<({int? workId, bool written})> settledBlock =
           await commitInBlocks(
             unsettled,
             commit: (List<_WorkToSettle> part) => database.transaction(
@@ -611,7 +661,8 @@ class VideoSourceMetadataIndexer {
             blockSize: _blockSize,
           );
       for (int i = 0; i < unsettled.length; i++) {
-        final (:int workId, :bool written) = settledBlock[i];
+        final (:int? workId, :bool written) = settledBlock[i];
+        if (workId == null) continue;
         if (written) changed = true;
         indexed[workId] = _indexedRoot(
           workId,
@@ -622,8 +673,7 @@ class VideoSourceMetadataIndexer {
     }
 
     final Set<String> discExtraUids = <String>{};
-    final List<({VideoBookRow book, _IndexedWorkRoot owner, String kind})>
-    bindings = <({VideoBookRow book, _IndexedWorkRoot owner, String kind})>[];
+    final List<_LocalExtraBinding> bindings = <_LocalExtraBinding>[];
     for (int i = 0; i < sourceBooks.length; i++) {
       final VideoBookRow book = sourceBooks[i];
       final String localPath = sourceBookPaths[i];
@@ -651,8 +701,8 @@ class VideoSourceMetadataIndexer {
       }
       if (owner == null) continue;
       bindings.add((
-        book: book,
-        owner: owner,
+        bookUid: book.bookUid,
+        workId: owner.workId,
         kind: _kindName(match?.kind ?? VideoMetadataExtraKind.extra),
       ));
     }
@@ -746,10 +796,62 @@ class VideoSourceMetadataIndexer {
     }
   }
 
-  /// 把 [works] 建档：已有作品行的保留，没有的写 NFO 资料或占位，返回同序的作品行 id。
+  /// 把 [works] 建档：已有作品行的保留，没有的写 NFO 资料或占位，返回同序的作品行 id；
+  /// 合集或全部成员在规划之后被删掉的作品不建，id 为 null。
   /// 调用方已开事务——「有没有作品行」在同一个事务里现读，别的写手在读 NFO 的那段时间里
   /// 刮好的作品不会被占位资料顶掉。
-  Future<List<({int workId, bool written})>> _settle(
+  Future<List<({int? workId, bool written})>> _settle(
+    List<_WorkToSettle> planned,
+    VideoMetadataDatabaseStore store, {
+    AssignedDirectorySeasons? snapshotDirectorySeasons,
+    Map<String, (int, int)?>? precomputedLocalKeys,
+  }) async {
+    final List<_WorkToSettle?> present = await _stillPresent(planned);
+    final List<_WorkToSettle> works = present.nonNulls.toList(growable: false);
+    final Iterator<({int workId, bool written})> settled =
+        (await _settlePresent(
+          works,
+          store,
+          snapshotDirectorySeasons: snapshotDirectorySeasons,
+          precomputedLocalKeys: precomputedLocalKeys,
+        )).iterator;
+    return <({int? workId, bool written})>[
+      for (final _WorkToSettle? w in present)
+        if (w != null && settled.moveNext())
+          settled.current
+        else
+          (workId: null, written: false),
+    ];
+  }
+
+  /// [planned] 去掉规划之后被删掉的成员；合集没了、或一个成员都不剩的为 null。
+  Future<List<_WorkToSettle?>> _stillPresent(
+    List<_WorkToSettle> planned,
+  ) async {
+    final Map<String, VideoBookRow> books = await database
+        .videoBooksByUids(<String>{
+          for (final _WorkToSettle w in planned)
+            for (final VideoBookRow member in w.work.members) member.bookUid,
+        });
+    final Map<int, MediaCollectionRow> collections = await database
+        .getMediaCollectionsByIds(<int>{
+          for (final _WorkToSettle w in planned) ?w.work.collection?.id,
+        });
+    return <_WorkToSettle?>[
+      for (final _WorkToSettle w in planned)
+        w.withMembers(
+          w.work.collection == null ||
+                  collections.containsKey(w.work.collection!.id)
+              ? <VideoBookRow>[
+                  for (final VideoBookRow member in w.work.members)
+                    if (books.containsKey(member.bookUid)) member,
+                ]
+              : const <VideoBookRow>[],
+        ),
+    ];
+  }
+
+  Future<List<({int workId, bool written})>> _settlePresent(
     List<_WorkToSettle> works,
     VideoMetadataDatabaseStore store, {
     AssignedDirectorySeasons? snapshotDirectorySeasons,
@@ -849,50 +951,67 @@ class VideoSourceMetadataIndexer {
 
   /// 把本地特典绑到各自的作品，返回有没有写库。绑定没变的不写，免得每次启动都刷新
   /// updatedAt、触发展示层整页重载。
-  Future<bool> _bindLocalExtras(
-    List<({VideoBookRow book, _IndexedWorkRoot owner, String kind})> bindings,
-  ) async {
+  ///
+  /// [bindings] 是按索引开头的快照配出来的，规划、探测、建档期间视频和作品都可能被删。
+  /// 视频行与作品行因此在写入的事务里现读，少了任何一头的不绑；标题、封面也取现读的。
+  Future<bool> _bindLocalExtras(List<_LocalExtraBinding> bindings) async {
     if (bindings.isEmpty) return false;
-    final List<String> uids = <String>[
-      for (final b in bindings) b.book.bookUid,
-    ];
-    final Map<String, VideoMetadataExtraRow> current = await database
-        .getVideoMetadataExtrasByBooks(uids);
-    final bool ownsWorks = (await database.getVideoMetadataWorksFor(
-      collectionIds: const <int>[],
-      bookUids: uids,
-    )).isNotEmpty;
-    final int now = DateTime.now().millisecondsSinceEpoch;
-    final List<VideoMetadataExtrasCompanion> rows =
-        <VideoMetadataExtrasCompanion>[
-          for (final (:VideoBookRow book, :_IndexedWorkRoot owner, :String kind)
-              in bindings)
-            if (current[book.bookUid] case final VideoMetadataExtraRow row
-                when row.extraKey == 'local:${book.bookUid}' &&
-                    row.workId == owner.workId &&
-                    row.kind == kind &&
-                    row.sourceKind == 'local' &&
-                    row.title == book.title &&
-                    row.thumbnailPath == book.coverPath &&
-                    row.sortOrder == 0)
-              ...const <VideoMetadataExtrasCompanion>[]
-            else
-              VideoMetadataExtrasCompanion.insert(
-                extraKey: 'local:${book.bookUid}',
-                workId: owner.workId,
-                bookUid: Value<String?>(book.bookUid),
-                kind: kind,
-                sourceKind: 'local',
-                title: book.title,
-                thumbnailPath: Value<StoredPath?>(book.coverPath),
-                sortOrder: const Value<int>(0),
-                updatedAt: now,
-              ),
-        ];
-    if (!ownsWorks && rows.isEmpty) return false;
     return database.transaction(() async {
+      final Map<String, VideoBookRow> books = await database.videoBooksByUids(
+        <String>{for (final _LocalExtraBinding b in bindings) b.bookUid},
+      );
+      final Set<int> workIds = <int>{
+        for (final VideoMetadataWorkRow row in await database.videoWorksByIds(
+          <int>{for (final _LocalExtraBinding b in bindings) b.workId},
+        ))
+          row.id,
+      };
+      final List<({VideoBookRow book, int workId, String kind})> live =
+          <({VideoBookRow book, int workId, String kind})>[
+            for (final (:String bookUid, :int workId, :String kind) in bindings)
+              if (books[bookUid] case final VideoBookRow book
+                  when workIds.contains(workId))
+                (book: book, workId: workId, kind: kind),
+          ];
+      if (live.isEmpty) return false;
+      final List<String> uids = <String>[
+        for (final (:VideoBookRow book, workId: _, kind: _) in live)
+          book.bookUid,
+      ];
+      final Map<String, VideoMetadataExtraRow> current = await database
+          .getVideoMetadataExtrasByBooks(uids);
+      final int now = DateTime.now().millisecondsSinceEpoch;
+      final List<VideoMetadataExtrasCompanion> rows =
+          <VideoMetadataExtrasCompanion>[
+            for (final (:VideoBookRow book, :int workId, :String kind) in live)
+              if (current[book.bookUid] case final VideoMetadataExtraRow row
+                  when row.extraKey == 'local:${book.bookUid}' &&
+                      row.workId == workId &&
+                      row.kind == kind &&
+                      row.sourceKind == 'local' &&
+                      row.title == book.title &&
+                      row.thumbnailPath == book.coverPath &&
+                      row.sortOrder == 0)
+                ...const <VideoMetadataExtrasCompanion>[]
+              else
+                VideoMetadataExtrasCompanion.insert(
+                  extraKey: 'local:${book.bookUid}',
+                  workId: workId,
+                  bookUid: Value<String?>(book.bookUid),
+                  kind: kind,
+                  sourceKind: 'local',
+                  title: book.title,
+                  thumbnailPath: Value<StoredPath?>(book.coverPath),
+                  sortOrder: const Value<int>(0),
+                  updatedAt: now,
+                ),
+          ];
       // 旧版本把 NCOP/NCED 当独立电影建立过 book-owned work。现在已能唯一绑定
       // 父作品时原地清掉这份错误规范实体；VideoBook 本身不删，仍留在“全部视频”。
+      final bool ownsWorks = (await database.getVideoMetadataWorksFor(
+        collectionIds: const <int>[],
+        bookUids: uids,
+      )).isNotEmpty;
       final int removed = ownsWorks
           ? await database.deleteVideoMetadataWorksOfBooks(uids)
           : 0;
@@ -1205,6 +1324,23 @@ class _WorkToSettle {
   /// 已建档作品的 NFO 最新修改时刻；预取时没有作品行为 null。
   final DateTime? nfoModifiedAt;
   final VideoMetadataWork? nfoMetadata;
+
+  /// 成员换成 [members]；一个都没有为 null。
+  _WorkToSettle? withMembers(List<VideoBookRow> members) {
+    if (members.isEmpty) return null;
+    if (members.length == work.members.length) return this;
+    return _WorkToSettle(
+      work: VideoSourceScrapeWork(
+        source: work.source,
+        collection: work.collection,
+        title: work.title,
+        members: members,
+      ),
+      scopeRoot: scopeRoot,
+      nfoModifiedAt: nfoModifiedAt,
+      nfoMetadata: nfoMetadata,
+    );
+  }
 }
 
 /// 发布文件名拆成归一化的词，用来比较两个文件是不是同一部作品的。
