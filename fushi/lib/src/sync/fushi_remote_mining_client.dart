@@ -451,15 +451,7 @@ class FushiRemoteMiningClient
   final Duration _mediaDedupTimeout;
 
   /// 是否已配置可达的已配对主机（enabled 候选 + token）。用于设置页/开关判断能否远端制卡。
-  Future<bool> hasTarget() async {
-    final List<FushiClientUrl> candidates = (await _repo.getFushiClientUrls())
-        .where((FushiClientUrl u) => u.enabled)
-        .toList(growable: false);
-    // BUG-1550：凭据落在地址行上（per-peer token）；任一候选拿得出凭据就算有目标。
-    return candidates.any(
-      (FushiClientUrl u) => interconnectTokenFor(u) != null,
-    );
-  }
+  Future<bool> hasTarget() => _repo.hasPairedInterconnectCredentials();
 
   /// 转发一次制卡到已配对主机。返回服务端 `{result, message?, detail?}`；
   /// 无可达候选/全部失败返回 null；token 被拒抛 [SyncAuthError]。

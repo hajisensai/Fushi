@@ -131,10 +131,8 @@ class LeaderboardPairedLogin {
         return null;
       }
       if (!await _service.canFollowPairedLogin()) return null;
-      // 没有已启用的配对对端：不算失败，也不退避（只读了本地配置）。
-      if (!(await _repo.getFushiClientUrls()).any(
-        (FushiClientUrl u) => u.enabled,
-      )) {
+      // 没有已启用的配对对端（含只填了地址、尚未完成配对）：不算失败，也不退避（只读了本地配置）。
+      if (!await _repo.hasPairedInterconnectCredentials()) {
         return null;
       }
       return await _attempt();

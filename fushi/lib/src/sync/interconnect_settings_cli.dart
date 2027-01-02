@@ -200,6 +200,9 @@ Future<Map<String, Object?>> interconnectHostUpdateForCli(
   required bool update,
 }) async {
   try {
+    if (!await remote.isPaired()) {
+      throw StateError(t.sync_err_not_paired);
+    }
     final HostUpdateAnswer answer = await remote.status(refresh: !update);
     final HostUpdateStatus? status = answer.status;
     final Map<String, Object?> base = <String, Object?>{'host': answer.host};
