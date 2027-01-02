@@ -51,6 +51,7 @@ class FushiFocusTargetEntry {
     required this.enabled,
     required this.owner,
     this.autoHome = true,
+    this.focusShape,
   });
 
   final FushiFocusId id;
@@ -58,6 +59,12 @@ class FushiFocusTargetEntry {
   final BuildContext context;
   final bool enabled;
   final Object owner;
+
+  /// Optional explicit visual outline shape for [FushiFocusRing]. Used when
+  /// the control's highlight is absent while unselected, lives in a sibling or
+  /// ancestor layer, or uses a border type that cannot be inferred from the
+  /// target subtree alone (for example [MaterialShapeBorder]).
+  final OutlinedBorder? focusShape;
 
   /// Whether PASSIVE focus auto-home (page entry / async reflow re-home) may
   /// land the cursor on this target. Interactive chrome that sits above the
@@ -168,6 +175,16 @@ class FushiFocusController extends ChangeNotifier {
     // 在这里再查一遍是空转：两个调用点都写着 `?? primaryFocus?.context`，
     // 返回 null 会被 `??` 把同一个 unmounted context 立刻递回去。
     return focusNode.context;
+  }
+
+  /// The declared visual outline shape for [focusNode], if any.
+  OutlinedBorder? focusShapeFor(FocusNode? focusNode) {
+    if (focusNode == null) return null;
+    for (final FushiFocusTargetEntry entry in _entries.values) {
+      if (!identical(entry.focusNode, focusNode)) continue;
+      return _isCurrentRoute(entry.context) ? entry.focusShape : null;
+    }
+    return null;
   }
 
   FushiFocusId? get activeId => _activeId;
