@@ -292,49 +292,78 @@ void main() {
     });
   });
 
-  group('mixin 接线（源码守卫）', () {
-    final String src = maskComments(
+  group('共享占位卡与多宿主接线（源码守卫）', () {
+    final String mixinSrc = maskComments(
       File(
         'lib/src/pages/implementations/dictionary_page_mixin.dart',
+      ).readAsStringSync(),
+    );
+    final String baseSrc = maskComments(
+      File('lib/src/pages/base_source_page.dart').readAsStringSync(),
+    );
+    final String layerSrc = maskComments(
+      File(
+        'lib/src/pages/implementations/dictionary_popup_layer.dart',
+      ).readAsStringSync(),
+    );
+    final String popupPageSrc = maskComments(
+      File(
+        'lib/src/pages/implementations/popup_dictionary_page.dart',
       ).readAsStringSync(),
     );
 
     test('buildNestedPopupLayer 把溢出高度交给 DictionaryPopupLayer', () {
       expect(
-        src.contains('webViewOverflowHeight: webViewOverflowHeight'),
+        mixinSrc.contains('webViewOverflowHeight: webViewOverflowHeight'),
         isTrue,
       );
     });
 
-    test('接替占位卡的淡入进度来自 entry.searchPlaceholderShownFor', () {
+    test('mixin / base_source / popup_dictionary 三宿主均接续占位卡淡入进度', () {
       expect(
         RegExp(
           r'entranceStartProgress:\s*popupEntranceProgressAfter\(\s*'
           r'entry\.searchPlaceholderShownFor\s*,?\s*\)',
-        ).hasMatch(src),
+        ).hasMatch(mixinSrc),
+        isTrue,
+      );
+      expect(
+        RegExp(
+          r'entranceStartProgress:\s*popupEntranceProgressAfter\(\s*'
+          r'item\.searchPlaceholderShownFor\s*,?\s*\)',
+        ).hasMatch(baseSrc),
+        isTrue,
+      );
+      expect(
+        RegExp(
+          r'entranceStartProgress:\s*popupEntranceProgressAfter\(\s*'
+          r'entry\.searchPlaceholderShownFor\s*,?\s*\)',
+        ).hasMatch(popupPageSrc),
         isTrue,
       );
     });
 
     test('自适应高度以 WebView 实际布局高度对应的外壳（fullPopupHeight）为基准', () {
       expect(
-        RegExp(r'currentPopupHeight:\s*fullPopupHeight').hasMatch(src),
+        RegExp(r'currentPopupHeight:\s*fullPopupHeight').hasMatch(mixinSrc),
         isTrue,
         reason: 'JS 上报的视口是 WebView 布局高度，拿裁剪后的 pos.height 作差会收错',
       );
       expect(
-        RegExp(r'currentPopupHeight:\s*pos\.height').hasMatch(src),
+        RegExp(r'currentPopupHeight:\s*pos\.height').hasMatch(mixinSrc),
         isFalse,
       );
     });
 
-    test('搜索占位卡走入场淡入', () {
+    test('共享 buildLookupSearchPlaceholder 走入场淡入且两车道共用', () {
       expect(
         RegExp(
-          r'popupEntranceFade\(\s*child:\s*FushiPopupSurface\(',
-        ).hasMatch(src),
+          r'popupEntranceFade\([\s\S]*?child:\s*FushiPopupSurface\(',
+        ).hasMatch(layerSrc),
         isTrue,
       );
+      expect(mixinSrc, contains('buildLookupSearchPlaceholder('));
+      expect(baseSrc, contains('buildLookupSearchPlaceholder('));
     });
   });
 }

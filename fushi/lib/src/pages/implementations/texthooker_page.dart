@@ -3457,7 +3457,11 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
         ),
       // 搜索期加载占位卡（搜索→就绪才显示，与首页查词同观感）。
       if (_popup.isSearchingUi && _popup.pendingRect != null)
-        buildPopupLoadingPlaceholder(rect: _popup.pendingRect!, screen: screen),
+        buildPopupLoadingPlaceholder(
+          rect: _popup.pendingRect!,
+          screen: screen,
+          controller: _popup,
+        ),
       for (int i = 0; i < _popup.entries.length; i++)
         buildNestedPopupLayer(
           index: i,
