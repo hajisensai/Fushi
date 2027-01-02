@@ -352,6 +352,34 @@ class CustomPlatformViewController
   }
 }
 
+/// 允许祖先（如查词弹窗层）在 Linux WPE [CustomPlatformView] 把 [PointerScrollEvent]
+/// 转发给 WPE 之前先拦截滚轮快捷键，并与 `pointerSignalResolver` 协同避免与外层
+/// 兜底监听双触发。
+///
+/// 纯布局 / 输入拦截原语，与设计系统无关。
+class LinuxWebViewPointerScrollInterceptor extends InheritedWidget {
+  const LinuxWebViewPointerScrollInterceptor({
+    super.key,
+    required this.onPointerScroll,
+    required super.child,
+  });
+
+  /// 返回 `true` 表示本次滚轮已被宿主消费，[CustomPlatformView] 不再向 WPE 转发。
+  final bool Function(PointerScrollEvent event) onPointerScroll;
+
+  /// 若祖先挂载了拦截器且认领本次滚轮，返回 `true`。用
+  /// `getInheritedWidgetOfExactType` 读取，不建立 build 依赖。
+  static bool maybeConsume(BuildContext context, PointerScrollEvent event) {
+    final LinuxWebViewPointerScrollInterceptor? scope = context
+        .getInheritedWidgetOfExactType<LinuxWebViewPointerScrollInterceptor>();
+    return scope?.onPointerScroll(event) ?? false;
+  }
+
+  @override
+  bool updateShouldNotify(LinuxWebViewPointerScrollInterceptor oldWidget) =>
+      oldWidget.onPointerScroll != onPointerScroll;
+}
+
 class CustomPlatformView extends StatefulWidget {
   /// An optional scale factor. Defaults to [FlutterView.devicePixelRatio] for
   /// rendering in native resolution.
@@ -646,10 +674,25 @@ class _CustomPlatformViewState extends State<CustomPlatformView> {
                 },
                 onPointerSignal: (signal) {
                   if (signal is PointerScrollEvent) {
-                    _controller._setScrollDelta(
-                      -signal.scrollDelta.dx,
-                      -signal.scrollDelta.dy,
-                      _currentWpeKeyboardModifiers(),
+                    if (LinuxWebViewPointerScrollInterceptor.maybeConsume(
+                      context,
+                      signal,
+                    )) {
+                      return;
+                    }
+                    final int modifiers = _currentWpeKeyboardModifiers();
+                    GestureBinding.instance.pointerSignalResolver.register(
+                      signal,
+                      (PointerSignalEvent resolved) {
+                        if (!mounted) return;
+                        final PointerScrollEvent scroll =
+                            resolved as PointerScrollEvent;
+                        _controller._setScrollDelta(
+                          -scroll.scrollDelta.dx,
+                          -scroll.scrollDelta.dy,
+                          modifiers,
+                        );
+                      },
                     );
                   }
                 },

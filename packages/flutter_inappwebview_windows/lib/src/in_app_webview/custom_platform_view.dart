@@ -567,6 +567,34 @@ class CustomPlatformViewController
   }
 }
 
+/// Fushi（Issue #6277）：允许祖先在 Windows WebView2 转发滚轮信号之前按绑定拦截
+/// [PointerScrollEvent]。
+///
+/// WebView2 合成模式的 `SendMouseInput`（`COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS`）
+/// 协议位不含 Alt，指针停在查词弹窗内时 `Alt+滚轮` 到达 DOM 时 `e.altKey` 恒为 false。
+/// 返回 `true` 表示本次滚轮已由宿主消费，WebView2 不再发送 `setScrollDelta`。
+///
+/// 纯输入路由包装，与设计系统无关。
+class WebViewPointerScrollInterceptor extends InheritedWidget {
+  const WebViewPointerScrollInterceptor({
+    super.key,
+    required this.onPointerScroll,
+    required super.child,
+  });
+
+  final bool Function(PointerScrollEvent event) onPointerScroll;
+
+  static bool maybeConsume(BuildContext context, PointerScrollEvent event) {
+    final WebViewPointerScrollInterceptor? scope =
+        context.getInheritedWidgetOfExactType<WebViewPointerScrollInterceptor>();
+    return scope != null && scope.onPointerScroll(event);
+  }
+
+  @override
+  bool updateShouldNotify(WebViewPointerScrollInterceptor oldWidget) =>
+      oldWidget.onPointerScroll != onPointerScroll;
+}
+
 class CustomPlatformView extends StatefulWidget {
   /// An optional scale factor. Defaults to [FlutterView.devicePixelRatio] for
   /// rendering in native resolution.
@@ -844,8 +872,24 @@ class _CustomPlatformViewState extends State<CustomPlatformView>
                         _stopTrackpadFling();
                       } else if (signal is PointerScrollEvent) {
                         _stopTrackpadFling();
-                        _controller._setScrollDelta(
-                            -signal.scrollDelta.dx, -signal.scrollDelta.dy);
+                        if (WebViewPointerScrollInterceptor.maybeConsume(
+                          context,
+                          signal,
+                        )) {
+                          return;
+                        }
+                        GestureBinding.instance.pointerSignalResolver.register(
+                          signal,
+                          (PointerSignalEvent resolved) {
+                            if (!mounted) return;
+                            final PointerScrollEvent scroll =
+                                resolved as PointerScrollEvent;
+                            _controller._setScrollDelta(
+                              -scroll.scrollDelta.dx,
+                              -scroll.scrollDelta.dy,
+                            );
+                          },
+                        );
                       }
                     },
                     onPointerPanZoomStart: (ev) {

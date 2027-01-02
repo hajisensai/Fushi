@@ -13,6 +13,9 @@ import 'package:fushi/src/lookup/popup_jump/popup_jump_state.dart';
 import 'package:fushi/src/lookup/popup_nav_options.dart';
 import 'package:fushi/src/media/video/underlay_composition.dart'
     show UnderlayInputRegion, kUnderlayRegionEdgeInset;
+import 'package:fushi/src/shortcuts/popup_wheel_dispatch.dart'
+    show tryDispatchDictionaryPopupWheelSignal;
+import 'package:fushi/src/shortcuts/shortcut_surface.dart' show ShortcutSurface;
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart'
     show FushiM3eShape;
@@ -115,6 +118,7 @@ class PopupJumpBar extends StatefulWidget {
     this.onDragStart,
     this.onDragUpdate,
     this.onDragEnd,
+    this.shortcutSurface,
     super.key,
   });
 
@@ -136,6 +140,9 @@ class PopupJumpBar extends StatefulWidget {
   final VoidCallback? onDragStart;
   final ValueChanged<double>? onDragUpdate;
   final VoidCallback? onDragEnd;
+
+  /// 宿主界面的快捷键分派平面，供跳转条响应弹窗滚轮快捷键（如 `Alt+滚轮`）。
+  final ShortcutSurface? shortcutSurface;
 
   @override
   State<PopupJumpBar> createState() => _PopupJumpBarState();
@@ -429,6 +436,13 @@ class _PopupJumpBarState extends State<PopupJumpBar> {
       child: Listener(
         onPointerSignal: (PointerSignalEvent event) {
           if (event is! PointerScrollEvent) return;
+          if (tryDispatchDictionaryPopupWheelSignal(
+            context,
+            event,
+            hostSurface: widget.shortcutSurface,
+          )) {
+            return;
+          }
           GestureBinding.instance.pointerSignalResolver.register(
             event,
             (PointerSignalEvent event) =>
@@ -578,6 +592,7 @@ class _PopupJumpBarState extends State<PopupJumpBar> {
                 state: widget.state,
                 metrics: m,
                 side: widget.side,
+                shortcutSurface: widget.shortcutSurface,
                 onDictionary: widget.onDictionary,
               ),
             ),
@@ -747,12 +762,22 @@ class _PopupJumpBarState extends State<PopupJumpBar> {
             ? (DragEndDetails _) => widget.onDragEnd?.call()
             : null,
         onVerticalDragCancel: draggable ? widget.onDragEnd : null,
-        // 滚轮落在条上不往下漏；词典计数和书签列自己的先登记，优先。
+        // 滚轮落在条上不往下漏；命中的弹窗滚轮快捷键优先派发，其余由词典计数和书签列消费。
         child: Listener(
-          onPointerSignal: (PointerSignalEvent event) => GestureBinding
-              .instance
-              .pointerSignalResolver
-              .register(event, (_) {}),
+          onPointerSignal: (PointerSignalEvent event) {
+            if (event is PointerScrollEvent &&
+                tryDispatchDictionaryPopupWheelSignal(
+                  context,
+                  event,
+                  hostSurface: widget.shortcutSurface,
+                )) {
+              return;
+            }
+            GestureBinding.instance.pointerSignalResolver.register(
+              event,
+              (_) {},
+            );
+          },
           child: Stack(
             clipBehavior: Clip.none,
             children: <Widget>[
@@ -773,12 +798,14 @@ class _DictionaryTabs extends StatefulWidget {
     required this.state,
     required this.metrics,
     required this.side,
+    required this.shortcutSurface,
     required this.onDictionary,
   });
 
   final PopupJumpState state;
   final PopupJumpMetrics metrics;
   final PopupJumpSide side;
+  final ShortcutSurface? shortcutSurface;
   final ValueChanged<int> onDictionary;
 
   @override
@@ -904,26 +931,37 @@ class _DictionaryTabsState extends State<_DictionaryTabs>
                 .copyWith(height: 1.2, color: ink),
       ),
     );
-    return _JumpButton(
-      key: ValueKey<String>('popup-jump-tab-$index'),
-      label: dictionary.name,
-      enabled: true,
-      selected: current,
-      vertical: vertical,
-      repeats: false,
-      onFire: () => widget.onDictionary(index),
-      child: Align(
-        // 书签从卡片那一侧伸出来。
-        alignment: switch (widget.side) {
-          PopupJumpSide.right => Alignment.centerLeft,
-          PopupJumpSide.left => Alignment.centerRight,
-          PopupJumpSide.above || PopupJumpSide.below => Alignment.center,
-        },
-        child: Padding(
-          padding: EdgeInsets.symmetric(
-            horizontal: vertical ? 3 * m.scale : 2 * m.scale,
+    return Listener(
+      onPointerSignal: (PointerSignalEvent event) {
+        if (event is PointerScrollEvent) {
+          tryDispatchDictionaryPopupWheelSignal(
+            context,
+            event,
+            hostSurface: widget.shortcutSurface,
+          );
+        }
+      },
+      child: _JumpButton(
+        key: ValueKey<String>('popup-jump-tab-$index'),
+        label: dictionary.name,
+        enabled: true,
+        selected: current,
+        vertical: vertical,
+        repeats: false,
+        onFire: () => widget.onDictionary(index),
+        child: Align(
+          // 书签从卡片那一侧伸出来。
+          alignment: switch (widget.side) {
+            PopupJumpSide.right => Alignment.centerLeft,
+            PopupJumpSide.left => Alignment.centerRight,
+            PopupJumpSide.above || PopupJumpSide.below => Alignment.center,
+          },
+          child: Padding(
+            padding: EdgeInsets.symmetric(
+              horizontal: vertical ? 3 * m.scale : 2 * m.scale,
+            ),
+            child: pill,
           ),
-          child: pill,
         ),
       ),
     );
