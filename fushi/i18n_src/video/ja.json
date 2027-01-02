@@ -1814,8 +1814,11 @@
   "video_youtube_invalid_subscription": "YouTube のチャンネルまたは再生リストのリンクを入力してください。",
   "video_youtube_no_updates": "このフィードにはまだ動画がありません。",
   "video_youtube_reset": "保存した購読と視聴済みマークを消去しますか？",
+  "video_youtube_service_unavailable": "YouTube subscription service is temporarily unavailable (HTTP $code). Try again later.",
   "video_youtube_subscribe": "YouTube の購読を追加",
   "video_youtube_subscribe_hint": "YouTube のチャンネルまたは再生リストのリンクを貼り付けると、最新 15 本の動画をここで見られます。サインインは不要です。",
+  "video_youtube_subscription_not_found": "Could not find that YouTube channel or playlist. Check the link and try again.",
   "video_youtube_subscriptions": "購読",
+  "video_youtube_timeout": "Timed out connecting to YouTube. Check your connection and try again.",
   "video_youtube_unsubscribe": "購読を解除"
 }
