@@ -160,24 +160,30 @@ void main() {
     );
     expect(gitQuoteAlternateObjectDir('a\tb\nc\rd\x01e'), r'"a\tb\nc\rd\001e"');
 
-    final String altName = Platform.isWindows ? 'alt ;中文' : 'alt :;\\"中文';
-    final String altRepo = repo(altName, bare: true);
+    // 哪个平台都跑这条：不按平台二选一（那会把整份文件钉在 Windows 上，
+    // macOS 上的红就没人看见），Windows 存不了的名字在别处多跑一遍。
+    final List<String> altNames = <String>['alt ;中文'];
+    if (!Platform.isWindows) altNames.add('alt :;\\"中文');
     final String emptyBare = repo('empty-bare', bare: true);
     final File sample = File('${tmp.path}/sample.txt')..writeAsStringSync('一');
-    final String blob = gitAt(altRepo, <String>[
-      'hash-object',
-      '-w',
-      sample.path,
-    ]);
-    final String altObjects = '${Directory(altRepo).absolute.path}/objects';
-    expect(
-      gitAt(emptyBare, <String>[
-        'cat-file',
-        '-p',
-        blob,
-      ], env: gitAlternateObjectsEnvironment(altObjects)),
-      '一',
-    );
+    for (final String altName in altNames) {
+      final String altRepo = repo(altName, bare: true);
+      final String blob = gitAt(altRepo, <String>[
+        'hash-object',
+        '-w',
+        sample.path,
+      ]);
+      final String altObjects = '${Directory(altRepo).absolute.path}/objects';
+      expect(
+        gitAt(emptyBare, <String>[
+          'cat-file',
+          '-p',
+          blob,
+        ], env: gitAlternateObjectsEnvironment(altObjects)),
+        '一',
+        reason: altName,
+      );
+    }
   });
 
   test('commitsHere：缺的提交直接说没有，不问 promisor；worktree、alternates 都算', () {
@@ -464,9 +470,9 @@ void main() {
     test('基底仓路径带本平台分隔符与中文：GIT_ALTERNATE_OBJECT_DIRECTORIES 仍接得上基底', () async {
       final clone = partial();
       await elsewhere(1);
-      final Directory sepDir = Directory(
-        '${tmp.path}/${Platform.isWindows ? 'alt ;中文' : 'alt :;中文'}',
-      )..createSync();
+      final String separator = Platform.isWindows ? ';' : ':';
+      final Directory sepDir = Directory('${tmp.path}/alt $separator中文')
+        ..createSync();
       final CloudBox sepBox = CloudBox(
         repo: '${sepDir.path}/box.git',
         remote: mailbox,
