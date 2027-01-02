@@ -1,6 +1,6 @@
 {
   "kavita_api_key_hint": "Kavita: Cài đặt người dùng > Tài khoản > API key",
-  "kavita_api_key_label": "API key",
+  "kavita_api_key_label": "Khóa API",
   "kavita_book_cache_clear": "Xóa sách đã lưu đệm",
   "kavita_book_cache_cleared": "Đã xóa ${count} sách lưu đệm",
   "kavita_book_cache_hint": "Sách mở bằng Đọc sẽ được lưu đệm (tối đa ${limit}; sách lâu chưa đọc nhất bị xóa trước). Sách đã tải xuống được giữ cho đến khi bạn xóa bản tải.",

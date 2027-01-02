@@ -13,7 +13,7 @@
   "status_monitor_frames_hint": "I frame vengono disegnati solo quando qualcosa cambia, quindi un valore basso a riposo è normale",
   "status_monitor_image_cache": "Cache immagini",
   "status_monitor_image_cache_value": "$mb MB · $live in uso",
-  "status_monitor_mark_jank_hint": "Tap to mark the last stutter",
+  "status_monitor_mark_jank_hint": "Tocca per segnare l'ultimo scatto",
   "status_monitor_memory": "Memoria",
   "status_monitor_memory_notes": "Letture dei sottosistemi",
   "status_monitor_native_heap": "Heap nativo (malloc)",

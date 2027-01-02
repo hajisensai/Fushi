@@ -13,7 +13,7 @@
   "status_monitor_frames_hint": "프레임은 변화가 있을 때만 그려지므로 유휴 상태에서 수치가 낮은 것은 정상입니다",
   "status_monitor_image_cache": "이미지 캐시",
   "status_monitor_image_cache_value": "$mb MB · 사용 중 $live",
-  "status_monitor_mark_jank_hint": "Tap to mark the last stutter",
+  "status_monitor_mark_jank_hint": "탭하여 마지막 끊김 표시",
   "status_monitor_memory": "메모리",
   "status_monitor_memory_notes": "하위 시스템 측정값",
   "status_monitor_native_heap": "네이티브 힙 (malloc)",

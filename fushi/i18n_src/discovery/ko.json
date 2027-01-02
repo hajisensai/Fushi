@@ -62,7 +62,7 @@
   "discovery_column_seeders": "시드",
   "discovery_column_size": "크기",
   "discovery_content_hint_manga": "만화로 의심됨",
-  "discovery_download_as_book": "Import as a book instead",
+  "discovery_download_as_book": "대신 책으로 가져오기",
   "discovery_download_challenge_hint": "사이트 인증을 진행하는 중입니다. 통과하면 다운로드가 자동으로 시작됩니다.",
   "discovery_download_challenge_open_browser": "브라우저에서 열기",
   "discovery_download_challenge_required": "사이트에서 사람 인증을 요구합니다",

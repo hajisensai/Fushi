@@ -13,7 +13,7 @@
   "status_monitor_frames_hint": "Khung hình chỉ được vẽ khi có gì đó thay đổi, nên số thấp khi rảnh là bình thường",
   "status_monitor_image_cache": "Bộ nhớ đệm ảnh",
   "status_monitor_image_cache_value": "$mb MB · $live đang dùng",
-  "status_monitor_mark_jank_hint": "Tap to mark the last stutter",
+  "status_monitor_mark_jank_hint": "Nhấn để đánh dấu lần giật lag vừa rồi",
   "status_monitor_memory": "Bộ nhớ",
   "status_monitor_memory_notes": "Số liệu của các hệ thống con",
   "status_monitor_native_heap": "Heap gốc (malloc)",

@@ -62,7 +62,7 @@
   "discovery_column_seeders": "Seeder",
   "discovery_column_size": "Größe",
   "discovery_content_hint_manga": "Mutmaßlicher Manga",
-  "discovery_download_as_book": "Import as a book instead",
+  "discovery_download_as_book": "Stattdessen als Buch importieren",
   "discovery_download_challenge_hint": "Die Verifizierung der Seite wird abgeschlossen. Der Download startet automatisch, sobald sie bestanden ist.",
   "discovery_download_challenge_open_browser": "Im Browser öffnen",
   "discovery_download_challenge_required": "Die Seite verlangt eine Verifizierung durch einen Menschen",

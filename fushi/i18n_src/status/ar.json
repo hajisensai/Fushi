@@ -13,7 +13,7 @@
   "status_monitor_frames_hint": "لا تُرسم الإطارات إلا عند تغيّر شيء ما، لذا فإن العدد المنخفض أثناء الخمول أمر طبيعي",
   "status_monitor_image_cache": "ذاكرة الصور المؤقتة",
   "status_monitor_image_cache_value": "$mb MB · $live قيد الاستخدام",
-  "status_monitor_mark_jank_hint": "Tap to mark the last stutter",
+  "status_monitor_mark_jank_hint": "انقر لوضع علامة على آخر تقطع",
   "status_monitor_memory": "الذاكرة",
   "status_monitor_memory_notes": "قراءات الأنظمة الفرعية",
   "status_monitor_native_heap": "الكومة الأصلية (malloc)",

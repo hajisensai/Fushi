@@ -1,9 +1,9 @@
 {
   "jellyfin_auto_list_hint": "Kapalı: video sayfasına girmek medya sunucusuna hiçbir istek göndermez; öğeleri elle listelemek için video kitaplığında çekerek yenileyin. Otomatik sayımın kazıma gibi görünüp kötüye kullanım tespitini tetikleyebildiği çok büyük sunucular için önerilir.",
   "jellyfin_auto_list_title": "Video'ya girerken öğeleri otomatik listele",
-  "jellyfin_book_sync_gone_many": "“$title” and others ($n in total) can no longer be found on the Jellyfin server (renamed, moved or deleted). Their progress no longer syncs.",
-  "jellyfin_book_sync_gone_one": "“$title” can no longer be found on the Jellyfin server (renamed, moved or deleted). Its progress no longer syncs.",
-  "jellyfin_book_sync_sign_in_expired": "Reading progress is no longer syncing with $server: the sign-in has expired. Sign in again in settings.",
+  "jellyfin_book_sync_gone_many": "“${title}” ve diğerleri (toplam $n) artık Jellyfin sunucusunda bulunamıyor (yeniden adlandırılmış, taşınmış veya silinmiş). İlerlemeleri artık eşitlenmiyor.",
+  "jellyfin_book_sync_gone_one": "“${title}” artık Jellyfin sunucusunda bulunamıyor (yeniden adlandırılmış, taşınmış veya silinmiş). İlerlemesi artık eşitlenmiyor.",
+  "jellyfin_book_sync_sign_in_expired": "Okuma ilerlemesi artık $server ile eşitlenmiyor: oturumun süresi doldu. Ayarlar'dan yeniden oturum açın.",
   "jellyfin_host_lookup_hint": "Bu cihaz ana makine adını çözemedi. Android ve iOS, .local veya Windows bilgisayar adlarını çözemez; bunun yerine sunucunun IP adresini kullanın (örneğin http://192.168.1.10:8096).",
   "jellyfin_libraries_hint": "Hiçbir şey seçmezseniz tüm video kitaplıkları listelenir. Gerçekten izlediğiniz kitaplıklarla sınırlamak, devasa sunucuların baştan sona sayılmasını önler.",
   "jellyfin_libraries_load_failed": "Kitaplık listesi yüklenemedi",

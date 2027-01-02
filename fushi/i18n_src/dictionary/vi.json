@@ -37,7 +37,7 @@
   "dictionary_popup_refine_field_hint": "Sửa từ cần tra",
   "dictionary_popup_refine_hint": "Nhấn vào một từ để tra riêng, hoặc sửa rồi tra lại",
   "dictionary_popup_refine_search": "Tra",
-  "dictionary_popup_refine_split_failed": "Couldn't split into words, retry",
+  "dictionary_popup_refine_split_failed": "Không thể tách từ, thử lại",
   "dictionary_popup_remote_source": "Từ máy chủ đã ghép nối",
   "dictionary_remote_lookup_turn_on": "Bật",
   "dictionary_section_frequency": "Từ điển tần suất",

@@ -1,13 +1,13 @@
 {
-  "visual_search_action": "Search image online",
-  "visual_search_browser_failed": "The results are ready, but no browser could be opened. Set a default browser and try again.",
-  "visual_search_confirm_body": "Only the cropped image above will be uploaded to ${service} (${host}). Nothing is sent until you confirm. The results open in your browser.",
-  "visual_search_confirm_title": "Send this image to a search service?",
-  "visual_search_confirm_upload": "Upload and search",
-  "visual_search_no_results": "The image was sent, but ${service} did not return a results page. Try again or choose another service.",
-  "visual_search_ocr_offer": "You can crop the text and look it up with an image search service. You will see the crop and the service before anything is sent.",
-  "visual_search_ocr_offer_confirm": "Crop image",
-  "visual_search_preview_label": "Cropped image to upload",
-  "visual_search_upload_failed": "Could not upload to ${service}. Check your network or choose another service.",
-  "visual_search_uploading": "Uploading to ${service}…"
+  "visual_search_action": "온라인에서 이미지 검색",
+  "visual_search_browser_failed": "결과가 준비되었지만 브라우저를 열 수 없습니다. 기본 브라우저를 설정하고 다시 시도하세요.",
+  "visual_search_confirm_body": "위의 잘라낸 이미지만 ${service}(${host})에 업로드됩니다. 확인하기 전에는 아무것도 전송되지 않습니다. 결과는 브라우저에서 열립니다.",
+  "visual_search_confirm_title": "이 이미지를 검색 서비스로 보낼까요?",
+  "visual_search_confirm_upload": "업로드하고 검색",
+  "visual_search_no_results": "이미지를 보냈지만 ${service}에서 결과 페이지를 반환하지 않았습니다. 다시 시도하거나 다른 서비스를 선택하세요.",
+  "visual_search_ocr_offer": "텍스트를 잘라내 이미지 검색 서비스로 찾아볼 수 있습니다. 전송하기 전에 잘라낸 이미지와 서비스를 확인할 수 있습니다.",
+  "visual_search_ocr_offer_confirm": "이미지 자르기",
+  "visual_search_preview_label": "업로드할 잘라낸 이미지",
+  "visual_search_upload_failed": "${service}에 업로드할 수 없습니다. 네트워크를 확인하거나 다른 서비스를 선택하세요.",
+  "visual_search_uploading": "${service}에 업로드하는 중…"
 }

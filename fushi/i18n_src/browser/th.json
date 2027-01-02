@@ -43,7 +43,7 @@
   "browser_extension_prepare_button": "เตรียมไฟล์ส่วนขยาย",
   "browser_extension_prepare_hint": "เริ่มเซิร์ฟเวอร์ค้นหาและแตกไฟล์ส่วนขยายในเครื่อง; เส้นทางโฟลเดอร์จะถูกคัดลอกไปยังคลิปบอร์ด",
   "browser_extension_reinstall_button": "เตรียมใหม่ / รีเฟรชไฟล์",
-  "browser_extension_signing_key_pending": "The extension's signing key could not be moved back yet. Restart Fushi and try again.",
+  "browser_extension_signing_key_pending": "ยังย้ายคีย์ลงนามของส่วนขยายกลับมาไม่ได้ เริ่ม Fushi ใหม่แล้วลองอีกครั้ง",
   "browser_extension_status_connected": "ส่วนขยายเชื่อมต่อแล้ว",
   "browser_extension_status_lost": "ส่วนขยายตัดการเชื่อมต่อแล้ว",
   "browser_extension_status_never": "ยังไม่ตรวจพบส่วนขยาย",
