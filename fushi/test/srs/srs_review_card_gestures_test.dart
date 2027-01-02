@@ -12,6 +12,9 @@
 import 'dart:io';
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_inappwebview_windows/src/in_app_webview/custom_platform_view.dart'
+    as win_webview;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -270,6 +273,104 @@ SrsReviewGestureMap _map(
 
 void main() {
   setUp(() => LocaleSettings.setLocale(AppLocale.en));
+
+  group('Ctrl+滚轮缩放卡面', () {
+    const int textureId = 6416;
+    const MethodChannel manager = MethodChannel(
+      'com.pichillilorenzo/flutter_inappwebview_manager',
+    );
+    const MethodChannel view = MethodChannel(
+      'com.pichillilorenzo/custom_platform_view_$textureId',
+    );
+
+    double zoomOf(WidgetTester tester) => ProviderScope.containerOf(
+      tester.element(find.byType(SrsReviewPage)),
+    ).read(srsReviewZoomProvider);
+
+    Future<void> wheel(WidgetTester tester, double dy) async {
+      await tester.sendEventToBinding(
+        PointerScrollEvent(
+          position: tester.getCenter(_surface),
+          scrollDelta: Offset(0, dy),
+        ),
+      );
+      await _settle(tester);
+    }
+
+    testWidgets('鼠标停在 Windows WebView 卡面上：一格恰好缩放一档', (
+      WidgetTester tester,
+    ) async {
+      final List<SrsCardFace> faces = <SrsCardFace>[];
+      final List<List<Object?>> scrolls = <List<Object?>>[];
+      final TestDefaultBinaryMessenger messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(
+        manager,
+        (MethodCall call) async =>
+            call.method == 'createInAppWebView' ? textureId : null,
+      );
+      // 页面：DOM 的 ctrlKey 取自事件自带的虚拟键位（MK_CONTROL = 8，真 WebView2 探针
+      // 实测），[srsCardMetricsScript] 只把 ctrlKey 的滚轮转给宿主。
+      messenger.setMockMethodCallHandler(view, (MethodCall call) async {
+        if (call.method != 'setScrollDelta') return null;
+        final List<Object?> args = call.arguments as List<Object?>;
+        scrolls.add(args);
+        final int modifiers = args.length > 2 ? args[2]! as int : 0;
+        if (modifiers & 8 != 0) {
+          faces.last.onZoomWheel?.call(-(args[1]! as double));
+        }
+        return null;
+      });
+      addTearDown(() {
+        messenger.setMockMethodCallHandler(manager, null);
+        messenger.setMockMethodCallHandler(view, null);
+      });
+
+      final SrsDbStore store = await _openStore(tester);
+      await _addLapis(tester, store);
+      await _pumpReview(
+        tester,
+        store: store,
+        gestures: _tapsToggleToolbarOnly(),
+        faces: faces,
+        faceBuilder: (_) => const win_webview.CustomPlatformView(),
+      );
+      await _animate(tester);
+      expect(zoomOf(tester), 1.0);
+
+      await wheel(tester, -100);
+      expect(zoomOf(tester), 1.0, reason: '裸滚轮只滚页面');
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await wheel(tester, -100);
+      expect(zoomOf(tester), closeTo(1.1, 1e-9), reason: '不失效、也不与外层各缩一次');
+      await wheel(tester, 100);
+      await wheel(tester, 100);
+      expect(zoomOf(tester), closeTo(0.9, 1e-9));
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      expect(scrolls, hasLength(4), reason: '每格恰好交给页面一次');
+
+      await _unmount(tester);
+    });
+
+    testWidgets('鼠标停在原生卡面上：外层认领，一格一档', (WidgetTester tester) async {
+      final SrsDbStore store = await _openStore(tester);
+      await _addFushiCard(tester, store);
+      await _pumpReview(
+        tester,
+        store: store,
+        gestures: _tapsToggleToolbarOnly(),
+      );
+      await _animate(tester);
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await wheel(tester, -100);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      expect(zoomOf(tester), closeTo(1.1, 1e-9));
+
+      await _unmount(tester);
+    });
+  });
 
   group('WebView 卡面（页内脚本回报）', () {
     testWidgets('单击按落点分区执行：左 = 显示答案，中间仍是默认的切换顶栏', (WidgetTester tester) async {

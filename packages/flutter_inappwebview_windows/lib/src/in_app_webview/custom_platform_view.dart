@@ -12,6 +12,26 @@ import '_static_channel.dart';
 import 'texture_capacity.dart';
 import 'trackpad_gesture_router.dart';
 
+/// Fushi（#6277）：键盘修饰键此刻的状态，按 WebView2
+/// `COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS` 的位编码（Shift=4、Control=8）。
+///
+/// 合成模式下鼠标事件由宿主转发，DOM 的 `ctrlKey` / `shiftKey` = 事件自带的虚拟键位
+/// ∪ 浏览器进程 UI 线程自己的键状态表（探针实测，WebView2 159）。后者只在键盘焦点落在
+/// 网页里时可靠——本仓平时让键盘留在 Flutter，所以按下的 Ctrl / Shift 必须跟着每个鼠标
+/// 事件一起送，与原生窗口的 `WM_MOUSE*` wParam、Linux fork 的 `wpeKeyboardModifiersOf`
+/// 同一语义。协议没有 Alt / Win 位，靠 Alt 的滚轮绑定由 [WebViewPointerScrollInterceptor]
+/// 在转发前认领。
+@visibleForTesting
+int webView2KeyboardModifiersOf(HardwareKeyboard keyboard) {
+  int modifiers = 0;
+  if (keyboard.isShiftPressed) modifiers |= 0x4;
+  if (keyboard.isControlPressed) modifiers |= 0x8;
+  return modifiers;
+}
+
+int _currentKeyboardModifiers() =>
+    webView2KeyboardModifiersOf(HardwareKeyboard.instance);
+
 const Map<String, SystemMouseCursor> _cursors = {
   'none': SystemMouseCursors.none,
   'basic': SystemMouseCursors.basic,
@@ -480,32 +500,40 @@ class CustomPlatformViewController
   }
 
   /// Moves the virtual cursor to [position].
-  Future<void> _setCursorPos(Offset position) async {
+  Future<void> _setCursorPos(Offset position, int modifiers) async {
     if (_isDisposed) {
       return;
     }
     assert(value.isInitialized);
     return _methodChannel
-        .invokeMethod('setCursorPos', [position.dx, position.dy]);
+        .invokeMethod('setCursorPos', [position.dx, position.dy, modifiers]);
   }
 
   /// Indicates whether the specified [button] is currently down.
-  Future<void> _setPointerButtonState(PointerButton button, bool isDown) async {
+  Future<void> _setPointerButtonState(
+      PointerButton button, bool isDown, int modifiers) async {
     if (_isDisposed) {
       return;
     }
     assert(value.isInitialized);
-    return _methodChannel.invokeMethod('setPointerButton',
-        <String, dynamic>{'button': button.index, 'isDown': isDown});
+    return _methodChannel.invokeMethod('setPointerButton', <String, dynamic>{
+      'button': button.index,
+      'isDown': isDown,
+      'modifiers': modifiers,
+    });
   }
 
   /// Sets the horizontal and vertical scroll delta.
-  Future<void> _setScrollDelta(double dx, double dy) async {
+  ///
+  /// [modifiers] 见 [webView2KeyboardModifiersOf]。触控板两指平移与惯性传 0：它们是
+  /// 每帧一个小增量，带上 Ctrl 会让「一个事件缩放一档」的页面脚本一次手势连跳几十档；
+  /// 触控板的缩放手势是捏合，走 [_setPinchDelta]。
+  Future<void> _setScrollDelta(double dx, double dy, int modifiers) async {
     if (_isDisposed) {
       return;
     }
     assert(value.isInitialized);
-    return _methodChannel.invokeMethod('setScrollDelta', [dx, dy]);
+    return _methodChannel.invokeMethod('setScrollDelta', [dx, dy, modifiers]);
   }
 
   /// 触控板捏合：发一条带 Ctrl 的滚轮，[wheelDelta] 是逻辑像素口径的 deltaY
@@ -571,7 +599,8 @@ class CustomPlatformViewController
 /// [PointerScrollEvent]。
 ///
 /// WebView2 合成模式的 `SendMouseInput`（`COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS`）
-/// 协议位不含 Alt，指针停在查词弹窗内时 `Alt+滚轮` 到达 DOM 时 `e.altKey` 恒为 false。
+/// 协议位不含 Alt：键盘焦点不在网页里时，指针停在查词弹窗内的 `Alt+滚轮` 到达 DOM 时
+/// `e.altKey` 为 false（见 [webView2KeyboardModifiersOf]）。
 /// 返回 `true` 表示本次滚轮已由宿主消费，WebView2 不再发送 `setScrollDelta`。
 ///
 /// 纯输入路由包装，与设计系统无关。
@@ -667,7 +696,7 @@ class _CustomPlatformViewState extends State<CustomPlatformView>
       return;
     }
     if (delta != Offset.zero) {
-      _controller._setScrollDelta(delta.dx, delta.dy);
+      _controller._setScrollDelta(delta.dx, delta.dy, 0);
     }
   }
 
@@ -749,6 +778,7 @@ class _CustomPlatformViewState extends State<CustomPlatformView>
   /// [position] 为 null = 本次事件没有可信坐标（只有 `PointerCancelEvent` 如此），
   /// 只补按钮差分，不动 native 光标——理由见 [planMouseInputDispatches]。
   void _syncMouseInput(Offset? position, int buttons) {
+    final int modifiers = _currentKeyboardModifiers();
     for (final MouseInputDispatch dispatch in planMouseInputDispatches(
       position: position,
       previousButtons: _mouseButtons,
@@ -756,13 +786,14 @@ class _CustomPlatformViewState extends State<CustomPlatformView>
     )) {
       final Offset? cursorPosition = dispatch.position;
       if (cursorPosition != null) {
-        _controller._setCursorPos(cursorPosition);
+        _controller._setCursorPos(cursorPosition, modifiers);
         continue;
       }
       final MouseButtonTransition transition = dispatch.buttonTransition!;
       _controller._setPointerButtonState(
         transition.button,
         transition.isDown,
+        modifiers,
       );
     }
     _mouseButtons = buttons;
@@ -878,6 +909,7 @@ class _CustomPlatformViewState extends State<CustomPlatformView>
                         )) {
                           return;
                         }
+                        final int modifiers = _currentKeyboardModifiers();
                         GestureBinding.instance.pointerSignalResolver.register(
                           signal,
                           (PointerSignalEvent resolved) {
@@ -887,6 +919,7 @@ class _CustomPlatformViewState extends State<CustomPlatformView>
                             _controller._setScrollDelta(
                               -scroll.scrollDelta.dx,
                               -scroll.scrollDelta.dy,
+                              modifiers,
                             );
                           },
                         );
@@ -912,7 +945,7 @@ class _CustomPlatformViewState extends State<CustomPlatformView>
                       switch (out.kind) {
                         case TrackpadGestureKind.scroll:
                           _controller._setScrollDelta(
-                              out.scrollDelta.dx, out.scrollDelta.dy);
+                              out.scrollDelta.dx, out.scrollDelta.dy, 0);
                         case TrackpadGestureKind.pinch:
                           if (out.pinchWheelDelta != 0) {
                             _controller._setPinchDelta(out.pinchWheelDelta);

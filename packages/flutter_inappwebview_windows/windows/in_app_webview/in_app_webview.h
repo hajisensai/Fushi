@@ -146,14 +146,18 @@ namespace flutter_inappwebview_plugin
     // 在这些区域里收得到点击：窗口区域（SetWindowRgn）同时裁掉子窗口的命中测试与绘制。
     // 空表 = 整块矩形。composition 档返回 false。
     bool setWindowedInputExclusions(const std::vector<std::array<double, 5>>& exclusions);
-    void setCursorPos(double x, double y);
+    // 键盘修饰键（Ctrl / Shift 虚拟键位）由调用方随每个鼠标事件给出：合成模式下 WebView2
+    // 自己的键状态表只在键盘焦点落在网页里时可靠（#6277）。
+    void setCursorPos(double x, double y,
+      COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS modifiers);
     void setPointerUpdate(int32_t pointer, InAppWebViewPointerEventKind eventKind,
       double x, double y, double size, double pressure);
-    void setPointerButtonState(InAppWebViewPointerButton button, bool isDown);
+    void setPointerButtonState(InAppWebViewPointerButton button, bool isDown,
+      COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS modifiers);
     void sendScroll(double offset, bool horizontal,
-      COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS extraKeys =
-        COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_NONE);
-    void setScrollDelta(double delta_x, double delta_y);
+      COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS extraKeys);
+    void setScrollDelta(double delta_x, double delta_y,
+      COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS modifiers);
     void setPinchDelta(double delta);
     void onSurfaceSizeChanged(SurfaceSizeChangedCallback callback)
     {

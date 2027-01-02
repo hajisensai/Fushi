@@ -793,4 +793,44 @@ void main() {
       );
     });
   });
+
+  group('forwarded mouse events carry keyboard modifiers (#6277)', () {
+    test('every SendMouseInput ORs the per-event modifiers', () {
+      final String src = readPkg('in_app_webview/in_app_webview.cpp');
+      for (final String fn in <String>[
+        'void InAppWebView::setCursorPos(',
+        'void InAppWebView::setPointerButtonState(',
+      ]) {
+        expect(
+          methodBody(src, fn),
+          contains('virtualKeys_.state() | modifiers'),
+          reason: fn,
+        );
+      }
+      final String scroll = methodBody(
+        src,
+        'void InAppWebView::setScrollDelta(',
+      );
+      expect(scroll, contains('sendScroll(delta_x, true, modifiers)'));
+      expect(scroll, contains('sendScroll(delta_y, false, modifiers)'));
+      expect(
+        'virtualKeys_.state() | extraKeys'
+            .allMatches(methodBody(src, 'void InAppWebView::sendScroll('))
+            .length,
+        2,
+      );
+    });
+
+    test('channel decodes the Dart mask and keeps only keyboard bits', () {
+      final String src = readPkg(
+        'custom_platform_view/custom_platform_view.cc',
+      );
+      final String mask = methodBody(src, 'KeyboardModifiersFromMask(int32_t');
+      expect(mask, contains('COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_SHIFT'));
+      expect(mask, contains('COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_CONTROL'));
+      expect(src, contains('view->setCursorPos(x, y, modifiers)'));
+      expect(src, contains('view->setScrollDelta(dx, dy, modifiers)'));
+      expect(src, contains('KeyboardModifiersFromMask(*modifiersValue)'));
+    });
+  });
 }
