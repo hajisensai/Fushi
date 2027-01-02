@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -25,6 +26,9 @@ class _FontServer implements HttpClientAdapter {
   final List<String> requests = <String>[];
   String? broken;
 
+  /// 非 null 时响应等它完成：让两次下载都先越过「已在库里」的检查。
+  Completer<void>? gate;
+
   @override
   Future<ResponseBody> fetch(
     RequestOptions options,
@@ -33,6 +37,7 @@ class _FontServer implements HttpClientAdapter {
   ) async {
     final String url = options.uri.toString();
     requests.add(url);
+    await gate?.future;
     final String? broken = this.broken;
     if (broken != null && url.contains(broken)) {
       return ResponseBody.fromString('missing', 404);
@@ -49,7 +54,16 @@ class _EmptyStore implements FontStarterPackStore {
   final List<String> requested = <String>[];
 
   @override
-  Future<Set<String>> installedFontNames() async => const <String>{};
+  final ChangeNotifier changes = ChangeNotifier();
+
+  FontInstallState state = FontInstallState.missing;
+
+  @override
+  Future<FontInstallState> installState(
+    String name, {
+    required Set<FontTarget> targets,
+    required FontLanguageScope languages,
+  }) async => state;
 
   @override
   Future<FontInstallOutcome> installForLanguages(
@@ -180,6 +194,110 @@ void main() {
     final CustomFontCatalogRow klee = (await rows())['Klee One']!;
     expect(klee.languages.isAll, isTrue);
     expect(klee.targetEnabled[FontTarget.body], isNot(true));
+  });
+
+  test('同一款被两处同时下载：落库只留一行一份文件，用途与语言并到一起', () async {
+    final Completer<void> gate = server.gate = Completer<void>();
+    final FontStarterPackInstaller other = FontStarterPackInstaller(library);
+    addTearDown(other.dispose);
+    final Future<void> first = installer.install(<FontStarterPack>{
+      FontStarterPack.japanese,
+    });
+    final Future<void> second = library.ensureRecommendedForLanguages(
+      'Klee One',
+      targets: <FontTarget>{FontTarget.dictionary},
+      languages: FontLanguageScope.of(const <String>['ko']),
+    );
+    while (server.requests.where((String u) => u.contains('KleeOne')).length <
+        2) {
+      await Future<void>.delayed(const Duration(milliseconds: 1));
+    }
+    gate.complete();
+    await Future.wait(<Future<void>>[first, second]);
+
+    final List<CustomFontCatalogRow> klee = <CustomFontCatalogRow>[
+      for (final CustomFontCatalogRow row in await library.list())
+        if (row.name == 'Klee One') row,
+    ];
+    expect(klee, hasLength(1));
+    expect(klee.single.languages.admits('ja'), isTrue);
+    expect(klee.single.languages.admits('ko'), isTrue);
+    expect(klee.single.targetEnabled[FontTarget.body], isTrue);
+    expect(klee.single.targetEnabled[FontTarget.dictionary], isTrue);
+    expect(
+      tempDir.listSync().map((FileSystemEntity f) => f.path).toSet(),
+      (await library.list()).map((CustomFontCatalogRow r) => r.path).toSet(),
+      reason: '没登记的那份文件要删掉',
+    );
+  });
+
+  test('在库里但没用上：可以装且不下载；删掉后自动变回未装', () async {
+    await installer.install(<FontStarterPack>{FontStarterPack.japanese});
+    final String klee = (await rows())['Klee One']!.id!;
+    await library.setTargets(klee, const <FontTarget>{});
+    await installer.refreshInstalled();
+    expect(installer.installed, isEmpty);
+    expect(installer.inLibrary, <FontStarterPack>{FontStarterPack.japanese});
+
+    server.requests.clear();
+    await installer.install(<FontStarterPack>{FontStarterPack.japanese});
+    expect(server.requests, isEmpty);
+    expect(installer.installed, <FontStarterPack>{FontStarterPack.japanese});
+    expect((await rows())['Klee One']!.targetEnabled[FontTarget.body], isTrue);
+
+    await library.remove(klee);
+    await pumpEventQueue();
+    expect(installer.installed, isEmpty, reason: '字体库变了要自动重读');
+    expect(installer.inLibrary, isEmpty);
+  });
+
+  test('已用于所有语言、但不是这套的用途：仍算装好，不去动它', () async {
+    for (final String name in FontStarterPack.japanese.fonts.keys) {
+      await library.downloadRecommended(
+        name,
+        targets: <FontTarget>{FontTarget.videoSubtitle},
+      );
+    }
+    await installer.refreshInstalled();
+    expect(installer.installed, <FontStarterPack>{FontStarterPack.japanese});
+  });
+
+  testWidgets('从字体库改完回来：已安装状态跟着变，能重新勾选', (WidgetTester tester) async {
+    LocaleSettings.setLocale(AppLocale.zhCn);
+    final _EmptyStore store = _EmptyStore()..state = FontInstallState.applied;
+    final FontStarterPackInstaller installer = FontStarterPackInstaller(store);
+    addTearDown(installer.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: OnboardingFontPackPicker(
+              installer: installer,
+              preferredLanguages: const <String>['ja'],
+              onOpenLibrary: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining(t.onboarding_fonts_downloaded), findsWidgets);
+
+    store
+      ..state = FontInstallState.inLibrary
+      ..changes.notifyListeners();
+    await tester.pumpAndSettle();
+    expect(find.textContaining(t.onboarding_fonts_downloaded), findsNothing);
+    expect(find.text(t.onboarding_fonts_use_action), findsOneWidget);
+
+    store
+      ..state = FontInstallState.missing
+      ..changes.notifyListeners();
+    await tester.pumpAndSettle();
+    expect(
+      find.text(t.onboarding_fonts_download_action(size: 17)),
+      findsOneWidget,
+    );
   });
 
   testWidgets('预勾界面语言与默认内容语言，点下载前不联网', (WidgetTester tester) async {

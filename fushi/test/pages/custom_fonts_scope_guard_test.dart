@@ -83,19 +83,24 @@ void main() {
   });
 
   test('所有新增入口都走 _newFontTargets()', () {
-    final int uses = 'targetEnabled: _newFontTargets()'.allMatches(page).length;
+    expect(
+      page.contains('_scopeTargets = _newFontTargets().keys.toSet();'),
+      isTrue,
+      reason: '进页时定下的用途集合必须来自 _newFontTargets()',
+    );
+    final int uses = '_scopeTargets'.allMatches(page).length;
     // 文件层（复制 / 解包 / 下载）已搬进 FontDownloadService，页面只剩两个登记点：
-    // `_appendImported`（文件导入 / 压缩包 / 推荐字体 / URL 四个入口都汇到它）与
-    // 系统字体。数目变了说明有新入口没接作用域，或旧入口被删。
+    // `_commitImported`（文件导入 / 压缩包 / 推荐字体 / URL 四个入口都汇到它）与
+    // 系统字体，加上声明与赋值。数目变了说明有新入口没接作用域，或旧入口被删。
     expect(
       uses,
-      2,
+      4,
       reason:
-          '_appendImported（文件类四入口的唯一汇点）+ 系统字体，共 2 处；'
+          '声明 + 赋值 + _commitImported（文件类四入口的唯一汇点）+ 系统字体，共 4 处；'
           '数目变了说明有新入口没接作用域，或旧入口被删',
     );
     expect(
-      page.contains('int _appendImported(List<ImportedFontFile> files)'),
+      page.contains('Future<void> _commitImported('),
       isTrue,
       reason: '文件类入口的唯一汇点消失了——服务落好的文件必须经它挂作用域用途',
     );

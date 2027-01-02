@@ -101,6 +101,7 @@
   "onboarding_fonts_download_action": "Tải các phông đã chọn ($size MB)",
   "onboarding_fonts_download_desc": "Mỗi phông chỉ dùng cho ngôn ngữ của nó. Phông bạn tự chọn được ưu tiên.",
   "onboarding_fonts_downloaded": "Đã tải xuống",
+  "onboarding_fonts_use_action": "Dùng các phông đã chọn",
   "onboarding_fonts_western": "Tiếng Anh, tiếng Nga và các ngôn ngữ châu Âu khác",
   "onboarding_global_lookup_android_body": "Android chuyển văn bản đang chọn sang Fushi qua menu văn bản hoặc bảng Chia sẻ.",
   "onboarding_global_lookup_android_continue_body": "Cửa sổ tra từ mở đè lên ứng dụng kia. Đóng lại là quay về.",

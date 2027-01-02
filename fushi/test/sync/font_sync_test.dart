@@ -250,6 +250,25 @@ void main() {
     expect((await pull()).axes, <String, double>{'wdth': 80});
   });
 
+  test('下载期间本机目录被改过：合并在最新目录上，不抹掉新行', () async {
+    final _FakeLocal a = device('a', FontCatalogState.empty());
+    final File mincho = writeFont(a, 'mincho.ttf', utf8.encode('MINCHO'));
+    a.state = stateOf(<FontCatalogEntry>[
+      FontCatalogEntry(id: 'font_1', name: 'Mincho', path: mincho.path),
+    ], const <String, List<FontTargetFont>>{});
+    await FontSyncService(store: store, local: a, tempDir: tmp).upload();
+
+    final _FakeLocal b = device('b', FontCatalogState.empty());
+    b.beforeUpdate = () => b.state = stateOf(<FontCatalogEntry>[
+      const FontCatalogEntry(id: 'font_1', name: 'Klee One', path: null),
+    ], const <String, List<FontTargetFont>>{});
+    await FontSyncService(store: store, local: b, tempDir: tmp).download();
+    expect(b.applied!.fonts.map((FontCatalogEntry f) => f.name), <String>[
+      'Klee One',
+      'Mincho',
+    ]);
+  });
+
   test('下载：清单里的非法文件名（路径穿越）一律不落盘', () async {
     final _FakeLocal b = device('b', FontCatalogState.empty());
     final String ns = await store.ensureNamespace(kSyncFontsNamespace);
@@ -297,8 +316,16 @@ class _FakeLocal implements FontSyncLocal {
   @override
   Future<FontCatalogState> readState() async => state;
 
+  /// 落库前跑一次：模拟下载期间别处改了本机目录。
+  void Function()? beforeUpdate;
+
   @override
-  Future<void> applyState(FontCatalogState next) async => applied = next;
+  Future<void> updateState(
+    FontCatalogState Function(FontCatalogState current) update,
+  ) async {
+    beforeUpdate?.call();
+    applied = update(state);
+  }
 }
 
 /// 内存版资产存储：命名空间 = 名字，资产 id = `<ns>/<name>`。

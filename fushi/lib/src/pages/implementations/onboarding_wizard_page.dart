@@ -354,10 +354,6 @@ class _OnboardingWizardPageState extends BasePageState<OnboardingWizardPage>
     isAndroid: Platform.isAndroid,
   );
 
-  /// 切步骤、退出引导都不打断下载，所以挂在向导上而不是字体那一步里；也不随页面
-  /// 释放：下载还在跑时它仍要写字体库。
-  FontStarterPackInstaller? _fontPackInstaller;
-
   @override
   void initState() {
     super.initState();
@@ -1390,9 +1386,7 @@ class _OnboardingWizardPageState extends BasePageState<OnboardingWizardPage>
             ),
             SizedBox(height: FushiDesignTokens.of(context).spacing.card),
             OnboardingFontPackPicker(
-              installer: _fontPackInstaller ??= FontStarterPackInstaller(
-                CustomFontLibrary.forApp(appModelNoUpdate),
-              ),
+              installer: ref.watch(fontStarterPackInstallerProvider),
               preferredLanguages: <String>[
                 appModelNoUpdate.appLocale.toLanguageTag(),
                 ref.read(preferencesRepositoryProvider).defaultContentLanguage,
@@ -2509,6 +2503,14 @@ class _OnboardingFontPackPickerState extends State<OnboardingFontPackPicker> {
     unawaited(widget.installer.refreshInstalled());
   }
 
+  @override
+  void didUpdateWidget(OnboardingFontPackPicker oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.installer != oldWidget.installer) {
+      unawaited(widget.installer.refreshInstalled());
+    }
+  }
+
   String _name(FontStarterPack pack) {
     final String uiTag = LocaleSettings.currentLocale.languageTag;
     return switch (pack) {
@@ -2534,10 +2536,9 @@ class _OnboardingFontPackPickerState extends State<OnboardingFontPackPicker> {
     final Set<FontStarterPack> pending = _selected.difference(
       installer.installed,
     );
-    final int megabytes = pending.fold(
-      0,
-      (int sum, FontStarterPack pack) => sum + pack.megabytes,
-    );
+    final int megabytes = pending
+        .difference(installer.inLibrary)
+        .fold(0, (int sum, FontStarterPack pack) => sum + pack.megabytes);
     final int? percent = installer.progress == null
         ? null
         : (installer.progress! * 100).floor();
@@ -2564,6 +2565,8 @@ class _OnboardingFontPackPickerState extends State<OnboardingFontPackPicker> {
             subtitle: installer.installed.contains(pack)
                 ? '${t.onboarding_fonts_downloaded} · '
                       '${pack.bodyFont} · ${pack.textFont}'
+                : installer.inLibrary.contains(pack)
+                ? '${pack.bodyFont} · ${pack.textFont}'
                 : '${pack.bodyFont} · ${pack.textFont} · '
                       '${pack.megabytes} MB',
             selected:
@@ -2585,6 +2588,8 @@ class _OnboardingFontPackPickerState extends State<OnboardingFontPackPicker> {
               icon: installer.running ? FushiIcons.close : FushiIcons.download,
               label: installer.running
                   ? t.dialog_cancel
+                  : pending.isNotEmpty && megabytes == 0
+                  ? t.onboarding_fonts_use_action
                   : t.onboarding_fonts_download_action(size: megabytes),
               description: description,
               necessity: OnboardingActionNecessity.recommended,

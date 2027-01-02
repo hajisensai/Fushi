@@ -101,6 +101,7 @@
   "onboarding_fonts_download_action": "下载所选字体（$size MB）",
   "onboarding_fonts_download_desc": "每款字体只用于对应的语言。你自己选的字体优先。",
   "onboarding_fonts_downloaded": "已下载",
+  "onboarding_fonts_use_action": "使用所选字体",
   "onboarding_fonts_western": "英语、俄语等欧洲语言",
   "onboarding_global_lookup_android_body": "Android 通过文字菜单或分享面板把选中文本交给 Fushi。",
   "onboarding_global_lookup_android_continue_body": "查词弹窗盖在原应用上，关掉就回去。",

@@ -5,6 +5,8 @@
 /// （`recommendedFontsCatalog`），落库走 `CustomFontLibrary`，与字体库页同一份目录。
 library;
 
+import 'dart:async';
+
 import 'package:dio/dio.dart' show CancelToken;
 import 'package:flutter/foundation.dart';
 import 'package:fushi/src/reader/font_language_scope.dart';
@@ -64,10 +66,21 @@ enum FontStarterPack {
 /// 一款字体的安装结果；[unreachable] = 所有下载源都连不上。
 enum FontInstallOutcome { installed, failed, unreachable, cancelled }
 
+/// 一款字体对某种用途 + 语言来说的状态：[inLibrary] = 文件已在字体库，但还没用于这种语言
+/// 的这些用途；[applied] = 已经用上（含用户把它用于所有语言）。
+enum FontInstallState { missing, inLibrary, applied }
+
 /// 安装器要的字体库能力，由 `CustomFontLibrary` 实现。接口放在这里，安装器就不必
 /// 依赖字体库背后的页面与 AppModel。
 abstract interface class FontStarterPackStore {
-  Future<Set<String>> installedFontNames();
+  /// 字体库变了就通知。
+  Listenable get changes;
+
+  Future<FontInstallState> installState(
+    String name, {
+    required Set<FontTarget> targets,
+    required FontLanguageScope languages,
+  });
 
   Future<FontInstallOutcome> installForLanguages(
     String name, {
@@ -78,14 +91,25 @@ abstract interface class FontStarterPackStore {
   });
 }
 
-/// 下载并装好选中的搭配。离开引导页后继续下载，所以状态在这里而不在页面里。
+/// 下载并装好选中的搭配。离开引导页后继续下载，所以状态在这里而不在页面里；页面取
+/// app 级那一个（`fontStarterPackInstallerProvider`），不自己新建。
 class FontStarterPackInstaller extends ChangeNotifier {
-  FontStarterPackInstaller(this._store);
+  FontStarterPackInstaller(this._store) {
+    _store.changes.addListener(_onLibraryChanged);
+  }
 
   final FontStarterPackStore _store;
+  bool _disposed = false;
 
   Set<FontStarterPack> _installed = const <FontStarterPack>{};
+
+  /// 每款都已用上的搭配。
   Set<FontStarterPack> get installed => _installed;
+
+  Set<FontStarterPack> _inLibrary = const <FontStarterPack>{};
+
+  /// 每款都在字体库里、但没全用上的搭配：可以装，不用下载。
+  Set<FontStarterPack> get inLibrary => _inLibrary;
 
   /// 正在下载的字体名；null = 没在下载。
   String? _currentFont;
@@ -106,21 +130,48 @@ class FontStarterPackInstaller extends ChangeNotifier {
 
   CancelToken? _cancelToken;
 
-  /// 从字体库重读哪些搭配已经装齐。
-  Future<void> refreshInstalled() async {
-    final Set<String> names = <String>{
-      for (final String name in await _store.installedFontNames())
-        name.trim().toLowerCase(),
-    };
-    _installed = <FontStarterPack>{
-      for (final FontStarterPack pack in FontStarterPack.values)
-        if (pack.fonts.keys.every(
-          (String f) => names.contains(f.toLowerCase()),
-        ))
-          pack,
-    };
-    notifyListeners();
+  Future<void>? _refreshing;
+  bool _stale = false;
+
+  /// 从字体库重读各搭配的状态；字体库变了会自动重读。返回时状态一定不早于调用的时刻：
+  /// 正在读的那一轮会接着再读一遍。
+  Future<void> refreshInstalled() {
+    _stale = true;
+    return _refreshing ??= _refresh();
   }
+
+  Future<void> _refresh() async {
+    Set<FontStarterPack> installed;
+    Set<FontStarterPack> inLibrary;
+    try {
+      do {
+        _stale = false;
+        installed = <FontStarterPack>{};
+        inLibrary = <FontStarterPack>{};
+        for (final FontStarterPack pack in FontStarterPack.values) {
+          final Set<FontInstallState> states = <FontInstallState>{
+            for (final MapEntry<String, Set<FontTarget>> font
+                in pack.fonts.entries)
+              await _store.installState(
+                font.key,
+                targets: font.value,
+                languages: pack.scope,
+              ),
+          };
+          if (states.contains(FontInstallState.missing)) continue;
+          (states.contains(FontInstallState.inLibrary) ? inLibrary : installed)
+              .add(pack);
+        }
+      } while (_stale && !_disposed);
+    } finally {
+      _refreshing = null;
+    }
+    _installed = installed;
+    _inLibrary = inLibrary;
+    _notify();
+  }
+
+  void _onLibraryChanged() => unawaited(refreshInstalled());
 
   /// 依次安装 [packs]；一款失败不影响其它，失败的留在 [failed]。正在下载时不重入。
   Future<void> install(Set<FontStarterPack> packs) async {
@@ -138,7 +189,7 @@ class FontStarterPackInstaller extends ChangeNotifier {
             in pack.fonts.entries) {
           _currentFont = font.key;
           _progress = null;
-          notifyListeners();
+          _notify();
           switch (await _store.installForLanguages(
             font.key,
             targets: font.value,
@@ -165,7 +216,7 @@ class FontStarterPackInstaller extends ChangeNotifier {
       _progress = null;
       _failed = List<String>.unmodifiable(failed);
       _unreachable = unreachable;
-      await refreshInstalled();
+      if (!_disposed) await refreshInstalled();
     }
   }
 
@@ -176,6 +227,19 @@ class FontStarterPackInstaller extends ChangeNotifier {
     final int? before = _progress == null ? null : (_progress! * 100).floor();
     final int? after = value == null ? null : (value * 100).floor();
     _progress = value;
-    if (before != after) notifyListeners();
+    if (before != after) _notify();
+  }
+
+  void _notify() {
+    if (!_disposed) notifyListeners();
+  }
+
+  /// 换库时随 provider 换代：停掉在跑的下载，它写的是旧库。
+  @override
+  void dispose() {
+    _disposed = true;
+    _store.changes.removeListener(_onLibraryChanged);
+    cancel();
+    super.dispose();
   }
 }

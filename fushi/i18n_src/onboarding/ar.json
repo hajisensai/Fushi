@@ -101,6 +101,7 @@
   "onboarding_fonts_download_action": "تنزيل الخطوط المحددة ($size م.ب)",
   "onboarding_fonts_download_desc": "يُستخدم كل خط للغته فقط. والأولوية للخطوط التي تختارها بنفسك.",
   "onboarding_fonts_downloaded": "تم التنزيل",
+  "onboarding_fonts_use_action": "استخدام الخطوط المحددة",
   "onboarding_fonts_western": "الإنجليزية والروسية ولغات أوروبية أخرى",
   "onboarding_global_lookup_android_body": "يسلّم Android النص المحدد إلى Fushi عبر قائمة النص أو لوحة المشاركة.",
   "onboarding_global_lookup_android_continue_body": "يفتح البحث فوق التطبيق الآخر. أغلقه لتعود.",

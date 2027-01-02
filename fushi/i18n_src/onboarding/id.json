@@ -101,6 +101,7 @@
   "onboarding_fonts_download_action": "Unduh font terpilih ($size MB)",
   "onboarding_fonts_download_desc": "Setiap font hanya dipakai untuk bahasanya sendiri. Font pilihan Anda didahulukan.",
   "onboarding_fonts_downloaded": "Sudah diunduh",
+  "onboarding_fonts_use_action": "Gunakan font terpilih",
   "onboarding_fonts_western": "Inggris, Rusia, dan bahasa Eropa lainnya",
   "onboarding_global_lookup_android_body": "Android menyerahkan teks yang dipilih ke Fushi lewat menu teks atau panel Bagikan.",
   "onboarding_global_lookup_android_continue_body": "Pencarian terbuka di atas aplikasi lain. Tutup untuk kembali.",

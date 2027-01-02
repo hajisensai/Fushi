@@ -101,6 +101,7 @@
   "onboarding_fonts_download_action": "Télécharger les polices choisies ($size Mo)",
   "onboarding_fonts_download_desc": "Chaque police ne sert qu'à sa langue. Les polices que vous choisissez passent en premier.",
   "onboarding_fonts_downloaded": "Téléchargée",
+  "onboarding_fonts_use_action": "Utiliser les polices choisies",
   "onboarding_fonts_western": "Anglais, russe et autres langues européennes",
   "onboarding_global_lookup_android_body": "Android transmet le texte sélectionné à Fushi via le menu de texte ou le menu Partager.",
   "onboarding_global_lookup_android_continue_body": "La recherche s'ouvre par-dessus l'autre application. Fermez-la pour revenir.",

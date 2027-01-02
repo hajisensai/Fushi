@@ -2,10 +2,16 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:dio/dio.dart' show CancelToken;
+import 'package:flutter/foundation.dart' show Listenable;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/onboarding/font_starter_pack.dart'
-    show FontInstallOutcome, FontStarterPackStore;
+    show
+        FontInstallOutcome,
+        FontInstallState,
+        FontStarterPackInstaller,
+        FontStarterPackStore;
 import 'package:fushi/src/pages/implementations/custom_fonts_page.dart';
 import 'package:fushi/src/pages/implementations/font_preview/system_font_catalog.dart';
 import 'package:fushi/src/reader/font_catalog.dart';
@@ -17,14 +23,6 @@ import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
 import 'package:path/path.dart' as p;
-
-/// 把字体目录状态写穿并刷新消费端（生产 = [persistCustomFontState]）。
-typedef CustomFontStatePersister =
-    Future<void> Function(
-      ReaderSettings settings,
-      FontCatalogState state,
-      Map<String, List<Map<String, dynamic>>> legacy,
-    );
 
 /// 字体下载 / 导入失败（网络、压缩包里没有字体…）：不是参数错，也不是状态冲突。
 class CustomFontLibraryException implements Exception {
@@ -68,8 +66,8 @@ class CustomFontRemoval {
 /// items appearance.font_catalog.cli.fonts …`）经它导入 / 下载 / 添加系统字体 /
 /// 改用途 / 排序 / 删除。
 ///
-/// 每次变更都是「读目录 → 改 → 写穿」整段串行（静态链），两个并发请求不会
-/// 互相覆盖对方的 commit。
+/// 每次变更都经 [updateCustomFontRows]：与字体库页、浏览器扩展、字体同步排同一条
+/// 「读最新目录 → 改 → 写穿」的队，互不覆盖对方的 commit。
 class CustomFontLibrary implements FontStarterPackStore {
   CustomFontLibrary({
     required FushiDatabase database,
@@ -84,31 +82,12 @@ class CustomFontLibrary implements FontStarterPackStore {
   factory CustomFontLibrary.forApp(AppModel appModel) => CustomFontLibrary(
     database: appModel.database,
     fontsDir: customFontsDirectory(appModel.appDirectory),
-    persist:
-        (
-          ReaderSettings settings,
-          FontCatalogState state,
-          Map<String, List<Map<String, dynamic>>> legacy,
-        ) => persistCustomFontState(
-          appModel: appModel,
-          settings: settings,
-          state: state,
-          legacy: legacy,
-        ),
+    persist: appFontStatePersister(appModel),
   );
 
   final FushiDatabase _database;
   final CustomFontStatePersister _persist;
   final FontDownloadService _service;
-
-  static Future<void> _tail = Future<void>.value();
-
-  Future<T> _serial<T>(Future<T> Function() body) {
-    final Future<T> result = _tail.then((_) => body());
-    // 链本身只负责排队；失败照样经 result 抛给调用方。
-    _tail = result.then<void>((T _) {}, onError: (Object _) {});
-    return result;
-  }
 
   Future<ReaderSettings> _settings() async {
     ReaderSettings? settings = ReaderFushiSource.readerSettings;
@@ -123,17 +102,14 @@ class CustomFontLibrary implements FontStarterPackStore {
   List<CustomFontCatalogRow> _rows(ReaderSettings settings) =>
       customFontCatalogRowsFromState(settings.fontLibraryState());
 
-  /// 读 → [change] 原地改行 → 写穿；返回写穿后的行（新行已分配 id）。
+  /// 在最新目录上 [change] 原地改行并写穿；返回写穿后的行（新行已分配 id）。
   Future<List<CustomFontCatalogRow>> _mutate(
-    FutureOr<void> Function(List<CustomFontCatalogRow> rows) change,
-  ) => _serial(() async {
-    final ReaderSettings settings = await _settings();
-    final List<CustomFontCatalogRow> rows = _rows(settings);
-    await change(rows);
-    final FontCatalogState state = customFontCatalogStateFromRows(rows);
-    await _persist(settings, state, customFontLegacyListsFromRows(rows));
-    return customFontCatalogRowsFromState(state);
-  });
+    void Function(List<CustomFontCatalogRow> rows) change,
+  ) => updateCustomFontRows(
+    settings: _settings,
+    persist: _persist,
+    change: change,
+  );
 
   /// 字体库全部行（目录顺序 = 各用途的字体链顺序）。
   Future<List<CustomFontCatalogRow>> list() async => _rows(await _settings());
@@ -182,6 +158,25 @@ class CustomFontLibrary implements FontStarterPackStore {
     CancelToken? cancelToken,
     void Function(double? progress)? onProgress,
     void Function()? onCommit,
+  }) => _download(
+    urls,
+    targets: targets,
+    languages: languages,
+    overrideName: overrideName,
+    cancelToken: cancelToken,
+    onProgress: onProgress,
+    onCommit: onCommit,
+  );
+
+  Future<List<CustomFontCatalogRow>> _download(
+    List<String> urls, {
+    required Set<FontTarget> targets,
+    FontLanguageScope languages = FontLanguageScope.all,
+    String? overrideName,
+    CancelToken? cancelToken,
+    void Function(double? progress)? onProgress,
+    void Function()? onCommit,
+    bool Function(CustomFontCatalogRow row)? existing,
   }) async {
     checkDownloadRequest(urls: urls, targets: targets);
     final FontDownloadResult result = await _service.download(
@@ -203,13 +198,31 @@ class CustomFontLibrary implements FontStarterPackStore {
       throw const CustomFontLibraryException('下载的文件里没有字体');
     }
     onCommit?.call();
-    return _append(result.files, targets, languages: languages);
+    return _append(
+      result.files,
+      targets,
+      languages: languages,
+      existing: existing,
+    );
   }
 
   @override
-  Future<Set<String>> installedFontNames() async => <String>{
-    for (final CustomFontCatalogRow row in await list()) row.name,
-  };
+  late final Listenable changes = fontCatalogListenable(_database);
+
+  @override
+  Future<FontInstallState> installState(
+    String name, {
+    required Set<FontTarget> targets,
+    required FontLanguageScope languages,
+  }) async {
+    for (final CustomFontCatalogRow row in await list()) {
+      if (!sameCustomFontName(row.name, name)) continue;
+      return customFontRowCovers(row, targets: targets, languages: languages)
+          ? FontInstallState.applied
+          : FontInstallState.inLibrary;
+    }
+    return FontInstallState.missing;
+  }
 
   @override
   Future<FontInstallOutcome> installForLanguages(
@@ -239,7 +252,7 @@ class CustomFontLibrary implements FontStarterPackStore {
   }
 
   /// 让推荐字体 [name] 用于 [languages] 的 [targets]：不在库里就下载；已在库里则把用途和
-  /// 语言并进去。用户已经把它用于所有语言时不动——并用途会连带改掉别的语言。
+  /// 语言并进去。用户已经把它用于所有语言时不动（见 [customFontRowCovers]）。
   Future<void> ensureRecommendedForLanguages(
     String name, {
     required Set<FontTarget> targets,
@@ -249,27 +262,28 @@ class CustomFontLibrary implements FontStarterPackStore {
   }) async {
     final RecommendedFont? font = findRecommendedFont(name);
     if (font == null) throw ArgumentError('推荐字体表里没有「$name」');
-    bool present(CustomFontCatalogRow r) => _sameName(r.name, font.name);
-    if (!(await list()).any(present)) {
-      await download(
-        font.urls,
-        targets: targets,
-        languages: languages,
-        overrideName: font.name,
-        cancelToken: cancelToken,
-        onProgress: onProgress,
-      );
-      return;
+    bool present(CustomFontCatalogRow r) =>
+        sameCustomFontName(r.name, font.name);
+    if ((await list()).any(present)) {
+      bool found = false;
+      await _mutate((List<CustomFontCatalogRow> rows) {
+        for (final CustomFontCatalogRow row in rows.where(present).take(1)) {
+          found = true;
+          applyCustomFontUse(row, targets: targets, languages: languages);
+        }
+      });
+      // 排队期间被删掉了：当没装过，下载。
+      if (found) return;
     }
-    await _mutate((List<CustomFontCatalogRow> rows) {
-      final CustomFontCatalogRow row = rows.firstWhere(present);
-      final bool used = row.targetEnabled.values.contains(true);
-      if (used && row.languages.isAll) return;
-      row.languages = used ? row.languages.union(languages) : languages;
-      for (final FontTarget target in targets) {
-        row.targetEnabled[target] = true;
-      }
-    });
+    await _download(
+      font.urls,
+      targets: targets,
+      languages: languages,
+      overrideName: font.name,
+      cancelToken: cancelToken,
+      onProgress: onProgress,
+      existing: present,
+    );
   }
 
   /// 下载推荐字体表（[recommendedFontsCatalog]）里的一款（参数同 [download]）。
@@ -287,17 +301,19 @@ class CustomFontLibrary implements FontStarterPackStore {
         '${recommendedFontsCatalog.map((RecommendedFont f) => f.name).join(', ')}',
       );
     }
-    final List<CustomFontCatalogRow> rows = await list();
-    if (rows.any((CustomFontCatalogRow r) => _sameName(r.name, font.name))) {
+    bool present(CustomFontCatalogRow r) =>
+        sameCustomFontName(r.name, font.name);
+    if ((await list()).any(present)) {
       throw ArgumentError('「${font.name}」已在字体库里');
     }
-    return download(
+    return _download(
       font.urls,
       targets: targets,
       overrideName: font.name,
       cancelToken: cancelToken,
       onProgress: onProgress,
       onCommit: onCommit,
+      existing: present,
     );
   }
 
@@ -313,7 +329,7 @@ class CustomFontLibrary implements FontStarterPackStore {
     final SystemFontList system = await SystemFontCatalog.load();
     SystemFontFamily? match;
     for (final SystemFontFamily f in system.families) {
-      if (_sameName(f.family, name)) {
+      if (sameCustomFontName(f.family, name)) {
         match = f;
         break;
       }
@@ -325,7 +341,9 @@ class CustomFontLibrary implements FontStarterPackStore {
     final List<CustomFontCatalogRow> after = await _mutate((
       List<CustomFontCatalogRow> rows,
     ) {
-      if (rows.any((CustomFontCatalogRow r) => _sameName(r.name, canonical))) {
+      if (rows.any(
+        (CustomFontCatalogRow r) => sameCustomFontName(r.name, canonical),
+      )) {
         throw ArgumentError('「$canonical」已在字体库里');
       }
       rows.add(
@@ -464,38 +482,31 @@ class CustomFontLibrary implements FontStarterPackStore {
     List<ImportedFontFile> files,
     Set<FontTarget> targets, {
     FontLanguageScope languages = FontLanguageScope.all,
+    bool Function(CustomFontCatalogRow row)? existing,
   }) async {
     if (files.isEmpty) {
       throw const CustomFontLibraryException('没有可导入的字体');
     }
+    final List<CustomFontCatalogRow> after = await _mutate(
+      (List<CustomFontCatalogRow> rows) => registerCustomFontFiles(
+        rows,
+        files,
+        targets: targets,
+        languages: languages,
+        existing: existing,
+      ),
+    );
+    await discardUnregisteredFontFiles(
+      database: _database,
+      rows: after,
+      files: files,
+    );
     final Set<String> paths = <String>{
       for (final ImportedFontFile f in files) f.path,
     };
-    final List<CustomFontCatalogRow> after = await _mutate((
-      List<CustomFontCatalogRow> rows,
-    ) {
-      for (final ImportedFontFile file in files) {
-        final CustomFontCatalogRow row = CustomFontCatalogRow(
-          id: null,
-          name: file.name,
-          path: file.path,
-          targetEnabled: <FontTarget, bool>{},
-          languages: languages,
-        );
-        // 格式上用不了的用途（WOFF 进 native 浮窗）不挂：与页面禁用对应芯片同一判据。
-        final Map<FontTarget, String> unsupported =
-            customFontUnsupportedTargets(row);
-        for (final FontTarget target in targets) {
-          if (!unsupported.containsKey(target)) {
-            row.targetEnabled[target] = true;
-          }
-        }
-        rows.add(row);
-      }
-    });
     return <CustomFontCatalogRow>[
       for (final CustomFontCatalogRow row in after)
-        if (row.path != null && paths.contains(row.path)) row,
+        if (paths.contains(row.path) || (existing?.call(row) ?? false)) row,
     ];
   }
 
@@ -553,7 +564,7 @@ class CustomFontLibrary implements FontStarterPackStore {
     }
     final List<CustomFontCatalogRow> byName = <CustomFontCatalogRow>[
       for (final CustomFontCatalogRow row in rows)
-        if (_sameName(row.name, key)) row,
+        if (sameCustomFontName(row.name, key)) row,
     ];
     if (byName.length == 1) return byName.single;
     if (byName.length > 1) {
@@ -561,10 +572,19 @@ class CustomFontLibrary implements FontStarterPackStore {
     }
     throw ArgumentError('字体库里没有「$key」（id 或显示名）');
   }
-
-  static bool _sameName(String a, String b) =>
-      a.trim().toLowerCase() == b.trim().toLowerCase();
 }
+
+/// 新手引导的字体下载，全 app 一个：下载不随引导页结束，重开引导要接着看到同一份进度、能
+/// 取消它。换库时换代，上一代的下载取消。
+final Provider<FontStarterPackInstaller> fontStarterPackInstallerProvider =
+    Provider<FontStarterPackInstaller>((Ref<FontStarterPackInstaller> ref) {
+      ref.watch(fushiDatabaseProvider);
+      final FontStarterPackInstaller installer = FontStarterPackInstaller(
+        CustomFontLibrary.forApp(ref.read(appProvider)),
+      );
+      ref.onDispose(installer.dispose);
+      return installer;
+    });
 
 /// 推荐字体表里按名字（不分大小写）找一款；没有返回 null。
 RecommendedFont? findRecommendedFont(String name) {

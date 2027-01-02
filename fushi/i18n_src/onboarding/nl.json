@@ -101,6 +101,7 @@
   "onboarding_fonts_download_action": "Geselecteerde lettertypen downloaden ($size MB)",
   "onboarding_fonts_download_desc": "Elk lettertype wordt alleen voor de eigen taal gebruikt. Lettertypen die je zelf kiest gaan voor.",
   "onboarding_fonts_downloaded": "Gedownload",
+  "onboarding_fonts_use_action": "Geselecteerde lettertypen gebruiken",
   "onboarding_fonts_western": "Engels, Russisch en andere Europese talen",
   "onboarding_global_lookup_android_body": "Android geeft geselecteerde tekst via het tekstmenu of het deelmenu door aan Fushi.",
   "onboarding_global_lookup_android_continue_body": "Het opzoekvenster opent boven op de andere app. Sluit het om terug te gaan.",

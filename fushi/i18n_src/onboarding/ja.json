@@ -101,6 +101,7 @@
   "onboarding_fonts_download_action": "選択したフォントをダウンロード（$size MB）",
   "onboarding_fonts_download_desc": "各フォントは対応する言語だけに使われます。自分で選んだフォントが優先されます。",
   "onboarding_fonts_downloaded": "ダウンロード済み",
+  "onboarding_fonts_use_action": "選択したフォントを使う",
   "onboarding_fonts_western": "英語・ロシア語などのヨーロッパ言語",
   "onboarding_global_lookup_android_body": "Android はテキストメニューまたは共有シート経由で、選択したテキストを Fushi に渡します。",
   "onboarding_global_lookup_android_continue_body": "検索画面は他のアプリの上に開きます。閉じれば元に戻ります。",

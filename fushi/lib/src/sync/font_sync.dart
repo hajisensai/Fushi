@@ -43,7 +43,11 @@ abstract interface class FontSyncLocal {
 
   Future<FontCatalogState> readState();
 
-  Future<void> applyState(FontCatalogState state);
+  /// 在写入时的**最新**目录上算出新目录并写穿：下载字体要很久，期间本机目录可能已被别处
+  /// 改过。
+  Future<void> updateState(
+    FontCatalogState Function(FontCatalogState current) update,
+  );
 }
 
 /// 一次字体同步的结果（计数进 [SyncRunReport]，超限名单给用户看）。
@@ -224,12 +228,13 @@ class FontSyncService {
       }
     }
 
-    final FontCatalogState merged = mergeRemoteFontConfig(
-      local: local,
-      remoteFonts: resolved,
-      remoteTargets: manifest.targets,
+    await _local.updateState(
+      (FontCatalogState current) => mergeRemoteFontConfig(
+        local: current,
+        remoteFonts: resolved,
+        remoteTargets: manifest.targets,
+      ),
     );
-    await _local.applyState(merged);
     report.configApplied = true;
     return report;
   }

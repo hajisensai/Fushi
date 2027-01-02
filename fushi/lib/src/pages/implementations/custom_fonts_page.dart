@@ -20,6 +20,7 @@ import 'package:fushi/src/pages/implementations/font_preview/font_target_preview
 import 'package:fushi/src/pages/implementations/font_preview/system_font_browser_page.dart';
 import 'package:fushi/src/pages/implementations/font_preview/system_font_catalog.dart';
 import 'package:fushi/src/reader/font_catalog.dart';
+import 'package:fushi/src/reader/font_catalog_write_queue.dart';
 import 'package:fushi/src/reader/font_language_scope.dart';
 import 'package:fushi/src/reader/font_download_service.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
@@ -682,6 +683,188 @@ Future<void> persistCustomFontState({
   ReaderFushiSource.onSettingsChangedLive?.call();
 }
 
+/// 把字体目录状态写穿并刷新消费端（生产 = [appFontStatePersister]）。
+typedef CustomFontStatePersister =
+    Future<void> Function(
+      ReaderSettings settings,
+      FontCatalogState state,
+      Map<String, List<Map<String, dynamic>>> legacy,
+    );
+
+/// 生产的 [CustomFontStatePersister]；[scope] 与 [updateCustomFontRows] /
+/// [updateFontCatalogState] 的读口径一致。
+CustomFontStatePersister appFontStatePersister(
+  AppModel appModel, {
+  FontLibraryScope scope = FontLibraryScope.effective,
+}) =>
+    (
+      ReaderSettings settings,
+      FontCatalogState state,
+      Map<String, List<Map<String, dynamic>>> legacy,
+    ) => persistCustomFontState(
+      appModel: appModel,
+      settings: settings,
+      state: state,
+      legacy: legacy,
+      scope: scope,
+    );
+
+/// 改字体目录的唯一入口（目录状态粒度）：在 [FontCatalogWriteQueue] 里读最新目录、交给
+/// [update] 算出新目录、写穿。[update] 是同步的：耗时的事（下载、解包）在进来之前做完。
+Future<FontCatalogState> updateFontCatalogState({
+  required Future<ReaderSettings> Function() settings,
+  required CustomFontStatePersister persist,
+  required FontCatalogState Function(FontCatalogState current) update,
+  Map<String, List<Map<String, dynamic>>> Function(FontCatalogState state)
+      legacy =
+      _legacyListsOfState,
+  FontLibraryScope scope = FontLibraryScope.effective,
+}) => FontCatalogWriteQueue.run(() async {
+  final ReaderSettings current = await settings();
+  final FontCatalogState next = update(current.fontLibraryState(scope: scope));
+  await persist(current, next, legacy(next));
+  return next;
+});
+
+Map<String, List<Map<String, dynamic>>> _legacyListsOfState(
+  FontCatalogState state,
+) => <String, List<Map<String, dynamic>>>{
+  for (final FontTarget target in FontTarget.values)
+    if (state.hasTarget(ReaderSettings.fontKeyForTarget(target)))
+      ReaderSettings.fontKeyForTarget(target): state.fontListForTarget(
+        ReaderSettings.fontKeyForTarget(target),
+      ),
+};
+
+/// [updateFontCatalogState] 的行粒度形态：[change] 原地改行，返回写穿后的行（新行已分配
+/// id）。字体库页、`CustomFontLibrary`、浏览器扩展字体端点都经它改目录。
+Future<List<CustomFontCatalogRow>> updateCustomFontRows({
+  required Future<ReaderSettings> Function() settings,
+  required CustomFontStatePersister persist,
+  required void Function(List<CustomFontCatalogRow> rows) change,
+  FontLibraryScope scope = FontLibraryScope.effective,
+}) async => customFontCatalogRowsFromState(
+  await updateFontCatalogState(
+    settings: settings,
+    persist: persist,
+    scope: scope,
+    update: (FontCatalogState current) {
+      final List<CustomFontCatalogRow> rows = customFontCatalogRowsFromState(
+        current,
+      );
+      change(rows);
+      return customFontCatalogStateFromRows(rows);
+    },
+    legacy: (FontCatalogState state) =>
+        customFontLegacyListsFromRows(customFontCatalogRowsFromState(state)),
+  ),
+);
+
+/// 字体目录（任何写入方、切配置、作品配置进出）变了就通知。
+Listenable fontCatalogListenable(FushiDatabase database) =>
+    PrefKeysListenable(appPrefsCore(database), <String>{
+      for (final String key in const <String>[
+        ReaderSettings.fontCatalogKey,
+        ReaderSettings.fontTargetsKey,
+      ])
+        dbSourcePrefKey(kReaderSourcePersistedKey, key),
+    });
+
+/// 字体库里的同名判据：推荐字体按名字认「已在库里」。
+bool sameCustomFontName(String a, String b) =>
+    a.trim().toLowerCase() == b.trim().toLowerCase();
+
+/// [row] 是否已经满足「用于 [languages] 的 [targets]」。已用于所有语言的算满足：并用途会
+/// 连带改掉别的语言，那是用户自己的设置。格式上用不了的用途不算缺。
+bool customFontRowCovers(
+  CustomFontCatalogRow row, {
+  required Set<FontTarget> targets,
+  required FontLanguageScope languages,
+}) {
+  if (!row.targetEnabled.values.contains(true)) return false;
+  if (row.languages.isAll) return true;
+  if (languages.isAll || !languages.tags.every(row.languages.admits)) {
+    return false;
+  }
+  final Map<FontTarget, String> unsupported = customFontUnsupportedTargets(row);
+  return targets.every(
+    (FontTarget target) =>
+        row.targetEnabled[target] == true || unsupported.containsKey(target),
+  );
+}
+
+/// 让库里已有的 [row] 也用于 [languages] 的 [targets]（已满足则不动，见
+/// [customFontRowCovers]）。调用方没指定语言（[FontLanguageScope.all]）时只加用途，不把
+/// 用户给它限定的语言范围放开。
+void applyCustomFontUse(
+  CustomFontCatalogRow row, {
+  required Set<FontTarget> targets,
+  required FontLanguageScope languages,
+}) {
+  final bool used = row.targetEnabled.values.contains(true);
+  if (!used) {
+    row.languages = languages;
+  } else if (!languages.isAll) {
+    if (row.languages.isAll) return;
+    row.languages = row.languages.union(languages);
+  }
+  final Map<FontTarget, String> unsupported = customFontUnsupportedTargets(row);
+  for (final FontTarget target in targets) {
+    if (!unsupported.containsKey(target)) row.targetEnabled[target] = true;
+  }
+}
+
+/// 把刚落地的 [files] 登记进 [rows]，挂到 [targets]；格式上用不了的用途（WOFF 进 native
+/// 浮窗）不挂。
+///
+/// 下载期间别处可能已经装好同一款：[existing] 在这次变更里认出那一行时只并入用途，不再加
+/// 一行。没登记的文件由调用方用 [discardUnregisteredFontFiles] 删掉。
+void registerCustomFontFiles(
+  List<CustomFontCatalogRow> rows,
+  List<ImportedFontFile> files, {
+  required Set<FontTarget> targets,
+  FontLanguageScope languages = FontLanguageScope.all,
+  bool Function(CustomFontCatalogRow row)? existing,
+}) {
+  if (existing != null) {
+    final int at = rows.indexWhere(existing);
+    if (at >= 0) {
+      applyCustomFontUse(rows[at], targets: targets, languages: languages);
+      return;
+    }
+  }
+  for (final ImportedFontFile file in files) {
+    final CustomFontCatalogRow row = CustomFontCatalogRow(
+      id: null,
+      name: file.name,
+      path: file.path,
+      targetEnabled: <FontTarget, bool>{},
+    );
+    applyCustomFontUse(row, targets: targets, languages: languages);
+    rows.add(row);
+  }
+}
+
+/// 删掉 [files] 里没进目录 [rows] 的文件（同一款已被别处先装好）。删不掉只记日志：目录已经
+/// 是对的。
+Future<void> discardUnregisteredFontFiles({
+  required FushiDatabase database,
+  required List<CustomFontCatalogRow> rows,
+  required List<ImportedFontFile> files,
+}) async {
+  for (final ImportedFontFile file in files) {
+    try {
+      await deleteCustomFontFileIfUnreferenced(
+        database: database,
+        rows: rows,
+        filePath: file.path,
+      );
+    } on FileSystemException catch (e, stack) {
+      ErrorLogService.instance.log('CustomFonts.discardDuplicate', e, stack);
+    }
+  }
+}
+
 /// 扩展和手动同步共用同一个全局字体库，尚未打开阅读器时也能按当前库解析路径。
 Future<ReaderSettings> fontLibrarySettings(AppModel appModel) async {
   final ReaderSettings? current = ReaderFushiSource.readerSettings;
@@ -695,17 +878,15 @@ Future<ReaderSettings> fontLibrarySettings(AppModel appModel) async {
 AppFontSyncLocal appFontSyncLocal(AppModel appModel) => AppFontSyncLocal(
   root: () => customFontsDirectory(appModel.appDirectory).path,
   settings: () => fontLibrarySettings(appModel),
-  persist:
-      (
-        ReaderSettings settings,
-        FontCatalogState state,
-        Map<String, List<Map<String, dynamic>>> legacy,
-      ) => persistCustomFontState(
-        appModel: appModel,
-        settings: settings,
-        state: state,
-        legacy: legacy,
+  update: (FontCatalogState Function(FontCatalogState current) update) =>
+      updateFontCatalogState(
+        settings: () => fontLibrarySettings(appModel),
+        persist: appFontStatePersister(
+          appModel,
+          scope: FontLibraryScope.global,
+        ),
         scope: FontLibraryScope.global,
+        update: update,
       ),
 );
 
@@ -730,12 +911,20 @@ class _CustomFontsPageState extends BasePageState<CustomFontsPage> {
 
   List<CustomFontCatalogRow> _fonts = [];
   late final Future<void> _fontsReady;
-  Future<void> _saveTail = Future<void>.value();
   bool _fontsLoading = true;
+
+  /// 还没写穿的变更，按发起顺序。画面 = 最新目录 + 它们（见 [_reloadRows]）。
+  final List<void Function(List<CustomFontCatalogRow> rows)> _pendingEdits =
+      <void Function(List<CustomFontCatalogRow> rows)>[];
+
+  late final Listenable _catalogChanges = fontCatalogListenable(
+    appModelNoUpdate.database,
+  );
 
   @override
   void initState() {
     super.initState();
+    _scopeTargets = _newFontTargets().keys.toSet();
     _fontsReady = _initializeFonts();
     _loadSystemFamilyKeys();
   }
@@ -753,12 +942,11 @@ class _CustomFontsPageState extends BasePageState<CustomFontsPage> {
         ReaderFushiSource.readerSettings = settings;
       }
       _settings = settings;
-      final FontCatalogState state = settings.fontLibraryState();
       if (!mounted) return;
-      setState(() {
-        _fonts = customFontCatalogRowsFromState(state);
-        _fontsLoading = false;
-      });
+      _fontsLoading = false;
+      _reloadRows();
+      // 后台下载、控制通道、扩展、同步、切配置都可能在本页开着时改目录。
+      _catalogChanges.addListener(_reloadRows);
     } on Exception catch (e, stack) {
       ErrorLogService.instance.log('CustomFontsPage.initializeFonts', e, stack);
       if (!mounted) return;
@@ -776,6 +964,24 @@ class _CustomFontsPageState extends BasePageState<CustomFontsPage> {
   Map<FontTarget, bool> _newFontTargets() =>
       customFontInitialTargets(widget.target);
 
+  /// [_newFontTargets] 在进页时定下来：导入、写入排队期间页面可能已经关掉，那时再读
+  /// `widget` 就晚了。
+  late final Set<FontTarget> _scopeTargets;
+
+  /// 画面行 = 最新目录叠上还没写穿的变更。目录被别处改了也走这里，不留打开时的快照。
+  void _reloadRows() {
+    final ReaderSettings? settings = _settings;
+    if (!mounted || settings == null) return;
+    final List<CustomFontCatalogRow> rows = customFontCatalogRowsFromState(
+      settings.fontLibraryState(),
+    );
+    for (final void Function(List<CustomFontCatalogRow> rows) change
+        in _pendingEdits) {
+      change(rows);
+    }
+    setState(() => _fonts = rows);
+  }
+
   /// 这个字体行**格式上**用不了的用途 → 给用户看的原因。
   ///
   /// 只有一条来源：native 分层窗（[FontTarget.gameLookup] /
@@ -785,52 +991,81 @@ class _CustomFontsPageState extends BasePageState<CustomFontsPage> {
   Map<FontTarget, String> _unsupportedTargetsFor(CustomFontCatalogRow row) =>
       customFontUnsupportedTargets(row);
 
-  Future<void> _save() {
-    final FontCatalogState state = customFontCatalogStateFromRows(_fonts);
-    final Map<String, List<Map<String, dynamic>>> legacy =
-        customFontLegacyListsFromRows(_fonts);
-
-    // Target chips, reorder buttons, and add actions may fire before the
-    // previous multi-key write finishes. Preserve invocation order so an older
-    // refresh cannot overwrite the newest in-memory target selection.
-    final Future<void> operation = _saveTail.then(
-      (_) => persistCustomFontState(
-        appModel: appModel,
-        settings: _settings!,
-        state: state,
-        legacy: legacy,
-      ),
-    );
-    _saveTail = operation.catchError((Object error, StackTrace stack) {
+  /// 改目录：画面立刻反映，再排进全进程那条写入队列，在**写入时的最新目录**上重做一遍。
+  ///
+  /// [change] 因此会跑不止一次，要按行 identity 找行、写成幂等的（开关写目标值，不写
+  /// 「取反」），找不到行（别处删了）就什么都不做。返回写穿后的行。
+  Future<List<CustomFontCatalogRow>> _edit(
+    void Function(List<CustomFontCatalogRow> rows) change,
+  ) async {
+    final ReaderSettings settings = _settings!;
+    _pendingEdits.add(change);
+    _reloadRows();
+    try {
+      return await updateCustomFontRows(
+        settings: () async => settings,
+        persist: appFontStatePersister(appModelNoUpdate),
+        change: change,
+      );
+    } catch (error, stack) {
       ErrorLogService.instance.log('CustomFontsPage.save', error, stack);
-    });
-    return operation;
+      rethrow;
+    } finally {
+      _pendingEdits.remove(change);
+      _reloadRows();
+    }
   }
+
+  /// [_edit] 的单行形态。
+  Future<List<CustomFontCatalogRow>> _editRow(
+    String identity,
+    void Function(CustomFontCatalogRow row) change,
+  ) => _edit((List<CustomFontCatalogRow> rows) {
+    for (final CustomFontCatalogRow row in rows) {
+      if (row.identity == identity) change(row);
+    }
+  });
 
   /// 文件层执行体（复制 / 解包 / 多源下载），与浏览器扩展字体端点共用同一份。
   late final FontDownloadService _fontService = FontDownloadService(
-    fontsDir: customFontsDirectory(appModel.appDirectory),
+    fontsDir: customFontsDirectory(appModelNoUpdate.appDirectory),
   );
 
   /// 把服务落好的文件登记成目录行，挂到本次进入页面的作用域用途。
   /// 文件导入 / 压缩包解包 / 推荐字体下载 / URL 下载四个入口都汇到这里。
-  int _appendImported(List<ImportedFontFile> files) {
-    final List<CustomFontCatalogRow> rows = <CustomFontCatalogRow>[
-      for (final ImportedFontFile file in files)
-        CustomFontCatalogRow(
-          id: null,
-          name: file.name,
-          path: file.path,
-          targetEnabled: _newFontTargets(),
-        ),
-    ];
-    if (rows.isEmpty) return 0;
-    if (mounted) {
-      setState(() => _fonts.addAll(rows));
-    } else {
-      _fonts.addAll(rows);
-    }
-    return rows.length;
+  ///
+  /// [recommended]：这批文件是推荐字体表里的款，下载期间别处装好了同名的就不再加一行。
+  Future<void> _commitImported(
+    List<ImportedFontFile> files, {
+    bool recommended = false,
+  }) async {
+    if (files.isEmpty) return;
+    final Set<String> paths = <String>{
+      for (final ImportedFontFile file in files) file.path,
+    };
+    final List<CustomFontCatalogRow> after = await _edit((
+      List<CustomFontCatalogRow> rows,
+    ) {
+      for (final ImportedFontFile file in files) {
+        // 这次变更会重做：已经登记过的文件不再加。
+        if (rows.any((CustomFontCatalogRow r) => r.path == file.path)) continue;
+        registerCustomFontFiles(
+          rows,
+          <ImportedFontFile>[file],
+          targets: _scopeTargets,
+          existing: recommended
+              ? (CustomFontCatalogRow r) =>
+                    sameCustomFontName(r.name, file.name) &&
+                    !paths.contains(r.path)
+              : null,
+        );
+      }
+    });
+    await discardUnregisteredFontFiles(
+      database: appModelNoUpdate.database,
+      rows: after,
+      files: files,
+    );
   }
 
   /// 文件选择器与桌面拖放共用的导入扩展名（字体 + 导入链路解包点认得的压缩包；
@@ -910,15 +1145,20 @@ class _CustomFontsPageState extends BasePageState<CustomFontsPage> {
         ),
       ),
     );
-    int imported = 0;
+    final List<ImportedFontFile> landed = <ImportedFontFile>[];
     int failed = 0;
     for (final (File file, String name) in files) {
-      final int added = await _importPickedFile(file, name, quiet: true);
-      if (added == 0) failed++;
-      imported += added;
+      final List<ImportedFontFile> added = await _importPickedFile(
+        file,
+        name,
+        quiet: true,
+      );
+      if (added.isEmpty) failed++;
+      landed.addAll(added);
       done.value = done.value + 1;
     }
-    if (imported > 0) await _save();
+    final int imported = landed.length;
+    await _commitImported(landed);
     messenger?.hideCurrentSnackBar();
     final String message = imported > 0
         ? <String>[
@@ -929,18 +1169,16 @@ class _CustomFontsPageState extends BasePageState<CustomFontsPage> {
     messenger?.showSnackBar(FushiSnackBar(content: Text(message)));
   }
 
-  /// 用户选的单个文件（字体或压缩包）→ 服务落地 → 登记目录行。
-  /// 解不开 / 不是字体时返回 0，不中断同批其它文件；[quiet] 为 false 时
+  /// 用户选的单个文件（字体或压缩包）→ 服务落地（登记由调用方攒成一次）。
+  /// 解不开 / 不是字体时返回空，不中断同批其它文件；[quiet] 为 false 时
   /// 额外 toast 一句（批量导入由调用方汇总成一条结果 snackbar）。
-  Future<int> _importPickedFile(
+  Future<List<ImportedFontFile>> _importPickedFile(
     File src,
     String fileName, {
     bool quiet = false,
   }) async {
     try {
-      return _appendImported(
-        await _fontService.importFile(src, fileName: fileName),
-      );
+      return await _fontService.importFile(src, fileName: fileName);
     } catch (e, stack) {
       ErrorLogService.instance.log('CustomFontsPage.importFile', e, stack);
       debugPrint('[fushi-fonts] import failed: $e');
@@ -953,12 +1191,12 @@ class _CustomFontsPageState extends BasePageState<CustomFontsPage> {
           severity: ToastSeverity.error,
         );
       }
-      return 0;
+      return const <ImportedFontFile>[];
     }
   }
 
   /// 下载执行体：**不碰 Navigator、不弹 toast**，只跑「多源回退下载 → 校验 →
-  /// 解包/落库 → 登记目录行」。UI 由调用方负责。
+  /// 解包/落地」。登记目录行（[_commitImported]）与 UI 由调用方负责。
   ///
   /// 批量下载真正要避开的是旧实现里「每条各弹一个 barrierDismissible:false +
   /// PopScope(canPop:false) 的独占模态框」——那种框在下载期间把整个 UI 锁死，
@@ -970,16 +1208,12 @@ class _CustomFontsPageState extends BasePageState<CustomFontsPage> {
     required ValueNotifier<double?> progressNotifier,
     required CancelToken cancelToken,
     String? overrideName,
-  }) async {
-    final FontDownloadResult result = await _fontService.download(
-      urls,
-      overrideName: overrideName,
-      cancelToken: cancelToken,
-      onProgress: (double? progress) => progressNotifier.value = progress,
-    );
-    _appendImported(result.files);
-    return result;
-  }
+  }) => _fontService.download(
+    urls,
+    overrideName: overrideName,
+    cancelToken: cancelToken,
+    onProgress: (double? progress) => progressNotifier.value = progress,
+  );
 
   /// 单条下载：独占进度框 + 逐条 toast，行为与重构前一致。
   Future<void> _downloadUrl(
@@ -1033,7 +1267,7 @@ class _CustomFontsPageState extends BasePageState<CustomFontsPage> {
         return;
       }
       if (result.importedCount > 0) {
-        await _save();
+        await _commitImported(result.files);
         FushiToast.show(
           msg: t.custom_fonts_imported_count(count: result.importedCount),
           severity: ToastSeverity.success,
@@ -1060,7 +1294,7 @@ class _CustomFontsPageState extends BasePageState<CustomFontsPage> {
 
   /// 批量下载推荐字体：**一个**进度框跑完整批，逐条串行。
   ///
-  /// 串行而非并发：每条都要落到同一个字体目录、跑同一套解包与 _save() 落库，
+  /// 串行而非并发：每条都要落到同一个字体目录、跑同一套解包与落库，
   /// 并发只会让临时文件与 catalog 写入互相踩。
   ///
   /// 一条失败不中断整批（网络抽风是常态，一条挂掉不该把其余六条也废掉），
@@ -1092,7 +1326,7 @@ class _CustomFontsPageState extends BasePageState<CustomFontsPage> {
         ),
       );
     }
-    int imported = 0;
+    final List<ImportedFontFile> landed = <ImportedFontFile>[];
     final List<String> failedNames = <String>[];
     bool anyUnreachable = false;
     bool cancelled = false;
@@ -1118,11 +1352,12 @@ class _CustomFontsPageState extends BasePageState<CustomFontsPage> {
           if (result.unreachable) anyUnreachable = true;
           continue;
         }
-        imported += result.importedCount;
+        landed.addAll(result.files);
       }
       // 取消时进度框已被 onCancel 关掉，别再 pop 一次。
       if (mounted && !cancelled) Navigator.pop(context);
-      if (imported > 0) await _save();
+      final int imported = landed.length;
+      await _commitImported(landed, recommended: true);
       if (!mounted) return;
       if (imported > 0) {
         FushiToast.show(
@@ -1187,19 +1422,25 @@ class _CustomFontsPageState extends BasePageState<CustomFontsPage> {
       ),
     );
     if (selected == null || selected.isEmpty || !mounted) return;
-    setState(() {
+    await _edit((List<CustomFontCatalogRow> rows) {
       for (final String family in selected) {
-        _fonts.add(
+        if (rows.any(
+          (CustomFontCatalogRow r) => sameCustomFontName(r.name, family),
+        )) {
+          continue;
+        }
+        rows.add(
           CustomFontCatalogRow(
             id: null,
             name: family,
             path: null,
-            targetEnabled: _newFontTargets(),
+            targetEnabled: <FontTarget, bool>{
+              for (final FontTarget target in _scopeTargets) target: true,
+            },
           ),
         );
       }
     });
-    _save();
   }
 
   // ── 状态变更广播 ───────────────────────────────────────────────────────────
@@ -1215,6 +1456,7 @@ class _CustomFontsPageState extends BasePageState<CustomFontsPage> {
 
   @override
   void dispose() {
+    _catalogChanges.removeListener(_reloadRows);
     _searchController.dispose();
     _sampleController.dispose();
     _revision.dispose();
@@ -1398,16 +1640,18 @@ class _CustomFontsPageState extends BasePageState<CustomFontsPage> {
   Future<void> _removeFont(int index) async {
     final CustomFontCatalogRow entry = _fonts[index];
     final String? filePath = entry.path;
-    setState(() {
-      _fonts.removeAt(index);
-      if (_detailIdentity == entry.identity) _detailIdentity = null;
-    });
-    await _save();
+    final String identity = entry.identity;
+    if (_detailIdentity == identity) _detailIdentity = null;
+    final List<CustomFontCatalogRow> after = await _edit(
+      (List<CustomFontCatalogRow> rows) => rows.removeWhere(
+        (CustomFontCatalogRow row) => row.identity == identity,
+      ),
+    );
     if (filePath != null) {
       try {
         await deleteCustomFontFileIfUnreferenced(
-          database: appModel.database,
-          rows: _fonts,
+          database: appModelNoUpdate.database,
+          rows: after,
           filePath: filePath,
         );
       } on FileSystemException catch (e, stack) {
@@ -1447,41 +1691,45 @@ class _CustomFontsPageState extends BasePageState<CustomFontsPage> {
   void _onReorder(int oldIndex, int newIndex) {
     if (oldIndex == newIndex) return;
     if (newIndex < 0 || newIndex >= _fonts.length) return;
-    setState(() {
-      final item = _fonts.removeAt(oldIndex);
-      _fonts.insert(newIndex, item);
+    final String identity = _fonts[oldIndex].identity;
+    _edit((List<CustomFontCatalogRow> rows) {
+      final int at = rows.indexWhere(
+        (CustomFontCatalogRow row) => row.identity == identity,
+      );
+      if (at < 0) return;
+      final CustomFontCatalogRow item = rows.removeAt(at);
+      rows.insert(newIndex.clamp(0, rows.length), item);
     });
-    _save();
   }
 
   /// 详情面板调完可变轴：整份换掉这一行的手动轴值并落盘（活着的阅读器随
   /// `persistCustomFontState` 的刷新立刻重排）。
   void _setAxes(int index, Map<String, double> axes) {
-    setState(() {
-      _fonts[index].axes
+    _editRow(_fonts[index].identity, (CustomFontCatalogRow row) {
+      row.axes
         ..clear()
         ..addAll(axes);
     });
-    _save();
   }
 
   /// 详情面板改了内容语言范围：整份换掉并落盘（活着的阅读器 / 查词弹窗随
   /// `persistCustomFontState` 的刷新按新范围重建字体链）。
   void _setLanguages(int index, FontLanguageScope languages) {
-    setState(() => _fonts[index].languages = languages);
-    _save();
+    _editRow(
+      _fonts[index].identity,
+      (CustomFontCatalogRow row) => row.languages = languages,
+    );
   }
 
   void _toggleTarget(int index, FontTarget target) {
-    setState(() {
-      final CustomFontCatalogRow entry = _fonts[index];
-      if (entry.targetEnabled.containsKey(target)) {
-        entry.targetEnabled.remove(target);
+    final bool on = !_fonts[index].targetEnabled.containsKey(target);
+    _editRow(_fonts[index].identity, (CustomFontCatalogRow row) {
+      if (on) {
+        row.targetEnabled[target] = true;
       } else {
-        entry.targetEnabled[target] = true;
+        row.targetEnabled.remove(target);
       }
     });
-    _save();
   }
 
   // ── 浏览：搜索 / 筛选 / 样例 / 布局 ──────────────────────────────────────────

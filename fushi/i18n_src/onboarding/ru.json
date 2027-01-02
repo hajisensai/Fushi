@@ -101,6 +101,7 @@
   "onboarding_fonts_download_action": "Скачать выбранные шрифты ($size МБ)",
   "onboarding_fonts_download_desc": "Каждый шрифт используется только для своего языка. Выбранные вами шрифты важнее.",
   "onboarding_fonts_downloaded": "Скачано",
+  "onboarding_fonts_use_action": "Использовать выбранные шрифты",
   "onboarding_fonts_western": "Английский, русский и другие европейские языки",
   "onboarding_global_lookup_android_body": "Android передаёт выделенный текст в Fushi через меню выделения или меню «Поделиться».",
   "onboarding_global_lookup_android_continue_body": "Окно поиска откроется поверх другого приложения. Закройте его, чтобы вернуться.",

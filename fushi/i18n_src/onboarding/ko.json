@@ -101,6 +101,7 @@
   "onboarding_fonts_download_action": "선택한 글꼴 다운로드($size MB)",
   "onboarding_fonts_download_desc": "각 글꼴은 해당 언어에만 사용됩니다. 직접 고른 글꼴이 우선합니다.",
   "onboarding_fonts_downloaded": "다운로드됨",
+  "onboarding_fonts_use_action": "선택한 글꼴 사용",
   "onboarding_fonts_western": "영어, 러시아어 등 유럽 언어",
   "onboarding_global_lookup_android_body": "Android는 텍스트 메뉴나 공유 시트를 통해 선택한 텍스트를 Fushi에 넘겨줍니다.",
   "onboarding_global_lookup_android_continue_body": "찾기 창이 다른 앱 위에 열립니다. 닫으면 돌아갑니다.",

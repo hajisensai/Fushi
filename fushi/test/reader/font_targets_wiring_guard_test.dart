@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 import '../helpers/dart_decl_ast.dart';
+import '../helpers/source_guard.dart';
 
 /// TODO-049 wiring guard (source scan, sibling of reader_live_settings_guard).
 ///
@@ -165,6 +166,30 @@ void main() {
           'initState; initialization must use the cache populated by '
           'super.initState().',
     );
+  });
+
+  test('字体目录只有一个写入口：都排同一条「读最新目录 → 改 → 写穿」的队', () {
+    // 谁绕开它整份写回，就会用旧快照抹掉别处（后台下载、同步、扩展）刚写的行。
+    const String page = 'lib/src/pages/implementations/custom_fonts_page.dart';
+    final Map<String, Set<String>> users = <String, Set<String>>{
+      '.saveFontLibraryState(': <String>{},
+      'persistCustomFontState(': <String>{},
+      'FontCatalogWriteQueue.run(': <String>{},
+    };
+    for (final FileSystemEntity entity in Directory(
+      'lib',
+    ).listSync(recursive: true)) {
+      if (entity is! File || !entity.path.endsWith('.dart')) continue;
+      final String code = maskComments(entity.readAsStringSync());
+      for (final MapEntry<String, Set<String>> user in users.entries) {
+        if (code.contains(user.key)) {
+          user.value.add(entity.path.replaceAll(r'\', '/'));
+        }
+      }
+    }
+    for (final MapEntry<String, Set<String>> user in users.entries) {
+      expect(user.value, <String>{page}, reason: user.key);
+    }
   });
 
   test('the legacy body key is never renamed (backward-compat ironclad)', () {

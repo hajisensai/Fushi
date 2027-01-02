@@ -101,6 +101,7 @@
   "onboarding_fonts_download_action": "Descargar las fuentes elegidas ($size MB)",
   "onboarding_fonts_download_desc": "Cada fuente se usa solo para su idioma. Las fuentes que usted elija tienen prioridad.",
   "onboarding_fonts_downloaded": "Descargada",
+  "onboarding_fonts_use_action": "Usar las fuentes elegidas",
   "onboarding_fonts_western": "Inglés, ruso y otros idiomas europeos",
   "onboarding_global_lookup_android_body": "Android pasa el texto seleccionado a Fushi mediante el menú de texto o el panel Compartir.",
   "onboarding_global_lookup_android_continue_body": "La consulta se abre encima de la otra aplicación. Ciérrela para volver.",

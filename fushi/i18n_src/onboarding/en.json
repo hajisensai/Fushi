@@ -101,6 +101,7 @@
   "onboarding_fonts_download_action": "Download selected fonts ($size MB)",
   "onboarding_fonts_download_desc": "Each font is used only for its own language. Fonts you choose yourself come first.",
   "onboarding_fonts_downloaded": "Downloaded",
+  "onboarding_fonts_use_action": "Use selected fonts",
   "onboarding_fonts_western": "English, Russian and other European languages",
   "onboarding_global_lookup_android_body": "Android hands selected text to Fushi through the text menu or Share sheet.",
   "onboarding_global_lookup_android_continue_body": "The lookup opens on top of the other app. Close it to return.",
