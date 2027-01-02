@@ -21,7 +21,20 @@ import {
   DEV_CLI_ORIGIN, contentHash, feedbackInsertStatement, normalizeSubmission, ticketHash,
 } from '../src/feedback.js';
 import { hex, randomId, sha256 } from '../src/util.js';
-import { d1, d1Write, devAccountSql, inlineSql, pickDevAccount, sqlText } from './feedback.mjs';
+import { devAccountSql, inlineSql, pickDevAccount, sqlText } from './feedback.mjs';
+import { d1, d1Write } from './wrangler.mjs';
+
+/** sched_health.mjs 用到的表与列；由 migrations/*.sql 推出所需迁移，由单测对着真 SQLite 守卫。 */
+export const SCHED_HEALTH_SCHEMA = Object.freeze({
+  accounts: ['id', 'nickname', 'discriminator', 'role'],
+  feedback: [
+    'id', 'ticket_hash', 'account_id', 'category', 'title', 'body', 'contact', 'meta',
+    'status', 'dev_reply_at', 'created_at', 'updated_at',
+    'flags', 'content_hash', 'origin', 'parent_id',
+    'install_id', 'install_verified', 'submission_hash',
+  ],
+  feedback_messages: ['feedback_id', 'author', 'account_id', 'body', 'status', 'created_at'],
+});
 
 const REPORTER = 'wBtFO05mSuEKt1Iq';
 const HOUR = 3_600_000;
@@ -275,7 +288,10 @@ export async function reconcile(db, report, now = Date.now()) {
   return done;
 }
 
-const throughWrangler = { read: (sql) => d1(sql, '--remote')[0], write: (sql) => d1Write(sql, '--remote') };
+const throughWrangler = {
+  read: (sql) => d1(sql, '--remote', undefined, { schema: SCHED_HEALTH_SCHEMA })[0],
+  write: (sql) => d1Write(sql, '--remote', { schema: SCHED_HEALTH_SCHEMA }),
+};
 
 /** D1 的 HTTP 接口：会话机器上没有 wrangler。 */
 export function throughApi(env, fetchIt = fetch) {
@@ -350,10 +366,11 @@ export function lookAtBeat(health, memo, alive, now) {
 }
 
 export function stateDirOf(env, platform = process.platform) {
+  // 与调度器同样的拼法：哪个平台都用 /，不随跑这段代码的机器变。
   const base = env.FUSHI_HEAVY_DIR
-    || (platform === 'win32' ? join(env.LOCALAPPDATA ?? join(homedir(), 'AppData', 'Local'), 'fushi-heavy')
-      : join(env.HOME ?? homedir(), '.cache', 'fushi-heavy'));
-  return join(base, 'sched');
+    || (platform === 'win32' ? `${env.LOCALAPPDATA ?? `${homedir()}/AppData/Local`}/fushi-heavy`
+      : `${env.HOME ?? homedir()}/.cache/fushi-heavy`);
+  return `${base}/sched`;
 }
 
 /** tool/ci_queue.mjs 记 Actions 队列的地方；问题段的格式与 health.json 相同。 */

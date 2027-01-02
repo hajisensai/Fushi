@@ -8,8 +8,8 @@
 //
 // Three repositories have a copy of this checkout's scheduler: what is
 // released, a branch with the next generation, and a clone without
-// origin/develop. HOME (LOCALAPPDATA) is a directory of the test's own, so none
-// of it is this machine's: a FUSHI_HEAVY_DIR would make each of them entitled.
+// origin/develop. HOME (LOCALAPPDATA) is a directory of the test's own, and a
+// dedicated test also exercises an explicit FUSHI_HEAVY_DIR.
 import 'dart:convert';
 import 'dart:io';
 
@@ -26,6 +26,7 @@ void main() {
   late Directory tmp;
   late Map<String, String> env;
   late Directory shared;
+  late List<Directory> extraHeavyDirs;
   final String dart = schedDartExecutable();
 
   void git(Directory repo, List<String> args) {
@@ -92,12 +93,17 @@ void main() {
     String toolDir,
     String verb, {
     Map<String, String> more = const <String, String>{},
+    Set<String> unset = const <String>{},
   }) async {
+    final Map<String, String> runEnv = <String, String>{...env, ...more};
+    for (final String k in unset) {
+      runEnv.remove(k);
+    }
     final ProcessResult r = await Process.run(
       dart,
       <String>['$toolDir/sched.dart', verb],
       workingDirectory: Directory(toolDir).parent.path,
-      environment: <String, String>{...env, ...more},
+      environment: runEnv,
       includeParentEnvironment: false,
     );
     final String said = '${r.stdout}\n${r.stderr}';
@@ -105,8 +111,8 @@ void main() {
     return said;
   }
 
-  List<SchedEndpoint> private() {
-    final Directory dev = Directory('${shared.parent.path}/sched-dev');
+  List<SchedEndpoint> privateUnder(Directory heavy) {
+    final Directory dev = Directory('${heavy.path}/sched-dev');
     return <SchedEndpoint>[
       if (dev.existsSync())
         for (final Directory d in dev.listSync().whereType<Directory>())
@@ -114,8 +120,11 @@ void main() {
     ];
   }
 
+  List<SchedEndpoint> private() => privateUnder(shared.parent);
+
   setUp(() {
     tmp = Directory.systemTemp.createTempSync('sched_takeover_');
+    extraHeavyDirs = <Directory>[];
     env = <String, String>{
       for (final MapEntry<String, String> e in Platform.environment.entries)
         if (!e.key.toUpperCase().startsWith('FUSHI_') && e.key != 'CI')
@@ -131,10 +140,15 @@ void main() {
   });
 
   tearDown(() async {
-    // Only what these started: every endpoint under the test's own HOME.
+    // Only what these started: every endpoint under the test's own HOME and
+    // any isolated FUSHI_HEAVY_DIR created by a test.
     for (final SchedEndpoint ep in <SchedEndpoint>[
       ?SchedEndpoint.read(shared),
       ...private(),
+      for (final Directory heavy in extraHeavyDirs) ...<SchedEndpoint>[
+        ?SchedEndpoint.read(Directory('${heavy.path}/sched')),
+        ...privateUnder(heavy),
+      ],
     ]) {
       if (ep.pid != pid) Process.killPid(ep.pid);
     }
@@ -276,5 +290,94 @@ void main() {
     await sched(branch, 'ensure');
     expect(d.retiring, isFalse);
     expect(SchedEndpoint.read(shared)!.pid, pid);
+  }, timeout: const Timeout(Duration(minutes: 6)));
+
+  test('with FUSHI_HEAVY_DIR set, unreleased code cannot retire a released '
+      'scheduler unless a test explicitly opts in', () async {
+    final Directory isolated = Directory('${tmp.path}/isolated-heavy')
+      ..createSync(recursive: true);
+    extraHeavyDirs.add(isolated);
+    final Directory isolatedShared = Directory('${isolated.path}/sched');
+    final Map<String, String> heavyEnv = <String, String>{
+      'FUSHI_HEAVY_DIR': isolated.path,
+    };
+
+    final String old = checkout('iso-released');
+    released(old);
+    await sched(
+      old,
+      'ensure',
+      more: heavyEnv,
+      unset: const <String>{kSchedScopeEnv},
+    );
+    final SchedEndpoint first = SchedEndpoint.read(isolatedShared)!;
+    expect((first.generation, first.released), (kSchedGeneration, true));
+
+    // Unreleased higher generation with the same FUSHI_HEAVY_DIR (both without
+    // FUSHI_SCHED_SCOPE and with FUSHI_SCHED_SCOPE=shared): must get its own
+    // private daemon and leave the released one running.
+    final String branch = checkout(
+      'iso-branch',
+      generation: kSchedGeneration + 1,
+    );
+    git(Directory(branch), <String>[
+      'fetch',
+      '-q',
+      Directory(old).parent.parent.path,
+      'HEAD:refs/remotes/origin/develop',
+    ]);
+    final String saidUnset = await sched(
+      branch,
+      'ensure',
+      more: heavyEnv,
+      unset: const <String>{kSchedScopeEnv},
+    );
+    expect(saidUnset, contains('is not the released one'));
+    expect(SchedEndpoint.read(isolatedShared)!.token, first.token);
+    expect(await schedEndpointAnswers(first), isTrue);
+    expect(privateUnder(isolated).single.generation, kSchedGeneration + 1);
+
+    final String saidShared = await sched(branch, 'ensure', more: heavyEnv);
+    expect(saidShared, contains('$kSchedScopeEnv=shared lets only that one'));
+    expect(SchedEndpoint.read(isolatedShared)!.token, first.token);
+    expect(await schedEndpointAnswers(first), isTrue);
+
+    // A single-branch clone without origin/develop in the same FUSHI_HEAVY_DIR
+    // also cannot retire the released scheduler.
+    final String alone = checkout(
+      'iso-alone',
+      generation: kSchedGeneration + 1,
+    );
+    expect(
+      await sched(
+        alone,
+        'ensure',
+        more: heavyEnv,
+        unset: const <String>{kSchedScopeEnv},
+      ),
+      contains('git fetch origin develop'),
+    );
+    expect(SchedEndpoint.read(isolatedShared)!.token, first.token);
+    expect(await schedEndpointAnswers(first), isTrue);
+
+    // When a test explicitly opts in with FUSHI_SCHED_SCOPE=test in an
+    // isolated FUSHI_HEAVY_DIR, unreleased code is allowed to lead that
+    // isolated directory's scheduler.
+    final Directory optIn = Directory('${tmp.path}/opt-in-heavy')
+      ..createSync(recursive: true);
+    extraHeavyDirs.add(optIn);
+    await sched(
+      branch,
+      'ensure',
+      more: <String, String>{
+        'FUSHI_HEAVY_DIR': optIn.path,
+        kSchedScopeEnv: kSchedScopeTest,
+      },
+    );
+    final SchedEndpoint opted = SchedEndpoint.read(
+      Directory('${optIn.path}/sched'),
+    )!;
+    expect((opted.generation, opted.released), (kSchedGeneration + 1, true));
+    expect(privateUnder(optIn), isEmpty);
   }, timeout: const Timeout(Duration(minutes: 6)));
 }

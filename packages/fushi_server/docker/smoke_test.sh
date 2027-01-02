@@ -40,7 +40,7 @@ if command -v cygpath >/dev/null 2>&1; then
 fi
 lang_env=()
 [[ -z "$language" ]] || lang_env=(-e "FUSHI_LANGUAGE=$language")
-docker run -d --name "$name" --user 1234:1234 "${lang_env[@]}" \
+docker run -d --name "$name" --user 1234:1234 ${lang_env[@]+"${lang_env[@]}"} \
   -v "$cfg_mount:/config" -p "$sync_port:38765" -p "$webui_port:38780" "$image" >/dev/null
 cleanup() {
   docker logs "$name" 2>&1 | tail -n 40 || true

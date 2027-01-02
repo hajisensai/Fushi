@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { launchChromeDriver, resolveChrome } from '../../../tool/reader_pitch_headless/cdp_client.mjs';
 import { HARNESS_FONT_READY, HARNESS_FONT_STYLE } from './popup_harness_font.mjs';
 import { HARNESS_POPUP_SETTLED } from './popup_harness_settle.mjs';
+import { runStickyHeaderHitSuite } from './popup_sticky_header_hit_harness.mjs';
 
 if (!resolveChrome()) {
   console.log('Chrome unavailable');
@@ -130,15 +131,17 @@ const mine = h.querySelector('.mine-button');
 const filled = paint(mine);
 w.__replies.duplicateCheck = true; await mine.__fushiRefreshMineState(); await sleep(600);
 const card = cs(entries()[0].querySelector('.glossary-group'));
-const columns = ['.favorite-button', '.mine-button', '.head-more'].map((s) => new Set(heads().map((x) => box(x.querySelector(s)).l)).size);
-return { rows: heads().map(row), columns, bare, filled, mined: paint(mine), top: box(h).t, main: box(h.querySelector('.expression')).l,
+const edge = heads().map((x) => box(x).r - box([...x.querySelectorAll('.header-buttons > button')].filter(seen).pop()).r);
+const mines = heads().map((x) => paint(x.querySelector('.mine-button')));
+return { rows: heads().map(row), edge, mines, bare, filled, mined: paint(mine), top: box(h).t, main: box(h.querySelector('.expression')).l,
   card: [card.borderLeftWidth, card.borderBottomWidth, card.backgroundColor, card.boxShadow],
   tags: [...root().querySelectorAll('.entry-header-meta *')].filter((n) => paint(n) !== 'rgba(0, 0, 0, 0)' || cs(n).borderLeftWidth !== '0px').length,
   ruby: root().querySelectorAll('.entry-header ruby').length, errors: w.__errors };`,
   (r) => {
     const own = ['audio', 'favorite', 'mine', 'head-more'];
     eq(r.rows, [[...own, 'head-close'], own, own], '每个词条都有整排按钮，关闭只画一颗');
-    eq(r.columns, [1, 1, 1], '各词条的同名按钮上下对齐');
+    eq(new Set(r.edge).size, 1, `每一排都贴着同一条右缘，不留空位 ${r.edge}`);
+    if (cls !== 'eink') ok(r.mines[0] !== r.mines[1] && r.mines[1] === r.mines[2], `只有正在看的词条是实心制卡 ${r.mines}`);
     eq(r.bare, [], '静息时除制卡外无底无框');
     ok(r.filled !== 'rgba(0, 0, 0, 0)', '制卡是实心');
     eq(r.mined, 'rgba(0, 0, 0, 0)', '已制卡退成无底对勾');
@@ -255,7 +258,7 @@ await ready(3); const r = { row: row(active()) }; await openMore(); r.tiles = ti
 });
 add('tiers-narrow', { width: 300, cls: 'fushi-m3e fushi-touch', buttons: TIERS, word: '長い見出し語' }, `
 await ready(3); const h = active();
-const sizes = [...h.querySelectorAll('button')].filter(seen).filter((b) => b.offsetWidth).map((b) => box(b)).filter((b) => b.w < 44 || b.h < 44);
+const sizes = [...h.querySelectorAll('button')].filter(seen).filter((b) => b.offsetWidth).map((b) => box(b)).filter((b) => b.w < 40 || b.h < 44);
 const r = { row: row(h), over: h.scrollWidth <= h.clientWidth, right: box(h.querySelector('.head-close')).r, sizes, word: box(h.querySelector('.expression-scroll')).w };
 const e = h.querySelector('.expression-scroll'); e.scrollLeft = 20; r.scrolls = e.scrollLeft > 0;
 await openMore(); r.tiles = tiles(); r.menu = box(menu());
@@ -297,6 +300,25 @@ for (let width = 520; width <= 700; width += 4) {
 return { flips, inlined, below, errors: w.__errors };`, (r) => {
   ok(r.inlined > 5 && r.below > 5, `要扫过临界宽度 ${JSON.stringify(r)}`);
   eq(r.flips, [], '宽度不变时第二行不来回换位置');
+  eq(r.errors, [], '页面报错');
+});
+
+// 手机宽度：三字词头先缩到吸顶字号，收藏不被挤走；吸住后不再缩第二遍；换词条时让位动画只给接手的那一条。
+add('phone-width', { width: 300, cls: 'fushi-m3e fushi-touch', word: 'そん' }, `
+await ready(3); const size = (h) => parseFloat(cs(h.querySelector('.expression')).fontSize);
+const r = { rows: heads().map(row), rest: size(heads()[0]), first: heads()[0].classList.contains('is-taking-over') };
+const mine = heads()[0].querySelector('.mine-button'), c = cs(mine);
+r.disc = [mine.clientWidth - parseFloat(c.paddingLeft) - parseFloat(c.paddingRight), mine.clientHeight - parseFloat(c.paddingTop) - parseFloat(c.paddingBottom)];
+await scrollY(120); r.stuck = [heads()[0].classList.contains('is-stuck'), size(heads()[0])]; r.stuckRow = row(heads()[0]);
+await scrollY(scroller().scrollTop + box(heads()[1]).t); r.taking = heads().map((h) => h.classList.contains('is-taking-over'));
+r.errors = w.__errors; return r;`, (r) => {
+  const own = ['audio', 'favorite', 'mine', 'head-more'];
+  eq(r.rows, [[...own, 'head-close'], own, own], '三个词条都有整排按钮');
+  eq(r.stuckRow, r.rows[0], '吸住不改排布');
+  ok(r.rest >= 20 && r.rest <= 26, `词头字号 ${r.rest}`);
+  eq(r.stuck, [true, 20], '吸住后是 20px，不叠着缩');
+  eq(r.disc, [32, 32], '制卡的底是 32 的圆，点按区更大');
+  eq([r.first, r.taking], [false, [false, true, false]], '让位动画');
   eq(r.errors, [], '页面报错');
 });
 
@@ -506,6 +528,8 @@ try {
       console.error(`FAIL ${c.name}: ${e && e.message ? e.message : e}`);
     }
   }
+  const stickyHit = await runStickyHeaderHitSuite(driver);
+  failed += stickyHit.failed;
 } finally {
   driver.close();
 }

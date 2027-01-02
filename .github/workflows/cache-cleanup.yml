@@ -19,9 +19,12 @@ name: Cleanup PR caches
 # from the DEFAULT branch -- main at the time (develop since 2026-11-25), which lagged
 # develop and was not synced by agents, and main's copy only knew `pull_request`:
 # from then on the job never ran for anyone.
-# Merged PRs of any origin are now cleaned on the develop push instead
+# Merged PRs of any origin are cleaned on the develop push instead
 # (supersede-develop-releases.yml; merging IS a push, which runs develop's own file with a
-# writable token). This workflow keeps same-repo PRs closed without merging.
+# writable token). Fork PRs closed without merging skip this job (read-only token here) and
+# are picked up immediately on the default branch (develop) by supersede-develop-releases.yml
+# via `workflow_run` (plus `schedule` for conflicted closed PRs). This workflow keeps
+# same-repo PRs closed without merging.
 # The runs themselves are mostly gone by now: the PR workflows listen to `closed`
 # and cancel by concurrency group (docs/agent/ci.md).
 on:

@@ -3,7 +3,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 
-// HBK-AUDIT-021：制卡是词条头里唯一的实心按钮。通用 .inline-action-button 的悬停 / 焦点 / 按下规则会
+// HBK-AUDIT-021：制卡是词条头里唯一有底的按钮。通用 .inline-action-button 的悬停 / 焦点 / 按下规则会
 // 改 background-color，层叠没排好时一交互就丢掉强调色底、只剩强调色上的白十字。这里按层叠规则
 // 检查真源 popup.css（vendor 是字节镜像）：每个状态制卡都有自己的强调色底，且特异性高过通用规则。
 const CSS = fs.readFileSync(path.join(__dirname, 'vendor', 'popup.css'), 'utf8')
@@ -42,7 +42,7 @@ for (const state of ['hover', 'focus-visible', 'active']) {
       }
     }
     assert.equal(own.length, 1, '制卡缺这个状态的规则');
-    assert.match(own[0].body, /background-color:\s*color-mix\(in srgb, var\(--fushi-accent\)/);
+    assert.match(own[0].body, /background-color:\s*color-mix\(in srgb, var\(--fushi-mine-fill\)/);
     assert.ok(generic.length >= 1, '没找到通用状态规则：切片锚失效');
     for (const sel of generic) {
       assert.ok(specificity(own[0].sel) > specificity(sel), `${sel} 会盖掉制卡的实心底`);
@@ -52,7 +52,12 @@ for (const state of ['hover', 'focus-visible', 'active']) {
 
 test('只有未制卡有实心底：制过之后退成无底的对勾，其他按钮静息无底', () => {
   const resting = (selector) => rules().filter((r) => r.selectors.includes(selector)).map((r) => r.body).join(';');
-  assert.match(resting(MINE), /background-color:\s*var\(--fushi-accent\)/);
+  assert.match(resting(MINE), /--fushi-mine-fill:\s*var\(--fushi-accent\)/);
+  assert.match(resting(MINE), /background-color:\s*var\(--fushi-mine-fill\)/);
+  // 别的词条只换色不换规则：底仍出自强调色，悬停 / 焦点 / 按下沿用上面那几条。
+  const other = resting('html:not(.eink) .entry-header:not(.is-active) ' + MINE);
+  assert.match(other, /--fushi-mine-fill:\s*color-mix\(in srgb, var\(--fushi-accent\)/);
+  assert.ok(!setsBackground(other), '直接写底色会压过交互状态');
   assert.match(resting('.inline-action-button'), /background-color:\s*transparent/);
   assert.match(resting('.mine-button.duplicate'), /color:\s*var\(--fushi-done\)/);
   for (const selector of ['.mine-button.duplicate', '.mine-button.latest', '.mine-scheme-button.duplicate']) {

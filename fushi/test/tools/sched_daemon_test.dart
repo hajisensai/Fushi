@@ -92,6 +92,7 @@ void main() {
   Map<String, String> env() => <String, String>{
     'FUSHI_HEAVY_DIR': tmp.path,
     'FUSHI_DIST_CONFIG': configPath(),
+    kSchedScopeEnv: kSchedScopeTest,
   };
 
   Future<SchedDaemon> startDaemon({
@@ -8660,7 +8661,7 @@ void main() {
           ..remove(kHeavyLeaseEnv)
           ..remove('CI')
           ..remove('FUSHI_HEAVY')
-          ..remove(kSchedScopeEnv)
+          ..[kSchedScopeEnv] = kSchedScopeTest
           ..['FUSHI_HEAVY_DIR'] = tmp.path
           ..['FUSHI_DIST_CONFIG'] = '${tmp.path}/none.json';
     final ProcessResult ensure = await Process.run(
@@ -8694,7 +8695,10 @@ void main() {
     );
     final SchedClient? c = await schedConnectExisting(
       purpose: 'test',
-      environment: <String, String>{'FUSHI_HEAVY_DIR': tmp.path},
+      environment: <String, String>{
+        'FUSHI_HEAVY_DIR': tmp.path,
+        kSchedScopeEnv: kSchedScopeTest,
+      },
     );
     expect(c, isNotNull);
     final List<String> lines = (await c!.status()).lines;
@@ -8934,6 +8938,15 @@ class _FakeCloud extends _FakeRemote implements SchedWakeable {
     if (_missed != null || !_within(_lastAsk, kSchedCloudArrival)) return null;
     // Over the usual time and not late yet: any moment now.
     return _within(_lastAsk, start) ? start : Duration.zero;
+  }
+
+  @override
+  Duration? get lateIn {
+    if (!away || _missed != null || _lastAsk == null) return null;
+    final int left =
+        kSchedCloudArrival.inMilliseconds -
+        clock().difference(_lastAsk!).inMilliseconds;
+    return left > 0 ? Duration(milliseconds: left) : null;
   }
 
   @override

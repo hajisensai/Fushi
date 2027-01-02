@@ -396,7 +396,9 @@ class BookMetadataScraper {
       );
     } on DlsiteException catch (e) {
       throw BookScrapeException(
-        'DLsite search ${e.message}',
+        e.message.startsWith('DLsite')
+            ? e.message
+            : 'DLsite search ${e.message}',
         statusCode: e.statusCode,
       );
     }
@@ -433,7 +435,7 @@ class BookMetadataScraper {
       work = await _dlsite.fetchWork(id);
     } on DlsiteException catch (e) {
       throw BookScrapeException(
-        'DLsite work ${e.message}',
+        e.message.startsWith('DLsite') ? e.message : 'DLsite work ${e.message}',
         statusCode: e.statusCode,
       );
     }
@@ -572,7 +574,9 @@ class BookMetadataScraper {
       found = await _mangaBaka.searchSeries(keyword, limit: limit);
     } on MangaBakaException catch (e) {
       throw BookScrapeException(
-        'MangaBaka search ${e.message}',
+        e.message.startsWith('MangaBaka')
+            ? e.message
+            : 'MangaBaka search ${e.message}',
         statusCode: e.statusCode,
       );
     }
@@ -593,7 +597,9 @@ class BookMetadataScraper {
       return series == null ? null : mapMangaBakaSeries(series);
     } on MangaBakaException catch (e) {
       throw BookScrapeException(
-        'MangaBaka series ${e.message}',
+        e.message.startsWith('MangaBaka')
+            ? e.message
+            : 'MangaBaka series ${e.message}',
         statusCode: e.statusCode,
       );
     }
@@ -625,7 +631,9 @@ class BookMetadataScraper {
       );
     } on MangaBakaException catch (e) {
       throw BookScrapeException(
-        'MangaBaka images ${e.message}',
+        e.message.startsWith('MangaBaka')
+            ? e.message
+            : 'MangaBaka images ${e.message}',
         statusCode: e.statusCode,
       );
     }
@@ -671,7 +679,9 @@ class BookMetadataScraper {
       images = await _mangaBaka.fetchSeriesImages(id, type: 'banner');
     } on MangaBakaException catch (e) {
       throw BookScrapeException(
-        'MangaBaka banners ${e.message}',
+        e.message.startsWith('MangaBaka')
+            ? e.message
+            : 'MangaBaka banners ${e.message}',
         statusCode: e.statusCode,
       );
     }

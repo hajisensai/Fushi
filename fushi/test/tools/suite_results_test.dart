@@ -6,7 +6,8 @@ import 'package:test/test.dart';
 import '../../tool/disk/products.dart' show kDiskKeptState;
 import '../../tool/test_flow/dist_plan.dart' show DistUnit;
 import '../../tool/test_flow/dist_results.dart';
-import '../../tool/test_flow/suite_inputs.dart' show kSuiteEdgesFile;
+import '../../tool/test_flow/suite_inputs.dart'
+    show SuiteInputs, kSuiteEdgesFile;
 import '../../tool/test_flow/suite_reads.dart';
 import '../../tool/test_flow/suite_results.dart';
 import '../helpers/suite_checkout.dart';
@@ -268,6 +269,162 @@ void main() {
       isEmpty,
     );
   });
+
+  test('recalled green is still remembered when the checkout root is spelled '
+      'with a trailing slash, dot segment, or native separators', () async {
+    final List<DistUnit> units = <DistUnit>[suiteUnit(a)];
+    for (final String spelling in <String>[
+      '${c.path}/',
+      '${c.path}/.',
+      if (Platform.isWindows) c.path.replaceAll('/', r'\'),
+    ]) {
+      if (store.existsSync()) store.deleteSync(recursive: true);
+      final SuiteMemory other = await c.memory(store);
+      final List<String> logs = <String>[];
+      final SuiteMemory recalled = SuiteMemory.recalled(
+        SuiteRecall.fromJson(
+          jsonDecode(jsonEncode(other.recall(units).toJson()))
+              as Map<String, Object?>,
+        ),
+        units: units,
+        tree: other.tree,
+        store: SuiteResultStore(store),
+        package: 'fushi',
+        flutterArgs: const <String>[],
+        log: logs.add,
+      );
+      recalled
+        ..passedIn(batch(<String, String>{a: '+'}), <String>[
+          a,
+        ], looks(<String>[a]))
+        ..complete = true;
+      final SuiteInputs? reopened = await SuiteInputs.openCheckout(
+        spelling,
+        recalled.tree,
+      );
+      expect(reopened, isNotNull, reason: spelling);
+      recalled.remember(before: reopened);
+      expect(
+        logs.join('\n'),
+        isNot(contains('changed while it ran')),
+        reason: 'spelling=$spelling logs=$logs',
+      );
+      expect((await c.memory(store)).lookUp(units).keys, <String>[
+        a,
+      ], reason: 'spelling=$spelling logs=$logs');
+    }
+  });
+
+  test(
+    'changed while it ran lists the changed file names instead of leaving them blank',
+    () async {
+      Future<String> runAndEdit(
+        void Function() edit, {
+        List<SuiteReads>? reads,
+      }) async {
+        if (store.existsSync()) store.deleteSync(recursive: true);
+        final List<String> logs = <String>[];
+        final SuiteMemory m = await c.memory(store, log: logs.add);
+        m.lookUp(<DistUnit>[suiteUnit(a)]);
+        m.passedIn(batch(<String, String>{a: '+'}), <String>[
+          a,
+        ], reads ?? looks(<String>[a]));
+        edit();
+        m
+          ..complete = true
+          ..remember(after: await c.inputs());
+        return logs.join('\n');
+      }
+
+      // Direct compiled file edited.
+      final String direct = await runAndEdit(
+        () => c.write('fushi/$a', '// edited\n'),
+      );
+      expect(direct, contains('not remembered, changed while it ran'));
+      expect(direct, contains('fushi/$a'));
+      expect(direct, isNot(contains('$a: )')));
+
+      // Restore a_test.dart and edit a transitive compiled dependency.
+      c.write('fushi/$a', "import 'package:eng/eng.dart';\n");
+      final String transitive = await runAndEdit(
+        () =>
+            c.write('packages/eng/lib/src/deep.dart', 'const int deep = 2;\n'),
+      );
+      expect(transitive, contains('not remembered, changed while it ran'));
+      expect(transitive, contains('packages/eng/lib/src/deep.dart'));
+
+      // Runtime-read file edited.
+      final String runtimeRead = await runAndEdit(
+        () => c.write('docs/note.md', 'changed at runtime'),
+      );
+      expect(runtimeRead, contains('not remembered, changed while it ran'));
+      expect(runtimeRead, contains('docs/note.md'));
+
+      // File added in a listed directory.
+      final String listed = await runAndEdit(
+        () => c.write('fushi/assets/three.txt', '3'),
+        reads: <SuiteReads>[
+          suiteLooks(
+            suite: '/n/fushi/$a',
+            looks: <SuiteLook, List<String>>{
+              SuiteLook.listed: <String>['fushi/assets'],
+            },
+          ),
+        ],
+      );
+      expect(listed, contains('not remembered, changed while it ran'));
+      expect(listed, contains('fushi/assets/three.txt'));
+
+      // Common input changed (patch file under ci/patches).
+      final String common = await runAndEdit(
+        () => c.write('ci/patches/x.patch', 'patch'),
+      );
+      expect(common, contains('not remembered, changed while it ran'));
+      expect(common, contains('ci/patches/x.patch'));
+
+      // Recalled key mismatch (package_config.json changed between recall and remember).
+      final List<DistUnit> units = <DistUnit>[suiteUnit(a)];
+      final SuiteMemory other = await c.memory(store);
+      final List<String> recallLogs = <String>[];
+      final SuiteMemory recalled = SuiteMemory.recalled(
+        SuiteRecall.fromJson(
+          jsonDecode(jsonEncode(other.recall(units).toJson()))
+              as Map<String, Object?>,
+        ),
+        units: units,
+        tree: other.tree,
+        store: SuiteResultStore(store),
+        package: 'fushi',
+        flutterArgs: const <String>[],
+        log: recallLogs.add,
+      );
+      recalled
+        ..passedIn(batch(<String, String>{a: '+'}), <String>[
+          a,
+        ], looks(<String>[a]))
+        ..complete = true;
+      c.write(
+        '.dart_tool/package_config.json',
+        jsonEncode(<String, Object?>{
+          'configVersion': 2,
+          'packages': <Object?>[
+            <String, String>{
+              'name': 'fushi',
+              'rootUri': '../fushi',
+              'packageUri': 'lib/',
+            },
+          ],
+        }),
+      );
+      recalled.remember(
+        before: await SuiteInputs.openCheckout(c.path, recalled.tree),
+      );
+      final String recallLog = recallLogs.join('\n');
+      expect(recallLog, contains('not remembered, changed while it ran'));
+      expect(recallLog, contains('.dart_tool/package_config.json'));
+      expect(recallLog, isNot(contains('$a: )')));
+    },
+  );
 
   test('edited while it ran: only the suites whose inputs stayed', () async {
     final SuiteMemory m = await c.memory(store);

@@ -387,8 +387,22 @@ void main() {
     expect(feedbackFileProblem('a/notes.MD', 10), isNull);
     expect(feedbackFileProblem('dict.mdx', 10), isNull);
     expect(feedbackFileProblem('book.epub', 10), isNull);
+    expect(feedbackFileProblem('book.mobi', 10), isNull);
+    expect(feedbackFileProblem('book.azw', 10), isNull);
+    expect(feedbackFileProblem('book.AZW3', 10), isNull);
+    expect(feedbackFileProblem('book.rst', 10), isNull);
+    expect(feedbackFileProblem('book.org', 10), isNull);
+    expect(feedbackFileProblem('book.log', 10), isNull);
     expect(
       feedbackFileProblem('page.html', 10),
+      FeedbackFileProblem.unsupportedType,
+    );
+    expect(
+      feedbackFileProblem('page.xhtml', 10),
+      FeedbackFileProblem.unsupportedType,
+    );
+    expect(
+      feedbackFileProblem('feed.xml', 10),
       FeedbackFileProblem.unsupportedType,
     );
     expect(

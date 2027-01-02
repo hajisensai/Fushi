@@ -135,15 +135,15 @@ fi
 
 set +e
 if [[ -n "$native_dart" ]]; then
-  xargs -0 -s 24000 -P 4 "$native_dart" format "${extra[@]}" <"$list"
+  xargs -0 -s 24000 -P 4 "$native_dart" format ${extra[@]+"${extra[@]}"} <"$list"
 elif [[ "$mode" == check && "${RUNNER_OS:-}" == Linux ]]; then
   # Each read-only batch owns disjoint paths. GNU xargs waits for all
   # workers and returns nonzero if any invocation failed. Cap parallelism
   # so format checks do not consume all cores on larger runners.
-  xargs -0 -s 24000 -P 4 dart format "${extra[@]}" <"$list"
+  xargs -0 -s 24000 -P 4 dart format ${extra[@]+"${extra[@]}"} <"$list"
 else
   # Windows dart.bat runs through cmd.exe (8191 chars). Keep fixes serial.
-  xargs -0 -s 7000 dart format "${extra[@]}" <"$list"
+  xargs -0 -s 7000 dart format ${extra[@]+"${extra[@]}"} <"$list"
 fi
 status=$?
 set -e

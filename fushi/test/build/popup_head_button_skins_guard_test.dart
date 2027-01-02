@@ -6,7 +6,7 @@ import '../helpers/source_guard.dart';
 
 /// 词条头那一行的按钮在三套外观里各自怎么画（查词弹窗重设计，A 排法）。
 ///
-/// 1. 静息只有图标：基础层无底无框；悬停 / 焦点 / 按下才显底。制卡是唯一的实心按钮
+/// 1. 静息只有图标：基础层无底无框；悬停 / 焦点 / 按下才显底。制卡是唯一有底的按钮
 ///    （特异性由 tools/browser-extension/popup-header-button-state-layer.test.js 核对）。
 /// 2. Fushi（M3E）：弹簧过渡，按下时圆形变成圆角方。
 /// 3. Apple：系统标签色与系统 fill，按下只变浓、不形变不缩放；制卡用 SF 字形。
@@ -37,7 +37,11 @@ void main() {
     final String rest = ruleBody(css, '.inline-action-button');
     expect(rest, contains('border: none'));
     expect(rest, contains('background-color: transparent'));
-    expect(rest, contains('width: var(--fushi-head-button)'));
+    expect(
+      rest,
+      contains('width: var(--fushi-head-cell, var(--fushi-head-button))'),
+    );
+    expect(rest, contains('height: var(--fushi-head-button)'));
     expect(
       ruleBody(css, '.inline-action-button:where(:not(:disabled)):hover'),
       contains('background-color: var(--fushi-hover)'),
@@ -56,7 +60,14 @@ void main() {
     );
   });
 
-  test('触屏命中区 44', () {
+  test('触屏命中区高 44、词条头里一颗宽 40', () {
+    expect(
+      ruleBody(
+        css,
+        'html.fushi-touch .entry-header,\nhtml.fushi-touch .head-overflow',
+      ),
+      contains('--fushi-head-cell: 40px'),
+    );
     expect(
       ruleBody(css, 'html.fushi-touch,\n.fushi-more-menu.is-touch'),
       contains('--fushi-head-button: 44px'),

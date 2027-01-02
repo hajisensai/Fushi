@@ -29,4 +29,4 @@ fi
 # itself needs (its own code is found by relative path).
 exec "$flutter/bin/dart" \
   --packages="$FUSHI_CLOUD_PACKAGES" \
-  tool/cloud_units.dart "${args[@]}"
+  tool/cloud_units.dart ${args[@]+"${args[@]}"}

@@ -54,7 +54,7 @@ tmp="$out.$$.tmp"
 audit_tmp=""
 trap 'rm -f "${tmp:-}" "${audit_tmp:-}" "$audit_log"; [ -z "$audit_pid" ] || kill "$audit_pid" 2> /dev/null || true' EXIT
 echo "==> cargo build --release --target $TARGET ${FEATURES[*]:-}"
-cargo build --release --target "$TARGET" "${FEATURES[@]}"
+cargo build --release --target "$TARGET" ${FEATURES[@]+"${FEATURES[@]}"}
 mkdir -p "$OUT_DIR"
 cp -f "target/$TARGET/release/libfushi_fsrs.so" "$tmp"
 verify_built "$tmp" "$want_audit"

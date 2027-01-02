@@ -3927,9 +3927,20 @@ hr {
     border-bottom: 1px solid transparent;
 }
 
+/* 这一行里一颗按钮占多宽（高仍是 --fushi-head-button），制卡那块实心又有多大。 */
+.entry-header,
+.head-overflow {
+    --fushi-head-cell: 36px;
+    --fushi-mine-disc: 28px;
+}
+
 .entry-header.is-stuck {
     background-color: var(--background-color);
     border-bottom-color: var(--fushi-hair);
+    /* .expression-scroll 为词头下行部留了负外边距 + padding（BUG-6138），吸顶态下
+       （--fushi-headword-size 20px、行内第二行已藏）把纵向裁回 48px 框内，免得高行高
+       字体把不可见的内边距伸到下面抢走词典标题（z-index: 3）上缘的点击（#6278）。 */
+    overflow-y: clip;
 }
 
 /* 应用外查词窗自带关闭按钮，给它让出右上角：让多少由画按钮的一方按卡片缩放算出
@@ -4008,6 +4019,11 @@ html:not(.eink) .expression-scroll.is-clipped {
     --fushi-headword-size: 20px;
 }
 
+/* 吸住后字号本来就小了，缩放倍数另算（80-entry-head.js），不在 20px 上再缩一遍。 */
+.entry-header.is-stuck .expression {
+    --fushi-headword-fit: var(--fushi-headword-stuck-fit, 1);
+}
+
 .expression:active {
     opacity: 0.6;
 }
@@ -4025,6 +4041,11 @@ html:not(.eink) .expression-scroll.is-clipped {
 
 .entry-header.is-stuck .entry-head-reading {
     display: block;
+}
+
+/* 剩的地方连两个假名都放不下：不留半截读音。 */
+.entry-header.is-stuck.is-tight .entry-head-reading {
+    display: none;
 }
 
 .header-buttons {
@@ -4046,6 +4067,12 @@ html.fushi-touch .header-buttons {
     gap: 0;
 }
 
+html.fushi-touch .entry-header,
+html.fushi-touch .head-overflow {
+    --fushi-head-cell: 40px;
+    --fushi-mine-disc: 32px;
+}
+
 /* 「放不下时换第二排」：词条头下面的一排，普通内容，随正文滚走。 */
 .header-buttons.head-overflow {
     justify-content: flex-end;
@@ -4060,7 +4087,7 @@ html.fushi-touch .header-buttons {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: var(--fushi-head-button);
+    width: var(--fushi-head-cell, var(--fushi-head-button));
     height: var(--fushi-head-button);
     padding: 0;
     border: none;
@@ -4127,6 +4154,7 @@ html.fushi-touch .header-buttons {
 
 /* 不露出的按钮留在 DOM 里：「⋯」网格点的就是它们，排版也要量它们的宽。锚在右缘，免得把这一行撑宽。 */
 .entry-header:not(.is-active) > .head-back,
+.entry-header:not(.is-active) .head-close,
 .header-buttons > .is-in-more,
 .header-buttons > .is-parked,
 .header-buttons > .is-unavailable {
@@ -4137,10 +4165,46 @@ html.fushi-touch .header-buttons {
     pointer-events: none;
 }
 
-/* 关闭管的是整个弹窗，只画在正在看的词条上；别的词条给它留着位置，各词条的按钮才上下对齐。 */
-.entry-header:not(.is-active) .head-close {
-    visibility: hidden;
-    pointer-events: none;
+/* 关闭管的是整个弹窗，只画在正在看的词条上，用一道细线和词条自己的按钮隔开；别的词条不留空位，
+   按钮贴着右缘。 */
+.entry-header.is-active .head-close {
+    position: relative;
+}
+
+.entry-header.is-active .head-close::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: calc(50% - 10px);
+    width: 1px;
+    height: 20px;
+    background-color: var(--fushi-hair);
+}
+
+/* 滚动中换到这个词条：按钮从右缘让开，关闭淡入（80-entry-head.js 挂 .is-taking-over）。 */
+.entry-header.is-taking-over > .header-buttons {
+    animation: fushi-head-make-room var(--fushi-head-motion);
+}
+
+.entry-header.is-taking-over .head-close {
+    animation: fushi-head-close-in 150ms ease-out;
+}
+
+@keyframes fushi-head-make-room {
+    from { transform: translateX(var(--fushi-head-cell)); }
+}
+
+@keyframes fushi-head-close-in {
+    from { opacity: 0; }
+}
+
+html.fushi-reduced-motion .entry-header.is-taking-over > .header-buttons,
+html.fushi-reduced-motion .entry-header.is-taking-over .head-close,
+.no-motion .entry-header.is-taking-over > .header-buttons,
+.no-motion .entry-header.is-taking-over .head-close,
+html.eink .entry-header.is-taking-over > .header-buttons,
+html.eink .entry-header.is-taking-over .head-close {
+    animation: none;
 }
 
 .header-buttons > .fushi-user-hidden,
@@ -4155,28 +4219,34 @@ html.fushi-touch .header-buttons {
     display: none;
 }
 
-/* ── 制卡：唯一的实心按钮；制过之后退成无底的对勾 ──
+/* ── 制卡：唯一有底的按钮；制过之后退成无底的对勾 ──
+   底只画在内容盒里（--fushi-mine-disc），点按区仍是整格。正在看的词条是实心，别的词条是浅色调，
+   一屏只有一颗主按钮。
    '+' 用两条矩形画十字：各平台字体里 '+' 的字面位置不同，几何图形才永远居中（BUG-1923）。 */
 .mine-button:not(.duplicate) {
+    --fushi-mine-fill: var(--fushi-accent);
+    --fushi-mine-ink: var(--fushi-on-accent);
     position: relative;
+    padding: calc((var(--fushi-head-button) - var(--fushi-mine-disc)) / 2) calc((var(--fushi-head-cell) - var(--fushi-mine-disc)) / 2);
     -webkit-text-fill-color: transparent;
-    background-color: var(--fushi-accent);
-    color: var(--fushi-on-accent);
+    background-color: var(--fushi-mine-fill);
+    background-clip: content-box;
+    color: var(--fushi-mine-ink);
+}
+
+html:not(.eink) .entry-header:not(.is-active) .mine-button:not(.duplicate) {
+    --fushi-mine-fill: color-mix(in srgb, var(--fushi-accent) 16%, var(--background-color));
+    --fushi-mine-ink: var(--fushi-accent);
 }
 
 .mine-button:not(.duplicate):where(:not(:disabled)):hover,
 .mine-button:not(.duplicate):focus-visible,
 .mine-button:not(.duplicate).is-nav-focus {
-    background-color: color-mix(in srgb, var(--fushi-accent) 88%, var(--fushi-on-accent));
-}
-
-.mine-button:not(.duplicate):focus-visible,
-.mine-button:not(.duplicate).is-nav-focus {
-    outline-offset: 2px;
+    background-color: color-mix(in srgb, var(--fushi-mine-fill) 88%, var(--fushi-mine-ink));
 }
 
 .mine-button:not(.duplicate):where(:not(:disabled)):active {
-    background-color: color-mix(in srgb, var(--fushi-accent) 80%, var(--fushi-on-accent));
+    background-color: color-mix(in srgb, var(--fushi-mine-fill) 80%, var(--fushi-mine-ink));
 }
 
 .mine-button:not(.duplicate)::before,

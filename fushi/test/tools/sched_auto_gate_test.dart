@@ -24,6 +24,7 @@ import '../../tool/sched/sched_launch.dart'
         SchedReleasedSource,
         SchedScope,
         kSchedScopeEnv,
+        kSchedScopeTest,
         schedDartExecutable,
         schedScope;
 import '../../tool/sched/sched_model.dart';
@@ -1619,12 +1620,21 @@ void main() {
         behaviourHash: (String _) => 'the-pr-s-own',
       );
       expect(scopeOf(run).shared, isFalse, reason: scopeOf(run).why);
-      // What the daemon's own environment would have done (2026-12-14
-      // review of #5208): the shared daemon, which that PR's newer
-      // generation would retire and take over.
+      // Even if a caller passed d.env (with FUSHI_HEAVY_DIR) or the test
+      // opt-in, autoGateEnvironment strips kSchedScopeEnv and FUSHI_HEAVY_DIR
+      // alone no longer lets an unreleased PR take over the shared daemon.
       expect(
         scopeOf(autoGateEnvironment(d.env, SchedPriority.gate)).shared,
-        isTrue,
+        isFalse,
+      );
+      expect(
+        scopeOf(
+          autoGateEnvironment(<String, String>{
+            ...d.env,
+            kSchedScopeEnv: kSchedScopeTest,
+          }, SchedPriority.gate),
+        ).shared,
+        isFalse,
       );
     });
 

@@ -546,7 +546,11 @@ class BookArtScrapeService {
           (mb, mbResult) = await _mangaBakaSearch(local, linkedId: autoId);
         }
       } on MangaBakaException catch (e) {
-        errors.add('MangaBaka: ${e.message}');
+        errors.add(
+          e.message.startsWith('MangaBaka')
+              ? e.message
+              : 'MangaBaka: ${e.message}',
+        );
         ErrorLogService.instance.logDiagnostic('BookArtScrape.mangabaka', '$e');
       }
     }
@@ -559,7 +563,11 @@ class BookArtScrapeService {
         editionImages = await _allVolumeImages(mb.series.id);
       } on MangaBakaException catch (e) {
         editionImages = const <MangaBakaImage>[];
-        errors.add('MangaBaka: ${e.message}');
+        errors.add(
+          e.message.startsWith('MangaBaka')
+              ? e.message
+              : 'MangaBaka: ${e.message}',
+        );
       }
     }
     final Map<num, BookArtImageOption> mbVolumes = mb == null

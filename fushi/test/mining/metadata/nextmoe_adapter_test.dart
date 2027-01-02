@@ -143,7 +143,23 @@ void main() {
       },
     );
     expect(await source.fetchById('nm1'), isNull);
-    for (final String id in <String>['nm2', 'nm3', 'nm4', 'nm../12']) {
+    await expectLater(
+      source.fetchById('nm2'),
+      throwsA(
+        isA<GalgameMetadataException>()
+            .having(
+              (GalgameMetadataException e) => e.statusCode,
+              'statusCode',
+              429,
+            )
+            .having(
+              (GalgameMetadataException e) => e.message,
+              'message',
+              allOf(contains('NextMoe'), contains('HTTP 429')),
+            ),
+      ),
+    );
+    for (final String id in <String>['nm3', 'nm4', 'nm../12']) {
       await expectLater(
         source.fetchById(id),
         throwsA(isA<GalgameMetadataException>()),

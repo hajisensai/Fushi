@@ -8,6 +8,8 @@ import 'package:test/test.dart';
 
 import '../../tool/sched/sched_client.dart';
 import '../../tool/sched/sched_daemon.dart';
+import '../../tool/sched/sched_launch.dart'
+    show kSchedScopeEnv, kSchedScopeTest;
 import '../../tool/sched/sched_remote.dart';
 import '../../tool/test_flow/dist_plan.dart' show distHostPlatform;
 import '../../tool/test_flow/heavy_budget.dart';
@@ -89,10 +91,12 @@ class HeavyEntryFixture {
             'FUSHI_HEAVY',
             'FUSHI_HEAVY_CACHE',
             kHeavyLeaseEnv,
+            kSchedScopeEnv,
           }.contains(e.key))
             e.key: e.value,
         'FUSHI_HEAVY_DIR': '${tmp.path}/heavy',
         'FUSHI_DIST_CONFIG': config.path,
+        kSchedScopeEnv: kSchedScopeTest,
       };
     });
 

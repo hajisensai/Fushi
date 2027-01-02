@@ -293,8 +293,8 @@ new file mode 100644
     }
   });
 
-  test('overrides: FUSHI_SCHED_SCOPE, and a FUSHI_HEAVY_DIR of its own (a '
-      'test\'s isolated state) stays as it was', () {
+  test('overrides: FUSHI_SCHED_SCOPE=private, and FUSHI_SCHED_SCOPE=test '
+      'only with an isolated FUSHI_HEAVY_DIR', () {
     const SchedReleased released = (
       generation: kSchedGeneration,
       behaviourHash: 'h-mine',
@@ -306,21 +306,124 @@ new file mode 100644
       ).shared,
       isFalse,
     );
-    final SchedScope isolated = scope(
-      env: <String, String>{...home, 'FUSHI_HEAVY_DIR': '/tmp/t1'},
+    expect(
+      scope(
+        env: <String, String>{
+          ...home,
+          'FUSHI_HEAVY_DIR': '/tmp/t1',
+          kSchedScopeEnv: 'private',
+        },
+        released: released,
+      ).shared,
+      isFalse,
     );
-    expect((isolated.shared, isolated.leads), (true, true));
-    expect(isolated.stateDir.path, '/tmp/t1/sched');
-    // The machine's own by its name is no state of its own.
-    for (final String same in <String>[heavy, '$heavy/', '$heavy/x/..']) {
+    // Explicit test opt-in with an isolated FUSHI_HEAVY_DIR lets unreleased
+    // code lead that isolated state directory, even without a release record
+    // or with a different released record.
+    for (final SchedReleased? rec in <SchedReleased?>[
+      null,
+      (generation: kSchedGeneration - 1, behaviourHash: 'h-develop'),
+      (generation: kSchedGeneration, behaviourHash: 'h-develop'),
+    ]) {
+      final SchedScope isolated = scope(
+        env: <String, String>{
+          ...home,
+          'FUSHI_HEAVY_DIR': '/tmp/t1',
+          kSchedScopeEnv: kSchedScopeTest,
+        },
+        released: rec,
+      );
+      expect((isolated.shared, isolated.leads), (true, true), reason: '$rec');
+      expect(isolated.stateDir.path, '/tmp/t1/sched');
+      expect(isolated.heavyDir.path, '/tmp/t1');
+    }
+    // Without an isolated FUSHI_HEAVY_DIR (absent, or naming the machine's own
+    // state directory), FUSHI_SCHED_SCOPE=test never grants leads to unreleased
+    // code.
+    for (final Map<String, String> nonIsolated in <Map<String, String>>[
+      <String, String>{...home, kSchedScopeEnv: kSchedScopeTest},
+      for (final String same in <String>[heavy, '$heavy/', '$heavy/x/..'])
+        <String, String>{
+          ...home,
+          'FUSHI_HEAVY_DIR': same,
+          kSchedScopeEnv: kSchedScopeTest,
+        },
+    ]) {
+      final SchedScope denied = scope(
+        env: nonIsolated,
+        released: (generation: kSchedGeneration - 1, behaviourHash: 'h-old'),
+      );
       expect(
-        scope(env: <String, String>{...home, 'FUSHI_HEAVY_DIR': same}).shared,
-        isFalse,
-        reason: same,
+        (denied.shared, denied.leads),
+        (false, false),
+        reason: '$nonIsolated',
+      );
+      expect(
+        denied.why,
+        contains('$kSchedScopeEnv=$kSchedScopeTest takes effect only'),
       );
     }
+    // No tool/sched.dart to build from: never leads, even with test opt-in.
     final SchedScope nothing = scope(toolDir: null);
     expect((nothing.shared, nothing.leads), (true, false));
+    final SchedScope nothingIsolated = scope(
+      env: <String, String>{
+        ...home,
+        'FUSHI_HEAVY_DIR': '/tmp/t1',
+        kSchedScopeEnv: kSchedScopeTest,
+      },
+      toolDir: null,
+    );
+    expect((nothingIsolated.shared, nothingIsolated.leads), (true, false));
+  });
+
+  test('FUSHI_HEAVY_DIR alone judges release eligibility as usual and never '
+      'lets unreleased code lead', () {
+    const Map<String, String> isolatedEnv = <String, String>{
+      ...home,
+      'FUSHI_HEAVY_DIR': '/tmp/t1',
+    };
+    const Map<String, String> isolatedShared = <String, String>{
+      ...isolatedEnv,
+      kSchedScopeEnv: 'shared',
+    };
+    // Released code still leads in the isolated directory.
+    final SchedScope rel = scope(
+      env: isolatedEnv,
+      released: (generation: kSchedGeneration, behaviourHash: 'h-mine'),
+    );
+    expect((rel.shared, rel.leads), (true, true));
+    expect(rel.stateDir.path, '/tmp/t1/sched');
+
+    // Formerly released code is a shared client, not a leader.
+    final SchedScope former = scope(
+      env: isolatedEnv,
+      released: (generation: kSchedGeneration + 1, behaviourHash: 'h-new'),
+      formerly: <SchedReleased>[
+        (generation: kSchedGeneration, behaviourHash: 'h-mine'),
+      ],
+    );
+    expect((former.shared, former.leads), (true, false));
+    expect(former.stateDir.path, '/tmp/t1/sched');
+
+    // Unreleased code (higher generation, different behaviour, or no release
+    // record at all) must not lead or share, whether FUSHI_SCHED_SCOPE is
+    // unset or set to `shared`.
+    for (final Map<String, String> env in <Map<String, String>>[
+      isolatedEnv,
+      isolatedShared,
+    ]) {
+      for (final SchedReleased? rec in <SchedReleased?>[
+        (generation: kSchedGeneration - 1, behaviourHash: 'h-develop'),
+        (generation: kSchedGeneration, behaviourHash: 'h-develop'),
+        null,
+      ]) {
+        final SchedScope s = scope(env: env, released: rec);
+        expect((s.shared, s.leads), (false, false), reason: '$env / $rec');
+        expect(s.stateDir.path, startsWith('/tmp/t1/sched-dev/'));
+        expect(s.heavyDir.path, '/tmp/t1');
+      }
+    }
   });
 
   test('a private daemon is told the machine\'s capacity directory, a '

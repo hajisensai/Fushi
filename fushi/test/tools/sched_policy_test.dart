@@ -217,6 +217,7 @@ SchedRunning _run(
   bool light = false,
   String? worktreeExclusive,
   String? duplicateOf,
+  SchedPreparing? preparing,
 }) => SchedRunning(
   task: task,
   job: job,
@@ -231,6 +232,7 @@ SchedRunning _run(
       ? null
       : SchedWorktree.of(worktreeExclusive),
   duplicateOf: duplicateOf,
+  preparing: preparing,
 );
 
 SchedWorld _world(
@@ -5568,6 +5570,328 @@ void main() {
         schedEta(_world(<SchedNode>[_local()], const <SchedJob>[]), 'nope'),
         isNull,
       );
+    });
+
+    test('multiple booting cloud machines respect staggered arrivals and clear '
+        'stale warm checkouts from earlier boots', () {
+      const SchedWorldExtras extras = SchedWorldExtras(
+        jobCommit: <String, String>{'J1': 'c', 'J2': 'c', 'J3': 'c'},
+      );
+      final SchedWorld w = schedExpecting(
+        _world(
+          <SchedNode>[
+            _remote(
+              'cloud-1',
+              slots: 1,
+              cloud: true,
+              healthy: false,
+              flutterVersion: null,
+              freshPrepareMs: 600000,
+              warm: const <int, String>{0: 'c'},
+            ),
+            _remote(
+              'cloud-2',
+              slots: 1,
+              cloud: true,
+              healthy: false,
+              flutterVersion: null,
+              freshPrepareMs: 600000,
+              warm: const <int, String>{0: 'c'},
+            ),
+          ],
+          <SchedJob>[
+            _job(
+              'J1',
+              submittedUs: 0,
+              localAllowed: false,
+              remoteAllowed: true,
+              cloudOk: true,
+              pending: <SchedUnit>[_u(1, 120000)],
+            ),
+            _job(
+              'J2',
+              submittedUs: 1,
+              localAllowed: false,
+              remoteAllowed: true,
+              cloudOk: true,
+              pending: <SchedUnit>[_u(2, 120000)],
+            ),
+            _job(
+              'J3',
+              submittedUs: 2,
+              localAllowed: false,
+              remoteAllowed: true,
+              cloudOk: true,
+              pending: <SchedUnit>[_u(3, 120000)],
+            ),
+          ],
+        ),
+        const <String, int>{'cloud-1': 180000, 'cloud-2': 360000},
+      );
+      expect(schedEta(w, 'J1', extras: extras), const Duration(minutes: 3));
+      expect(schedEta(w, 'J2', extras: extras), const Duration(minutes: 6));
+      // J3 waits for cloud-1 to arrive (3 min), fresh-prepare (10 min) and
+      // run J1 (2 min); stale warm commit 'c' from a dead machine must not
+      // skip the 10 min fresh prepare.
+      expect(schedEta(w, 'J3', extras: extras), const Duration(minutes: 15));
+    });
+
+    test('mixed online and booting cloud machines use each arrival delay, and '
+        'timed-out or unasked clouds contribute no arrival', () {
+      final SchedWorld w = schedExpecting(
+        _world(
+          <SchedNode>[
+            _remote('cloud-1', slots: 1, cloud: true, freshPrepareMs: 600000),
+            _remote(
+              'cloud-2',
+              slots: 1,
+              cloud: true,
+              healthy: false,
+              flutterVersion: null,
+              freshPrepareMs: 600000,
+            ),
+            _remote(
+              'cloud-3',
+              slots: 1,
+              cloud: true,
+              healthy: false,
+              flutterVersion: null,
+              freshPrepareMs: 600000,
+            ),
+            _remote(
+              'cloud-4',
+              slots: 1,
+              cloud: true,
+              healthy: false,
+              flutterVersion: null,
+            ),
+          ],
+          <SchedJob>[
+            _job(
+              'J1',
+              submittedUs: 0,
+              localAllowed: false,
+              remoteAllowed: true,
+              cloudOk: true,
+              pending: <SchedUnit>[_u(1, 60000)],
+            ),
+            _job(
+              'J2',
+              submittedUs: 1,
+              localAllowed: false,
+              remoteAllowed: true,
+              cloudOk: true,
+              pending: <SchedUnit>[_u(2, 60000)],
+            ),
+            _job(
+              'J3',
+              submittedUs: 2,
+              localAllowed: false,
+              remoteAllowed: true,
+              cloudOk: true,
+              pending: <SchedUnit>[_u(3, 60000)],
+            ),
+          ],
+          running: <SchedRunning>[_run('x', 'X', 'cloud-1', 0, estMs: 120000)],
+        ),
+        const <String, int>{'cloud-2': 300000, 'cloud-3': 480000},
+      );
+      expect(schedEta(w, 'J1'), const Duration(minutes: 2));
+      expect(schedEta(w, 'J2'), const Duration(minutes: 5));
+      expect(schedEta(w, 'J3'), const Duration(minutes: 8));
+
+      // All clouds unasked / timed out (arrivingMs == null): no ETA.
+      final SchedWorld none = _world(
+        <SchedNode>[
+          _remote(
+            'cloud-1',
+            slots: 1,
+            cloud: true,
+            healthy: false,
+            flutterVersion: null,
+          ),
+          _remote(
+            'cloud-2',
+            slots: 1,
+            cloud: true,
+            healthy: false,
+            flutterVersion: null,
+          ),
+        ],
+        <SchedJob>[
+          _job(
+            'J',
+            localAllowed: false,
+            remoteAllowed: true,
+            cloudOk: true,
+            pending: <SchedUnit>[_u(1, 60000)],
+          ),
+        ],
+      );
+      expect(schedEta(none, 'J'), isNull);
+    });
+
+    test('preparing cloud slots whose booked units are reclaimed stay occupied '
+        'until preparation ends', () {
+      final SchedUnit u1 = _u(1, 30000);
+      final SchedUnit u2 = _u(2, 30000);
+      final SchedWorld w = _world(
+        <SchedNode>[
+          _local(slots: 1, attended: false),
+          _remote('cloud-1', slots: 1, cloud: true, freshPrepareMs: 600000),
+          _remote('cloud-2', slots: 1, cloud: true, freshPrepareMs: 600000),
+        ],
+        <SchedJob>[
+          _job(
+            'J1',
+            submittedUs: 0,
+            localAllowed: true,
+            remoteAllowed: true,
+            cloudOk: true,
+            running: 2,
+            runningUnits: <SchedUnit>[u1, u2],
+          ),
+          _job(
+            'J2',
+            submittedUs: 1,
+            localAllowed: false,
+            remoteAllowed: true,
+            cloudOk: true,
+            pending: <SchedUnit>[_u(3, 60000)],
+          ),
+        ],
+        running: <SchedRunning>[
+          _run(
+            't1',
+            'J1',
+            'cloud-1',
+            0,
+            units: const <int>[1],
+            estMs: 630000,
+            preparing: (estMs: 600000, units: <SchedUnit>[u1]),
+          ),
+          _run(
+            't2',
+            'J1',
+            'cloud-2',
+            0,
+            units: const <int>[2],
+            estMs: 630000,
+            preparing: (estMs: 600000, units: <SchedUnit>[u2]),
+          ),
+        ],
+      );
+      // Local reclaims u1 & u2 (takes 60 s), while cloud-1 and cloud-2 keep
+      // getting ready for the full 10 min before J2 can start on either.
+      expect(schedEta(w, 'J2'), const Duration(minutes: 10));
+    });
+
+    test('overdue preparing cloud slots still account for their unstarted run '
+        'after preparation', () {
+      final SchedUnit u1 = _u(1, 120000);
+      final SchedUnit u2 = _u(2, 120000);
+      final SchedWorld w = _world(
+        <SchedNode>[
+          _remote('cloud-1', slots: 1, cloud: true, freshPrepareMs: 600000),
+          _remote('cloud-2', slots: 1, cloud: true, freshPrepareMs: 600000),
+        ],
+        <SchedJob>[
+          _job(
+            'J1',
+            submittedUs: 0,
+            localAllowed: false,
+            remoteAllowed: true,
+            cloudOk: true,
+            running: 2,
+            runningUnits: <SchedUnit>[u1, u2],
+          ),
+          _job(
+            'J2',
+            submittedUs: 1,
+            localAllowed: false,
+            remoteAllowed: true,
+            cloudOk: true,
+            pending: <SchedUnit>[_u(3, 60000)],
+          ),
+        ],
+        running: <SchedRunning>[
+          _run(
+            't1',
+            'J1',
+            'cloud-1',
+            0,
+            units: const <int>[1],
+            startedUs: _now - 720 * _sec,
+            estMs: 720000,
+            preparing: (estMs: 600000, units: <SchedUnit>[u1]),
+          ),
+          _run(
+            't2',
+            'J1',
+            'cloud-2',
+            0,
+            units: const <int>[2],
+            startedUs: _now - 720 * _sec,
+            estMs: 720000,
+            preparing: (estMs: 600000, units: <SchedUnit>[u2]),
+          ),
+        ],
+      );
+      // Even optimistically (preparing finishes now), each cloud machine still
+      // has 2 min of tests (720 s - 600 s) left to run before J2 can start.
+      expect(schedEta(w, 'J2'), const Duration(minutes: 2));
+    });
+
+    test('schedGivingUp accounts for staggered cloud boot delays across '
+        'multiple arriving machines', () {
+      final SchedWorld base = _world(
+        <SchedNode>[
+          _remote(
+            'cloud-1',
+            slots: 1,
+            cloud: true,
+            healthy: false,
+            flutterVersion: null,
+            freshPrepareMs: 600000,
+          ),
+          _remote(
+            'cloud-2',
+            slots: 1,
+            cloud: true,
+            healthy: false,
+            flutterVersion: null,
+            freshPrepareMs: 600000,
+          ),
+        ],
+        <SchedJob>[
+          _job(
+            'J1',
+            submittedUs: 0,
+            localAllowed: false,
+            remoteAllowed: true,
+            cloudOk: true,
+            waitLeft: const Duration(minutes: 4),
+            pending: <SchedUnit>[_u(1, 120000)],
+          ),
+          _job(
+            'J2',
+            submittedUs: 1,
+            localAllowed: false,
+            remoteAllowed: true,
+            cloudOk: true,
+            waitLeft: const Duration(minutes: 4),
+            pending: <SchedUnit>[_u(2, 120000)],
+          ),
+        ],
+      );
+      final SchedWorld w = schedExpecting(base, const <String, int>{
+        'cloud-1': 180000,
+        'cloud-2': 360000,
+      });
+      // J1 fits cloud-1 (3 min <= 4 min); J2 must wait for cloud-2 (6 min > 4 min).
+      expect(schedGivingUp(w), <String, Duration?>{
+        'J2': const Duration(minutes: 6),
+      });
     });
   });
 

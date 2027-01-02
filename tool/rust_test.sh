@@ -145,7 +145,7 @@ run_shard() {
       names+=("$name")
       chars=$((chars + ${#name} + 1))
       if [ "$chars" -gt 20000 ]; then
-        "$exe" --exact "${names[@]}" --test-threads=1 ${libtest_args[@]+"${libtest_args[@]}"} >> "$work/shard_$i.log" 2>&1 || rc=1
+        "$exe" --exact ${names[@]+"${names[@]}"} --test-threads=1 ${libtest_args[@]+"${libtest_args[@]}"} >> "$work/shard_$i.log" 2>&1 || rc=1
         names=()
         chars=0
       fi
@@ -165,7 +165,7 @@ for i in $(seq 0 $((jobs - 1))); do
   pids+=("$!")
 done
 failed_shards=0
-for pid in "${pids[@]}"; do
+for pid in ${pids[@]+"${pids[@]}"}; do
   wait "$pid" || failed_shards=$((failed_shards + 1))
 done
 

@@ -207,7 +207,7 @@ Linux 静态 torrent bridge。规则：
 
 - **PR 合入 / 关闭**：每条 PR workflow 都监听 `closed`。这个事件建的 run 进同一个并发组，把排队的、在跑的都取消；它自己全部 job 的条件都是假，直接以 skipped 结束。fork PR 一样有效（不需要写权限）。
   - 并发组**必须用 PR 编号**：`${{ github.event.pull_request.number || github.ref }}`。合入后的 `closed` 事件里 `github.ref` 是目标分支（develop），只写 `github.ref` 就撤不到自己的，还会撞进 develop 的组。
-  - 撤不到的（忽略普通 cancel 的 `always()` job、有冲突时关掉的 PR 不发事件、缓存）由 `supersede-develop-releases.yml` 的第二步兜底：按现状扫没人要的 run 与缓存。同仓 PR 没合就关的仍由 `cache-cleanup.yml` 清。
+  - 撤不到的（忽略普通 cancel 的 `always()` job、有冲突时关掉的 PR 不发事件、fork PR 未合并关闭与缓存）由 `supersede-develop-releases.yml` 的第二步兜底：在 `develop` push、fork PR 关闭后 `cache-cleanup` 结束触发的 `workflow_run`（同仓跳过）以及每 30 分钟 `schedule` 上按现状扫没人要的 run 与缓存（绝不检出 fork 代码，也不用 `pull_request_target`）。同仓 PR 没合就关的仍由 `cache-cleanup.yml` 清。
 - **develop 连续合入**：每条 push workflow 按分支成组、`cancel-in-progress: false`。排队的永远只有最新那次，中间的被取代。
 - **逐次比较范围的检查也能归并**：`history-guard.yml`（密钥、正则账本）与 `feedback-link.yml` 原来比 `before..after`，丢一个 run 就漏一段，所以一直不敢归并。现在起点取「上一次跑完（成功或失败）的 run 的头提交」（`tool/push_range_base.py`），被取代的 push 都算进下一次的范围；取消 / 超时的不算跑完。查不到历史就让这一步失败，不猜。
 
@@ -231,7 +231,7 @@ Linux 静态 torrent bridge。规则：
 
 **主人的电脑也看着这条队**：托管的清理 job 自己要排队，积压时轮不到。所以开发机每 10 分钟的巡检（`ci_red_watch.mjs --sweep`）用主人的登录跑 `node tool/ci_queue.mjs sweep`，与上面兜底的那一步是同一份判据：
 
-- 撤：PR 已关的；PR 推了新提交、且看得见新提交那条 run 的；develop 上同一 workflow 排着三条以上时中间的几条。最早和最新的都留，最早的排得最靠前，撤了它，连续合入时就永远轮不到。在跑的 develop run、`main`、手动触发的不碰。普通 cancel 停不下的，下一次强制。
+- 撤：PR 已关的（含 fork 与已删 fork）；PR 推了新提交、且看得见新提交那条 run 的；`develop` 上非发版 workflow 被新提交取代的旧运行（尚无在跑的 run 时留最早和最新的、撤中间；已有在跑的 run 时撤排在后面的旧 `pending`、比最新在跑更旧的等待 run 与重叠的旧在跑 run）。发版 workflow（`release*.yml`）、最新提交、`main`、手动触发的不碰（手动发版缺机器时另由 `staleReleases` 让路）。普通 cancel 停不下的，下一次强制。
 - 看：还要的 run 等机器超过 40 分钟，登记成反馈「[调度体检] GitHub Actions 排队积压」，最久的一条降到 20 分钟以内自动结案。等自己并发组里前一条的（`pending`）不算。
 - 现看：`node tool/ci_queue.mjs sweep --dry-run`。云端会话只能干跑，没有撤 run 的权限。电脑关着时只剩并发组和托管的兜底。
 

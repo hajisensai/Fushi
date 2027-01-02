@@ -328,7 +328,7 @@ function __fushiNavState(scroller) {
 
 function __fushiNavViewBottom(scroller) {
     if (__fushiIsDocScroller(scroller)) return __fushiVisibleViewportHeight();
-    return scroller.getBoundingClientRect().bottom;
+    return __fushiClientRect(scroller).bottom;
 }
 
 // 直接跳到当前词条的第 [index] 本。
@@ -801,7 +801,8 @@ function __fushiRailUpdate(rail, state, box) {
     for (const name of Object.keys(colors)) rail.host.style.setProperty('--r-' + name, colors[name]);
     const px = { btn: plan.button, label: size.label, tab: size.tab, entry: size.entry };
     for (const name of Object.keys(px)) rail.host.style.setProperty('--r-' + name, px[name] + 'px');
-    rail.host.style.zoom = String(plan.scale);
+    const parentZoom = box.parentZoom > 0 ? box.parentZoom : 1;
+    rail.host.style.zoom = String(plan.scale / parentZoom);
     rail.host.style.width = box.width / plan.scale + 'px';
     rail.host.style.height = box.height / plan.scale + 'px';
     rail.host.setAttribute('aria-label', __fushiTocText('NavButtons', 'Jump buttons'));
@@ -1008,7 +1009,7 @@ function __fushiNavKeyOf(state) {
 // ---------- 画在网页里 ----------
 // 正文上方单独一行，与内容内搜索条同一种粘顶：词条头、词典标题的粘顶线让到它下面（--fushi-nav-row）。
 function __fushiNavRowHeight() {
-    return __fushiNavBar && __fushiNavBar.isConnected ? __fushiNavBar.offsetHeight || 0 : 0;
+    return __fushiNavBar && __fushiNavBar.isConnected ? __fushiElementLayoutHeight(__fushiNavBar) : 0;
 }
 
 function __fushiNavLayoutInline(scroller, state) {
@@ -1028,13 +1029,14 @@ function __fushiNavLayoutInline(scroller, state) {
     }
     const bar = __fushiNavBar;
     bar.className = 'fushi-nav' + (window.popupNavLeft === true ? ' is-left' : '');
+    // 按钮大小按视觉 px 定，不随弹窗缩放：parentZoom 记在 box 里，滚动刷态重进 __fushiRailUpdate
+    // 时沿用同一换算，不再把 / zoom 冲回 plan.scale 导致按钮排向下溢出盖住吸顶头（#6278）。
     __fushiRailUpdate(__fushiNavInner, state,
-        { left: 0, top: 0, width: plan.width, height: plan.height, side: 'top', slack: 0, plan });
-    // 按钮大小按视觉 px 定，不随弹窗缩放。
-    __fushiNavInner.host.style.zoom = String(plan.scale / zoom);
-    bar.style.height = (plan.height + 8) / zoom + 'px';
+        { left: 0, top: 0, width: plan.width, height: plan.height, side: 'top', slack: 0, plan, parentZoom: zoom });
+    const rowHeight = (plan.height + 8) / zoom + 'px';
+    bar.style.height = rowHeight;
     __fushiMountTopBar(bar);
-    __fushiNavSetRow(container, (plan.height + 8) / zoom + 'px');
+    __fushiNavSetRow(container, rowHeight);
     return true;
 }
 
@@ -1115,7 +1117,11 @@ function __fushiNavRefreshState() {
     if (!scroller) return;
     const state = __fushiNavState(scroller);
     if (__fushiNavBar && __fushiNavBar.isConnected && state.visible) {
-        __fushiRailUpdate(__fushiNavInner, state, __fushiNavInner.box);
+        if (!__fushiNavInner.box || __fushiNavInner.box.parentZoom !== __fushiPopupContentZoom()) {
+            __fushiNavLayoutInline(scroller, state);
+        } else {
+            __fushiRailUpdate(__fushiNavInner, state, __fushiNavInner.box);
+        }
     }
     __fushiNavPublish(state);
 }

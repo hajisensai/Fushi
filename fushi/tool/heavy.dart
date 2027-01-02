@@ -1030,9 +1030,15 @@ class _Heavy {
           'whatever it said, this run failed -> exit $settled',
         );
       case HeavyTreeAfterRun.changed:
+        final List<String> files = after == null || before == null
+            ? const <String>[]
+            : await heavyChangedFiles(root, before, after);
+        final String changed = files.isEmpty
+            ? ''
+            : '; changed: ${formatHeavyChangedFiles(files)}';
         stderr.writeln(
           'heavy: the working tree changed while $label ran '
-          '(${after == null ? 'it can no longer be fingerprinted' : 'tree $before at the start, $after at the end'}): '
+          '(${after == null ? 'it can no longer be fingerprinted' : 'tree $before at the start, $after at the end$changed'}): '
           '${code == kHeavyOkExit ? 'its green is no verdict and is not remembered -> exit $settled' : 'its red may come from the edits'}',
         );
       case HeavyTreeAfterRun.same:
@@ -1046,7 +1052,7 @@ class _Heavy {
     }
     if (_memory case final SuiteMemory memory) {
       Future<SuiteInputs?> of(String tree) =>
-          SuiteInputs.openCheckout(root, tree, edgeCache: _suiteEdges);
+          SuiteInputs.openCheckout(_repoRoot, tree, edgeCache: _suiteEdges);
       final bool same = t == HeavyTreeAfterRun.same;
       if (same || (t == HeavyTreeAfterRun.changed && after != null)) {
         final SuiteInputs? started = memory.inputs ?? await of(memory.tree);

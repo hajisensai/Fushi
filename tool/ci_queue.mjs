@@ -41,6 +41,8 @@ export const STARVED_MS = MINUTE;
 export const SHIPPED_MS = 30 * MINUTE;
 const RELEASE = '.github/workflows/release.yml';
 const DESKTOP = '.github/workflows/release-desktop.yml';
+/** 发版 workflow：各自有专门的并发 / 取消 / 让路规则，通用排队清理不碰发版运行与发布序列。 */
+export const isReleaseWorkflow = (wfPath) => /^\.github\/workflows\/release(?:-[^/]+)?\.yml$/.test(wfPath ?? '');
 /** 往外发的 job：轮到它了（在跑或在排队），那一轮就不能撤。 */
 const PUBLISHING = /^(publish|publish-android|testflight|mark-publishable)( \/|$)/;
 /** 发包门要绿的 job（release.yml 的 mark-publishable 的 needs）。 */
@@ -52,6 +54,8 @@ const WAITING = ['requested', 'waiting', 'pending', 'queued'];
 /** @typedef {{ head: { ref: string, sha: string, repo: { full_name: string } | null } }} Pull */
 
 const repoOf = (it) => it?.full_name ?? '?';
+const repoKeyOf = (it) => repoOf(it).toLowerCase();
+const runOrder = (a, b) => (Date.parse(a.created_at) || 0) - (Date.parse(b.created_at) || 0) || a.id - b.id;
 
 /**
  * 没人要了的 run 和原因。[runs]：还没结束的；[pulls]：**之后**列的开着的 PR（中间新开的 PR 在后一份里有、
@@ -59,33 +63,59 @@ const repoOf = (it) => it?.full_name ?? '?';
  * @param {Run[]} runs @param {Pull[]} pulls @returns {{ run: Run, why: string }[]}
  */
 export function staleRuns(runs, pulls) {
-  // 分支名不唯一：别的 fork 也有 develop，连仓库一起比。
+  // 分支名不唯一：别的 fork 也有 develop，连仓库一起比（GitHub 仓库名大小写不敏感）。
   const heads = new Map();
   for (const { head } of pulls) {
-    const key = `${repoOf(head.repo)}\t${head.ref}`;
+    const key = `${repoKeyOf(head.repo)}\t${head.ref}`;
     heads.set(key, (heads.get(key) ?? new Set()).add(head.sha));
   }
   const out = [];
-  const waiting = new Map();
+  const develop = new Map();
   for (const run of runs) {
     if (run.event === 'pull_request' || run.event === 'pull_request_target') {
       if (KEPT.includes(run.path)) continue;
-      const head = `${repoOf(run.head_repository)}\t${run.head_branch}`;
+      const head = `${repoKeyOf(run.head_repository)}\t${run.head_branch}`;
       const shas = heads.get(head);
       if (!shas) out.push({ run, why: 'PR 已经关了' });
       // 要看见新提交的 run 才算旧：PR 列表可能还没跟上刚推的提交。
       else if (!shas.has(run.head_sha) && runs.some((r) => r.event === run.event && r.path === run.path
-          && `${repoOf(r.head_repository)}\t${r.head_branch}` === head && shas.has(r.head_sha))) {
+          && `${repoKeyOf(r.head_repository)}\t${r.head_branch}` === head && shas.has(r.head_sha))) {
         out.push({ run, why: 'PR 推了新提交' });
       }
-    } else if (run.event === 'push' && run.head_branch === 'develop' && WAITING.includes(run.status)) {
-      waiting.set(run.path, [...(waiting.get(run.path) ?? []), run]);
+    } else if (run.event === 'push' && run.head_branch === 'develop'
+        && !isReleaseWorkflow(run.path) && !KEPT.includes(run.path)) {
+      if (run.status !== 'in_progress' && !WAITING.includes(run.status)) continue;
+      let group = develop.get(run.path);
+      if (!group) develop.set(run.path, group = { running: [], waiting: [] });
+      (run.status === 'in_progress' ? group.running : group.waiting).push(run);
     }
   }
-  // develop：每条 workflow 留最早和最新的。最早的排得最靠前，撤了它，连续合入时就永远轮不到。
-  for (const list of waiting.values()) {
-    list.sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at) || a.id - b.id);
-    for (const run of list.slice(1, -1)) out.push({ run, why: '被后面的提交取代' });
+  // develop 非发版 workflow：
+  // * 尚无在跑的 run 时，留最早和最新的等待 run（最早的排在 runner 队首，撤了它连续合入时永远轮不到），撤中间的；
+  // * 已有在跑的 run 时，撤掉比最新在跑更旧的提交（重叠在跑与等待）以及排在后面的旧 pending，只留最新提交。
+  for (const { running, waiting } of develop.values()) {
+    running.sort(runOrder);
+    waiting.sort(runOrder);
+    if (!running.length) {
+      for (const run of waiting.slice(1, -1)) out.push({ run, why: '被后面的提交取代' });
+      continue;
+    }
+    const newestRunning = running.at(-1);
+    for (const run of running.slice(0, -1)) {
+      if (run.head_sha !== newestRunning.head_sha) out.push({ run, why: '被后面的提交取代' });
+    }
+    const newerWaiting = [];
+    for (const run of waiting) {
+      if (runOrder(run, newestRunning) < 0 && run.head_sha !== newestRunning.head_sha) {
+        out.push({ run, why: '被后面的提交取代' });
+      } else {
+        newerWaiting.push(run);
+      }
+    }
+    if (newerWaiting.length >= 2) {
+      const cut = newerWaiting[0].status === 'pending' ? newerWaiting.slice(0, -1) : newerWaiting.slice(1, -1);
+      for (const run of cut) out.push({ run, why: '被后面的提交取代' });
+    }
   }
   return out;
 }

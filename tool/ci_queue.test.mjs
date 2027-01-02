@@ -1,6 +1,11 @@
 // node --test tool/ci_queue.test.mjs（ci-config-gate.yml 跑）
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import { FINE_MS, FORCE_MS, KEPT, LONG_MS, channelOf, look, staleReleases, staleRuns, sweep, SHIPPED_MS } from './ci_queue.mjs';
 
@@ -14,13 +19,17 @@ const push = (over) => run({ event: 'push', head_branch: 'develop', path: '.gith
 const pull = (ref, sha, repo = OWN) => ({ head: { ref, sha, repo } });
 const gone = (runs, pulls) => staleRuns(runs, pulls).map(({ run: r }) => r.id);
 
-test('PR 关了的撤，开着的留；同名分支按仓库分', () => {
+test('PR 关了的撤，开着的留；同名分支按仓库分（仓库名大小写不敏感）', () => {
   const open = run();
+  const openUpper = run({ head_repository: { full_name: 'Fork/R' }, head_branch: 'feat' });
   const merged = run({ head_branch: 'claude/b', status: 'in_progress' });
   const fork = run({ head_repository: { full_name: 'fork/r' } });
   const cleanup = run({ head_branch: 'claude/b', path: KEPT[0] });
   const deleted = run({ head_repository: null });
-  assert.deepEqual(gone([open, merged, fork, cleanup, deleted], [pull('claude/a', 'a1')]), [merged.id, fork.id, deleted.id]);
+  assert.deepEqual(
+    gone([open, openUpper, merged, fork, cleanup, deleted], [pull('claude/a', 'a1'), pull('feat', 'a1', { full_name: 'fork/r' })]),
+    [merged.id, fork.id, deleted.id],
+  );
 });
 
 test('旧提交的 run：看得见新提交的那条才撤', () => {
@@ -52,6 +61,44 @@ test('连续合入时最早的那条一直留着', () => {
   }
   assert.equal(queue.length, 2);
   assert.equal(queue[0].id, first);
+});
+
+test('develop：已有在跑的 run 时，撤掉排在后面的旧 pending、比新在跑还旧的等待 run 与重叠的旧在跑 run；不碰最新提交', () => {
+  // 在跑 + 两条 pending：旧 pending 没占 runner 队首，撤掉它，只留最新提交。
+  const r1 = push({ head_sha: 'c1', status: 'in_progress', path: '.github/workflows/golden-tests.yml' });
+  const p2 = push({ head_sha: 'c2', status: 'pending', path: '.github/workflows/golden-tests.yml' });
+  const p3 = push({ head_sha: 'c3', status: 'pending', path: '.github/workflows/golden-tests.yml' });
+  assert.deepEqual(gone([r1, p2, p3], []), [p2.id]);
+  // 只有一条最新 pending 排在在跑后面：两边都留。
+  assert.deepEqual(gone([r1, p3], []), []);
+
+  // 更新提交已经在跑，比它更旧的等待 run（不管 queued 还是 pending）全部被取代。
+  const oldQueued = push({ head_sha: 'c1', status: 'queued', path: '.github/workflows/ci-config-gate.yml' });
+  const newerRunning = push({ head_sha: 'c2', status: 'in_progress', path: '.github/workflows/ci-config-gate.yml' });
+  assert.deepEqual(gone([oldQueued, newerRunning], []), [oldQueued.id]);
+
+  // 同 workflow 有两条不同提交同时在跑：撤旧的、留最新的；同提交的不撤。
+  const runOld = push({ head_sha: 'c1', status: 'in_progress', path: '.github/workflows/server-gate.yml' });
+  const runNew = push({ head_sha: 'c2', status: 'in_progress', path: '.github/workflows/server-gate.yml' });
+  assert.deepEqual(gone([runOld, runNew], []), [runOld.id]);
+  const sameA = push({ head_sha: 'c2', status: 'in_progress', path: '.github/workflows/server-docker.yml' });
+  const sameB = push({ head_sha: 'c2', status: 'in_progress', path: '.github/workflows/server-docker.yml' });
+  assert.deepEqual(gone([sameA, sameB], []), []);
+});
+
+test('develop：staleRuns 绝不碰发版 workflow（release*.yml）与发布序列', () => {
+  const rel = [1, 2, 3].map((i) => push({ path: RELEASE, head_sha: `c${i}` }));
+  const desk = [
+    push({ path: DESKTOP, head_sha: 'c1', status: 'queued' }),
+    push({ path: DESKTOP, head_sha: 'c2', status: 'pending' }),
+    push({ path: DESKTOP, head_sha: 'c3', status: 'queued' }),
+  ];
+  const srv = [1, 2, 3].map((i) => push({ path: '.github/workflows/release-server.yml', head_sha: `c${i}` }));
+  const runningDesk = [
+    push({ path: DESKTOP, head_sha: 'c1', status: 'in_progress' }),
+    push({ path: DESKTOP, head_sha: 'c2', status: 'in_progress' }),
+  ];
+  assert.deepEqual(gone([...rel, ...desk, ...srv, ...runningDesk], []), []);
 });
 
 test('还要的等太久：从第一次看见算起，等自己组里前一条的不算，好了才结束', () => {
@@ -258,4 +305,102 @@ test('发版用的临时标签：没有未完的 run 满半小时才删，怎么
   const denied = await sweep(one.memo, { ...fake({ ...facts, refuse: () => true }), now: NOW + SHIPPED_MS, pause });
   assert.match(denied.said, /没撤成 1 条/);
   assert.deepEqual(denied.memo.tags, { 'ship-a': NOW });
+});
+
+test('cleanup_pr_ci.sh 端到端（真 bash + 假 gh）：清关闭的 fork PR、develop 被取代旧运行，不碰最新与发版，仅未完成才 force-cancel', { skip: process.platform === 'win32' }, () => {
+  const script = path.join(path.dirname(fileURLToPath(import.meta.url)), 'cleanup_pr_ci.sh');
+  const runCleanup = ({ runs, pulls, caches = '', statusAfterCancel = 'completed', extraEnv = {} }) => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'fushi-cleanup-sh-'));
+    try {
+      for (const st of ['requested', 'waiting', 'pending', 'queued', 'in_progress']) {
+        writeFileSync(path.join(dir, `runs_${st}`), JSON.stringify({ workflow_runs: runs.filter((r) => r.status === st) }));
+      }
+      writeFileSync(path.join(dir, 'prs.json'), JSON.stringify(pulls));
+      writeFileSync(path.join(dir, 'prs.txt'), pulls.map((p) => `${p.number}\n`).join(''));
+      writeFileSync(path.join(dir, 'caches.txt'), caches);
+      writeFileSync(path.join(dir, 'status.txt'), `${statusAfterCancel}\n`);
+      writeFileSync(path.join(dir, 'log.txt'), '');
+      const gh = path.join(dir, 'gh');
+      writeFileSync(gh, [
+        '#!/usr/bin/env bash',
+        'd="$(dirname "$0")"',
+        'case "$*" in',
+        '  *"-X POST"*|*"-X DELETE"*) echo "$*" >> "$d/log.txt" ;;',
+        '  *"status=requested"*) cat "$d/runs_requested" ;;',
+        '  *"status=waiting"*) cat "$d/runs_waiting" ;;',
+        '  *"status=pending"*) cat "$d/runs_pending" ;;',
+        '  *"status=queued"*) cat "$d/runs_queued" ;;',
+        '  *"status=in_progress"*) cat "$d/runs_in_progress" ;;',
+        '  *"/pulls?state=open"*"page=1") cat "$d/prs.json" ;;',
+        '  *"/pulls?state=open"*) cat "$d/prs.txt" ;;',
+        '  *"actions/caches?"*) cat "$d/caches.txt" ;;',
+        '  *"--jq .status") cat "$d/status.txt" ;;',
+        '  *"cache/usage"*) echo "0 0" ;;',
+        '  *) echo "unexpected: $*" >&2; exit 9 ;;',
+        'esac',
+        '',
+      ].join('\n'));
+      chmodSync(gh, 0o755);
+      const res = spawnSync('bash', [script], {
+        env: {
+          ...process.env,
+          PATH: `${dir}:${process.env.PATH ?? ''}`,
+          REPO: 'o/r',
+          CLEANUP_ALL_CLOSED: '1',
+          CLEANUP_FORCE_AFTER_SECONDS: '0',
+          SKIP_WORKFLOW_PATHS: '.github/workflows/cache-cleanup.yml',
+          ...extraEnv,
+        },
+        encoding: 'utf8',
+      });
+      const writes = readFileSync(path.join(dir, 'log.txt'), 'utf8')
+        .split('\n')
+        .map((l) => /(runs\/\d+\/(?:force-)?cancel|caches\/\d+)/.exec(l)?.[1] ?? '')
+        .filter(Boolean);
+      return { status: res.status, stdout: res.stdout, stderr: res.stderr, writes };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  const dev = (rid, sha, status, wf, sec) => ({
+    id: rid, status, event: 'push', head_branch: 'develop', head_sha: sha,
+    head_repository: OWN, path: wf, name: wf, created_at: `2026-12-31T00:00:${String(sec).padStart(2, '0')}Z`,
+  });
+  const pr = (rid, repo, branch, wf = '.github/workflows/main.yml') => ({
+    id: rid, status: 'queued', event: 'pull_request', head_branch: branch, head_sha: branch,
+    head_repository: repo, path: wf, name: wf, created_at: '2026-12-31T00:00:01Z',
+  });
+
+  const mainRes = runCleanup({
+    runs: [
+      pr(10, { full_name: 'Fork/R' }, 'open-fork'),
+      pr(11, { full_name: 'fork/r' }, 'closed-fork'),
+      pr(12, null, 'deleted-fork'),
+      pr(13, { full_name: 'fork/r' }, 'closed-fork', '.github/workflows/cache-cleanup.yml'),
+      dev(20, 'c1', 'in_progress', '.github/workflows/golden-tests.yml', 1),
+      dev(21, 'c2', 'pending', '.github/workflows/golden-tests.yml', 2),
+      dev(22, 'c3', 'pending', '.github/workflows/golden-tests.yml', 3),
+      dev(30, 'c1', 'queued', RELEASE, 1),
+      dev(31, 'c2', 'pending', RELEASE, 2),
+      dev(32, 'c3', 'queued', RELEASE, 3),
+      dev(40, 'c1', 'queued', DESKTOP, 1),
+      dev(41, 'c2', 'pending', DESKTOP, 2),
+      dev(42, 'c3', 'queued', DESKTOP, 3),
+    ],
+    pulls: [{ number: 50, head: { repo: { full_name: 'fork/r' }, ref: 'open-fork', sha: 'open-fork' } }],
+    caches: '50\t201\t5\tkeep\n77\t202\t5\tdrop-fork\n',
+    statusAfterCancel: 'completed',
+  });
+  assert.equal(mainRes.status, 0, mainRes.stderr);
+  assert.deepEqual(mainRes.writes, ['runs/11/cancel', 'runs/12/cancel', 'runs/21/cancel', 'caches/202']);
+
+  // 普通 cancel 后仍停不下（always() job）：补发 force-cancel。
+  const stuckRes = runCleanup({
+    runs: [pr(99, { full_name: 'fork/r' }, 'stuck-fork')],
+    pulls: [],
+    statusAfterCancel: 'in_progress',
+  });
+  assert.equal(stuckRes.status, 0, stuckRes.stderr);
+  assert.deepEqual(stuckRes.writes, ['runs/99/cancel', 'runs/99/force-cancel']);
 });
