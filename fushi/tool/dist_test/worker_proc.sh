@@ -163,6 +163,25 @@ wp_windows() {
   return 1
 }
 
+# Minimal Windows OS environment entries needed under `env -i` so native
+# Windows executables (python.exe, node.exe, build tools) can initialize
+# Winsock / BCrypt / CRT and keep temp files inside the isolated directory $1
+# instead of falling back to C:\Windows. Populates the array wp_win_env
+# (empty off Windows).
+wp_win_env_args() { # <isolated tmp dir>
+  wp_win_env=()
+  wp_windows || return 0
+  local tmp_win=$1
+  if [ -n "${SYSTEMROOT:-}" ]; then wp_win_env+=("SYSTEMROOT=$SYSTEMROOT"); fi
+  if [ -n "${WINDIR:-}" ]; then wp_win_env+=("WINDIR=$WINDIR"); fi
+  if command -v cygpath > /dev/null 2>&1; then
+    tmp_win=$(cygpath -w "$1" 2>/dev/null || printf '%s' "$1")
+  fi
+  if [ -n "$tmp_win" ]; then
+    wp_win_env+=("TEMP=$tmp_win" "TMP=$tmp_win")
+  fi
+}
+
 # When process $1 started: a token that differs for another process that
 # later got the same pid. Empty when there is no such process.
 wp_start() {
@@ -585,7 +604,11 @@ wp_kill() {
 # job whatever becomes of its parent, and the job ends with the work
 # (wp_reap, or this script's end).
 wp_spawn() {
-  local fifo= winpid
+  local fifo= winpid merge=
+  if [ "${1:-}" = --merge-stderr ]; then
+    merge=1
+    shift
+  fi
   wp_job_end
   if wp_windows; then
     [ -n "${wp_job_py_cmd:-}" ] || wp_job_py_cmd=$(wp_python) || wp_job_py_cmd=none
@@ -595,15 +618,19 @@ wp_spawn() {
   if [ -n "$fifo" ]; then
     # Waits for the holder's word before it runs anything; whatever the
     # word, the work runs (a worker that cannot make the job is no worse
-    # off than before it, and says why).
+    # off than before it, and says why). Merge stderr only for the command
+    # itself so worker diagnostics and wp_job_hold stay on the worker's stderr.
     (
       read -r go reason < "$fifo"
       rm -f "$fifo"
       [ "${go:-}" = go ] || echo "dist worker: no Windows job for the work" \
         "(${reason:-${go:-the holder did not start}}): what it leaves" \
         "running may outlive it" >&2
+      [ -z "$merge" ] || exec 2>&1
       exec "$@"
     ) &
+  elif [ -n "$merge" ]; then
+    "$@" 2>&1 &
   else
     "$@" &
   fi

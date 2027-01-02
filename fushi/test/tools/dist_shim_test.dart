@@ -19,6 +19,57 @@ const String _shim = 'tool/dist_test/worker_shim.sh';
 const String _runA = '20261025-120000-aaaa';
 const String _runB = '20261025-120001-bbbb';
 
+/// Builds an environment from [base] (defaults to [Platform.environment]) with
+/// [drop] removed and [overrides] applied. On Windows, environment variable
+/// names are case-insensitive (`Path` vs `PATH`), so matching keys in [base]
+/// are removed before applying [overrides] to avoid duplicate spellings in the
+/// child process environment block.
+Map<String, String> _envWith(
+  Map<String, String> overrides, {
+  Map<String, String>? base,
+  Set<String> drop = const <String>{},
+  bool? isWindows,
+}) {
+  final bool win = isWindows ?? Platform.isWindows;
+  final Map<String, String> parent = base ?? Platform.environment;
+  final Set<String> skip = <String>{
+    for (final String k in drop) win ? k.toUpperCase() : k,
+    for (final String k in overrides.keys) win ? k.toUpperCase() : k,
+  };
+  return <String, String>{
+    for (final MapEntry<String, String> e in parent.entries)
+      if (!skip.contains(win ? e.key.toUpperCase() : e.key)) e.key: e.value,
+    ...overrides,
+  };
+}
+
+/// Resolves Git for Windows' `usr/bin` directory from [bashExe], handling both
+/// `.../Git/bin/bash.exe` (sibling `../usr/bin`) and `.../usr/bin/bash.exe`.
+String _gitUsrBin(String bashExe, {bool Function(String path)? dirExists}) {
+  final bool Function(String) hasDir =
+      dirExists ?? (String path) => Directory(path).existsSync();
+  final String norm = bashExe.replaceAll(r'\', '/');
+  final int slash = norm.lastIndexOf('/');
+  final String parent = slash > 0 ? norm.substring(0, slash) : '.';
+  final int parentSlash = parent.lastIndexOf('/');
+  final String grand = parentSlash > 0 ? parent.substring(0, parentSlash) : '.';
+  final String sibling = '$grand/usr/bin';
+  return hasDir(sibling) ? sibling : parent;
+}
+
+/// Shell snippet that removes the running fake script's own directory from
+/// `PATH` before delegating to the real host executable, avoiding infinite
+/// recursion even if Git Bash prepends directories ahead of the fake bin.
+const String _stripSelfFromPathSnippet = r'''
+self=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+IFS=: read -ra dirs <<< "$PATH"
+keep=
+for d in "${dirs[@]}"; do
+  [ "$d" = "$self" ] || keep="${keep:+$keep:}$d"
+done
+export PATH="$keep"
+''';
+
 void main() {
   test('installWorkerScript 认得 worker 脚本里每一处引入（自检）', () {
     // 引入写法认不全，夹具就会少装同伴、脚本在假 checkout 里跑到一半才报找不到。
@@ -56,6 +107,22 @@ void main() {
 
   late Directory home;
   late String bash;
+  bool? cachedHasPython3;
+  bool? cachedHasNode;
+
+  bool hasPython3() => cachedHasPython3 ??=
+      Process.runSync(bash, <String>[
+        '-c',
+        '. tool/dist_test/worker_proc.sh && wp_python > /dev/null 2>&1',
+      ], environment: workerScriptEnv()).exitCode ==
+      0;
+
+  bool hasNode() => cachedHasNode ??=
+      Process.runSync(bash, <String>[
+        '-c',
+        'command -v node > /dev/null 2>&1 && node --version > /dev/null 2>&1',
+      ], environment: workerScriptEnv()).exitCode ==
+      0;
 
   setUp(() {
     bash = resolveBash();
@@ -77,13 +144,14 @@ void main() {
     List<String> args = const <String>[],
     Map<String, String> environment = const <String, String>{},
   }) {
-    final Map<String, String> env = <String, String>{
-      for (final MapEntry<String, String> e in Platform.environment.entries)
-        if (e.key != 'SSH_ORIGINAL_COMMAND') e.key: e.value,
-      'FUSHI_WORKER_HOME': workerHome(),
-      'SSH_ORIGINAL_COMMAND': ?request,
-      ...environment,
-    };
+    final Map<String, String> env = _envWith(
+      <String, String>{
+        'FUSHI_WORKER_HOME': workerHome(),
+        'SSH_ORIGINAL_COMMAND': ?request,
+        ...environment,
+      },
+      drop: const <String>{'SSH_ORIGINAL_COMMAND'},
+    );
     return Process.runSync(
       bash,
       <String>[_shim, ...args],
@@ -214,6 +282,10 @@ void main() {
   // other phase, and the lock given up when the watch ends it.
   test('prepare: a checkout of the snapshot that hangs is ended at its ceiling '
       'by the watch, reports while it runs, and gives the lock up', () {
+    if (!hasPython3()) {
+      markTestSkipped('no Python 3 (python3, python, or py -3) on this node');
+      return;
+    }
     expect(shim('lock 1 $_runA').exitCode, 0);
     final String lockDir = '${workerHome()}/work/.git/fushi-dist/lock';
     expect(Directory(lockDir).existsSync(), isTrue);
@@ -236,7 +308,7 @@ void main() {
     expect('${r.stdout}', contains('==> checkout'));
     expect('${r.stdout}', contains('.. prepare (checkout): '));
     expect(
-      '${r.stderr}'.trim().split('\n').last,
+      const LineSplitter().convert('${r.stderr}'.trim()).last,
       'stalled: prepare (checkout) ran past its 4s ceiling and was killed',
     );
     expect(Directory(lockDir).existsSync(), isFalse);
@@ -254,6 +326,10 @@ void main() {
   // on one work tree.
   test('a lock taken with handover is not taken over while its checkout '
       'runs, however long since the heartbeat', () async {
+    if (!hasPython3()) {
+      markTestSkipped('no Python 3 (python3, python, or py -3) on this node');
+      return;
+    }
     File('tool/dist_test/worker_slot.sh').copySync('${home.path}/slot.sh');
     expect(shim('lock 1 $_runA 0 handover').exitCode, 0);
     final String pidFile = '${workerHome()}/slow.pid';
@@ -262,13 +338,16 @@ void main() {
     final Process prepare = await Process.start(
       bash,
       <String>[_shim],
-      environment: workerScriptEnv(<String, String>{
-        for (final MapEntry<String, String> e in Platform.environment.entries)
-          if (e.key != 'SSH_ORIGINAL_COMMAND') e.key: e.value,
-        'FUSHI_WORKER_HOME': workerHome(),
-        'SSH_ORIGINAL_COMMAND': 'as $_runA prepare 1 ${'a' * 40}',
-        'DIST_WATCH_TICK': '1',
-      }),
+      environment: workerScriptEnv(
+        _envWith(
+          <String, String>{
+            'FUSHI_WORKER_HOME': workerHome(),
+            'SSH_ORIGINAL_COMMAND': 'as $_runA prepare 1 ${'a' * 40}',
+            'DIST_WATCH_TICK': '1',
+          },
+          drop: const <String>{'SSH_ORIGINAL_COMMAND'},
+        ),
+      ),
       includeParentEnvironment: false,
     );
     final Future<String> out = prepare.stdout
@@ -381,14 +460,14 @@ void main() {
   test('hello reads free memory without WMI or PowerShell', () {
     // A standard account under sshd is denied WMI: with nothing but Git's
     // own tools on PATH the shim must still see the machine's memory.
-    final Map<String, String> env = <String, String>{
-      for (final MapEntry<String, String> e in Platform.environment.entries)
-        if (e.key != 'SSH_ORIGINAL_COMMAND') e.key: e.value,
-      'FUSHI_WORKER_HOME': workerHome(),
-      'SSH_ORIGINAL_COMMAND': 'hello',
-      if (Platform.isWindows)
-        'PATH': '${File(bash).parent.parent.path}/usr/bin',
-    };
+    final Map<String, String> env = _envWith(
+      <String, String>{
+        'FUSHI_WORKER_HOME': workerHome(),
+        'SSH_ORIGINAL_COMMAND': 'hello',
+        if (Platform.isWindows) 'PATH': _gitUsrBin(bash),
+      },
+      drop: const <String>{'SSH_ORIGINAL_COMMAND'},
+    );
     final ProcessResult r = Process.runSync(
       bash,
       <String>[_shim],
@@ -401,6 +480,156 @@ void main() {
       multiLine: true,
     ).firstMatch('${r.stdout}')?.group(1);
     expect(int.tryParse(mem ?? ''), greaterThan(0), reason: '${r.stdout}');
+  });
+
+  group('Windows 节点环境差异（跨平台单测）', () {
+    test('_envWith 在 Windows 上按大小写无关替换 Path，_gitUsrBin 兼容两种 Git 布局', () {
+      final Map<String, String> winEnv = _envWith(
+        <String, String>{'PATH': r'C:\Git\usr\bin', 'HOME': r'C:\tmp'},
+        base: const <String, String>{
+          'Path': r'C:\Windows\System32',
+          'Home': r'C:\Users\old',
+          'SSH_ORIGINAL_COMMAND': 'stale',
+          'SystemRoot': r'C:\Windows',
+        },
+        drop: const <String>{'SSH_ORIGINAL_COMMAND'},
+        isWindows: true,
+      );
+      expect(winEnv.containsKey('Path'), isFalse);
+      expect(winEnv.containsKey('Home'), isFalse);
+      expect(winEnv.containsKey('SSH_ORIGINAL_COMMAND'), isFalse);
+      expect(winEnv['PATH'], r'C:\Git\usr\bin');
+      expect(winEnv['HOME'], r'C:\tmp');
+      expect(winEnv['SystemRoot'], r'C:\Windows');
+
+      expect(
+        _gitUsrBin(
+          r'C:\Program Files\Git\bin\bash.exe',
+          dirExists: (String p) => p == 'C:/Program Files/Git/usr/bin',
+        ),
+        'C:/Program Files/Git/usr/bin',
+      );
+      expect(
+        _gitUsrBin(
+          r'C:\msys64\usr\bin\bash.exe',
+          dirExists: (String p) => p == 'C:/msys64/usr/bin',
+        ),
+        'C:/msys64/usr/bin',
+      );
+    });
+
+    test('worker_proc.sh wp_win_env_args 在 Windows 上保留 SYSTEMROOT/WINDIR '
+        '并将 TEMP/TMP 隔离到任务目录，且不泄露宿主变量', () {
+      final Directory fakeBin = Directory('${home.path}/win-bin')..createSync();
+      File(
+        '${fakeBin.path}/uname',
+      ).writeAsStringSync('#!/usr/bin/env bash\necho MINGW64_NT-10.0\n');
+      File('${fakeBin.path}/cygpath').writeAsStringSync(
+        '#!/usr/bin/env bash\n[ "\$1" = -w ] && echo "C:\\\\isolated\\\\tmp"\n',
+      );
+      Process.runSync(bash, <String>[
+        '-c',
+        'chmod +x "\$1/uname" "\$1/cygpath"',
+        '-',
+        fakeBin.path.replaceAll(r'\', '/'),
+      ], environment: workerScriptEnv());
+      final ProcessResult r = Process.runSync(bash, <String>[
+        '-c',
+        r'''
+set -eu
+bin=$(cd "$1" && pwd)
+PATH="$bin:$PATH"
+export SYSTEMROOT='C:\Windows' WINDIR='C:\Windows' TEMP='C:\host-temp' GUEST_LOCAL_ONLY=secret
+. tool/dist_test/worker_proc.sh
+wp_win_env_args /tmp/isolated
+printf '%s\n' "${wp_win_env[@]}"
+''',
+        '-',
+        fakeBin.path.replaceAll(r'\', '/'),
+      ], environment: workerScriptEnv());
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      final List<String> lines = const LineSplitter().convert('${r.stdout}');
+      expect(lines, <String>[
+        r'SYSTEMROOT=C:\Windows',
+        r'WINDIR=C:\Windows',
+        r'TEMP=C:\isolated\tmp',
+        r'TMP=C:\isolated\tmp',
+      ]);
+    });
+
+    test('worker_proc.sh wp_spawn --merge-stderr 只合并子命令 stderr 到 stdout，'
+        '不把 worker 自身的 stderr 诊断混进 stdout', () {
+      final ProcessResult r = Process.runSync(bash, <String>[
+        '-c',
+        r'''
+set -eu
+. tool/dist_test/worker_proc.sh
+eval "$(declare -f wp_job_end | sed '1s/^wp_job_end/real_wp_job_end/')"
+wp_job_end() {
+  real_wp_job_end
+  echo "dist worker: ending what the work left running (1 Windows process(es) of its job)" >&2
+}
+wp_spawn --merge-stderr bash -c 'echo child-out; echo child-err >&2'
+pid=$wp_child
+wp_wait "$pid"
+wp_reap "$pid"
+''',
+      ], environment: workerScriptEnv());
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      expect(const LineSplitter().convert('${r.stdout}'.trim()), <String>[
+        'child-out',
+        'child-err',
+      ]);
+      expect(
+        '${r.stderr}',
+        contains('dist worker: ending what the work left running'),
+      );
+    });
+
+    test('worker_watch.sh give_up 先收掉 Windows job 再写 stalled 行，'
+        'stderr 末行始终是 stalled:', () {
+      final Directory co = Directory('${home.path}/watch-co');
+      final String dir = installWorkerScript('worker_watch.sh', co);
+      final Directory state = Directory('${co.path}/.git/fushi-dist')
+        ..createSync(recursive: true);
+      Directory('${state.path}/lock').createSync();
+      File('${state.path}/lock/owner').writeAsStringSync('$_runA\n');
+      // Wrap worker_proc.sh's wp_job_end to simulate Windows job cleanup output
+      // on stderr when the stalled child is terminated.
+      File('$dir/worker_proc.sh').writeAsStringSync(
+        '${File('$dir/worker_proc.sh').readAsStringSync()}\n'
+        'eval "\$(declare -f wp_job_end | sed \'1s/^wp_job_end/real_wp_job_end/\')"\n'
+        'wp_job_end() {\n'
+        '  real_wp_job_end\n'
+        '  echo "dist worker: ending what the work left running (1 Windows process(es) of its job)" >&2\n'
+        '}\n',
+      );
+      final ProcessResult r = Process.runSync(
+        bash,
+        <String>[
+          '$dir/worker_watch.sh',
+          state.path.replaceAll(r'\', '/'),
+          'prepare',
+          'bash',
+          '-c',
+          'sleep 30',
+        ],
+        environment: workerScriptEnv(<String, String>{
+          'DIST_TENURE': _runA,
+          'DIST_WATCH_TICK': '1',
+          'DIST_WATCH_MAX': '2',
+        }),
+      );
+      expect(r.exitCode, 76, reason: '${r.stdout}\n${r.stderr}');
+      final List<String> errLines = const LineSplitter().convert(
+        '${r.stderr}'.trim(),
+      );
+      expect(errLines, contains(contains('ending what the work left running')));
+      expect(
+        errLines.last,
+        'stalled: prepare ran past its 2s ceiling and was killed',
+      );
+    });
   });
 
   test('flutter test options are plain, checked before anything runs', () {
@@ -713,9 +942,14 @@ void main() {
     File('${state.path}/lock/owner').writeAsStringSync('$_runA\n');
     // Left by a batch killed before its cleanup ran, where batches kept
     // their temp root before BUG-5971.
-    // Named after a process that is gone. Not pid 1: for root in a container that one is
-    // alive to `kill -0`, and what is alive is never swept.
-    final int gone = Process.runSync(bash, <String>['-c', ':']).pid;
+    // Named after a process that is gone. Not pid 1: for root in a container
+    // that one is alive to `kill -0`, and what is alive is never swept. Read
+    // `$$` from bash itself so on Windows (Git Bash) the pid is in MSYS2's
+    // namespace rather than a Win32 pid that could collide with a live shell.
+    final String gone =
+        '${Process.runSync(bash, <String>['-c', r'echo $$'], environment: workerScriptEnv()).stdout}'
+            .trim();
+    expect(gone, matches(RegExp(r'^[1-9]\d*$')));
     final Directory staleOld = Directory('${state.path}/tmp-$gone')
       ..createSync(recursive: true);
     File('${staleOld.path}/leak').writeAsStringSync('x');
@@ -1109,9 +1343,10 @@ void main() {
     test('comes from ~/.fushi-dist/scratch-dir; a missing one, or one short '
         'of DIST_SCRATCH_MIN_MB, refuses the batch before it starts', () async {
       final Directory scratch = Directory('${home.path}/scratch')..createSync();
+      // Include a trailing CR as Windows editors write CRLF.
       final File setting = File('${userHome.path}/.fushi-dist/scratch-dir')
         ..createSync(recursive: true)
-        ..writeAsStringSync('${slash(scratch.path)}\n');
+        ..writeAsStringSync('${slash(scratch.path)}\r\n');
 
       ProcessResult r = await runBatch(<String, String>{
         'DIST_SCRATCH_MIN_MB': '1',
@@ -1363,25 +1598,28 @@ wait "\$pid"
         'echo "cargo \$* in \${PWD##*/} heavy=\$FUSHI_HEAVY files=\$(ls | '
             'tr "\\n" ,)"\nmkdir -p target\nexit 7\n',
       );
-      tool('node', r'''
-case "$1" in
-  -e) export PATH="${PATH#*:}"; exec node "$@" ;;
-  --test) echo "node $* in ${PWD##*/} heavy=$FUSHI_HEAVY" ;;
-  *) echo "fetched $1"; mkdir -p fonts; touch fonts/a ;;
-esac
-''');
+      tool(
+        'node',
+        'case "\$1" in\n'
+            '  -e)\n'
+            '$_stripSelfFromPathSnippet'
+            '    exec node "\$@" ;;\n'
+            '  --test) echo "node \$* in \${PWD##*/} heavy=\$FUSHI_HEAVY" ;;\n'
+            '  *) echo "fetched \$1"; mkdir -p fonts; touch fonts/a ;;\n'
+            'esac\n',
+      );
       tool('rustc', 'echo rustc 1\n');
       tool('cargo-clippy', 'echo clippy\n');
       for (final String cmd in <String>['dart', 'npm', 'flutter', 'python3']) {
         tool(
           cmd,
-          r'''# Leave worker_proc.sh's Windows job helper to the real interpreter.
-if [[ "${0##*/}" = python3 && "${1:-}" != -E ]]; then
-  export PATH="${PATH#*:}"
-  exec python3 "$@"
-fi
-if [[ "$PWD" = */guest/project-* && -n "${GUEST_LOCAL_ONLY:-}" ]]; then exit 51; fi
-'''
+          '# Leave worker_proc.sh\'s Windows job helper to the real interpreter.\n'
+          'if [[ "\${0##*/}" = python3 && "\${1:-}" != -E ]]; then\n'
+          '$_stripSelfFromPathSnippet'
+          '  exec python3 "\$@"\n'
+          'fi\n'
+          r'if [[ "$PWD" = */guest/project-* && -n "${GUEST_LOCAL_ONLY:-}" ]]; then exit 51; fi'
+          '\n'
           'echo "$cmd \$* in \${PWD##*/} heavy=\$FUSHI_HEAVY"\n',
         );
       }
@@ -1617,6 +1855,10 @@ echo "${0##*/} in ${PWD##*/}: $*"
     );
 
     test('Go tests have named run and pass events, with no cached credit', () {
+      if (!hasPython3()) {
+        markTestSkipped('no Python 3 (python3, python, or py -3) on this node');
+        return;
+      }
       tool(
         'go',
         cleanTool +
@@ -1667,6 +1909,10 @@ esac
     }, timeout: const Timeout(Duration(minutes: 2)));
 
     test('.NET counts passed TRX cases only, and never reuses reports', () {
+      if (!hasPython3()) {
+        markTestSkipped('no Python 3 (python3, python, or py -3) on this node');
+        return;
+      }
       tool(
         'dotnet',
         cleanTool +
@@ -1704,6 +1950,10 @@ XML
     }, timeout: const Timeout(Duration(minutes: 2)));
 
     test('CTest configures, builds and reports from a new build tree', () {
+      if (!hasPython3()) {
+        markTestSkipped('no Python 3 (python3, python, or py -3) on this node');
+        return;
+      }
       tool('make', 'exit 1\n');
       tool(
         'cmake',
@@ -1758,8 +2008,77 @@ XML
     }, timeout: const Timeout(Duration(minutes: 2)));
 
     test(
+      'CTest keeps the primary cmake directory ahead of a later cc directory '
+      'that also ships another cmake (e.g. MSYS2/MinGW64 on Windows)',
+      () {
+        tool('make', 'exit 1\n');
+        tool(
+          'cmake',
+          cleanTool +
+              r'''
+if [ "$1" = -S ]; then
+  mkdir "$4" && touch "$4/configured"
+else
+  [ "$1" = --build ] && [ -f "$2/configured" ] && touch "$2/built" || exit 58
+fi
+''',
+        );
+        final Directory ccDir = Directory('${home.path}/cc-bin')..createSync();
+        File(
+          '${ccDir.path}/cc',
+        ).writeAsStringSync('#!/usr/bin/env bash\nexit 0\n');
+        File('${ccDir.path}/cmake').writeAsStringSync(
+          '#!/usr/bin/env bash\necho SHADOWED_CMAKE >&2\nexit 99\n',
+        );
+        Process.runSync(bash, <String>[
+          '-c',
+          'chmod +x "\$1/cc" "\$1/cmake"',
+          '-',
+          ccDir.path.replaceAll(r'\', '/'),
+        ], environment: workerScriptEnv());
+        final String tree = snapshot(<String, String>{
+          'app/CMakeLists.txt': 'project(a)',
+        });
+        final ProcessResult p = Process.runSync(
+          bash,
+          <String>[
+            '-c',
+            'export PATH="\$(cd "\$1" && pwd):\$(cd "\$2" && pwd):\$PATH" '
+                'HOME="${workerHome()}"; '
+                'export GUEST_LOCAL_ONLY=private GOFLAGS=private '
+                'JAVA_TOOL_OPTIONS=private NUGET_PACKAGES=private; '
+                'shift 2; exec bash tool/dist_test/worker_guest.sh "\$@"',
+            '_',
+            bin,
+            ccDir.path.replaceAll(r'\', '/'),
+            project('cmake'),
+            tree,
+            'app',
+            '-',
+            'cmake-build',
+            '--target=a.lib',
+          ],
+          environment: workerScriptEnv(<String, String>{
+            'DIST_CHECKOUT': co,
+            'DIST_TENURE': _runA,
+          }),
+        );
+        expect(p.exitCode, 0, reason: '${p.stdout}${p.stderr}');
+        expect('${p.stdout}', contains('cmake in app: --build'));
+        expect('${p.stdout}${p.stderr}', isNot(contains('SHADOWED_CMAKE')));
+      },
+      timeout: const Timeout(Duration(minutes: 2)),
+    );
+
+    test(
       'Gradle counts new JUnit cases, with the wrapper as a Java entry point',
       () {
+        if (!hasPython3()) {
+          markTestSkipped(
+            'no Python 3 (python3, python, or py -3) on this node',
+          );
+          return;
+        }
         const String script = r'''
 if [[ "${0##*/}" = java ]]; then
   [ "$1" = -classpath ] && [ -s "$2" ] && [ "$3" = org.gradle.wrapper.GradleWrapperMain ] || exit 56
@@ -1927,6 +2246,10 @@ XML
     test(
       'npm checks the actual script before install, including lifecycle hooks',
       () {
+        if (!hasNode()) {
+          markTestSkipped('no runnable node on this node');
+          return;
+        }
         String web(String scripts) => snapshot(<String, String>{
           'package.json': '{"scripts":{$scripts}}',
           'package-lock.json': '{"lockfileVersion":3,"packages":{"":{}}}',
@@ -2153,22 +2476,39 @@ XML
         Process.runSync('chmod', <String>['+x', '${bin.path}/flutter']);
         Process.runSync('chmod', <String>['+x', '${bin.path}/dart']);
       }
-      final String pathKey = Platform.environment.keys.firstWhere(
-        (String k) => k.toUpperCase() == 'PATH',
-        orElse: () => 'PATH',
-      );
-      final String pathNow = Platform.environment[pathKey] ?? '';
-      Future<ProcessResult> fake(List<String> lines, int rc) => analyze(
-        lines,
-        options: <String>['--fatal-infos'],
-        environment: <String, String>{
-          pathKey: Platform.isWindows
-              ? '${bin.path};$pathNow'
-              : '${bin.path}:$pathNow',
-          'FAKE_RC': '$rc',
-          'DIST_EXIT_NONCE': '0123456789abcdef',
-        },
-      );
+      Future<ProcessResult> fake(
+        List<String> lines,
+        int rc, {
+        String? checkoutDir,
+        String? fakeBinDir,
+      }) async {
+        final Process p = await Process.start(
+          bash,
+          <String>[
+            '-c',
+            r'b=$1; shift; command -v cygpath > /dev/null && b=$(cygpath -u "$b"); '
+                r'PATH="$b:$PATH" exec bash tool/dist_test/worker_analyze.sh "$@"',
+            '_',
+            (fakeBinDir ?? bin.path).replaceAll(r'\', '/'),
+            '--fatal-infos',
+          ],
+          environment: workerScriptEnv(<String, String>{
+            'DIST_CHECKOUT': checkoutDir ?? co,
+            'DIST_TENURE': _runA,
+            'FAKE_RC': '$rc',
+            'DIST_EXIT_NONCE': '0123456789abcdef',
+          }),
+        );
+        p.stdin.write(lines.map((String l) => '$l\n').join());
+        await p.stdin.close();
+        final Future<String> out = p.stdout
+            .transform(const SystemEncoding().decoder)
+            .join();
+        final Future<String> err = p.stderr
+            .transform(const SystemEncoding().decoder)
+            .join();
+        return ProcessResult(p.pid, await p.exitCode, await out, await err);
+      }
 
       final ProcessResult d = await fake(<String>[
         'dart packages/fushi_engine',
@@ -2177,7 +2517,9 @@ XML
         'packages/fushi_engine',
       ], 3);
       expect(d.exitCode, 3, reason: '${d.stderr}');
-      final List<String> dOut = (d.stdout as String).trim().split('\n');
+      final List<String> dOut = const LineSplitter().convert(
+        (d.stdout as String).trim(),
+      );
       // The last line says the analyzer's exit code (worker_proc.sh
       // wp_exit, BUG-5974), after everything it printed.
       expect(dOut.removeLast(), '$kDistExitMarker 0123456789abcdef 3');
@@ -2199,7 +2541,9 @@ XML
         'flutter packages/fushi_engine',
       ], 1);
       expect(f.exitCode, 1, reason: '${f.stderr}');
-      final List<String> fOut = (f.stdout as String).trim().split('\n');
+      final List<String> fOut = const LineSplitter().convert(
+        (f.stdout as String).trim(),
+      );
       expect(fOut.removeLast(), '$kDistExitMarker 0123456789abcdef 1');
       expect(fOut.removeLast(), isEmpty, reason: 'worker exit separator');
       expect(
@@ -2209,7 +2553,8 @@ XML
       expect(fOut.last, '1 issue found. (ran in 0.1s)');
 
       // A checkout that has tool/analyze.dart analyzes in two steps, the
-      // fushi_lints plugin after the analyzer.
+      // fushi_lints plugin after the analyzer. Also works when checkout /
+      // temp paths contain spaces (e.g. Windows user profiles with spaces).
       File('$co/fushi/tool/analyze.dart').createSync(recursive: true);
       for (final (String asked, String typed) in const <(String, String)>[
         ('flutter packages/fushi_engine', 'flutter analyze --no-pub'),
@@ -2221,13 +2566,56 @@ XML
           two.stdout,
           matches(
             RegExp(
-              r'^dart packages/fushi_engine \S*fushi/tool/analyze\.dart -- '
-              '\\S*$typed --fatal-infos\$',
+              r'^dart packages/fushi_engine [^\r\n]*fushi/tool/analyze\.dart -- '
+              '[^\\r\\n]*$typed --fatal-infos\$',
               multiLine: true,
             ),
           ),
         );
       }
+
+      // Paths containing spaces (checkout and fake SDK bin).
+      final String spacedCo = '${workerHome()}/co with space';
+      for (final String d in <String>[
+        'fushi/tool',
+        'packages/fushi_engine/lib',
+        '.git/fushi-dist/lock',
+      ]) {
+        Directory('$spacedCo/$d').createSync(recursive: true);
+      }
+      File(
+        '$spacedCo/packages/fushi_engine/pubspec.yaml',
+      ).writeAsStringSync('name: x\n');
+      File('$spacedCo/fushi/tool/analyze.dart').writeAsStringSync('');
+      File(
+        '$spacedCo/.git/fushi-dist/lock/owner',
+      ).writeAsStringSync('$_runA\n');
+      final Directory spacedBin = Directory('${home.path}/bin with space')
+        ..createSync();
+      for (final String name in <String>['flutter', 'dart']) {
+        File('${bin.path}/$name').copySync('${spacedBin.path}/$name');
+      }
+      if (!Platform.isWindows) {
+        Process.runSync('chmod', <String>['+x', '${spacedBin.path}/flutter']);
+        Process.runSync('chmod', <String>['+x', '${spacedBin.path}/dart']);
+      }
+      final ProcessResult spaced = await fake(
+        const <String>['dart packages/fushi_engine'],
+        1,
+        checkoutDir: spacedCo,
+        fakeBinDir: spacedBin.path,
+      );
+      expect(spaced.exitCode, 1, reason: '${spaced.stderr}');
+      expect(
+        spaced.stdout,
+        matches(
+          RegExp(
+            r'^dart packages/fushi_engine [^\r\n]*co with space/fushi/tool/analyze\.dart -- '
+            r'[^\r\n]*bin with space/dart analyze --fatal-infos$',
+            multiLine: true,
+          ),
+        ),
+      );
     });
   });
 }
