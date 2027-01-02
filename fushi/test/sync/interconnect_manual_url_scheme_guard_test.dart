@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart' show MethodDeclaration;
 import 'package:test/test.dart';
 
 import '../helpers/dart_decl_ast.dart';
@@ -43,9 +44,19 @@ void main() {
         source,
         contains('await _attemptSchemelessManualPair(schemelessCandidates);'),
       );
-      final String body = DartSource(
-        source,
-      ).bodyCode('_attemptSchemelessManualPair');
+      final DartSource schema = DartSource(source);
+      final MethodDeclaration attempt =
+          schema.declaration(
+                '_attemptSchemelessManualPair',
+                owner: '_FushiServerConfigWidgetState',
+              )
+              as MethodDeclaration;
+      expect(
+        attempt.returnType?.toSource(),
+        'Future<void>',
+        reason: '新增地址必须能等待探测与配对完成',
+      );
+      final String body = schema.code(attempt.body);
       final int probe = body.indexOf('probeFushiPairingCandidates(candidates)');
       final int store = body.indexOf('FushiClientUrl(url: saved)');
       final int pair = body.indexOf('await _runPairingV2(');

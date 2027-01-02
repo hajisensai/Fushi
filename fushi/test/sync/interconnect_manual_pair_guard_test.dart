@@ -16,13 +16,15 @@ import 'sync_settings_schema_source_corpus.dart';
 /// analyze / 现有 sync 单测都不会红。此守卫在最强可落地层（源码）钉住闭环：
 /// 手动 add → 探测 → 配对入口存在，且配对编排不吃 mDNS 的 `FushiDevice`。
 void main() {
-  late String source;
-
-  setUpAll(() {
-    source = readSyncSettingsSchemaSource();
-  });
+  final DartSource schema = DartSource.files(syncSettingsSchemaFiles());
+  const String client = '_FushiServerConfigWidgetState';
+  const String flow = '_PairingV2FlowMixin';
 
   test('手动新增地址后触发探测 + 配对（_addOrEditUrl → _attemptManualPair）', () {
+    final String source = schema.declarationCode(
+      '_addOrEditUrl',
+      owner: client,
+    );
     // 手动加/编辑地址的入口方法存在。
     expect(
       source.contains('Future<void> _addOrEditUrl({int? index}) async {'),
@@ -40,6 +42,10 @@ void main() {
   });
 
   test('手动配对先跑 reachability 探测（scope ①：probeFushiPing）', () {
+    final String source = schema.declarationCode(
+      '_attemptManualPair',
+      owner: client,
+    );
     expect(
       source.contains(
         'Future<void> _attemptManualPair(FushiClientUrl row) async {',
@@ -61,16 +67,17 @@ void main() {
       reason: '手动 IP 配对未先跑 reachability 探测（probeFushiPing）',
     );
     // 探测失败 / 非 Fushi 必须有 UI 反馈（向后兼容：仍保留地址供手粘 token）。
-    // 注意用带尾逗号的精确锚点：裸子串 `t.sync_pair_not_fushi` 会被后加的
-    // `t.sync_pair_not_fushi_discovered` 假阳性命中（同前缀）。
     expect(
-      source.contains('t.sync_pair_not_fushi\n'),
+      RegExp(
+        r'\bt\.sync_pair_not_fushi\b',
+      ).hasMatch(schema.declarationCode('_pingFailureMessage', owner: flow)),
       isTrue,
       reason: '探测不可达 / 非 Fushi 时缺少 UI 反馈（手动路径的「已保存该地址」文案）',
     );
   });
 
   test('配对编排与 mDNS 发现解耦（scope ②：_runPairingV2 host-agnostic）', () {
+    final String source = schema.declarationCode('_runPairingV2', owner: flow);
     // 共享的配对编排只吃 baseUrl / 指纹 / 展示名，不依赖 mDNS 的 FushiDevice。
     expect(
       source.contains('Future<void> _runPairingV2({'),
@@ -79,7 +86,9 @@ void main() {
     );
     // _attemptManualPair 必须把手动 baseUrl 喂进共享编排（而非只有 mDNS 行能配对）。
     expect(
-      source.contains('await _runPairingV2('),
+      schema
+          .bodyCode('_attemptManualPair', owner: client)
+          .contains('await _runPairingV2('),
       isTrue,
       reason: '手动 IP 未接入共享配对编排 _runPairingV2',
     );
@@ -93,13 +102,9 @@ void main() {
       reason: '配对成功后未自动落 token（_onPairSuccess）',
     );
 
-    // _runPairingV2 的声明内不得出现 FushiDevice —— 保证它 host-agnostic，
-    // 手动 IP 与 mDNS 发现走同一条编排而非各写一份 / 只对发现设备开放。
-    final String orchestrate = DartSource.files(
-      syncSettingsSchemaFiles(),
-    ).declarationCode('_runPairingV2');
+    // 共享编排的辅助方法也不能依赖发现设备，不能只查入口方法。
     expect(
-      orchestrate.contains('FushiDevice'),
+      schema.typeCode(flow).contains('FushiDevice'),
       isFalse,
       reason: '_runPairingV2 依赖了 mDNS 的 FushiDevice，破坏手动 IP / mDNS 解耦',
     );
