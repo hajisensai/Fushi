@@ -813,7 +813,13 @@ class _Resolver {
       origin: file,
       filesOnly: filesOnly,
     );
-    for (final _Val v in vals) {
+    // 同一个根经几条路追到时，声明记在真写出它的那个文件：整条追得到的排在只剩字面量尾巴
+    // （前缀追不到、没有出处）的前面，结果不随调用点的先后变。
+    bool partial(_Val v) => v is _Path && v.prefixUnknown;
+    for (final _Val v in <_Val>[
+      ...vals.where((_Val v) => !partial(v)),
+      ...vals.where(partial),
+    ]) {
       switch (v) {
         case _Temp() || _Other():
           continue;
@@ -1048,6 +1054,8 @@ class _Resolver {
   }
 
   /// 从 [from] 的函数体出发，沿按声明作用域解析到的调用（含 tear-off）能不能走到声明 [target]。
+  /// 经实例接收者的调用按动态分派取全部可能目标（[_dispatchTargets]），接收者类型定不下来时
+  /// 不断环：漏认递归会把整棵树的遍历当成只列一层。
   bool _reaches(AstNode from, AstNode target) {
     final Set<AstNode> seen = <AstNode>{};
     final List<AstNode> todo = <AstNode>[from];
@@ -1057,7 +1065,7 @@ class _Resolver {
       final _CallSites calls = _CallSites();
       f.accept(calls);
       for (final MethodInvocation call in calls.invocations) {
-        for (final _Callable c in _resolveCallTargets(call)) {
+        for (final _Callable c in _possibleCallTargets(call)) {
           if (identical(c.node, target)) return true;
           todo.add(c.node);
         }
@@ -1069,7 +1077,27 @@ class _Resolver {
         }
       }
       for (final PrefixedIdentifier tearOff in calls.prefixedTearOffs) {
-        for (final _Callable c in _resolvePrefixedTearOff(tearOff)) {
+        final List<_Callable> targets =
+            _isStaticQualifier(tearOff.prefix, tearOff)
+            ? _resolvePrefixedTearOff(tearOff)
+            : _dispatchTargets(
+                tearOff.prefix,
+                tearOff.identifier.name,
+                tearOff,
+              );
+        for (final _Callable c in targets) {
+          if (identical(c.node, target)) return true;
+          todo.add(c.node);
+        }
+      }
+      for (final PropertyAccess tearOff in calls.memberTearOffs) {
+        final Expression recv = tearOff.realTarget;
+        if (_isStaticQualifier(recv, tearOff)) continue;
+        for (final _Callable c in _dispatchTargets(
+          recv,
+          tearOff.propertyName.name,
+          tearOff,
+        )) {
           if (identical(c.node, target)) return true;
           todo.add(c.node);
         }
@@ -1077,6 +1105,112 @@ class _Resolver {
     }
     return false;
   }
+
+  /// 调用点 [call] 运行时可能走到的全部声明：静态目标按声明作用域解析，实例调用按动态分派
+  /// 展开（子类覆写也算）。与反方向的 [_methodCalls] 用同一条口径：接收者类型已知且不兼容
+  /// 才排除。
+  List<_Callable> _possibleCallTargets(MethodInvocation call) {
+    final Expression? recv = call.realTarget;
+    final String name = call.methodName.name;
+    if (recv == null) {
+      final List<_Callable> direct = _resolveBareCallable(call, name);
+      final AstNode? enc = _enclosingTypeDecl(call);
+      if (enc == null || _resolveLocalDecl(call, name) != null) return direct;
+      // 隐式 this：解析到实例方法，或在类型体里谁也没解析到（extension 体里调被扩展类型的
+      // 成员、类体里调适用于自己的 extension）。
+      final bool onThis = direct.isEmpty
+          ? !_inStaticMember(call)
+          : direct.any((_Callable c) {
+              final AstNode n = c.node;
+              return n is MethodDeclaration && !n.isStatic;
+            });
+      return onThis
+          ? <_Callable>[...direct, ..._dispatchOn(_thisType(enc), name, call)]
+          : direct;
+    }
+    if (recv is SuperExpression || _isStaticQualifier(recv, call)) {
+      return _resolveCallTargets(call);
+    }
+    return _dispatchTargets(recv, name, call);
+  }
+
+  /// 实例接收者 [recv] 上名为 [name] 的方法的全部可能目标。接收者类型已知：该类型（含继承链）
+  /// 与其子类型、适用的 extension；类型未知：程序里任何同名实例方法。
+  List<_Callable> _dispatchTargets(Expression recv, String name, AstNode at) =>
+      _dispatchOn(_knownReceiverType(recv), name, at);
+
+  List<_Callable> _dispatchOn(
+    ({AstNode? decl, String name})? known,
+    String name,
+    AstNode at,
+  ) {
+    final AstNode? decl = known?.decl;
+    if (decl != null) {
+      return <_Callable>[
+        if (!name.startsWith('_') || _index.libOf(decl) == _index.libOf(at))
+          ..._index.instanceMethodsOf(decl, name),
+        ..._overridesIn(decl, name, at),
+      ];
+    }
+    return <_Callable>[
+      for (final (MethodDeclaration m, AstNode? owner) in _instanceMethods(
+        name,
+        at,
+      ))
+        if (known == null ||
+            (owner != null && _typeCompatibleWithOwner(known, owner)))
+          _callableOf(m),
+    ];
+  }
+
+  /// [type] 的子类型里覆写的、与适用于它的 extension 里的实例方法 [name]。
+  List<_Callable> _overridesIn(AstNode type, String name, AstNode at) {
+    final String? typeName = _typeDeclName(type);
+    return <_Callable>[
+      for (final (MethodDeclaration m, AstNode? owner) in _instanceMethods(
+        name,
+        at,
+      ))
+        if (owner != null &&
+            (owner is ExtensionDeclaration
+                ? typeName != null &&
+                      _typeCompatibleWithOwner((
+                        decl: type,
+                        name: typeName,
+                      ), owner)
+                : _index.isSubtypeOrSame(owner, type)))
+          _callableOf(m),
+    ];
+  }
+
+  /// 程序里在 [at] 处看得见的同名实例方法与其所在类型声明（私有名只认同库）。
+  Iterable<(MethodDeclaration, AstNode?)> _instanceMethods(
+    String name,
+    AstNode at,
+  ) sync* {
+    for (final MethodDeclaration m in _index.instanceMethodsNamed(name)) {
+      if (name.startsWith('_') && _index.libOf(m) != _index.libOf(at)) continue;
+      yield (m, _enclosingTypeDecl(m));
+    }
+  }
+
+  /// [recv] 是不是静态限定（import 前缀、类型名、`p.Cls`），即不是一个实例。
+  bool _isStaticQualifier(Expression recv, AstNode at) => switch (recv) {
+    SimpleIdentifier() =>
+      !_isShadowedLocally(at, recv.name) &&
+          (_index.isImportPrefix(at, recv.name) ||
+              _index.resolveTypeDecl(recv.name, at) != null),
+    PrefixedIdentifier() =>
+      !_isShadowedLocally(at, recv.prefix.name) &&
+          _index.isImportPrefix(at, recv.prefix.name) &&
+          _index.resolveTypeDecl(
+                recv.identifier.name,
+                at,
+                prefix: recv.prefix.name,
+              ) !=
+              null,
+    _ => false,
+  };
 
   bool _recursiveArg(ArgumentList args) {
     for (final Argument a in args.arguments) {
@@ -1898,7 +2032,7 @@ class _Resolver {
                   !_index.libDeclaresTopLevel(c.libId, name))) {
             final _Writes bare = _Writes(
               name,
-              skip: (SimpleIdentifier site) => _isShadowedLocally(site, name),
+              skip: (AstNode site) => _isShadowedLocally(site, name),
             );
             for (final CompilationUnit u in libUnits) {
               u.accept(bare);
@@ -1909,7 +2043,7 @@ class _Resolver {
             final _Writes pref = _Writes(
               name,
               qualifier: prefix,
-              skip: (SimpleIdentifier site) => _isShadowedLocally(site, prefix),
+              skip: (AstNode site) => _isShadowedLocally(site, prefix),
             );
             for (final CompilationUnit u in libUnits) {
               u.accept(pref);
@@ -1945,7 +2079,7 @@ class _Resolver {
       final _Writes out = _Writes(name);
       final _Writes inner = _Writes(
         name,
-        skip: (SimpleIdentifier site) => _resolveLocalDecl(site, name) != null,
+        skip: (AstNode site) => _resolveLocalDecl(site, name) != null,
       );
       typeDecl.accept(inner);
       out.absorb(inner);
@@ -1964,8 +2098,7 @@ class _Resolver {
           final _Writes qual = _Writes(
             name,
             qualifier: className,
-            skip: (SimpleIdentifier site) =>
-                _isShadowedLocally(site, className),
+            skip: (AstNode site) => _isShadowedLocally(site, className),
           );
           for (final CompilationUnit u in libUnits) {
             u.accept(qual);
@@ -1977,7 +2110,7 @@ class _Resolver {
             name,
             qualifier: className,
             qualifierPrefix: prefix,
-            skip: (SimpleIdentifier site) => _isShadowedLocally(site, prefix),
+            skip: (AstNode site) => _isShadowedLocally(site, prefix),
           );
           for (final CompilationUnit u in libUnits) {
             u.accept(prefQual);
@@ -2015,7 +2148,7 @@ class _Resolver {
     final _Writes w = _Writes(
       name,
       fieldsToo: true,
-      skip: (SimpleIdentifier site) {
+      skip: (AstNode site) {
         final AstNode? p = site.parent;
         if (p is PropertyAccess &&
             identical(p.propertyName, site) &&
@@ -2039,7 +2172,7 @@ class _Resolver {
       final _Writes m = _Writes(
         name,
         memberOnly: true,
-        skip: (SimpleIdentifier site) => _skipMemberWrite(site, cls),
+        skip: (AstNode site) => _skipMemberWrite(site, cls),
       );
       final Iterable<CompilationUnit> targetUnits =
           libPrivate && declLib != null
@@ -2052,7 +2185,7 @@ class _Resolver {
     });
   }
 
-  bool _skipMemberWrite(SimpleIdentifier site, ClassDeclaration cls) {
+  bool _skipMemberWrite(AstNode site, ClassDeclaration cls) {
     final AstNode? p = site.parent;
     if (p is PrefixedIdentifier && identical(p.identifier, site)) {
       if (!_isShadowedLocally(p, p.prefix.name)) {
@@ -2507,13 +2640,13 @@ class _Resolver {
         break;
       }
     }
-    if (scope == null)
+    if (scope == null) {
       return _VarSources.of(<Expression>[?decl.initializer], null);
+    }
     final _Writes w = _Writes(
       name,
       local: true,
-      skip: (SimpleIdentifier site) =>
-          !identical(_resolveLocalDecl(site, name), decl),
+      skip: (AstNode site) => !identical(_resolveLocalDecl(site, name), decl),
     );
     scope.accept(w);
     return _VarSources.of(<Expression>[?decl.initializer], w);
@@ -2555,7 +2688,7 @@ class _Resolver {
       if (!seen.add((c.node, param))) continue;
       final _Writes w = _Writes(
         paramName,
-        skip: (SimpleIdentifier site) =>
+        skip: (AstNode site) =>
             !identical(_resolveLocalDecl(site, paramName), param),
       );
       c.node.accept(w);
@@ -2653,7 +2786,9 @@ class _Resolver {
   // ---- 词法作用域与声明解析 -------------------------------------------------
 
   /// 从使用点 [at] 沿词法作用域向上找名为 [name] 的最近局部声明（局部变量、for 循环变量、
-  /// catch 变量、闭包/函数/方法/构造形参、局部函数声明）；到顶层或类成员边界时返回 null。
+  /// 模式变量、catch 变量、闭包/函数/方法/构造形参、局部函数声明）；到顶层或类成员边界时
+  /// 返回 null。模式变量（解构、if-case、switch 分支、`for (final (a, b) in …)`）返回
+  /// [DeclaredVariablePattern]：值从哪来不拆，取值方记追不到，但它照样遮蔽外层同名声明。
   AstNode? _resolveLocalDecl(AstNode at, String name) {
     for (AstNode n = at; n.parent != null; n = n.parent!) {
       final AstNode parent = n.parent!;
@@ -2680,9 +2815,44 @@ class _Resolver {
             for (final VariableDeclaration v in st.variables.variables) {
               if (v.name.lexeme == name) decl = v;
             }
+          } else if (st is PatternVariableDeclarationStatement) {
+            decl = _patternVariable(st.declaration.pattern, name) ?? decl;
           }
         }
         if (decl != null) return decl;
+        if (parent is SwitchPatternCase && n is Statement) {
+          final AstNode? v = _patternVariable(
+            parent.guardedPattern.pattern,
+            name,
+          );
+          if (v != null) return v;
+        }
+      } else if (parent is GuardedPattern && n is WhenClause) {
+        final AstNode? v = _patternVariable(parent.pattern, name);
+        if (v != null) return v;
+      } else if (parent is IfStatement && identical(n, parent.thenStatement)) {
+        final AstNode? v = _patternVariable(
+          parent.caseClause?.guardedPattern.pattern,
+          name,
+        );
+        if (v != null) return v;
+      } else if (parent is IfElement && identical(n, parent.thenElement)) {
+        final AstNode? v = _patternVariable(
+          parent.caseClause?.guardedPattern.pattern,
+          name,
+        );
+        if (v != null) return v;
+      } else if (parent is SwitchExpressionCase &&
+          identical(n, parent.expression)) {
+        final AstNode? v = _patternVariable(
+          parent.guardedPattern.pattern,
+          name,
+        );
+        if (v != null) return v;
+      } else if (parent is ForPartsWithPattern &&
+          !identical(n, parent.variables)) {
+        final AstNode? v = _patternVariable(parent.variables.pattern, name);
+        if (v != null) return v;
       } else if (parent is ForStatement) {
         final ForLoopParts parts = parent.forLoopParts;
         if (parts is ForPartsWithDeclarations) {
@@ -2698,6 +2868,13 @@ class _Resolver {
             !identical(n, parts) &&
             parts.loopVariable.name.lexeme == name) {
           return parts.loopVariable;
+        } else if (!identical(n, parts)) {
+          final AstNode? v = _patternVariable(switch (parts) {
+            ForEachPartsWithPattern() => parts.pattern,
+            ForPartsWithPattern() => parts.variables.pattern,
+            _ => null,
+          }, name);
+          if (v != null) return v;
         }
       } else if (parent is ForElement) {
         final ForLoopParts parts = parent.forLoopParts;
@@ -2709,6 +2886,13 @@ class _Resolver {
             !identical(n, parts) &&
             parts.loopVariable.name.lexeme == name) {
           return parts.loopVariable;
+        } else if (!identical(n, parts)) {
+          final AstNode? v = _patternVariable(switch (parts) {
+            ForEachPartsWithPattern() => parts.pattern,
+            ForPartsWithPattern() => parts.variables.pattern,
+            _ => null,
+          }, name);
+          if (v != null) return v;
         }
       } else if (parent is CatchClause && identical(n, parent.body)) {
         if (parent.exceptionParameter?.name.lexeme == name) {
@@ -2746,6 +2930,17 @@ class _Resolver {
       }
     }
     return null;
+  }
+
+  /// [pattern] 里声明的变量 [name]；没有返回 null。
+  static DeclaredVariablePattern? _patternVariable(
+    DartPattern? pattern,
+    String name,
+  ) {
+    if (pattern == null) return null;
+    final _PatternVariables found = _PatternVariables(name);
+    pattern.accept(found);
+    return found.hit;
   }
 
   /// [at] 所在的类 / mixin / enum / extension 声明。
@@ -3209,32 +3404,13 @@ class _Resolver {
       for (final MethodInvocation call
           in ui.targetCalls[name] ?? const <MethodInvocation>[]) {
         final Expression recv = call.realTarget!;
-        if (recv is ThisExpression) {
-          final AstNode? enc = _enclosingTypeDecl(call);
-          if (enc == null || !_index.typesCompatible(enc, owner)) continue;
-          out.add(call.argumentList);
-          continue;
-        }
         if (recv is SuperExpression) {
           final AstNode? enc = _enclosingTypeDecl(call);
           if (enc == null || !_index.isSubtypeOrSame(enc, owner)) continue;
           out.add(call.argumentList);
           continue;
         }
-        if (recv is SimpleIdentifier && !_isShadowedLocally(call, recv.name)) {
-          if (_index.isImportPrefix(call, recv.name)) continue;
-          if (_index.resolveTypeDecl(recv.name, call) != null) continue;
-        } else if (recv is PrefixedIdentifier &&
-            !_isShadowedLocally(call, recv.prefix.name) &&
-            _index.isImportPrefix(call, recv.prefix.name) &&
-            _index.resolveTypeDecl(
-                  recv.identifier.name,
-                  call,
-                  prefix: recv.prefix.name,
-                ) !=
-                null) {
-          continue;
-        }
+        if (_isStaticQualifier(recv, call)) continue;
         final ({AstNode? decl, String name})? known = _knownReceiverType(recv);
         if (known != null && !_typeCompatibleWithOwner(known, owner)) continue;
         out.add(call.argumentList);
@@ -3373,13 +3549,21 @@ class _Resolver {
     return out;
   }
 
+  /// 类型体 [enc] 里 `this` 的类型：extension 里是被扩展的类型，其余是声明自己。
+  ({AstNode? decl, String name})? _thisType(AstNode enc) {
+    if (enc is ExtensionDeclaration) {
+      return _typeAnnotationInfo(enc.onClause?.extendedType, enc);
+    }
+    final String? n = _typeDeclName(enc);
+    return n == null ? null : (decl: enc, name: n);
+  }
+
   /// 表达式 [recv] 从语法声明即可确定的静态类型（声明节点与类型名）；无法确定返回 null。
   ({AstNode? decl, String name})? _knownReceiverType(Expression recv) {
     final Expression x = recv.unParenthesized;
     if (x is ThisExpression) {
       final AstNode? enc = _enclosingTypeDecl(x);
-      final String? n = enc == null ? null : _typeDeclName(enc);
-      return n == null ? null : (decl: enc, name: n);
+      return enc == null ? null : _thisType(enc);
     }
     if (x is SuperExpression) {
       final AstNode? enc = _enclosingTypeDecl(x);
@@ -3489,17 +3673,39 @@ class _Resolver {
     if (const <String>{'dynamic', 'Object', 'Never', 'void'}.contains(n)) {
       return null;
     }
-    return (
-      decl: _index.resolveTypeDecl(
-        n,
-        at,
-        prefix: type.importPrefix?.name.lexeme,
-      ),
-      name: n,
-    );
+    final String? prefix = type.importPrefix?.name.lexeme;
+    final AstNode? decl = _index.resolveTypeDecl(n, at, prefix: prefix);
+    // 类型参数与 typedef 只是别的类型的代称，不能拿这个名字去判「不兼容」。
+    if (decl == null &&
+        ((prefix == null && _isTypeParameter(at, n)) ||
+            _index.isTypeAlias(at, prefix, n))) {
+      return null;
+    }
+    return (decl: decl, name: n);
+  }
+
+  /// [name] 在 [at] 处是不是外层函数 / 方法 / 类型声明的类型参数。
+  static bool _isTypeParameter(AstNode at, String name) {
+    for (AstNode? n = at.parent; n != null; n = n.parent) {
+      final Iterable<Object> entities = <Object>[
+        ...n.childEntities,
+        if (n is ClassDeclaration) ...n.namePart.childEntities,
+        if (n is EnumDeclaration) ...n.namePart.childEntities,
+      ];
+      for (final TypeParameterList l
+          in entities.whereType<TypeParameterList>()) {
+        if (l.typeParameters.any((TypeParameter p) => p.name.lexeme == name)) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   ({AstNode? decl, String name})? _declTypeInfo(AstNode decl) {
+    if (decl is DeclaredVariablePattern) {
+      return _typeAnnotationInfo(decl.type, decl);
+    }
     if (decl is VariableDeclaration) {
       final AstNode? list = decl.parent;
       final TypeAnnotation? type = list is VariableDeclarationList
@@ -4150,6 +4356,36 @@ class _Index {
     return const <_Callable>[];
   }
 
+  /// 程序里全部名为 [name] 的实例方法（各单元合起来，第一次用到时建）。
+  List<MethodDeclaration> instanceMethodsNamed(String name) =>
+      _instanceMethodsByName[name] ?? const <MethodDeclaration>[];
+
+  late final Map<String, List<MethodDeclaration>> _instanceMethodsByName = () {
+    final Map<String, List<MethodDeclaration>> out =
+        <String, List<MethodDeclaration>>{};
+    for (final CompilationUnit u in units.values) {
+      for (final MethodDeclaration m in _UnitIndex.of(u).instanceMethods) {
+        (out[m.name.lexeme] ??= <MethodDeclaration>[]).add(m);
+      }
+    }
+    return out;
+  }();
+
+  /// [name] 在 [at] 处（无前缀或经 import 前缀 [prefix]）是不是 typedef。
+  bool isTypeAlias(AstNode at, String? prefix, String name) {
+    final String? fromLib = libOf(at);
+    if (fromLib == null) return false;
+    final List<String> libs =
+        prefix == null && libDeclaresTopLevel(fromLib, name)
+        ? <String>[fromLib]
+        : importedLibs(fromLib, prefix, name);
+    return libs.any(
+      (String lib) => unitsOfLib(
+        lib,
+      ).any((CompilationUnit u) => _UnitIndex.of(u).typeAliases.contains(name)),
+    );
+  }
+
   /// 实例成员体内裸调用 [name]：本类型自身的实例/静态方法优先，其次继承链上的实例方法。
   List<_Callable> methodsInHierarchy(AstNode typeDecl, String name) {
     final List<_Callable> own = <_Callable>[
@@ -4316,6 +4552,12 @@ final class _UnitIndex {
   /// 本单元所有顶层声明的名字（用于判定是否遮蔽外部导入）。
   final Set<String> topNames = <String>{};
 
+  /// 顶层 typedef 的名字。
+  final Set<String> typeAliases = <String>{};
+
+  /// 本单元全部实例方法（不含 getter / setter / 静态方法；含 extension 里的）。
+  final List<MethodDeclaration> instanceMethods = <MethodDeclaration>[];
+
   /// 无接收者（bare）调用（`realTarget == null`）：名字 → 调用列表。
   final Map<String, List<MethodInvocation>> bareCalls =
       <String, List<MethodInvocation>>{};
@@ -4388,13 +4630,23 @@ class _UnitIndexBuilder extends RecursiveAstVisitor<void> {
           }
         case GenericTypeAlias():
           out.topNames.add(d.name.lexeme);
+          out.typeAliases.add(d.name.lexeme);
         case FunctionTypeAlias():
           out.topNames.add(d.name.lexeme);
+          out.typeAliases.add(d.name.lexeme);
         default:
           break;
       }
     }
     super.visitCompilationUnit(node);
+  }
+
+  @override
+  void visitMethodDeclaration(MethodDeclaration node) {
+    if (!node.isStatic && !node.isGetter && !node.isSetter) {
+      out.instanceMethods.add(node);
+    }
+    super.visitMethodDeclaration(node);
   }
 
   @override
@@ -4642,7 +4894,7 @@ class _Writes extends RecursiveAstVisitor<void> {
   final String? qualifier;
   final String? qualifierPrefix;
   final Expression? exact;
-  final bool Function(SimpleIdentifier site)? skip;
+  final bool Function(AstNode site)? skip;
   final List<Expression> values = <Expression>[];
   final List<Expression> elems = <Expression>[];
   final List<Expression> iters = <Expression>[];
@@ -4803,6 +5055,27 @@ class _Writes extends RecursiveAstVisitor<void> {
     super.visitAssignmentExpression(node);
   }
 
+  /// `(name, x) = f();`：给已有变量解构赋值，写进了什么拆不出来。
+  @override
+  void visitAssignedVariablePattern(AssignedVariablePattern node) {
+    if (exact == null &&
+        qualifier == null &&
+        qualifierPrefix == null &&
+        !memberOnly &&
+        node.name.lexeme == name &&
+        !(skip?.call(node) ?? false)) {
+      opaque = true;
+    }
+    super.visitAssignedVariablePattern(node);
+  }
+
+  /// `for (name in xs)`：每轮把元素写进已有变量。
+  @override
+  void visitForEachPartsWithIdentifier(ForEachPartsWithIdentifier node) {
+    if (_isVar(node.identifier)) opaque = true;
+    super.visitForEachPartsWithIdentifier(node);
+  }
+
   @override
   void visitPrefixExpression(PrefixExpression node) {
     final String op = node.operator.lexeme;
@@ -4859,11 +5132,38 @@ const Set<String> _growingMethods = <String>{
   'addLast',
 };
 
+/// 找模式里声明的变量 [name]。
+class _PatternVariables extends RecursiveAstVisitor<void> {
+  _PatternVariables(this.name);
+
+  final String name;
+  DeclaredVariablePattern? hit;
+
+  @override
+  void visitDeclaredVariablePattern(DeclaredVariablePattern node) {
+    if (node.name.lexeme == name) hit ??= node;
+    super.visitDeclaredVariablePattern(node);
+  }
+}
+
 /// 函数体里的调用点与作为实参的 tear-off（保留完整节点，供按声明作用域解析目标）。
 class _CallSites extends RecursiveAstVisitor<void> {
   final List<MethodInvocation> invocations = <MethodInvocation>[];
   final List<SimpleIdentifier> bareTearOffs = <SimpleIdentifier>[];
   final List<PrefixedIdentifier> prefixedTearOffs = <PrefixedIdentifier>[];
+
+  /// `this.walk` / `a.b.walk` / `next().walk` 作实参。
+  final List<PropertyAccess> memberTearOffs = <PropertyAccess>[];
+
+  @override
+  void visitPropertyAccess(PropertyAccess node) {
+    final AstNode? p = node.parent;
+    if (p is ArgumentList ||
+        (p is NamedArgument && identical(p.argumentExpression, node))) {
+      memberTearOffs.add(node);
+    }
+    super.visitPropertyAccess(node);
+  }
 
   @override
   void visitMethodInvocation(MethodInvocation node) {

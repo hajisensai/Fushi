@@ -69,7 +69,7 @@ class SuiteUnkeyed implements Exception {
 /// [path] with forward slashes, `.` / `..` folded, and no trailing slash
 /// (except `/` or `<drive>:/`; empty stays empty).
 String _normalRoot(String path) {
-  if (path.isEmpty) return '';
+  if (path.isEmpty) return path;
   final String slash = path.replaceAll(r'\', '/');
   final bool unc = slash.startsWith('//');
   final bool absolute = !unc && slash.startsWith('/');

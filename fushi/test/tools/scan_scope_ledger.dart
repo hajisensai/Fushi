@@ -190,10 +190,6 @@ kUnscopedListings = <String, UnscopedListing>{
     sites: 1,
     reason: _fixture,
   ),
-  'fushi/test/media/video/download/video_download_pipeline_service_test.dart': (
-    sites: 3,
-    reason: _fixture,
-  ),
   'fushi/test/media/video/media_server/media_server_metadata_test.dart': (
     sites: 2,
     reason: _fixture,
@@ -293,20 +289,10 @@ kUnscopedListings = <String, UnscopedListing>{
     reason: '假目录 _FullDirectory 原样转交 listSync，列的是测试自己建的临时仓库，不是仓库树',
   ),
   'fushi/test/tools/dist_shim_test.dart': (sites: 3, reason: _fixture),
-  'fushi/test/tools/dist_worker_watch_test.dart': (sites: 1, reason: _fixture),
-  'fushi/test/tools/heavy_entry_test.dart': (sites: 2, reason: _fixture),
-  'fushi/test/tools/heavy_dart_spelling_entry_test.dart': (
-    sites: 1,
-    reason: _fixture,
-  ),
   'fushi/test/tools/sched_batch_logs_test.dart': (sites: 2, reason: _fixture),
   'fushi/test/tools/dist_snapshot_test.dart': (
     sites: 1,
     reason: '在临时目录里建的 git 仓库上跑 ls-files（fixture），不是本仓库',
-  ),
-  'fushi/test/tools/flutter_test_shared_kernel_test.dart': (
-    sites: 1,
-    reason: _fixture,
   ),
   'fushi/test/tools/git_hooks_install_atomic_test.dart': (
     sites: 1,
@@ -531,7 +517,19 @@ kUnscopedListings = <String, UnscopedListing>{
     sites: 1,
     reason: _fixture,
   ),
-  'tool/bug.dart': (sites: 6, reason: _toolRuntime),
+  'tool/bug.dart': (
+    sites: 11,
+    reason:
+        '6 处列 repoRootPath() 整棵树 / 它的 ls-files，5 处列 <仓库根>/docs/bugs：仓库根由测试经 '
+        'bugRepoRoot 设成自己建的 fixture 仓库（运行时路径，追不到）；命令行入口那支列的 docs/bugs '
+        '由本文件的声明覆盖',
+  ),
+  'fushi/test/storage/storage_usage_main_isolate_io_test.dart': (
+    sites: 1,
+    reason:
+        '_GuardDirectory 是 IOOverrides 里的转发包装，list 原样交给被包的目录；被测代码列的是测试'
+        '自己建的临时目录，不是仓库树',
+  ),
   'fushi/test/visual_search/visual_search_dialog_test.dart': (
     sites: 1,
     reason:
