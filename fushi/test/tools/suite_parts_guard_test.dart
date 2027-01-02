@@ -229,8 +229,9 @@ List<String> partProblems(
       return;
     }
     for (final String v in all) {
-      if (!used.contains(v))
+      if (!used.contains(v)) {
         out.add('$owner: $where$type.$v is run by no file');
+      }
     }
     for (final String v in used) {
       complete(
