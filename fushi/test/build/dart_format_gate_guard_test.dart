@@ -56,7 +56,7 @@ void main() {
     final sh = read('tool/dart_format.sh');
     final ready = sh.indexOf('dart_format: package not resolved');
     final native = sh.indexOf(
-      r'xargs -0 -s 24000 -P 4 "$native_dart" format "${extra[@]}"',
+      r'xargs -0 -s 24000 -P 4 "$native_dart" format ${extra[@]+"${extra[@]}"}',
     );
     expect(ready, isNonNegative);
     expect(native, greaterThan(ready));
@@ -99,6 +99,16 @@ void main() {
       input.writeAsStringSync(unformatted);
       expect(check().exitCode, isNot(0));
       expect(input.readAsStringSync(), unformatted);
+      expect(excluded.readAsStringSync(), 'void broken(\n');
+
+      // `fix` leaves `extra=()` empty; bash 3.2 (macOS /bin/bash) with set -u
+      // rejects bare `"${extra[@]}"` as an unbound variable.
+      final ProcessResult fixed = Process.runSync(resolveBash(), <String>[
+        'tool/dart_format.sh',
+        'fix',
+      ], workingDirectory: repo.path);
+      expect(fixed.exitCode, 0, reason: '${fixed.stdout}\n${fixed.stderr}');
+      expect(input.readAsStringSync(), 'void f() {}\n');
       expect(excluded.readAsStringSync(), 'void broken(\n');
     },
   );

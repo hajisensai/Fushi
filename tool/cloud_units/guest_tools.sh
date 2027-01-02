@@ -140,10 +140,10 @@ install_one() (
 )
 
 failed=0
-declare -A seen=()
-for tool in "${chosen[@]}"; do
-  [[ -z ${seen[$tool]:-} ]] || continue
-  seen[$tool]=1
+seen=" "
+for tool in ${chosen[@]+"${chosen[@]}"}; do
+  case "$seen" in *" $tool "*) continue ;; esac
+  seen+="$tool "
   if ready "$tool"; then
     echo "guest: $tool ready"
     continue

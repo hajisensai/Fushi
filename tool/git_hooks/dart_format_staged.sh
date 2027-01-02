@@ -53,7 +53,15 @@ if printf '%s\0' "${files[@]}" | xargs -0 -s 7000 bash "$here/../dart_format.sh"
 fi
 echo "dart format: commit refused. If it is not about unresolved packages (above), run:" >&2
 printf '  bash tool/dart_format.sh fix' >&2
-printf ' %q' "${files[@]:0:20}" >&2
+# Avoid `printf %q`: macOS /bin/bash 3.2 splits UTF-8 multibyte filenames into
+# invalid byte sequences. Single-quote escaping stays valid UTF-8 in every shell.
+sq="'"
+for f in "${files[@]:0:20}"; do
+  case "$f" in
+    *[!A-Za-z0-9._/@:+-]*) printf " '%s'" "${f//$sq/$sq\\$sq$sq}" >&2 ;;
+    *) printf ' %s' "$f" >&2 ;;
+  esac
+done
 [ "${#files[@]}" -le 20 ] || printf ' ... (%s files)' "${#files[@]}" >&2
 printf '\nthen git add them again.\n' >&2
 exit 1

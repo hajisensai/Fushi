@@ -118,7 +118,7 @@ cmd_app() {
   mapfile -t sign < <(gpg_args)
   (cd "$work" && flatpak-builder --user --install-deps-from=flathub \
       --disable-rofiles-fuse --jobs="$JOBS" --state-dir="$STATE_DIR" \
-      --default-branch="$branch" --repo="$out/repo" "${sign[@]}" \
+      --default-branch="$branch" --repo="$out/repo" ${sign[@]+"${sign[@]}"} \
       --force-clean "$work/build" app.fushi.reader.yml)
 
   local -a origin=()
@@ -126,9 +126,9 @@ cmd_app() {
     gpg --homedir="${FLATPAK_GPG_HOMEDIR:-$HOME/.gnupg}" --export "$FLATPAK_GPG_KEY_ID" > "$work/key.gpg"
     # The installed bundle remembers this repo as its origin (`flatpak update`
     # and the in-app updater pull from it) and trusts this key for it.
-    origin=(--repo-url="$FLATPAK_REPO_URL" --gpg-keys="$work/key.gpg" "${sign[@]}")
+    origin=(--repo-url="$FLATPAK_REPO_URL" --gpg-keys="$work/key.gpg" ${sign[@]+"${sign[@]}"})
   fi
-  flatpak build-bundle --runtime-repo="$FLATHUB" "${origin[@]}" "$out/repo" \
+  flatpak build-bundle --runtime-repo="$FLATHUB" ${origin[@]+"${origin[@]}"} "$out/repo" \
     "$out/fushi-$version-linux-x86_64.flatpak" "$APP_ID" "$branch"
   ls -lh "$out/fushi-$version-linux-x86_64.flatpak"
 }
@@ -164,7 +164,7 @@ cmd_publish() {
   for ref in $(ostree --repo="$new_repo" refs | grep "^app/$APP_ID/"); do
     ostree --repo="$repo" pull-local "$new_repo" "$ref"
   done
-  flatpak build-update-repo "${sign[@]}" --prune --prune-depth="$PRUNE_DEPTH" \
+  flatpak build-update-repo ${sign[@]+"${sign[@]}"} --prune --prune-depth="$PRUNE_DEPTH" \
     --title="Fushi" --default-branch=stable "$repo"
 
   local key

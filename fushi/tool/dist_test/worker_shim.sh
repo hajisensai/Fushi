@@ -682,7 +682,7 @@ safe_git() {
   for kv in ${prep_env[@]+"${prep_env[@]}"}; do
     proxy_env_name "${kv%%=*}" && keep+=("$kv")
   done
-  env -i "${keep[@]}" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
+  env -i ${keep[@]+"${keep[@]}"} GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
     GIT_TERMINAL_PROMPT=0 \
     git -c protocol.allow=never -c protocol.https.allow=always \
     -c credential.helper= \

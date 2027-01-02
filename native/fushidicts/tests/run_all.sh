@@ -18,6 +18,6 @@ if command -v ninja >/dev/null 2>&1; then
   gen=(-G Ninja)
 fi
 
-cmake -S "$here" -B "$build_dir" "${gen[@]}" -DCMAKE_BUILD_TYPE=Release
+cmake -S "$here" -B "$build_dir" ${gen[@]+"${gen[@]}"} -DCMAKE_BUILD_TYPE=Release
 cmake --build "$build_dir" --config Release
 ctest --test-dir "$build_dir" --output-on-failure -C Release

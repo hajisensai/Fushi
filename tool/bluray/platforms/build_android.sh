@@ -61,7 +61,7 @@ cp flavors/full.sh scripts/ffmpeg.sh
 chmod +x scripts/ffmpeg.sh
 build_args=()
 [[ $# -eq 2 ]] && build_args=(--arch "$2")
-bash -e build.sh "${build_args[@]}"
+bash -e build.sh ${build_args[@]+"${build_args[@]}"}
 
 # Preserve the same verified JNI helper as the artifact-only cloud build.
 mkdir -p "$work/artifacts"

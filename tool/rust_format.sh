@@ -86,7 +86,7 @@ for manifest in "${manifests[@]}"; do
   fi
   count=$((count + 1))
   echo "== cargo fmt ${scope[*]:-} ${extra[*]:-} ($manifest)"
-  if ! cargo fmt --manifest-path "$manifest" "${scope[@]}" "${extra[@]}"; then
+  if ! cargo fmt --manifest-path "$manifest" ${scope[@]+"${scope[@]}"} ${extra[@]+"${extra[@]}"}; then
     failed+=("$manifest")
   fi
 done
