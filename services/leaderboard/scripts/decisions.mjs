@@ -58,7 +58,21 @@ import {
   insertDecisionArgs, normalizeDecision, parseBlocking, parseChoices, parseDecisionFiles, unblockDecisionPlan,
 } from '../src/decisions.js';
 import { parseArgv } from './cli_args.mjs';
-import { BUCKET, d1, d1Write, inlineSql, r2WhereArgs, wrangler } from './feedback.mjs';
+import { BUCKET, inlineSql, r2WhereArgs } from './feedback.mjs';
+import { d1, d1Write, wrangler } from './wrangler.mjs';
+
+/** decisions.mjs（wrangler 模式）用到的表与列；由 migrations/*.sql 推出所需迁移，由单测对着真 SQLite 守卫。 */
+export const DECISIONS_SCHEMA = Object.freeze({
+  accounts: ['id', 'nickname'],
+  feedback: ['id', 'title', 'body', 'attachments'],
+  decisions: [
+    'id', 'kind', 'title', 'ask', 'pros', 'cons', 'choices', 'source', 'rec',
+    'verdict', 'choice', 'verdict_by', 'verdict_at', 'state', 'resolution',
+    'created_at', 'updated_at', 'original', 'files',
+    'blocked_on', 'blocked_at', 'blocked_note',
+  ],
+  decision_notes: ['id', 'decision_id', 'author', 'account_id', 'body', 'created_at'],
+});
 
 /** argv → { cmd, id, rest, flags }：--stage / --text / --file / --json / --out / --on / --external / --title / --choices 吃下一个参数，其余 flag 是布尔。 */
 export function parseArgs(argv) {
@@ -322,36 +336,38 @@ export function decisionReader(query) {
 /**
  * wrangler 直连线上（或 --local 本地）D1 / R2。要本机 wrangler 已登录 Cloudflare（维护者机器）。
  * @param {'--remote'|'--local'} where
+ * @param {{serviceDir?: string, migrationsDir?: string, spawn?: Function}} [wranglerOpts]
  */
-export function wranglerBackend(where) {
+export function wranglerBackend(where, wranglerOpts = {}) {
+  const d1Opts = { schema: DECISIONS_SCHEMA, ...wranglerOpts };
   /** @type {import('../src/decisions.js').DecisionRead} */
-  const read = async (sql, args) => d1(inlineSql(sql, args), where)[0];
+  const read = async (sql, args) => d1(inlineSql(sql, args), where, undefined, d1Opts)[0];
   /** 写计划整份写进一个文件执行，再回读核对（wrangler 拿不到每条的 changes）。 */
   const writeChecked = (id, r) => {
-    d1Write(planSql(r.plan), where);
-    const [rows] = d1(inlineSql('SELECT blocked_on FROM decisions WHERE id = ?1', [id]), where);
+    d1Write(planSql(r.plan), where, d1Opts);
+    const [rows] = d1(inlineSql('SELECT blocked_on FROM decisions WHERE id = ?1', [id]), where, undefined, d1Opts);
     if (!rows.length || (rows[0].blocked_on ?? null) !== r.expect) throw new Error(`#${id} 刚被别人改了，没有生效；重读后再试`);
   };
   const loadFiles = (id) => {
-    const [rows] = d1(inlineSql('SELECT files FROM decisions WHERE id = ?1', [checkId(id)]), where);
+    const [rows] = d1(inlineSql('SELECT files FROM decisions WHERE id = ?1', [checkId(id)]), where, undefined, d1Opts);
     if (!rows.length) throw new Error(`没有这条：${id}`);
     return rows[0].files;
   };
   return {
     mode: 'wrangler',
-    ...decisionReader((sql) => d1(sql, where)[0]),
+    ...decisionReader((sql) => d1(sql, where, undefined, d1Opts)[0]),
     async add(list, now) {
       const { sql, ids } = addSql(list, now);
-      const [before] = d1(`SELECT id FROM decisions WHERE id IN (${ids.map((x) => inlineSql('?1', [x])).join(', ')})`, where);
-      d1Write(sql, where);
+      const [before] = d1(`SELECT id FROM decisions WHERE id IN (${ids.map((x) => inlineSql('?1', [x])).join(', ')})`, where, undefined, d1Opts);
+      d1Write(sql, where, d1Opts);
       const skipped = before.map((r) => r.id);
       return { inserted: ids.filter((x) => !skipped.includes(x)), skipped };
     },
     async note(id, text, now) {
-      d1Write(noteSql(id, text, now), where);
+      d1Write(noteSql(id, text, now), where, d1Opts);
     },
     async close(id, state, text, now) {
-      d1Write(closeSql(id, state, text, now), where);
+      d1Write(closeSql(id, state, text, now), where, d1Opts);
     },
     async block(id, target, text, now) {
       const r = await blockDecisionPlan(read, checkId(id), target, text, now);
@@ -364,28 +380,28 @@ export function wranglerBackend(where) {
       return { was: r.was };
     },
     async verdict(id, v, now) {
-      d1Write(verdictSql(id, v, now), where);
+      d1Write(verdictSql(id, v, now), where, d1Opts);
     },
     async attach(id, paths, now) {
       const plan = attachPlan(id, loadFiles(id), paths.map((p) => ({ path: p, bytes: statSync(p).size })));
       for (const u of plan.uploads) {
-        wrangler(['r2', 'object', 'put', `${BUCKET}/${u.key}`, '--file', u.path, '--content-type', u.type, ...r2WhereArgs(where)]);
+        wrangler(['r2', 'object', 'put', `${BUCKET}/${u.key}`, '--file', u.path, '--content-type', u.type, ...r2WhereArgs(where)], wranglerOpts);
       }
-      d1Write(stmt(SET_FILES_SQL, [id, plan.files, now]), where);
+      d1Write(stmt(SET_FILES_SQL, [id, plan.files, now]), where, d1Opts);
       return plan.uploads.map((u) => basename(u.path));
     },
     async listFiles(id) {
       return parseDecisionFiles(loadFiles(id), id);
     },
     async download(id, n, f, path) {
-      wrangler(['r2', 'object', 'get', `${BUCKET}/${f.key}`, '--file', path, ...r2WhereArgs(where)]);
+      wrangler(['r2', 'object', 'get', `${BUCKET}/${f.key}`, '--file', path, ...r2WhereArgs(where)], wranglerOpts);
     },
     async detach(id, n, now) {
       const list = parseDecisionFiles(loadFiles(id), id);
       if (!Number.isInteger(n) || !list[n]) throw new Error(`没有第 ${n} 个附件（共 ${list.length} 个，从 0 数）`);
       const [gone] = list.splice(n, 1);
-      d1Write(stmt(SET_FILES_SQL, [id, JSON.stringify(list), now]), where);
-      wrangler(['r2', 'object', 'delete', `${BUCKET}/${gone.key}`, ...r2WhereArgs(where)]);
+      d1Write(stmt(SET_FILES_SQL, [id, JSON.stringify(list), now]), where, d1Opts);
+      wrangler(['r2', 'object', 'delete', `${BUCKET}/${gone.key}`, ...r2WhereArgs(where)], wranglerOpts);
       return gone.name;
     },
     async share() {
@@ -504,9 +520,9 @@ export function httpBackend({ token, base = DEFAULT_DECISIONS_URL, fetchImpl = g
  * @param {Record<string, string|boolean>} flags
  * @param {Record<string, string|undefined>} [env]
  */
-export function pickBackend(flags, env = process.env) {
+export function pickBackend(flags, env = process.env, wranglerOpts = {}) {
   const token = (env.FUSHI_DECISIONS_TOKEN || '').trim();
-  if (flags.local || flags.wrangler || !token) return wranglerBackend(flags.local ? '--local' : '--remote');
+  if (flags.local || flags.wrangler || !token) return wranglerBackend(flags.local ? '--local' : '--remote', wranglerOpts);
   return httpBackend({ token, base: env.FUSHI_DECISIONS_URL || DEFAULT_DECISIONS_URL });
 }
 
@@ -516,11 +532,11 @@ const HELP = readFileSync(fileURLToPath(import.meta.url), 'utf8')
 /**
  * @param {string[]} argv
  * @param {(line: string) => void} [out]
- * @param {{backend?: ReturnType<typeof wranglerBackend>}} [deps] 测试注入
+ * @param {{backend?: ReturnType<typeof wranglerBackend>, wranglerOpts?: Record<string, any>}} [deps] 测试注入
  */
 export async function main(argv, out = console.log, deps = {}) {
   const { cmd, id, rest, flags } = parseArgs(argv);
-  const backend = deps.backend ?? pickBackend(flags);
+  const backend = deps.backend ?? pickBackend(flags, process.env, deps.wranglerOpts);
   const now = Date.now();
   if (cmd === 'list') {
     const stage = flags.stage || 'action';
