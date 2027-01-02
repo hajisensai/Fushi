@@ -27,7 +27,6 @@ import 'dart:io';
 import '../test_flow/dist_plan.dart'
     show DistHostExecutable, DistPlatform, kDistHostExecutables;
 import '../test_flow/heavy_budget.dart' show HeavyCompile, HeavyKind;
-import '../test_flow/sched_since_this.dart';
 import 'sched_model.dart';
 import 'sched_work.dart';
 
@@ -807,7 +806,7 @@ const int kSchedProtocol = 1;
 ///
 /// 122: building the desktop mihon sidecar is heavy work of its own
 /// (test_flow/heavy_commands.dart). Message fields unchanged.
-const int kSchedGeneration = 124;
+const int kSchedGeneration = 125;
 
 /// In place of a generation, for a peer that is this very code: it knows
 /// everything this one does, also what has no number yet (that is
@@ -928,7 +927,7 @@ const int kSchedTimedOutDone = 120;
 /// job that has begun: once what runs of it has ended it gives the rest back
 /// (`failed` with `retiring` and what is `left`), and the client has the next
 /// one do that. An older one would ask for the whole job again.
-const int kSchedPartialHandOver = kSchedSinceThis;
+const int kSchedPartialHandOver = 125;
 
 /// The oldest client generation a daemon serves ([kSchedGeneration] is the
 /// newest). Raise it -- with a new [kSchedGeneration] -- when the daemon
