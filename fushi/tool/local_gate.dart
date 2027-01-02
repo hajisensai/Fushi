@@ -1982,7 +1982,13 @@ Future<_Ran> _run(
 }
 
 String _git(String cwd, List<String> args) {
-  final ProcessResult r = Process.runSync('git', args, workingDirectory: cwd);
+  final ProcessResult r = Process.runSync(
+    'git',
+    args,
+    workingDirectory: cwd,
+    stdoutEncoding: utf8,
+    stderrEncoding: utf8,
+  );
   if (r.exitCode != 0) {
     throw ProcessException('git', args, '${r.stderr}'.trim(), r.exitCode);
   }
@@ -2057,12 +2063,13 @@ Map<String, String> parseCatFileBatch(List<int> bytes, List<String> paths) {
 
 /// The BUG files (`docs/bugs/*.md`) of [rev] in [root]: path -> text.
 Future<Map<String, String>> _bugFilesAt(String root, String rev) async {
-  final ProcessResult ls = Process.runSync('git', <String>[
-    'ls-tree',
-    '--name-only',
-    rev,
-    'docs/bugs/',
-  ], workingDirectory: root);
+  final ProcessResult ls = Process.runSync(
+    'git',
+    <String>['ls-tree', '--name-only', rev, 'docs/bugs/'],
+    workingDirectory: root,
+    stdoutEncoding: utf8,
+    stderrEncoding: utf8,
+  );
   if (ls.exitCode != 0) return const <String, String>{};
   final List<String> paths = parsePathList(
     '${ls.stdout}',
@@ -2096,11 +2103,13 @@ Future<GateBugRegistry> _registry(String root, String sha, String base) async {
 }
 
 bool _existsAt(String root, String rev, String path) =>
-    Process.runSync('git', <String>[
-      'cat-file',
-      '-e',
-      '$rev:$path',
-    ], workingDirectory: root).exitCode ==
+    Process.runSync(
+      'git',
+      <String>['cat-file', '-e', '$rev:$path'],
+      workingDirectory: root,
+      stdoutEncoding: utf8,
+      stderrEncoding: utf8,
+    ).exitCode ==
     0;
 
 final RegExp _fullSha = RegExp(r'^[0-9a-f]{40}$');
@@ -2288,10 +2297,13 @@ Future<int> _gate(LocalGateOptions o) async {
     // non-allowlisted PR's code is not executed on this machine, and it never
     // gets `gate` without the approval
     // label. The allowlist is read from the base ref, not from the PR.
-    final ProcessResult listed = Process.runSync('git', <String>[
-      'show',
-      'origin/${pr['baseRefName']}:$kMergeAllowlistWorkflow',
-    ], workingDirectory: root);
+    final ProcessResult listed = Process.runSync(
+      'git',
+      <String>['show', 'origin/${pr['baseRefName']}:$kMergeAllowlistWorkflow'],
+      workingDirectory: root,
+      stdoutEncoding: utf8,
+      stderrEncoding: utf8,
+    );
     final String? denied = mergeNotPermittedReason(
       author:
           ((pr['author'] as Map<String, dynamic>?)?['login'] as String?) ?? '',
@@ -2342,10 +2354,13 @@ Future<int> _gate(LocalGateOptions o) async {
 
   // Full suite as shared units, or the fast selection: the decision of the
   // commit's hosted run (see "Units" in the file header).
-  final ProcessResult workflowAtSha = Process.runSync('git', <String>[
-    'show',
-    '$sha:.github/workflows/main.yml',
-  ], workingDirectory: root);
+  final ProcessResult workflowAtSha = Process.runSync(
+    'git',
+    <String>['show', '$sha:.github/workflows/main.yml'],
+    workingDirectory: root,
+    stdoutEncoding: utf8,
+    stderrEncoding: utf8,
+  );
   final String mainWorkflow = workflowAtSha.exitCode == 0
       ? '${workflowAtSha.stdout}'
       : '';
@@ -2360,11 +2375,13 @@ Future<int> _gate(LocalGateOptions o) async {
   final int? unitTotal = parseUnitShardCount(mainWorkflow);
   final bool unitsSupported =
       unitTotal != null &&
-      Process.runSync('git', <String>[
-            'cat-file',
-            '-e',
-            '$sha:fushi/tool/unit_status_ci.dart',
-          ], workingDirectory: root).exitCode ==
+      Process.runSync(
+            'git',
+            <String>['cat-file', '-e', '$sha:fushi/tool/unit_status_ci.dart'],
+            workingDirectory: root,
+            stdoutEncoding: utf8,
+            stderrEncoding: utf8,
+          ).exitCode ==
           0;
   if (fullReason == null && unitsSupported) {
     // Hosted shard zero records the table only on a full run (main.yml unit-tests).
@@ -2417,10 +2434,13 @@ Future<int> _gate(LocalGateOptions o) async {
       heavyOffloadConfig(Platform.environment, _toolApp),
     );
     if (nodes.isNotEmpty) {
-      final ProcessResult record = Process.runSync('git', <String>[
-        'show',
-        '$sha:fushi/tool/$kSchedGenerationFile',
-      ], workingDirectory: root);
+      final ProcessResult record = Process.runSync(
+        'git',
+        <String>['show', '$sha:fushi/tool/$kSchedGenerationFile'],
+        workingDirectory: root,
+        stdoutEncoding: utf8,
+        stderrEncoding: utf8,
+      );
       if (!assistReachesCloud(
         record.exitCode == 0
             ? schedParseGenerationRecord('${record.stdout}')
@@ -3561,12 +3581,13 @@ Future<int> _assistRelease(LocalGateOptions o) async {
     return 0;
   }
   final String sha = run.sha;
-  if (Process.runSync('git', <String>[
-        'merge-base',
-        '--is-ancestor',
-        sha,
-        develop,
-      ], workingDirectory: root).exitCode !=
+  if (Process.runSync(
+        'git',
+        <String>['merge-base', '--is-ancestor', sha, develop],
+        workingDirectory: root,
+        stdoutEncoding: utf8,
+        stderrEncoding: utf8,
+      ).exitCode !=
       0) {
     stderr.writeln('RELEASE ASSIST: $sha is not on develop');
     return kLocalGateNotPermitted;

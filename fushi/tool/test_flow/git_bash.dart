@@ -2,6 +2,7 @@
 // only needs a shell does not import that ledger (and its scan scope), and so
 // standalone packages (such as packages/fushi_lints) can import it with only
 // dart:io.
+import 'dart:convert';
 import 'dart:io';
 
 /// Standard skip reason when a test requires Git Bash on Windows and none is
@@ -202,9 +203,12 @@ List<String> _noWhereGit() => const <String>[];
 
 String? _defaultGitExecPath() {
   try {
-    final ProcessResult r = Process.runSync('git', const <String>[
-      '--exec-path',
-    ]);
+    final ProcessResult r = Process.runSync(
+      'git',
+      const <String>['--exec-path'],
+      stdoutEncoding: utf8,
+      stderrEncoding: utf8,
+    );
     if (r.exitCode != 0) return null;
     final String out = '${r.stdout}'.trim();
     return out.isEmpty ? null : out;

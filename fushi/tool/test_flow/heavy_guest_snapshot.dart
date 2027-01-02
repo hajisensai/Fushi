@@ -15,6 +15,7 @@ import 'package:path/path.dart' as p;
 import '../sched/sched_dist_job.dart' show SchedJobSource;
 import '../sched/sched_work.dart' show SchedSnapshot;
 import 'dist_snapshot.dart';
+import 'git_objects.dart' show gitAlternateObjectsEnvironment;
 import 'heavy_commands.dart';
 import 'heavy_project_consent.dart';
 
@@ -325,7 +326,7 @@ Future<SchedJobSource?> heavyGuestSource(
       'GIT_DIR': dirs.own,
       'GIT_WORK_TREE': root,
       'GIT_OBJECT_DIRECTORY': '${_slash(store.absolute.path)}/objects',
-      'GIT_ALTERNATE_OBJECT_DIRECTORIES': '${dirs.common}/objects',
+      ...gitAlternateObjectsEnvironment('${dirs.common}/objects'),
       'GIT_OPTIONAL_LOCKS': '0',
     });
     for (final String dir in repo.outputs) {

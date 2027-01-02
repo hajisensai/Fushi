@@ -112,10 +112,13 @@ Future<bool> releaseSigningOn(
   Map<String, String>? environment,
 }) async {
   try {
-    final ProcessResult key = await Process.run('git', <String>[
-      'show',
-      '$ref:$kReleaseKeyPath',
-    ], workingDirectory: root);
+    final ProcessResult key = await Process.run(
+      'git',
+      <String>['show', '$ref:$kReleaseKeyPath'],
+      workingDirectory: root,
+      stdoutEncoding: utf8,
+      stderrEncoding: utf8,
+    );
     if (key.exitCode != 0) return false;
     final ProcessResult r = await Process.run('node', <String>[
       signer,

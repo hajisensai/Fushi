@@ -660,10 +660,13 @@ String _resolveLinks(String path) {
 /// `git -C <sdk>` does not override them: every git command below would read
 /// (and the worktree add would write) the caller's repository (BUG-5789).
 Map<String, String> cleanGitEnvironment(Map<String, String> environment) {
-  final ProcessResult r = Process.runSync('git', <String>[
-    'rev-parse',
-    '--local-env-vars',
-  ], runInShell: false);
+  final ProcessResult r = Process.runSync(
+    'git',
+    <String>['rev-parse', '--local-env-vars'],
+    runInShell: false,
+    stdoutEncoding: utf8,
+    stderrEncoding: utf8,
+  );
   final List<String> vars = r.exitCode == 0
       ? LineSplitter.split(
           '${r.stdout}',
@@ -691,6 +694,8 @@ Future<ProcessResult> _git(
   <String>['-C', dir, '-c', 'safe.directory=*', ...args],
   environment: cleanGitEnvironment(env.environment),
   includeParentEnvironment: false,
+  stdoutEncoding: utf8,
+  stderrEncoding: utf8,
 );
 
 Future<String?> _gitHead(FlutterSdkStoreEnv env, String root) async {
@@ -1876,6 +1881,8 @@ void gcStore(FlutterSdkStoreEnv env, {DateTime? now}) {
         <String>['-C', base, '-c', 'safe.directory=*', 'worktree', 'prune'],
         environment: cleanGitEnvironment(env.environment),
         includeParentEnvironment: false,
+        stdoutEncoding: utf8,
+        stderrEncoding: utf8,
       );
     }
     if (removed > 0) env.log('flutter_sdk_store: gc removed $removed item(s)');

@@ -13,6 +13,11 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:analyzer/dart/analysis/results.dart';
+import 'package:analyzer/dart/analysis/utilities.dart';
+import 'package:analyzer/dart/ast/ast.dart';
+import 'package:analyzer/dart/ast/visitor.dart';
+import 'package:analyzer/source/line_info.dart';
 import 'package:test/test.dart';
 
 import '../../tool/sched/sched_cloud_box.dart';
@@ -46,6 +51,8 @@ void main() {
       args,
       workingDirectory: at,
       environment: env,
+      stdoutEncoding: utf8,
+      stderrEncoding: utf8,
     );
     expect(
       r.exitCode,
@@ -130,14 +137,47 @@ void main() {
   test('留痕的 upload-pack 有效：按克隆自己的配置问一次就留下一行', () {
     final clone = partial();
     expect(
-      Process.runSync('git', <String>[
-        'cat-file',
-        '-e',
-        _nowhere,
-      ], workingDirectory: clone.path).exitCode,
+      Process.runSync(
+        'git',
+        <String>['cat-file', '-e', _nowhere],
+        workingDirectory: clone.path,
+        stdoutEncoding: utf8,
+        stderrEncoding: utf8,
+      ).exitCode,
       isNot(0),
     );
     expect(clone.asked(), isNotEmpty);
+  });
+
+  test('gitAlternateObjectsEnvironment：对平台分隔符、反斜杠、引号、控制字符与中文做 C 引号转义', () {
+    expect(
+      gitQuoteAlternateObjectDir(r'C:\Users\中文\a b;c\box.git-bases/objects'),
+      r'"C:\\Users\\中文\\a b;c\\box.git-bases/objects"',
+    );
+    expect(
+      gitQuoteAlternateObjectDir('/tmp/a:b;c "d"\\中文/objects'),
+      r'"/tmp/a:b;c \"d\"\\中文/objects"',
+    );
+    expect(gitQuoteAlternateObjectDir('a\tb\nc\rd\x01e'), r'"a\tb\nc\rd\001e"');
+
+    final String altName = Platform.isWindows ? 'alt ;中文' : 'alt :;\\"中文';
+    final String altRepo = repo(altName, bare: true);
+    final String emptyBare = repo('empty-bare', bare: true);
+    final File sample = File('${tmp.path}/sample.txt')..writeAsStringSync('一');
+    final String blob = gitAt(altRepo, <String>[
+      'hash-object',
+      '-w',
+      sample.path,
+    ]);
+    final String altObjects = '${Directory(altRepo).absolute.path}/objects';
+    expect(
+      gitAt(emptyBare, <String>[
+        'cat-file',
+        '-p',
+        blob,
+      ], env: gitAlternateObjectsEnvironment(altObjects)),
+      '一',
+    );
   });
 
   test('commitsHere：缺的提交直接说没有，不问 promisor；worktree、alternates 都算', () {
@@ -166,6 +206,11 @@ void main() {
     ]);
     expect(commitsHere(shared, <String>[clone.first]), <String>{clone.first});
     expect(clone.asked(), isEmpty);
+
+    final String zhRepo = repo('中文仓库/sub');
+    final String zhHead = commit(zhRepo, <String, String>{'中文.txt': '一'});
+    expect(commitsHere(zhRepo, <String>[zhHead, _nowhere]), <String>{zhHead});
+
     expect(
       () => commitsHere(tmp.path, <String>[clone.first]),
       throwsA(isA<ProcessException>()),
@@ -242,6 +287,100 @@ void main() {
       reason: '改用 git_objects.dart / tool/git_hooks/git_objects.py',
     );
   });
+
+  test('工具里设置 GIT_ALTERNATE_OBJECT_DIRECTORIES 必须经 git_objects.dart 转义', () {
+    final List<String> bad = <String>[];
+    for (final File f in Directory(
+      'tool',
+    ).listSync(recursive: true).whereType<File>()) {
+      if (!f.path.endsWith('.dart')) continue;
+      final String norm = f.path.replaceAll(r'\', '/');
+      if (norm.endsWith('tool/test_flow/git_objects.dart')) continue;
+      final String code = maskComments(
+        utf8.decode(f.readAsBytesSync(), allowMalformed: true),
+      );
+      for (final String line in const LineSplitter().convert(code)) {
+        if (RegExp(
+          r'''['"]GIT_ALTERNATE_OBJECT_DIRECTORIES['"]''',
+        ).hasMatch(line)) {
+          bad.add('$norm: ${line.trim()}');
+        }
+      }
+    }
+    expect(
+      bad,
+      isEmpty,
+      reason: '改用 git_objects.dart 的 gitAlternateObjectsEnvironment（带 C 引号转义）',
+    );
+  });
+
+  test(
+    '工具里的 Process.run/runSync("git", ...) 必须显式指定 UTF-8 编码，不走 systemEncoding',
+    () {
+      // 校验扫描器本身：缺省或显式传 systemEncoding 都必须红；显式 utf8 / Utf8Codec / null 放行。
+      expect(
+        _gitProcessRunCallsMissingUtf8(
+          "void _() { Process.runSync('git', <String>['show', 'HEAD:a.txt']); }",
+        ),
+        <String>['line 1: missing stdoutEncoding, missing stderrEncoding'],
+      );
+      expect(
+        _gitProcessRunCallsMissingUtf8(
+          "void _() { Process.run('git', <String>['status'], stdoutEncoding: utf8); }",
+        ),
+        <String>['line 1: missing stderrEncoding'],
+      );
+      expect(
+        _gitProcessRunCallsMissingUtf8(
+          "void _() { Process.runSync('git', <String>['status'], "
+          'stdoutEncoding: systemEncoding, stderrEncoding: utf8); }',
+        ),
+        <String>['line 1: stdoutEncoding: systemEncoding'],
+      );
+      expect(
+        _gitProcessRunCallsMissingUtf8(
+          'void _() {\n'
+          "// Process.runSync('git', <String>['status']);\n"
+          "Process.runSync('git', <String>['archive', 'HEAD'], "
+          'stdoutEncoding: null, stderrEncoding: utf8);\n'
+          "Process.run('git', <String>['show', foo('a, b')], "
+          'stdoutEncoding: utf8, stderrEncoding: utf8);\n'
+          "Process.runSync('git', <String>['log'], "
+          'stdoutEncoding: const Utf8Codec(allowMalformed: true), '
+          'stderrEncoding: const Utf8Codec(allowMalformed: true));\n'
+          '}',
+        ),
+        isEmpty,
+      );
+
+      final List<String> bad = <String>[];
+      final List<File> files = <File>[
+        for (final String dir in <String>['tool', '../tool'])
+          for (final File f in Directory(
+            dir,
+          ).listSync(recursive: true).whereType<File>())
+            if (f.path.endsWith('.dart')) f,
+        File('test/tools/git_objects_test.dart'),
+      ];
+      for (final File f in files) {
+        final String norm = f.path.replaceAll(r'\', '/');
+        final String text = utf8.decode(
+          f.readAsBytesSync(),
+          allowMalformed: true,
+        );
+        for (final String hit in _gitProcessRunCallsMissingUtf8(text)) {
+          bad.add('$norm: $hit');
+        }
+      }
+      expect(
+        bad,
+        isEmpty,
+        reason:
+            'Windows 中文环境下 Process.run/runSync 默认按 CP936/GBK 解码 git 的 UTF-8 输出，'
+            '会弄乱中文路径与内容；请显式传 stdoutEncoding: utf8（或 null）与 stderrEncoding: utf8',
+      );
+    },
+  );
 
   group('推快照', () {
     late String mailbox;
@@ -322,6 +461,34 @@ void main() {
       gitAt(mailbox, <String>['fsck', '--strict', '--no-dangling']);
     });
 
+    test('基底仓路径带本平台分隔符与中文：GIT_ALTERNATE_OBJECT_DIRECTORIES 仍接得上基底', () async {
+      final clone = partial();
+      await elsewhere(1);
+      final Directory sepDir = Directory(
+        '${tmp.path}/${Platform.isWindows ? 'alt ;中文' : 'alt :;中文'}',
+      )..createSync();
+      final CloudBox sepBox = CloudBox(
+        repo: '${sepDir.path}/box.git',
+        remote: mailbox,
+        scratch: tmp,
+      );
+      addTearDown(sepBox.close);
+      final String branch = cloudBranch(1, CloudLeg.code);
+      await sepBox.publishSnapshot(
+        branch,
+        gitAt(clone.path, <String>['rev-parse', '${clone.second}^{tree}']),
+        at: clone.path,
+        within: const Duration(minutes: 1),
+      );
+      expect(
+        gitAt(mailbox, <String>['rev-list', branch]).split('\n'),
+        hasLength(2),
+        reason: '路径含平台列表分隔符（Windows ";" / POSIX ":"）时也应能借用基底仓',
+      );
+      expect(clone.asked(), isEmpty);
+      gitAt(mailbox, <String>['fsck', '--strict', '--no-dangling']);
+    });
+
     test('几个调度器同时要基底的目录：谁都接得上，不整份重发（BUG-7016）', () async {
       final clone = partial();
       await elsewhere(9);
@@ -364,11 +531,13 @@ void main() {
       final clone = partial();
       // 源头是完整的，由它推出第一份；它的提交再放进部分克隆，d/a.txt 的内容仍缺。
       final List<String> whole = await send(1, '${tmp.path}/src', clone.first);
-      final ProcessResult raw = Process.runSync('git', <String>[
-        'cat-file',
-        'commit',
-        whole.single,
-      ], workingDirectory: mailbox);
+      final ProcessResult raw = Process.runSync(
+        'git',
+        <String>['cat-file', 'commit', whole.single],
+        workingDirectory: mailbox,
+        stdoutEncoding: utf8,
+        stderrEncoding: utf8,
+      );
       final File body = File('${tmp.path}/body')
         ..writeAsStringSync('${raw.stdout}');
       expect(
@@ -604,4 +773,71 @@ class _Hung extends CloudBox {
     }
   }
   return null;
+}
+
+/// 找出 [source] 中调用 `Process.run('git', ...)` / `Process.runSync('git', ...)`
+/// 却漏传 `stdoutEncoding` / `stderrEncoding` 或传了 `systemEncoding` 的位置（走语法树，不用正则）。
+List<String> _gitProcessRunCallsMissingUtf8(String source) {
+  final ParseStringResult parsed = parseString(
+    content: source,
+    throwIfDiagnostics: false,
+  );
+  final List<String> bad = <String>[];
+  parsed.unit.visitChildren(_GitProcessRunUtf8Visitor(parsed.lineInfo, bad));
+  return bad;
+}
+
+class _GitProcessRunUtf8Visitor extends RecursiveAstVisitor<void> {
+  _GitProcessRunUtf8Visitor(this._lineInfo, this._bad);
+
+  final LineInfo _lineInfo;
+  final List<String> _bad;
+
+  @override
+  void visitMethodInvocation(MethodInvocation node) {
+    super.visitMethodInvocation(node);
+    final String methodName = node.methodName.name;
+    if (methodName != 'run' && methodName != 'runSync') return;
+    final Expression? target = node.target;
+    final bool isProcessTarget =
+        (target is SimpleIdentifier && target.name == 'Process') ||
+        (target is PrefixedIdentifier && target.identifier.name == 'Process');
+    if (!isProcessTarget) return;
+
+    final NodeList<Argument> args = node.argumentList.arguments;
+    if (args.isEmpty) return;
+    final Argument first = args.first;
+    if (first is! SimpleStringLiteral || first.value != 'git') return;
+
+    Expression? namedValue(String key) {
+      for (final Argument a in args.skip(1)) {
+        if (a is NamedArgument && a.name.lexeme == key) {
+          return a.argumentExpression;
+        }
+      }
+      return null;
+    }
+
+    bool isSystemEncoding(Expression expr) =>
+        (expr is SimpleIdentifier && expr.name == 'systemEncoding') ||
+        (expr is PrefixedIdentifier &&
+            expr.identifier.name == 'systemEncoding');
+
+    final Expression? outEnc = namedValue('stdoutEncoding');
+    final Expression? errEnc = namedValue('stderrEncoding');
+    final List<String> issues = <String>[
+      if (outEnc == null)
+        'missing stdoutEncoding'
+      else if (isSystemEncoding(outEnc))
+        'stdoutEncoding: systemEncoding',
+      if (errEnc == null)
+        'missing stderrEncoding'
+      else if (isSystemEncoding(errEnc))
+        'stderrEncoding: systemEncoding',
+    ];
+    if (issues.isNotEmpty) {
+      final int line = _lineInfo.getLocation(node.offset).lineNumber;
+      _bad.add('line $line: ${issues.join(', ')}');
+    }
+  }
 }

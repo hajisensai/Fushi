@@ -14,6 +14,7 @@
 //
 // Only for looking. What a command needs and the clone lacks has to be
 // downloaded in the clone itself.
+import 'dart:convert';
 import 'dart:io';
 
 /// The object directory of a checkout, from what `git rev-parse
@@ -31,6 +32,54 @@ Map<String, String> gitObjectsEnvironment(String objects) => <String, String>{
   'GIT_OBJECT_DIRECTORY': objects,
 };
 
+/// Formats one object directory for `GIT_ALTERNATE_OBJECT_DIRECTORIES`.
+///
+/// Git splits that variable on `:` (POSIX) or `;` (Windows), unless an entry
+/// begins with `"`, in which case Git parses it with C-style unquoting
+/// (`unquote_c_style`: `\` and `"` are escaped, and `;` / `:` inside are
+/// literal). Always quoting lets paths containing `;`, `:`, `"`, `\` or
+/// spaces work uniformly across platforms without bailing out.
+String gitQuoteAlternateObjectDir(String objects) {
+  final StringBuffer out = StringBuffer('"');
+  for (int i = 0; i < objects.length; i++) {
+    final int code = objects.codeUnitAt(i);
+    switch (code) {
+      case 0x5c: // \
+        out.write(r'\\');
+      case 0x22: // "
+        out.write(r'\"');
+      case 0x07:
+        out.write(r'\a');
+      case 0x08:
+        out.write(r'\b');
+      case 0x09:
+        out.write(r'\t');
+      case 0x0a:
+        out.write(r'\n');
+      case 0x0b:
+        out.write(r'\v');
+      case 0x0c:
+        out.write(r'\f');
+      case 0x0d:
+        out.write(r'\r');
+      default:
+        if (code < 0x20 || code == 0x7f) {
+          out.write('\\${code.toRadixString(8).padLeft(3, '0')}');
+        } else {
+          out.writeCharCode(code);
+        }
+    }
+  }
+  out.write('"');
+  return out.toString();
+}
+
+/// Makes a git command also search [objects] as an alternate object directory.
+Map<String, String> gitAlternateObjectsEnvironment(String objects) =>
+    <String, String>{
+      'GIT_ALTERNATE_OBJECT_DIRECTORIES': gitQuoteAlternateObjectDir(objects),
+    };
+
 /// Which of [ids] (commit ids; a tag's counts as its commit) the clone at
 /// [root] has. Throws a [ProcessException] when git cannot tell.
 Set<String> commitsHere(String root, Iterable<String> ids) {
@@ -46,12 +95,13 @@ Set<String> commitsHere(String root, Iterable<String> ids) {
     );
   }
 
-  final ProcessResult dir = Process.runSync('git', <String>[
-    'rev-parse',
-    '--path-format=absolute',
-    '--git-path',
-    'objects',
-  ], workingDirectory: root);
+  final ProcessResult dir = Process.runSync(
+    'git',
+    <String>['rev-parse', '--path-format=absolute', '--git-path', 'objects'],
+    workingDirectory: root,
+    stdoutEncoding: utf8,
+    stderrEncoding: utf8,
+  );
   final String objects = gitObjectsDirOf('${checked(dir, 'rev-parse').stdout}');
   // The least git takes for a repository, without any configuration.
   final Directory bare = Directory.systemTemp.createTempSync('git_objects_');
@@ -67,6 +117,8 @@ Set<String> commitsHere(String root, Iterable<String> ids) {
           'GIT_DIR': bare.path,
           ...gitObjectsEnvironment(objects),
         },
+        stdoutEncoding: utf8,
+        stderrEncoding: utf8,
       ),
       'rev-list',
     );
