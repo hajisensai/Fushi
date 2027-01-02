@@ -86,7 +86,7 @@ class BangumiMetadataAdapter implements GalgameMetadataAdapter {
     final Object? decoded = _decodeJson(response, 'subject $trimmed');
     if (decoded is! Map) {
       throw GalgameMetadataException(
-        'subject $trimmed response is not a JSON object',
+        'Bangumi subject $trimmed response is not a JSON object',
         source: source,
       );
     }
@@ -157,7 +157,7 @@ class BangumiMetadataAdapter implements GalgameMetadataAdapter {
       return;
     }
     throw GalgameMetadataException(
-      'Bangumi $what failed',
+      'Bangumi $what failed (HTTP ${response.statusCode})',
       source: source,
       statusCode: response.statusCode,
     );

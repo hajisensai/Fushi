@@ -702,7 +702,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text(t.game_scrape_use), findsOneWidget);
     expect(
-      find.text(t.game_scrape_sources_failed(reasons: 'boom')),
+      find.text(t.game_scrape_sources_failed(reasons: 'IGDB: boom')),
       findsOneWidget,
     );
 
@@ -710,7 +710,7 @@ void main() {
     await tester.tap(find.text(t.game_scrape_search));
     await tester.pumpAndSettle();
     expect(
-      find.text(t.game_scrape_sources_failed(reasons: 'boom')),
+      find.text(t.game_scrape_sources_failed(reasons: 'IGDB: boom')),
       findsNothing,
     );
   });

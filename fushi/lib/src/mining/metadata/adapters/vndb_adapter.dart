@@ -162,7 +162,7 @@ class VndbMetadataAdapter implements GalgameMetadataAdapter {
     }
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw GalgameMetadataException(
-        'VNDB $what failed',
+        'VNDB $what failed (HTTP ${response.statusCode})',
         source: source,
         statusCode: response.statusCode,
       );

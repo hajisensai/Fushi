@@ -164,6 +164,11 @@ void main() {
                   (GalgameMetadataException e) => e.source,
                   'source',
                   GalgameMetadataSource.vndb,
+                )
+                .having(
+                  (GalgameMetadataException e) => e.message,
+                  'message',
+                  allOf(contains('VNDB'), contains('HTTP $status')),
                 ),
           ),
         );

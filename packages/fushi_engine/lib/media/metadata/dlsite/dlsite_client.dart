@@ -1,11 +1,13 @@
 /// DLsite（同人 / 商业作品商店）元数据协议层。
 ///
-/// DLsite **没有官方公开 API**，这里用的是站点前端自己在调的三个 JSON 端点（2026-10 实测）：
+/// DLsite **没有官方公开 API**，这里用的是站点前端自己在调的三个 JSON 端点（2026-10 实测，
+/// 2027-01 复核 suggest 路径变更）：
 ///
 /// - `/<站>/api/=/product.json?workno=<编号>&locale=<区域>`：作品全量数据（标题、社团、
 ///   作品类型、发售日、年龄分级、标签、创作者、封面）。查无此作返回 `[]`（HTTP 200）。
 /// - `/<站>/product/info/ajax?product_id=<编号>`：评分 / 评价数 / 下载数（product.json 不带）。
-/// - `/suggest/?term=<关键词>&site=adult-jp`：按名搜作品，返回 `{work: [...]}`。
+/// - `/suggest-api/global-search?term=<关键词>&site=adult-jp&time=<毫秒>&touch=0`：按名搜作品，
+///   返回 `{work: [...]}`（原 `/suggest/` 已下线返回 404）。
 ///
 /// 端点是非官方的、随时可能改：解析一律容错（字段缺失 / 类型不对 → 该字段为空，不崩），
 /// 但**整体结构不对**（不是数组 / 不是对象）抛 [DlsiteException]，不吞成「查无此作」。
@@ -36,7 +38,10 @@ class DlsiteException implements Exception {
 
   @override
   String toString() {
-    final String suffix = statusCode == null ? '' : ' (HTTP $statusCode)';
+    final String suffix =
+        statusCode == null || message.contains('HTTP $statusCode')
+        ? ''
+        : ' (HTTP $statusCode)';
     return 'DlsiteException: $message$suffix';
   }
 }
@@ -129,13 +134,22 @@ enum DlsiteAgeCategory {
   r15,
   adult;
 
-  /// 未知值返回 null（不猜）。
+  /// 未知值返回 null（不猜）；兼容数字码（1/2/3）与字符串名（`general` / `r15` / `adult`）。
   static DlsiteAgeCategory? fromCode(Object? code) {
     final int? n = _asInt(code);
-    return switch (n) {
-      1 => DlsiteAgeCategory.general,
-      2 => DlsiteAgeCategory.r15,
-      3 => DlsiteAgeCategory.adult,
+    if (n != null) {
+      return switch (n) {
+        1 => DlsiteAgeCategory.general,
+        2 => DlsiteAgeCategory.r15,
+        3 => DlsiteAgeCategory.adult,
+        _ => null,
+      };
+    }
+    final String? s = _str(code)?.toLowerCase();
+    return switch (s) {
+      'general' || 'all' => DlsiteAgeCategory.general,
+      'r15' => DlsiteAgeCategory.r15,
+      'adult' || 'r18' => DlsiteAgeCategory.adult,
       _ => null,
     };
   }
@@ -317,6 +331,7 @@ class DlsiteSearchCandidate {
     this.workType,
     this.ageCategory,
     this.description,
+    this.imageWorkId,
   });
 
   final DlsiteWorkId id;
@@ -326,11 +341,15 @@ class DlsiteSearchCandidate {
   final DlsiteAgeCategory? ageCategory;
   final String? description;
 
+  /// `image_workno`：翻译版 / 子版本共用母版封面时由接口给出；缺省时回落 [id]。
+  final DlsiteWorkId? imageWorkId;
+
   DlsiteWorkCategory get category => DlsiteWorkCategory.fromWorkType(workType);
 
   /// 主图 URL：suggest 不带图，但主图路径由编号确定（与 product.json 的 `image_main.url`
-  /// 同规则：编号向上取整到千的目录）。RJ / VJ / BJ 适用，旧 RE 返回 null。
-  String? get guessedCoverUrl => dlsiteGuessCoverUrl(id);
+  /// 同规则：编号向上取整到千的目录）。优先用 [imageWorkId]，否则用 [id]；RJ / VJ / BJ
+  /// 适用，无 [imageWorkId] 的旧 RE 返回 null。
+  String? get guessedCoverUrl => dlsiteGuessCoverUrl(imageWorkId ?? id);
 }
 
 /// 按编号推主图 URL：`<目录>/<前缀><编号向上取整到千>/<编号>_img_main.jpg`，同人 `RJ` 的
@@ -357,7 +376,7 @@ String? dlsiteGuessCoverUrl(DlsiteWorkId id) {
 DlsiteWork? parseDlsiteProductJson(String body, DlsiteWorkId requested) {
   final Object? decoded = _decode(body);
   if (decoded is! List) {
-    throw const DlsiteException('product.json: expected a JSON array');
+    throw const DlsiteException('DLsite product.json: expected a JSON array');
   }
   for (final Object? item in decoded) {
     if (item is! Map) continue;
@@ -404,7 +423,7 @@ DlsiteRating? parseDlsiteRatingJson(String body, DlsiteWorkId id) {
   if (decoded is! Map) {
     // 查无此作时端点回 `[]`。
     if (decoded is List) return null;
-    throw const DlsiteException('product info: expected a JSON object');
+    throw const DlsiteException('DLsite product info: expected a JSON object');
   }
   final Object? entry = decoded[id.value];
   if (entry is! Map) return null;
@@ -427,37 +446,44 @@ DlsiteRating? parseDlsiteRatingJson(String body, DlsiteWorkId id) {
   );
 }
 
-/// 解析 suggest 端点。
+/// 解析 suggest 端点（`/suggest-api/global-search`）。
 List<DlsiteSearchCandidate> parseDlsiteSuggestJson(String body) {
   final Object? decoded = _decode(body);
   if (decoded is! Map) {
-    throw const DlsiteException('suggest: expected a JSON object');
+    throw const DlsiteException('DLsite suggest: expected a JSON object');
   }
   final Object? works = decoded['work'];
   if (works == null) return const <DlsiteSearchCandidate>[];
   if (works is! List) {
-    throw const DlsiteException('suggest: "work" is not an array');
+    throw const DlsiteException('DLsite suggest: "work" is not an array');
   }
   final List<DlsiteSearchCandidate> out = <DlsiteSearchCandidate>[];
   final Set<String> seen = <String>{};
   for (final Object? item in works) {
     if (item is! Map) continue;
     final DlsiteWorkId? id = DlsiteWorkId.tryParse(_str(item['workno']) ?? '');
-    final String? title = _str(item['work_name']);
+    final String? title = _decodeHtmlEntities(_str(item['work_name']));
     if (id == null || title == null || !seen.add(id.value)) continue;
+    final DlsiteWorkId? imageWorkId = DlsiteWorkId.tryParse(
+      _str(item['image_workno']) ?? '',
+    );
     out.add(
       DlsiteSearchCandidate(
         id: id,
         title: title,
-        circle: _str(item['maker_name']),
+        circle: _decodeHtmlEntities(_str(item['maker_name'])),
         workType: _str(item['work_type']),
         ageCategory: DlsiteAgeCategory.fromCode(item['age_category']),
-        description: _str(item['intro_s']),
+        description: _decodeHtmlEntities(_str(item['intro_s'])),
+        imageWorkId: imageWorkId,
       ),
     );
   }
   return out;
 }
+
+/// DLsite suggest 搜索路径（原 `/suggest/` 已下线返回 404，2027-01 实测迁至本路径）。
+const String kDlsiteSuggestPath = '/suggest-api/global-search';
 
 /// suggest 默认检索面：同人（含全年龄）+ 商业游戏。
 const List<String> kDlsiteSuggestSitesDefault = <String>['adult-jp'];
@@ -567,11 +593,12 @@ class DlsiteClient {
     final List<DlsiteSearchCandidate> out = <DlsiteSearchCandidate>[];
     final Set<DlsiteWorkId> seen = <DlsiteWorkId>{};
     for (final String site in sites) {
-      final Uri uri = Uri.parse('$baseUrl/suggest/').replace(
+      final Uri uri = Uri.parse('$baseUrl$kDlsiteSuggestPath').replace(
         queryParameters: <String, String>{
           'term': term,
           'site': site,
-          'time': '${DateTime.now().millisecondsSinceEpoch}',
+          'time': '${clock.now().millisecondsSinceEpoch}',
+          'touch': '0',
         },
       );
       for (final DlsiteSearchCandidate c in parseDlsiteSuggestJson(
@@ -594,19 +621,19 @@ class DlsiteClient {
     try {
       res = await _client.get(uri, headers: _headers).timeout(requestTimeout);
     } on TimeoutException {
-      throw DlsiteException('request timed out: ${uri.path}');
+      throw DlsiteException('DLsite request timed out: ${uri.path}');
     } on http.ClientException catch (e) {
-      throw DlsiteException('network error: ${e.message}');
+      throw DlsiteException('DLsite network error: ${e.message}');
     } on IOException catch (e) {
       // `IOClient` 只把 SocketException / HttpException 包成 ClientException；TLS 握手
       // 失败（HandshakeException，代理 / 证书问题）等其它传输层错误原样漏出。这里一并
       // 归成 DlsiteException：调用方（专辑页、整库识别的 DLsite 段）只按它处理网络失败，
       // 漏出去会打断整段曲库识别。
-      throw DlsiteException('network error: $e');
+      throw DlsiteException('DLsite network error: $e');
     }
     if (res.statusCode < 200 || res.statusCode >= 300) {
       throw DlsiteException(
-        'unexpected status for ${uri.path}',
+        'DLsite HTTP ${res.statusCode} for ${uri.path}',
         statusCode: res.statusCode,
       );
     }
@@ -651,8 +678,24 @@ Object? _decode(String body) {
   try {
     return jsonDecode(body.trim());
   } on FormatException catch (e) {
-    throw DlsiteException('malformed JSON: ${e.message}');
+    throw DlsiteException('DLsite malformed JSON: ${e.message}');
   }
+}
+
+/// 解开 suggest 端点 `intro_s` 等字段里常见的 HTML 实体（2027-01 实测如 `&#039;` / `&quot;` /
+/// `&amp;`）；`&amp;` 放在最后替换，避免二次解码。
+String? _decodeHtmlEntities(String? value) {
+  if (value == null) return null;
+  final String decoded = value
+      .replaceAll('&lt;', '<')
+      .replaceAll('&gt;', '>')
+      .replaceAll('&quot;', '"')
+      .replaceAll('&#039;', "'")
+      .replaceAll('&#39;', "'")
+      .replaceAll('&apos;', "'")
+      .replaceAll('&amp;', '&')
+      .trim();
+  return decoded.isEmpty ? null : decoded;
 }
 
 String? _str(Object? v) {

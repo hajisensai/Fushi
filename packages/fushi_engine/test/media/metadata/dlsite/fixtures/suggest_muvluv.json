@@ -1,0 +1,61 @@
+{
+ "work": [
+  {
+   "work_name": "【期間限定特典付き】マブラヴ ガールズガーデン Mellow Days",
+   "workno": "VJ01007118",
+   "maker_name": "DESK GARDEN PROJECT",
+   "maker_id": "VG01000198",
+   "work_type": "ADV",
+   "intro_s": "『マブラヴ ガールズガーデン Mellow Days』は、桃園めると一緒に毎日の作業を進める、作業支援×コミュニケーションADVです。タイマーやToDoを使って、めると一緒に作業時間を過ごしましょう。",
+   "age_category": 1,
+   "is_ana": 0,
+   "image_workno": "VJ01007118"
+  },
+  {
+   "work_name": "マブラヴ オルタネイティヴ",
+   "workno": "VJ01003789",
+   "maker_name": "aNTIQ",
+   "maker_id": "VG01000160",
+   "work_type": "ADV",
+   "intro_s": "「未来の出来事」を知る者として歴史に関与し、悲劇的な結末を自らの手で変える――朧気な人類敗北の記憶と、理由の分からない喪失感が、武にそう決意させるのだった…",
+   "age_category": 3,
+   "is_ana": 0,
+   "image_workno": "VJ01003789"
+  },
+  {
+   "work_name": "マブラヴ",
+   "workno": "VJ01003780",
+   "maker_name": "aNTIQ",
+   "maker_id": "VG01000160",
+   "work_type": "ADV",
+   "intro_s": "ドタバタコメディタッチの日常の中で武がとる行動はそれぞれのキャラクター達に大きな影響を与え、より深く心の交流を持つようになってゆく。武は移ろいゆく現実の中、どのような結末を迎えるのか…。",
+   "age_category": 3,
+   "is_ana": 0,
+   "image_workno": "VJ01003780"
+  },
+  {
+   "work_name": "マブラヴ ALTERED FABLE",
+   "workno": "VJ01003790",
+   "maker_name": "aNTIQ",
+   "maker_id": "VG01000160",
+   "work_type": "ADV",
+   "intro_s": "冥夜と悠陽、そして霞が転校してきてから、楽しく充実した日々の連続であった。だがその裏で世界の命運を左右しかねない巨大な陰謀が渦巻いていることなど、誰も気付いてはいなかった――。",
+   "age_category": 3,
+   "is_ana": 0,
+   "image_workno": "VJ01003790"
+  },
+  {
+   "work_name": "マブラヴ オルタネイティヴ トータル・イクリプス",
+   "workno": "VJ01003787",
+   "maker_name": "aNCHOR",
+   "maker_id": "VG01000159",
+   "work_type": "ADV",
+   "intro_s": "華々しい英雄譚の影で、勝利を掴むために散っていった名も無き戦士たちの凱歌。『マブラヴ オルタネイティヴ』のミッシングリンクを埋め、心の在り方を問う「あなた方の物語」。",
+   "age_category": 1,
+   "is_ana": 0,
+   "image_workno": "VJ01003787"
+  }
+ ],
+ "maker": [],
+ "reqtime": 1767321600000
+}

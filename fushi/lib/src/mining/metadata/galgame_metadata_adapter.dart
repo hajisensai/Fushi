@@ -24,7 +24,10 @@ class GalgameMetadataException implements Exception {
   @override
   String toString() {
     final String prefix = source == null ? '' : '[${source!.key}] ';
-    final String suffix = statusCode == null ? '' : ' (HTTP $statusCode)';
+    final String suffix =
+        statusCode == null || message.contains('HTTP $statusCode')
+        ? ''
+        : ' (HTTP $statusCode)';
     return 'GalgameMetadataException: $prefix$message$suffix';
   }
 }
