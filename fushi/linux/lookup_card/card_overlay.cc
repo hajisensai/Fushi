@@ -1,6 +1,7 @@
 #include "card_overlay.h"
 
 #include "../runner/gamescope_overlay.h"
+#include "scroll_rest_alignment_js.h"
 
 #include <X11/Xatom.h>
 #include <X11/Xlib.h>
@@ -491,7 +492,9 @@ bool CardOverlay::EnsureWindow(int width, int height) {
   // 1) chrome.webview shim, 2) bridge adapter, 3) nested-stack host: the same
   // order and all-frames injection as the Windows / macOS runners (host.js
   // bails on sub-frames itself via window.top !== window.self).
-  std::vector<std::string> sources = {kChromeWebViewShim};
+  // First of all: put resting scrollers on the pixel grid (the header says why).
+  std::vector<std::string> sources = {
+      flutter_inappwebview_plugin::kScrollRestAlignmentJs, kChromeWebViewShim};
   for (const char* name : {"popup_bridge_adapter.js", "global_lookup_host.js"}) {
     const std::string path = assets_dir_ + "/" + name;
     gchar* text = nullptr;

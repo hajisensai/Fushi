@@ -172,6 +172,17 @@ WebKit 填 `MouseEvent.shiftKey` / `TouchEvent.shiftKey` 等字段只看指针�
 - 仍没有调用点的事件列在守卫 `fushi/test/build/linux_webview_unsent_events_guard_test.dart`，只减不增。
 - 实机测试：`fushi/integration_test/linux_webview_http_error_itest.dart`。
 
+### 滚动停下后回到整像素（BUG-7111，2027-01-02）
+
+WebKit 2.52 起合成层按小数位置摆放已画好的图块，页面只读得到整数位置，滚动停在小数上整页文字就发虚。
+
+- `plugin_scripts_js/scroll_rest_alignment_js.h`（只依赖标准库，`fushi/linux/lookup_card` 也用它）：`scrollend`
+  时把整数位置重新交给合成层。
+- `in_app_webview.cc` `PrepareAndAddUserScripts`：在「关掉 JS 桥就提前返回」之前装，所有 frame。
+- 清理条件：随包与发行版的 WebKit 停下时重新取整，用 `tool/reader_pitch_headless/webkitgtk_scroll_rest_probe.py`
+  判断（退出码 77 = 不带脚本也不糊）。
+- 测试：`fushi/test/build/linux_webview_scroll_rest_alignment_test.dart`。
+
 ## 升级
 
 上游发正式版且本仓整体升到 `flutter_inappwebview` 6.2+ / 接口 1.4 时，删掉本目录，改回

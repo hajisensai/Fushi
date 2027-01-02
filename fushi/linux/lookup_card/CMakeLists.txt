@@ -11,5 +11,8 @@ target_compile_features(fushi_lookup_card PRIVATE cxx_std_17)
 target_compile_options(fushi_lookup_card PRIVATE -Wall -Wextra -Werror)
 target_compile_definitions(fushi_lookup_card PRIVATE
   "$<$<NOT:$<CONFIG:Debug>>:NDEBUG>")
+# The page script shared with the in-app WPE web views (standard library only).
+target_include_directories(fushi_lookup_card PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../../packages/flutter_inappwebview_linux/linux/plugin_scripts_js")
 target_link_libraries(fushi_lookup_card PRIVATE
   PkgConfig::GTK PkgConfig::LOOKUP_CARD)
