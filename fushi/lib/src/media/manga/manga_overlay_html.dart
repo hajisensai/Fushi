@@ -2259,7 +2259,7 @@ String _mangaGestureJs({
   }
   document.addEventListener('pointerdown',_cancelDoubleTapZoom,{passive:true});
   window.__mangaSetZoom = function(percent){
-    if (typeof _invalidateHoverPointer === 'function') _invalidateHoverPointer();
+    if (typeof _resetHoverAnchor === 'function') _resetHoverAnchor();
     // 以视口顶部为锚：scrollY 是视觉坐标（随 ZOOM 线性伸缩），换算过之后
     // 「设置里改缩放」不再把 webtoon 跳到别的页。
     var anchorLayout = IS_WEBTOON ? window.scrollY / ZOOM : 0;
@@ -2275,7 +2275,7 @@ String _mangaGestureJs({
     if (!_currentPageSplits()) return false;
     var next = PAGE_HALF + (forward ? 1 : -1);
     if (next < 0 || next > 1) return false;
-    if (typeof _invalidateHoverPointer === 'function') _invalidateHoverPointer();
+    if (typeof _resetHoverAnchor === 'function') _resetHoverAnchor();
     PAGE_HALF = next;
     _applyPageHalf();
     return true;
@@ -2576,7 +2576,7 @@ String _mangaGestureJs({
   };
   function _applyTranslate(target){
     TURN_SERIAL++;
-    if (typeof _invalidateHoverPointer === 'function') _invalidateHoverPointer();
+    if (typeof _resetHoverAnchor === 'function') _resetHoverAnchor();
     if (typeof _bzViewportChanged === 'function') _bzViewportChanged();
     // 翻到含失败页的跨页 = 读者要看它：重取一次。
     _retryFailedPagesWhere(function(page){
@@ -2684,7 +2684,7 @@ String _mangaGestureJs({
   window.__mangaScrollToSpread = function(target, fraction){
     var page = document.querySelector('.manga-page[data-spread="'+target+'"]');
     if (!page) return;
-    if (typeof _invalidateHoverPointer === 'function') _invalidateHoverPointer();
+    if (typeof _resetHoverAnchor === 'function') _resetHoverAnchor();
     var from = CURRENT;
     // 纵向分页的换页同样复位缩放；条漫是一整条连续长图，缩放属于整条，不复位。
     // 必须在下面按 ZOOM 换算滚动目标之前。
@@ -3328,7 +3328,7 @@ String _mangaGestureJs({
   // spread 模式在 ZOOM<=1 时整页已放得下，_panBy 自然 no-op（静默无效，不回落成翻页，
   // 免得和翻页键语义打架）；webtoon 的上下平移恒等于滚动文档，任何倍率都有效。
   window.__mangaPanBy = function(fx, fy){
-    if (typeof _invalidateHoverPointer === 'function') _invalidateHoverPointer();
+    if (typeof _resetHoverAnchor === 'function') _resetHoverAnchor();
     _panBy(-window.innerWidth * fx, -window.innerHeight * fy);
   };
   // 松手速度（px/s，向下拖为正）：最近约 100ms 窗口内的平均速度。手指停住
@@ -3539,7 +3539,6 @@ String _mangaGestureJs({
   window.__mangaBarrierHoverAt = function(x, y){
     try {
       if (typeof HOVER_HOST !== 'undefined' && !HOVER_HOST && x >= 0 && y >= 0) {
-        hoverPointerX = x; hoverPointerY = y;
         shiftHoverX = x; shiftHoverY = y;
       }
       // Dart 只在显式查词意图（按住查词修饰键 / 开了悬停自动查词）下转发 barrier 悬停，
@@ -3549,10 +3548,15 @@ String _mangaGestureJs({
   };
   // Desktop Shift-hover lookup: mirror the EPUB reader's hover path. Remember
   // the last pointer position so pressing the lookup modifier over a stationary
-  // cursor looks up immediately (Issue #6274), deduplicate repeated presses at
-  // the same position, and invalidate on leave / blur / scroll / page turn.
+  // cursor looks up immediately (Issue #6274).
+  //
+  // 位置与去重锚是两份状态（与 selection.js 的 __fushiInstallHoverLookup 同口径）：位置
+  // （hoverPointer*）只有鼠标离开 / 失焦才清；去重锚（shiftHover*，「这一点已经查过」）在
+  // 滚动 / 翻页 / 缩放 / 平移 / 弹窗关闭时复位——鼠标没动，下面换了内容。
   var shiftHoverX = -1, shiftHoverY = -1;
   var hoverPointerX = -1, hoverPointerY = -1;
+  // 宿主说鼠标已不在本页上（理由见 selection.js 的 _hoverPointerAway）。
+  var hoverPointerAway = false;
   var HOVER_HOST = $hostHoverLookup;
   var HOVER_LOOKUP_ON_HOVER = ${preferences.lookupOnHover};
   var HOVER_KEY_DEFAULT = '$hoverKey';
@@ -3586,12 +3590,13 @@ String _mangaGestureJs({
     if (flag !== 'metaKey' && e.metaKey) return false;
     return true;
   }
-  function _invalidateHoverPointer(){
+  function _resetHoverAnchor(){ shiftHoverX = -1; shiftHoverY = -1; }
+  function _forgetHoverPointer(){
     hoverPointerX = -1; hoverPointerY = -1;
-    shiftHoverX = -1; shiftHoverY = -1;
+    _resetHoverAnchor();
   }
   function _mangaTriggerHoverLookup(){
-    if (HOVER_HOST) return false;
+    if (HOVER_HOST || hoverPointerAway) return false;
     if (hoverPointerX < 0 || hoverPointerY < 0) return false;
     var dx = hoverPointerX - shiftHoverX, dy = hoverPointerY - shiftHoverY;
     if (shiftHoverX >= 0 && dx * dx + dy * dy < 16) return false;
@@ -3603,7 +3608,7 @@ String _mangaGestureJs({
     if (e.clientX >= 0 && e.clientY >= 0) {
       hoverPointerX = e.clientX; hoverPointerY = e.clientY;
     } else {
-      _invalidateHoverPointer();
+      _forgetHoverPointer();
       return;
     }
     var keyFlag = _mangaHoverKeyFlag();
@@ -3617,20 +3622,28 @@ String _mangaGestureJs({
     _selectOcrChar(e.clientX, e.clientY, true);
   }, {passive:true});
   window.__mangaTriggerHoverLookup = _mangaTriggerHoverLookup;
-  window.__mangaInvalidateHoverPointer = _invalidateHoverPointer;
+  window.__fushiResetHoverAnchor = _resetHoverAnchor;
+  window.__fushiHoverPointerEntered = function(x, y){
+    hoverPointerAway = false;
+    hoverPointerX = x; hoverPointerY = y;
+  };
+  window.__fushiHoverPointerLeft = function(){
+    hoverPointerAway = true;
+    _forgetHoverPointer();
+  };
   document.addEventListener('keydown', function(e){
     if (HOVER_HOST) return;
     if (!_mangaIsPureHoverModifierKeydown(e)) return;
     if (_mangaIsEditableNode(e.target) || _mangaIsEditableNode(document.activeElement)) return;
     _mangaTriggerHoverLookup();
   }, true);
-  document.addEventListener('mouseleave', _invalidateHoverPointer);
+  document.addEventListener('mouseleave', _forgetHoverPointer);
   document.addEventListener('mouseout', function(e){
-    if (!e || (!e.relatedTarget && !e.toElement)) _invalidateHoverPointer();
+    if (!e || (!e.relatedTarget && !e.toElement)) _forgetHoverPointer();
   });
   if (typeof window.addEventListener === 'function') {
-    window.addEventListener('blur', _invalidateHoverPointer);
-    window.addEventListener('scroll', _invalidateHoverPointer, {passive: true});
+    window.addEventListener('blur', _forgetHoverPointer);
+    window.addEventListener('scroll', _resetHoverAnchor, {passive: true});
   }
   window.__mangaHoverLookupReady = true;
   // 点击热区翻页。此前漫画**没有任何点击翻页手段**：_onTap 命中不到 OCR 就只报

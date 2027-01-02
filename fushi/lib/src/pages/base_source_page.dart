@@ -257,6 +257,14 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
   @protected
   void onDismissBarrierHover(PointerHoverEvent event) {}
 
+  /// 鼠标来到弹窗遮罩上 / 离开遮罩（移进弹窗或移出窗口），见
+  /// [LookupDismissBarrier.onPointerEnter]。记着正文鼠标位置的页面两个都要覆写。
+  @protected
+  void onDismissBarrierEnter(PointerEnterEvent event) {}
+
+  @protected
+  void onDismissBarrierExit(PointerExitEvent event) {}
+
   /// Pointer signals that land on the transparent area outside a visible
   /// dictionary popup. Most sources intentionally ignore them; readers can
   /// override this to preserve their underlying wheel navigation while the
@@ -1111,6 +1119,8 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
                             ReaderFushiSource.instance.dismissSwipeSensitivity,
                         shortcutSurface: dictionaryPopupInputSurface,
                         onPointerHover: onDismissBarrierHover,
+                        onPointerEnter: onDismissBarrierEnter,
+                        onPointerExit: onDismissBarrierExit,
                         onPointerSignal: onDismissBarrierPointerSignal,
                         // 弹窗可见时唯一还能接到指针的地方（barrier 命中行为
                         // opaque，页面根 Listener 收不到）——见该钩子的文档。

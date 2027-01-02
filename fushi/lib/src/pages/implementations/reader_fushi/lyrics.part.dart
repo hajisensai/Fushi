@@ -1883,6 +1883,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
     if (!currentLyricsLoad()) return;
     // BUG-844: 歌词是独立文档，纯悬停查词开关要在就绪时同步进新文档。
     await _applyHoverAutoLookupLive();
+    _lyricsHover.documentReady();
   }
 
   /// 歌词 WebView（透明底，盖在设计系统画的背景上）。JS 桥只挂歌词文档用得到的：
@@ -1996,11 +1997,12 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       child: hostOwnsWebViewHoverLookup
           ? MouseRegion(
               opaque: false,
+              onEnter: _handleWebViewHostHoverEnter,
               onHover: _handleWebViewHostHover,
               onExit: _handleWebViewHostHoverExit,
               child: faded,
             )
-          : faded,
+          : WebViewHoverPresence(tracker: _lyricsHover, child: faded),
     );
     // Windows 文字选区右键（查词 / 复制 / 收藏 / 导出片段）：与正文同一个菜单，
     // 选区读 [_surfaceController]。

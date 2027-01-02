@@ -1,4 +1,5 @@
-import 'package:flutter/gestures.dart' show PointerHoverEvent;
+import 'package:flutter/gestures.dart'
+    show PointerEnterEvent, PointerHoverEvent;
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/manga/reader/page/manga_barrier_forwarder.dart';
@@ -171,10 +172,48 @@ void main() {
       expect(f.triggerHostHoverLookup(), isFalse);
       expect(web.scripts, hasLength(1));
 
-      // 离开 / 翻页清坐标后不误查。
+      // 翻页 / macOS 关弹窗：只复位去重锚，鼠标没动，同一点可重查。
+      f.resetHoverAnchor();
+      expect(f.lastHoverLocal, const Offset(30, 30));
+      expect(f.triggerHostHoverLookup(), isTrue);
+      await tester.pump();
+      expect(web.scripts, hasLength(2));
+      web.scripts.removeLast();
+
+      // 离开（移进弹窗 / 移出窗口）清坐标后不误查。
       f.clearHover();
       expect(f.lastHoverLocal, isNull);
       expect(f.triggerHostHoverLookup(), isFalse);
+      expect(web.scripts, hasLength(1));
+    });
+
+    testWidgets('遮罩在静止的鼠标底下出现：记下位置但不查词，按修饰键才查', (WidgetTester tester) async {
+      final _FakeWebView web = _FakeWebView();
+      // 悬停即查词开着也一样：出现不是移动，不能弹窗一开 / 一关就自己换词。
+      final _Host host = _Host(webView: web)..lookupOnHover = true;
+      final MangaBarrierForwarder f = MangaBarrierForwarder(host: host);
+      await _mountHost(tester, f);
+
+      f.enter(const PointerEnterEvent(position: Offset(130, 80)));
+      await tester.pump();
+      expect(web.scripts, isEmpty);
+      expect(f.lastHoverLocal, const Offset(30, 30));
+      expect(f.triggerHostHoverLookup(), isTrue);
+    });
+
+    testWidgets('遮罩上落在 WebView 盒外（顶栏 / 底栏）：不是正文，位置作废、不转发', (
+      WidgetTester tester,
+    ) async {
+      final _FakeWebView web = _FakeWebView();
+      final _Host host = _Host(webView: web)..modifierPressed = true;
+      final MangaBarrierForwarder f = MangaBarrierForwarder(host: host);
+      await _mountHost(tester, f);
+
+      f.hover(const PointerHoverEvent(position: Offset(130, 80)));
+      expect(f.lastHoverLocal, const Offset(30, 30));
+      f.hover(const PointerHoverEvent(position: Offset(130, 20)));
+      await tester.pump();
+      expect(f.lastHoverLocal, isNull);
       expect(web.scripts, hasLength(1));
     });
   });

@@ -1,11 +1,14 @@
 import 'dart:async';
 
-import 'package:flutter/gestures.dart' show PointerHoverEvent;
+import 'package:flutter/gestures.dart'
+    show PointerEnterEvent, PointerEvent, PointerHoverEvent;
 
 import 'package:flutter_inappwebview/flutter_inappwebview.dart'
     show InAppWebViewController;
 import 'package:fushi/src/media/manga/reader/page/manga_reader_input.dart'
     show mangaBarrierTapClosesPopup;
+import 'package:fushi/src/reader/reader_host_hover_lookup.dart'
+    show readerHostHoverPointInside;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -51,7 +54,8 @@ class MangaBarrierForwarder {
   Offset? _lastHoverLocal;
 
   /// 最后一次落在正文 WebView 盒内的局部（CSS）坐标；由弹窗 barrier 与 macOS
-  /// 正文 [MouseRegion] 共同维护，移出 / 翻页 / 非 macOS 关弹窗时 [clearHover]。
+  /// 正文 [MouseRegion] 共同维护，移出（含移进弹窗）/ 非 macOS 关弹窗时 [clearHover]；翻页 /
+  /// macOS 关弹窗时鼠标没动，只 [resetHoverAnchor]。
   Offset? get lastHoverLocal => _lastHoverLocal;
 
   /// barrier 全局坐标 → WebView 局部（CSS）坐标；WebView 不在树上 / 未布局时返回
@@ -100,15 +104,16 @@ class MangaBarrierForwarder {
     if (mangaBarrierTapClosesPopup(raw)) _host.barrierHostClearPopups();
   }
 
-  void _resetHoverThrottle() {
+  /// 鼠标没动、下面换了页，或弹窗关了：只复位去重锚，同一点上再按查词键会重查。
+  void resetHoverAnchor() {
     _hoverLastDx = -1;
     _hoverLastDy = -1;
   }
 
-  /// 指针离开正文 / 翻页 / 非宿主悬停平台关弹窗：清最后位置并复位节流锚。
+  /// 鼠标离开正文（移进弹窗 / 移出窗口）/ 非宿主悬停平台关弹窗：清最后位置并复位去重锚。
   void clearHover() {
     _lastHoverLocal = null;
-    _resetHoverThrottle();
+    resetHoverAnchor();
   }
 
   void _dispatchHoverAt(Offset local) {
@@ -136,7 +141,7 @@ class MangaBarrierForwarder {
     _lastHoverLocal = local;
     if (!_host.barrierHostLookupOnHover &&
         !_host.barrierHostHoverModifierPressed) {
-      _resetHoverThrottle();
+      resetHoverAnchor();
       return;
     }
     final double dx = local.dx - _hoverLastDx;
@@ -155,9 +160,29 @@ class MangaBarrierForwarder {
   /// 监听，这里是唯一还能接 hover 的入口。4px 平方阈值与漫画 JS 腿一致，避免每像素抖动
   /// 都 eval 一次；未按修饰键时仍记住最后坐标，供静止光标按修饰键就地查词（Issue #6274）。
   void hover(PointerHoverEvent event) {
-    final Offset? local = _webViewLocalFromGlobal(event.position);
-    if (local == null) return;
+    final Offset? local = _pageLocal(event);
+    if (local == null) {
+      clearHover();
+      return;
+    }
     _hoverLocal(local);
+  }
+
+  /// barrier 在静止的鼠标底下出现、或弹窗从鼠标底下关掉：记下位置，不查词。
+  void enter(PointerEnterEvent event) {
+    final Offset? local = _pageLocal(event);
+    if (local != null) _lastHoverLocal = local;
+  }
+
+  /// macOS 正文 [MouseRegion.onEnter]：记下位置，不查词。
+  void noteHostEnter(Offset local) => _lastHoverLocal = local;
+
+  /// barrier 落点换成 WebView 局部坐标；WebView 不在 / 落在盒外返回 null。
+  Offset? _pageLocal(PointerEvent event) {
+    final RenderBox? box = viewport;
+    if (box == null) return null;
+    final Offset local = box.globalToLocal(event.position);
+    return readerHostHoverPointInside(local, box.size) ? local : null;
   }
 
   /// 查词修饰键按下瞬间取宿主记住的最后指针位置并推进节流锚；无记录或同一位置（4px 内）

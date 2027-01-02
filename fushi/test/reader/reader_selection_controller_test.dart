@@ -177,6 +177,15 @@ void main() {
       );
     });
 
+    test('滚动 / 翻页 / 关弹窗只复位去重锚：同一点可重查，位置不丢', () {
+      final ReaderSelectionController c = _controller();
+      c.noteHover(const Offset(50, 50));
+      expect(c.takeShiftLookupPoint(), const Offset(50, 50));
+      expect(c.takeShiftLookupPoint(), isNull);
+      c.resetHoverAnchor();
+      expect(c.takeShiftLookupPoint(), const Offset(50, 50));
+    });
+
     test('门关时不查', () {
       final ReaderSelectionController c = _controller();
       expect(

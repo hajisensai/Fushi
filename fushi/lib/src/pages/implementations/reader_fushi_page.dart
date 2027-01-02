@@ -352,6 +352,7 @@ import 'package:fushi/src/shortcuts/surface_shortcut_dispatch.dart'
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/focus/page_body_surface.dart';
 import 'package:fushi/src/focus/page_focus_ownership.dart';
+import 'package:fushi/src/focus/webview_hover_presence.dart';
 import 'package:fushi/src/focus/webview_key_bridge.dart';
 import 'package:fushi/src/shortcuts/reader_caret_router.dart';
 import 'package:fushi/src/shortcuts/dictionary_caret_controller.dart';
@@ -2326,6 +2327,14 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   /// `_showChrome` / `_chromeTransientVisible` /
   /// `_chromeAutoHideTimer` 只是同名转发，保持既有调用点与源码守卫不变。
   final ReaderChromeController _chrome = ReaderChromeController();
+
+  /// 正文 / 歌词两块 WebView 上的鼠标在场记录（页内悬停查词用，见 [WebViewHoverTracker]）。
+  late final WebViewHoverTracker _bodyHover = WebViewHoverTracker(
+    (String js) => _evaluateHoverJs(_controller, js),
+  );
+  late final WebViewHoverTracker _lyricsHover = WebViewHoverTracker(
+    (String js) => _evaluateHoverJs(_lyrics.controller, js),
+  );
 
   /// 开书分阶段计时（initState → 首屏恢复完成；有声书槽迟到时补一行）。
   late final ReaderOpenTrace _openTrace = ReaderOpenTrace(widget.bookKey);
@@ -5151,10 +5160,14 @@ $liveConfigJs
     // clearDictionaryResult()，在此同口径收尾查词会话选区与锚点句（幂等）。
     _audiobook.lookupCue = null;
     _selection.clear();
-    // 非宿主悬停腿平台（Windows / Linux / Android / iOS）只在弹窗 barrier 期间经
-    // onDismissBarrierHover 写 _selection.lastHoverLocal；关栈后清掉，避免残留。
-    if (!hostOwnsWebViewHoverLookup) {
+    // 去重只挡弹窗还开着时的连按；关窗后在同一个词上再按查词键要能重查，故两条腿的去重锚
+    // 都复位，鼠标位置留着。非宿主腿平台的位置归页内 JS（barrier 撤掉后由
+    // [WebViewHoverPresence] 报回），宿主那份只在 barrier 在场时有效，到此为止。
+    if (hostOwnsWebViewHoverLookup) {
+      _selection.resetHoverAnchor();
+    } else {
       _selection.clearHover();
+      unawaited(_evaluateHoverJs(_surfaceController, kResetHoverAnchorJs));
     }
     _mining.currentSentenceFavorited = false;
     appModel.currentMediaSource?.clearCurrentCueSentence();
@@ -5416,11 +5429,11 @@ $liveConfigJs
     // 故不需要再乘 devicePixelRatio（DPR 换的是逻辑↔物理，不是逻辑↔CSS；多乘反而
     // 会重新引入这个偏移）。RenderBox 不可用时（不应发生：barrier 在屏说明 WebView
     // 也在树上）回退到 barrier-local，退化成旧行为而非崩溃。
-    final RenderObject? obj = _surfaceWebViewKey.currentContext
-        ?.findRenderObject();
-    final Offset local = (obj is RenderBox && obj.attached && obj.hasSize)
-        ? obj.globalToLocal(event.position)
-        : event.localPosition;
+    final Offset? local = _barrierPointInWebView(event);
+    if (local == null) {
+      _selection.clearHover();
+      return;
+    }
     _selection.noteHover(local);
     // barrier 上**只认 Shift**（五平台共用、与改宿主腿之前一字不差）：弹窗开着时
     // 鼠标要从正文挪进弹窗滚动/点按钮，路上每越过一个词都换词的话永远够不到弹窗。
@@ -5428,6 +5441,30 @@ $liveConfigJs
     // 收不到 mousemove，语义一致）。
     _hostHoverLookupAt(local, hoverAutoLookup: false);
   }
+
+  /// barrier 上的落点换成正文 WebView 局部坐标；落在 WebView 盒外（barrier 铺满整页，顶栏 /
+  /// 底栏那几条底下没有正文）返回 null。
+  Offset? _barrierPointInWebView(PointerEvent event) {
+    final RenderObject? obj = _surfaceWebViewKey.currentContext
+        ?.findRenderObject();
+    if (obj is! RenderBox || !obj.attached || !obj.hasSize) {
+      return event.localPosition;
+    }
+    final Offset local = obj.globalToLocal(event.position);
+    return readerHostHoverPointInside(local, obj.size) ? local : null;
+  }
+
+  /// barrier 在静止的鼠标底下出现、或弹窗从鼠标底下关掉：记下鼠标在正文的哪一点（不查词）。
+  @override
+  void onDismissBarrierEnter(PointerEnterEvent event) {
+    final Offset? local = _barrierPointInWebView(event);
+    if (local != null) _selection.noteHover(local);
+  }
+
+  /// 鼠标离开 barrier = 进了弹窗或出了窗口，已不在正文上：忘掉位置，否则在弹窗里按查词键会
+  /// 拿弹窗边缘外的旧点去换正文的词。
+  @override
+  void onDismissBarrierExit(PointerExitEvent event) => _selection.clearHover();
 
   /// 用户诉求（2026-09-23）：滚动（连续）模式下查词后，继续滚动正文即关闭弹窗
   /// （横排纵向滚、竖排横向滚都算），由偏好 `dismiss_popup_on_scroll` 开关。
@@ -5538,6 +5575,10 @@ $liveConfigJs
     );
   }
 
+  /// 鼠标来到正文 WebView 上（含弹窗 / 遮罩从静止的鼠标底下撤走）：只记位置，不查词。
+  void _handleWebViewHostHoverEnter(PointerEnterEvent event) =>
+      _selection.noteHover(event.localPosition);
+
   /// 指针离开正文 WebView：清掉 Shift 反查用的最后位置并复位节流锚——除非是弹窗
   /// 刚出、barrier 接管 hover 引起的 exit（此时指针仍在正文上，位置由
   /// [onDismissBarrierHover] 接力更新）。
@@ -5552,39 +5593,40 @@ $liveConfigJs
   /// * 光标模式激活时不查（[_caretActive]）——那里 Shift+方向键是**键盘扩选**
   ///   （[ReaderCaretRouter.decideKeyboard] 的 `shift:`），按下 Shift 的那一瞬正是
   ///   扩选的起点，不得被查词抹掉。
-  /// * 宿主腿平台（[hostOwnsWebViewHoverLookup]，macOS）或弹窗打开且 barrier 接管了
-  ///   悬停坐标时，由宿主 [_selection.takeShiftLookupPoint] 去重后调 [_selectTextAt]；
+  /// * 宿主腿平台（[hostOwnsWebViewHoverLookup]，macOS）或弹窗打开（barrier 接管了悬停
+  ///   坐标）时，由宿主 [_selection.takeShiftLookupPoint] 去重后调 [_selectTextAt]；鼠标在
+  ///   弹窗里时宿主没有位置，什么都不查；
   /// * 其余平台（Windows / Linux / Android / iOS）焦点在 Flutter 时，DOM 收不到
   ///   keydown，由宿主经 `window.__fushiTriggerHoverLookup()` 触发页内同一状态机就地查
-  ///   一次（共用最后指针位置、离开/滚动失效、caret 保护与 8px 去重锚）。
+  ///   一次（共用最后指针位置、离开失效、caret 保护与 8px 去重锚）。
   void _triggerShiftLookupAtLastPointer() {
     if (_focusNavEnabled && _caretActive) return;
-    if (hostOwnsWebViewHoverLookup ||
-        (isDictionaryShown && _selection.lastHoverLocal != null)) {
+    if (hostOwnsWebViewHoverLookup || isDictionaryShown) {
       final Offset? local = _selection.takeShiftLookupPoint();
       if (local != null) {
         _selectTextAt(local.dx, local.dy, fromHover: true);
       }
       return;
     }
-    final InAppWebViewController? surface = _surfaceController;
-    if (surface == null) return;
     unawaited(
-      surface
-          .evaluateJavascript(
-            source:
-                'window.__fushiTriggerHoverLookup && '
-                'window.__fushiTriggerHoverLookup();',
-          )
-          .catchError((Object e, StackTrace stack) {
-            ErrorLogService.instance.log(
-              'ReaderFushi.triggerHoverLookup.eval',
-              e,
-              stack,
-            );
-            return null;
-          }),
+      _evaluateHoverJs(
+        _surfaceController,
+        'window.__fushiTriggerHoverLookup && '
+        'window.__fushiTriggerHoverLookup();',
+      ),
     );
+  }
+
+  /// 给页内悬停查词状态机下一条指令；WebView 不在 / 正在销毁时只记日志。
+  Future<void> _evaluateHoverJs(
+    InAppWebViewController? controller,
+    String source,
+  ) async {
+    try {
+      await controller?.evaluateJavascript(source: source);
+    } catch (e, stack) {
+      ErrorLogService.instance.log('ReaderFushi.hoverLookup.eval', e, stack);
+    }
   }
 
   // ── Tap dismiss barrier → 连续查词（TODO-1027）─────────

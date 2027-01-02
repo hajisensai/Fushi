@@ -254,11 +254,13 @@ $body
   }
 
   group('漫画 JS 侧：鼠标停住按修饰键就地查词（Node 行为测试）', skip: runtime.skipReason, () {
-    test('分页（spread）：停住按 Shift 就地查一次，同位置重复按/连按/微抖不重复查，翻页/移出/失焦后不误查', () {
-      runNode(
-        mangaHoverHarness(
-          mode: MangaReadingMode.spread,
-          body: '''
+    test(
+      '分页（spread）：停住按 Shift 就地查一次，同位置重复按/连按/微抖不重复查，翻页/缩放/平移后原地查新内容，移出/失焦后不误查',
+      () {
+        runNode(
+          mangaHoverHarness(
+            mode: MangaReadingMode.spread,
+            body: '''
 // 1) 未按 Shift 停在 (120, 200) 不查词，按下 Shift 就地查一次。
 move(120, 200);
 assert.deepEqual(selects, []);
@@ -277,19 +279,25 @@ move(300, 400);
 keydown('Shift');
 assert.deepEqual(selects, [[120, 200, true], [300, 400, true]]);
 
-// 4) 翻页（_applyTranslate）后旧坐标失效，按 Shift 不误查。
-_applyTranslate(1);
-keydown('Shift');
-assert.equal(window.__mangaTriggerHoverLookup(), false);
-assert.equal(selects.length, 2);
+// 4) 翻页 / 缩放 / 平移：鼠标没动，下面换了内容，原地按 Shift 各查一次新内容。
+for (const change of [
+  () => _applyTranslate(1),
+  () => window.__mangaSetZoom(150),
+  () => window.__mangaPanBy(0.2, 0),
+]) {
+  const before = selects.length;
+  change();
+  keydown('Shift');
+  assert.deepEqual(selects.slice(before), [[300, 400, true]]);
+  assert.equal(window.__mangaTriggerHoverLookup(), false);
+}
+selects.length = 2;
 
-// 5) 鼠标离开视口 / 失焦 / 缩放 / 平移均使旧坐标失效。
+// 5) 鼠标离开视口 / 失焦 / 宿主说鼠标已不在本页：位置失效。
 for (const invalidate of [
   () => fireDoc('mouseleave'),
   () => fireDoc('mouseout', { relatedTarget: null }),
   () => fireWin('blur'),
-  () => window.__mangaSetZoom(150),
-  () => window.__mangaPanBy(0.2, 0),
 ]) {
   move(180, 220);
   invalidate();
@@ -304,12 +312,26 @@ assert.equal(window.__mangaTriggerHoverLookup(), true);
 assert.equal(selects.length, 3);
 assert.deepEqual(selects[2], [210, 310, true]);
 assert.equal(window.__mangaTriggerHoverLookup(), false);
-''',
-        ),
-      );
-    });
 
-    test('条漫（webtoon）与纵向分页（pagedVertical）：scroll / 跳页使旧坐标失效', () {
+// 7) 弹窗开关一轮：遮罩盖上 = 离开（迟到的 mousemove 不得复活位置）；遮罩转来的查词只推进
+//    锚；关窗复位锚、报回位置后同一点要能重查。
+window.__fushiHoverPointerLeft();
+move(212, 310);
+keydown('Shift');
+assert.equal(selects.length, 3);
+window.__mangaBarrierHoverAt(400, 500);
+assert.equal(selects.length, 4);
+window.__fushiResetHoverAnchor();
+window.__fushiHoverPointerEntered(210, 310);
+keydown('Shift');
+assert.deepEqual(selects.slice(4), [[210, 310, true]]);
+''',
+          ),
+        );
+      },
+    );
+
+    test('条漫（webtoon）与纵向分页（pagedVertical）：scroll / 跳页后鼠标不动，原地按 Shift 查新内容', () {
       for (final MangaReadingMode mode in <MangaReadingMode>[
         MangaReadingMode.webtoon,
         MangaReadingMode.pagedVertical,
@@ -322,22 +344,17 @@ move(150, 250);
 keydown('Shift');
 assert.deepEqual(selects, [[150, 250, true]]);
 
-// 原生滚动使旧坐标失效。
-move(160, 260);
+// 原生滚动：鼠标没动，查滚过来的内容。
 fireWin('scroll');
 keydown('Shift');
-assert.equal(selects.length, 1);
+assert.deepEqual(selects.slice(1), [[150, 250, true]]);
 
-// 程序化跳页使旧坐标失效。
-move(170, 270);
+// 程序化跳页同口径。
 window.__mangaScrollToSpread(1, 0);
 keydown('Shift');
-assert.equal(selects.length, 1);
-
-// 重新移动鼠标后恢复查词。
-move(170, 270);
+assert.deepEqual(selects.slice(2), [[150, 250, true]]);
 keydown('Shift');
-assert.equal(selects.length, 2);
+assert.equal(selects.length, 3);
 ''',
           ),
         );
@@ -447,11 +464,39 @@ assert.equal(selects.length, 0);
           r'hostOwnsWebViewHoverLookup\s*\?\s*MouseRegion\('
           r'[\s\S]{0,180}?opaque:\s*false[\s\S]{0,180}?'
           r'onHover:\s*_handleWebViewHostHover[\s\S]{0,120}?'
-          r'onExit:\s*_handleWebViewHostHoverExit',
+          r'onExit:\s*_handleWebViewHostHoverExit[\s\S]{0,120}?'
+          r'WebViewHoverPresence\(tracker:\s*_hover,',
         ).hasMatch(page),
         isTrue,
-        reason: 'macOS 漫画正文必须紧包 opaque:false 的 MouseRegion 接管悬停查词',
+        reason:
+            'macOS 漫画正文必须紧包 opaque:false 的 MouseRegion 接管悬停查词；'
+            '其余平台报「鼠标在不在 WebView 上」给页内',
       );
+    });
+
+    test('鼠标位置与去重锚分开：翻页 / 关弹窗只复位锚，离开遮罩（进弹窗）才清位置', () {
+      final String page = File(
+        'lib/src/media/manga/reader/manga_fushi_page.dart',
+      ).readAsStringSync().replaceAll('\r\n', '\n');
+      for (final RegExp wiring in <RegExp>[
+        RegExp(
+          r'void _onReaderPageChanged\(\) \{\s*_barrier\.resetHoverAnchor\(\);',
+        ),
+        RegExp(
+          r'void onAllPopupsDismissed\(\) \{[\s\S]*?'
+          r'if \(hostOwnsWebViewHoverLookup\) \{\s*'
+          r'_barrier\.resetHoverAnchor\(\);\s*\} else \{\s*'
+          r'_barrier\.clearHover\(\);\s*'
+          r'unawaited\(_evaluateHoverJs\(kResetHoverAnchorJs\)\);',
+        ),
+        RegExp(
+          r'void onDismissBarrierExit\(PointerExitEvent event\) =>\s*'
+          r'_barrier\.clearHover\(\);',
+        ),
+        RegExp(r'if \(hostOwnsWebViewHoverLookup \|\| isDictionaryShown\) \{'),
+      ]) {
+        expect(wiring.hasMatch(page), isTrue, reason: wiring.pattern);
+      }
     });
   });
 
@@ -459,7 +504,7 @@ assert.equal(selects.length, 0);
     '同类页面（SRS 卡面 / 内置浏览器 kSrsCardLookupScript）',
     skip: runtime.skipReason,
     () {
-      test('鼠标停住按 Shift 就地查词、同位置不重复查、移出/滚动后不误查', () {
+      test('鼠标停住按 Shift 就地查词、同位置不重复查；滚动 / 关弹窗后原地重查，移出后不误查', () {
         runNode('''
 const assert = require('node:assert/strict');
 var docListeners = {}, winListeners = {}, selects = [];
@@ -498,15 +543,28 @@ assert.deepEqual(selects, [[80, 90, true]]);
 // 同位置重复按不重复查
 fireDoc('keydown', { key: 'Shift', shiftKey: true, repeat: false });
 assert.equal(selects.length, 1);
-// 离开视口与滚动后不误查
+// 滚动：鼠标没动，原地查新内容
+fireDoc('scroll', {});
+fireDoc('keydown', { key: 'Shift', shiftKey: true, repeat: false });
+assert.deepEqual(selects.slice(1), [[80, 90, true]]);
+// 弹窗开关一轮（宿主下发的真门控脚本）：关窗后同一点要能重查
+${srsCardLookupGateScript(tap: true, hover: false, hostHover: false, open: true)}
+window.__fushiHoverPointerLeft();
+fireDoc('keydown', { key: 'Shift', shiftKey: true, repeat: false });
+assert.equal(selects.length, 2);
+window.__fushiHoverPointerEntered(80, 90);
+${srsCardLookupGateScript(tap: true, hover: false, hostHover: false, open: false)}
+fireDoc('keydown', { key: 'Shift', shiftKey: true, repeat: false });
+assert.deepEqual(selects.slice(2), [[80, 90, true]]);
+// 离开后不误查；宿主说离开之后迟到的 mousemove 不得复活位置
 fireDoc('mousemove', { clientX: 140, clientY: 90, shiftKey: false });
 fireDoc('mouseleave', {});
 fireDoc('keydown', { key: 'Shift', shiftKey: true, repeat: false });
-assert.equal(selects.length, 1);
+assert.equal(selects.length, 3);
+window.__fushiHoverPointerLeft();
 fireDoc('mousemove', { clientX: 140, clientY: 90, shiftKey: false });
-fireDoc('scroll', {});
 fireDoc('keydown', { key: 'Shift', shiftKey: true, repeat: false });
-assert.equal(selects.length, 1);
+assert.equal(selects.length, 3);
 ''');
       });
     },

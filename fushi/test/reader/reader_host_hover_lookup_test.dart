@@ -202,16 +202,19 @@ void main() {
           r'KeyedSubtree\(\s*key:\s*_webViewKey,\s*'
           r'child:\s*hostOwnsWebViewHoverLookup\s*\?\s*MouseRegion\('
           r'[\s\S]{0,200}?opaque:\s*false[\s\S]{0,200}?'
+          r'onEnter:\s*_handleWebViewHostHoverEnter[\s\S]{0,120}?'
           r'onHover:\s*_handleWebViewHostHover[\s\S]{0,120}?'
           r'onExit:\s*_handleWebViewHostHoverExit[\s\S]{0,120}?'
           r'child:\s*PageBodySurface\(child:\s*webView\),\s*'
-          r'\)\s*:\s*PageBodySurface\(child:\s*webView\),',
+          r'\)\s*:\s*WebViewHoverPresence\(\s*tracker:\s*_bodyHover,\s*'
+          r'child:\s*PageBodySurface\(child:\s*webView\),\s*\),',
         ).hasMatch(src),
         isTrue,
         reason:
             '宿主腿必须挂在 WebView 自己的盒上（localPosition == CSS 视口坐标），'
             'opaque:false 不得改变弹窗 barrier / chrome 的命中；非宿主腿平台'
-            '（Windows / Android / iOS / Linux）不装、连位置都不记',
+            '（Windows / Android / iOS / Linux）查词仍归 JS 腿，宿主只经 '
+            'WebViewHoverPresence 报「鼠标在不在这块 WebView 上」',
       );
     });
 
@@ -402,6 +405,49 @@ void main() {
         src.contains('onPointerHover:'),
         isFalse,
         reason: '页面根 Listener 不再挂 hover 通道',
+      );
+    });
+
+    test('滚动 / 换章 / 关弹窗只复位去重锚；鼠标离开遮罩（进弹窗）才清位置', () {
+      expect(
+        RegExp(
+          r'case ReaderScrolled\(\):\s*_selection\.resetHoverAnchor\(\);',
+        ).hasMatch(src),
+        isTrue,
+        reason: '滚动时鼠标没动，位置不能丢',
+      );
+      expect(
+        RegExp(
+          r'void onAllPopupsDismissed\(\) \{[\s\S]*?'
+          r'if \(hostOwnsWebViewHoverLookup\) \{\s*'
+          r'_selection\.resetHoverAnchor\(\);\s*\} else \{\s*'
+          r'_selection\.clearHover\(\);\s*'
+          r'unawaited\(_evaluateHoverJs\(_surfaceController, kResetHoverAnchorJs\)\);',
+        ).hasMatch(src),
+        isTrue,
+        reason: '关窗后同一个词上再按查词键要能重查：宿主与页内两把锚都复位',
+      );
+      expect(
+        RegExp(
+          r'void onDismissBarrierExit\(PointerExitEvent event\) =>\s*'
+          r'_selection\.clearHover\(\);',
+        ).hasMatch(src),
+        isTrue,
+      );
+      // 弹窗开着时只信宿主的位置：鼠标在弹窗里（没有位置）就什么都不查，不退回页内旧位置。
+      expect(
+        RegExp(
+          r'if \(hostOwnsWebViewHoverLookup \|\| isDictionaryShown\) \{\s*'
+          r'final Offset\? local = _selection\.takeShiftLookupPoint\(\);',
+        ).hasMatch(src),
+        isTrue,
+      );
+      // 新文档（翻章）补报位置。
+      expect(
+        RegExp(
+          r'await _onChapterLoadComplete\(controller\);\s*_bodyHover\.documentReady\(\);',
+        ).hasMatch(src),
+        isTrue,
       );
     });
 

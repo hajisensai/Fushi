@@ -9,7 +9,8 @@ import '../helpers/node_runtime.dart';
 /// 鼠标停在字上再按查词修饰键（Shift / Ctrl / Alt）就地查词：
 /// - 记住最后鼠标位置，按下修饰键就地查一次（DOM keydown 与宿主 `__fushiTriggerHoverLookup`）；
 /// - 同一位置重复按 / 连按 / repeat / 8px 内微抖不重复查；
-/// - 鼠标离开视口（mouseleave / mouseout）、窗口失焦（blur）、分页翻页、连续滚动、VN 切屏后不误查；
+/// - 鼠标离开视口（mouseleave / mouseout / 宿主通知）、窗口失焦（blur）后不误查；
+/// - 分页翻页、连续滚动、VN 切屏、关弹窗时鼠标没动：只复位去重锚，原地再按查现在压着的字；
 /// - 键盘光标模式（caret）激活时完全不触发，Shift+方向键扩选不受影响；
 /// - macOS 宿主腿平台（`__fushiHostHoverLookup = true`）JS 腿让路。
 void main() {
@@ -34,7 +35,7 @@ void main() {
       );
       expect(
         result.stdout.toString().trim(),
-        contains('OK 9 reader stationary hover scenarios'),
+        contains('OK 11 reader stationary hover scenarios'),
       );
     },
   );

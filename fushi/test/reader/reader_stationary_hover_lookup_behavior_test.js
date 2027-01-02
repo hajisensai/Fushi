@@ -1,7 +1,8 @@
 'use strict';
 // Issue #6274：小说（分页 paginated、连续滚动 continuous、视觉小说 vn 三种阅读模式）
 // 鼠标停住再按查词修饰键（Shift / Ctrl / Alt）就地查词；同一位置重复按 / 连按不重复查；
-// 鼠标离开视口 / 失焦 / 翻页 / 滚动 / VN 切屏后不误查；键盘光标（caret）模式扩选不受影响。
+// 鼠标离开视口 / 失焦后不误查；翻页 / 滚动 / VN 切屏 / 关弹窗时鼠标没动，原地再按要查到
+// 现在压着的字；键盘光标（caret）模式扩选不受影响。
 // Run from any cwd: node <path>/reader_stationary_hover_lookup_behavior_test.js
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
@@ -290,7 +291,7 @@ async function testHostLegYields() {
 
 async function testPaginatedMode() {
   // 7) 小说分页模式（paginated）：翻页（真实 _setPagePositionNow → _clearSelectionOnViewportChange）
-  //    使旧鼠标坐标失效；重新移入新页再按 Shift 正常就地查词。
+  //    后鼠标不动，按 Shift 在同一坐标查新页上的字。
   const h = createDocAndWindow();
   let pagePos = 0;
   const reader = h.win.fushiReader = {
@@ -313,24 +314,19 @@ async function testPaginatedMode() {
   assert.deepEqual(h.calls.select, [[110, 90, 400, true]]);
   await h.ack();
 
-  // 翻到第 2 页：旧坐标必须失效，按 Shift 不得在旧坐标误查
+  // 翻到第 2 页：鼠标没动，视口坐标照样有效，下面换了新字——原地按 Shift 必须查到它
   reader._setPagePositionNow({ physicalMaxScroll: 2400 }, 800);
   h.keydown('Shift');
-  assert.equal(h.win.__fushiTriggerHoverLookup(), false);
+  assert.equal(h.win.__fushiTriggerHoverLookup(), false, 'same position after the turn is deduplicated');
   h.flushFrames();
-  assert.equal(h.calls.select.length, 1, 'paginated page turn must invalidate remembered pointer');
-
-  // 新页移动鼠标后停住再按 Shift：恢复查词
-  h.move(110, 90);
-  h.keydown('Shift');
-  h.flushFrames();
-  assert.equal(h.calls.select.length, 2);
+  assert.deepEqual(h.calls.select.slice(1), [[110, 90, 400, true]],
+    'paginated page turn keeps the pointer: Shift looks up the new content under it');
   await h.ack();
 }
 
 async function testContinuousMode() {
-  // 8) 小说连续滚动模式（continuous）：scroll / _onContinuousViewportScroll 使旧坐标失效；
-  //    重新移动鼠标停住再按 Shift 正常查词。
+  // 8) 小说连续滚动模式（continuous）：scroll / _onContinuousViewportScroll 后鼠标不动，按
+  //    Shift 在同一坐标查滚过来的字。
   const h = createDocAndWindow();
   let scrollPos = 0;
   const reader = h.win.fushiReader = {
@@ -359,28 +355,21 @@ async function testContinuousMode() {
   scrollPos = 350;
   reader._onContinuousViewportScroll();
   h.keydown('Shift');
-  assert.equal(h.win.__fushiTriggerHoverLookup(), false);
   h.flushFrames();
-  assert.equal(h.calls.select.length, 1, 'continuous scroll must invalidate remembered pointer');
+  assert.deepEqual(h.calls.select.slice(1), [[200, 120, 400, true]],
+    'continuous scroll keeps the pointer: Shift looks up the new content under it');
+  await h.ack();
 
-  // DOM scroll 事件本身也应使旧坐标失效（包括歌词容器等）
-  h.move(220, 140);
+  // DOM scroll 事件本身同口径（包括歌词容器等）
   h.fireDoc('scroll', {});
   h.keydown('Shift');
   h.flushFrames();
-  assert.equal(h.calls.select.length, 1, 'DOM scroll event must invalidate remembered pointer');
-
-  // 重新移动鼠标后再按 Shift 正常查词
-  h.move(220, 140);
-  h.keydown('Shift');
-  h.flushFrames();
-  assert.equal(h.calls.select.length, 2);
+  assert.equal(h.calls.select.length, 3, 'DOM scroll event resets only the dedup anchor');
   await h.ack();
 }
 
 async function testVisualNovelMode() {
-  // 9) 小说视觉小说模式（vn）：切屏（真实 renderScreen）使旧坐标失效；
-  //    新屏移动鼠标停住再按 Shift 正常查词；caret 模式激活时不触发。
+  // 9) 小说视觉小说模式（vn）：切屏（真实 renderScreen）后鼠标不动，按 Shift 查新屏上的字。
   const h = createDocAndWindow();
   const screenEl = {
     scrollTop: 0,
@@ -410,6 +399,7 @@ async function testVisualNovelMode() {
     applyCurrentScreenHighlights() {},
     refreshSentenceAudioCuePresentation() {},
     reportTextLeadsScreenCues() {},
+    applyActiveSelectorCue() {},
   };
   vnReader.renderScreen = vm.runInContext(
     `(${extractMethod(vnSrc, 'renderScreen')})`,
@@ -423,19 +413,56 @@ async function testVisualNovelMode() {
   assert.deepEqual(h.calls.select, [[160, 260, 400, true]]);
   await h.ack();
 
-  // 切到第 1 屏：旧坐标必须失效
+  // 切到第 1 屏：鼠标没动，原地按 Shift 查新屏
   vnReader.renderScreen(1, true);
+  h.keydown('Shift');
+  h.flushFrames();
+  assert.deepEqual(h.calls.select.slice(1), [[160, 260, 400, true]],
+    'VN screen switch keeps the pointer: Shift looks up the new screen');
+  await h.ack();
+}
+
+async function testViewportChangeCancelsQueuedLookup() {
+  // 10) 翻页 / 滚动取消还没发出的那次悬停查词（它是冲着旧内容去的），位置照留。
+  const h = createDocAndWindow();
+  h.move(110, 90, { shiftKey: true });
+  h.win.__fushiResetHoverAnchor();
+  h.flushFrames();
+  assert.equal(h.calls.select.length, 0, 'queued lookup is dropped with the old content');
+  h.keydown('Shift');
+  h.flushFrames();
+  assert.equal(h.calls.select.length, 1);
+}
+
+async function testPopupSession() {
+  // 11) 弹窗开关一轮（宿主通知的真实顺序）：遮罩盖上 = 鼠标离开本页；关窗复位锚并报回位置。
+  const h = createDocAndWindow();
+  h.move(150, 150);
+  h.keydown('Shift');
+  h.flushFrames();
+  await h.ack();
+  assert.equal(h.calls.select.length, 1);
+
+  // 遮罩盖上来。WebView2 的 mousemove 按帧对齐，可能比「离开」通知晚到：不得复活位置。
+  h.win.__fushiHoverPointerLeft();
+  h.move(152, 150);
   h.keydown('Shift');
   assert.equal(h.win.__fushiTriggerHoverLookup(), false);
   h.flushFrames();
-  assert.equal(h.calls.select.length, 1, 'VN screen switch must invalidate remembered pointer');
+  assert.equal(h.calls.select.length, 1, 'covered page must not look up at the stale position');
 
-  // 新屏移动鼠标停住按 Shift：正常查词
-  h.move(160, 260);
+  // 宿主从遮罩转来一次查词：只推进去重锚，不冒充鼠标位置。
+  h.win.__fushiSyncHoverAnchor(400, 300);
+
+  // 弹窗关掉：鼠标没动，同一个词原地再按 Shift 要能重查。
+  h.win.__fushiResetHoverAnchor();
+  h.win.__fushiHoverPointerEntered(150, 150);
   h.keydown('Shift');
   h.flushFrames();
-  assert.equal(h.calls.select.length, 2);
+  assert.deepEqual(h.calls.select.slice(1), [[150, 150, 400, true]],
+    'same word is looked up again after the popup closes');
   await h.ack();
+  assert.equal(h.win.__fushiTriggerHoverLookup(), false, 'and is deduplicated again');
 }
 
 (async () => {
@@ -448,7 +475,9 @@ async function testVisualNovelMode() {
   await testPaginatedMode();
   await testContinuousMode();
   await testVisualNovelMode();
-  console.log('OK 9 reader stationary hover scenarios (paginated/continuous/vn)');
+  await testViewportChangeCancelsQueuedLookup();
+  await testPopupSession();
+  console.log('OK 11 reader stationary hover scenarios (paginated/continuous/vn)');
 })().catch((err) => {
   console.error(err && err.stack || err);
   process.exit(1);
