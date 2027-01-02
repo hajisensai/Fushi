@@ -2,6 +2,10 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:flutter_inappwebview_platform_interface/flutter_inappwebview_platform_interface.dart'
+    show PlatformInAppWebViewController, PlatformWebViewEnvironment;
+import 'package:flutter_inappwebview_windows/flutter_inappwebview_windows.dart'
+    show WindowsInAppWebViewController, WindowsWebViewEnvironment;
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/media/manga/cookie/manga_web_view_environment.dart';
@@ -84,6 +88,19 @@ class InAppWebViewSiteDataCleaner implements WebBrowserSiteDataCleaner {
   @override
   Future<bool> clearCache() async {
     try {
+      if (defaultTargetPlatform == TargetPlatform.windows) {
+        final WebViewEnvironment? environment =
+            await MangaWebViewEnvironment.obtain();
+        final PlatformInAppWebViewController platform =
+            PlatformInAppWebViewController.static();
+        final PlatformWebViewEnvironment? envPlatform = environment?.platform;
+        if (platform is WindowsInAppWebViewController &&
+            envPlatform is WindowsWebViewEnvironment) {
+          await platform.clearAllCache(webViewEnvironment: envPlatform);
+          return true;
+        }
+        return false;
+      }
       await InAppWebViewController.clearAllCache();
       return true;
     } on Object catch (error, stack) {
