@@ -494,6 +494,7 @@ void main() {
     Map<String, String> env() => <String, String>{
       'FUSHI_HEAVY_DIR': tmp.path,
       'FUSHI_DIST_CONFIG': '${tmp.path}/none.json',
+      kSchedScopeEnv: kSchedScopeTest,
     };
 
     /// [released]: as the machine's own, which a client takes as it is. It

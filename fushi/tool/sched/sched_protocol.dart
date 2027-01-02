@@ -807,7 +807,12 @@ const int kSchedProtocol = 1;
 ///
 /// 122: building the desktop mihon sidecar is heavy work of its own
 /// (test_flow/heavy_commands.dart). Message fields unchanged.
-const int kSchedGeneration = 122;
+///
+/// 123: FUSHI_HEAVY_DIR alone no longer entitles unreleased code to lead the
+/// shared scheduler; release eligibility is judged as usual unless a test
+/// explicitly opts in with FUSHI_SCHED_SCOPE=test in an isolated
+/// FUSHI_HEAVY_DIR (sched_launch.dart schedScope). Message fields unchanged.
+const int kSchedGeneration = 123;
 
 /// What the shared scheduler tells a checkout of an older [generation] that
 /// hands it jobs from a private scheduler: before 117 the tools there take

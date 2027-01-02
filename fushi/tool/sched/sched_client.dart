@@ -994,7 +994,9 @@ class SchedDelegateLink {
     this.log,
     SchedReleased? Function(String toolDir)? released,
     SchedEnsureReleasedFn? ensureReleased,
-  }) : _released = released ?? schedReadReleased,
+  }) : _released =
+           released ??
+           ((String dir) => schedReadReleased(dir, environment: environment)),
        _ensureReleased = ensureReleased ?? schedEnsureReleased;
 
   /// The machine's heavy directory: the shared daemon's state is its
