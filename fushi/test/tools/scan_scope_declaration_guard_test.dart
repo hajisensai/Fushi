@@ -985,10 +985,499 @@ void main() {
         contains('删掉这条'),
       );
     });
+
+    group('按声明作用域追根（不顺着 import 闭包跨作用域串根）', () {
+      const String other = 'fushi/test/helpers/other.dart';
+
+      test('同名局部函数不跨函数、不跨文件串实参（listSync / list / Glob / ls-files）', () {
+        // 同文件里两个各自独立的局部 walk，互不串实参。
+        final List<DirectoryScan> sameFile = repoDirectoryScans(
+          _t,
+          read: (String p) => <String, String>{
+            _t: '''
+import 'dart:io';
+void a(String runtime) {
+  void walk(Directory d) {
+    for (final FileSystemEntity e in d.listSync()) {
+      if (e is Directory) walk(e);
+    }
+  }
+  walk(Directory(runtime));
+}
+void b() {
+  void walk(Directory d) {
+    for (final FileSystemEntity e in d.listSync()) {
+      if (e is Directory) walk(e);
+    }
+  }
+  walk(Directory('.'));
+}
+''',
+          }[p],
+          isDir: _dirs.contains,
+        );
+        final List<DirectoryScan> inA = sameFile
+            .where((DirectoryScan s) => s.line < 10)
+            .toList();
+        final List<DirectoryScan> inB = sameFile
+            .where((DirectoryScan s) => s.line >= 10)
+            .toList();
+        expect(inA.map((DirectoryScan s) => s.root).toList(), <String?>[null]);
+        expect(inB.map((DirectoryScan s) => s.root).toList(), <String?>[
+          'fushi',
+        ]);
+
+        // 跨文件：h 里的局部 walk / glob / ls-files 不吃 other 里同名局部函数的实参。
+        final Map<String, String> cross = <String, String>{
+          _t: '''
+import 'dart:io';
+import 'helpers/h.dart';
+import 'helpers/other.dart';
+void main() { scanRuntime(Platform.environment['X']!); scanApp(); }
+''',
+          _h: '''
+import 'dart:io';
+import 'package:glob/glob.dart';
+void scanRuntime(String runtime) {
+  void walk(Directory d) {
+    d.listSync();
+    d.list();
+  }
+  void globRun(String pat) {
+    Glob(pat).listSync();
+  }
+  void gitRun(String wd) {
+    Process.runSync('git', <String>['ls-files'], workingDirectory: wd);
+  }
+  walk(Directory(runtime));
+  globRun(runtime);
+  gitRun(runtime);
+}
+''',
+          other: '''
+import 'dart:io';
+void scanApp() {
+  void walk(Directory d) {}
+  void globRun(String pat) {}
+  void gitRun(String wd) {}
+  walk(Directory('.'));
+  globRun('lib/**.dart');
+  gitRun('.');
+}
+''',
+        };
+        final List<DirectoryScan> crossScans = repoDirectoryScans(
+          _t,
+          read: (String p) => cross[p],
+          isDir: _dirs.contains,
+        );
+        final List<DirectoryScan> hCrossScans = crossScans
+            .where((DirectoryScan s) => s.file == _h)
+            .toList();
+        expect(hCrossScans, hasLength(4));
+        expect(hCrossScans.map((DirectoryScan s) => s.root).toSet(), <String?>{
+          null,
+        });
+      });
+
+      test('库私有函数 / 变量 / 类不跨文件可见，part 文件同库仍可见', () {
+        // 两个独立库各自声明私有 _listDirs / _root / _Box：互不串根。
+        final Map<String, String> files = <String, String>{
+          _t: '''
+import 'dart:io';
+import 'helpers/h.dart';
+List<FileSystemEntity> _listDirs(String p) => <FileSystemEntity>[];
+const String _root = '.';
+class _Box { _Box(this.dir); final String dir; }
+void main() {
+  _listDirs('.');
+  _Box('.');
+  useRuntime(Platform.environment['X']!);
+  print(_root);
+}
+''',
+          _h: '''
+import 'dart:io';
+List<FileSystemEntity> _listDirs(String p) => Directory(p).listSync();
+String get _root => Platform.environment['X']!;
+class _Box {
+  _Box(this.dir);
+  final String dir;
+  void go() => Directory(dir).listSync();
+}
+void useRuntime(String x) {
+  _listDirs(x);
+  Directory(_root).listSync();
+  _Box(x).go();
+}
+''',
+        };
+        final List<DirectoryScan> scans = repoDirectoryScans(
+          _t,
+          read: (String p) => files[p],
+          isDir: _dirs.contains,
+        );
+        final List<DirectoryScan> hScans = scans
+            .where((DirectoryScan s) => s.file == _h)
+            .toList();
+        expect(hScans, hasLength(3));
+        expect(hScans.map((DirectoryScan s) => s.root).toSet(), <String?>{
+          null,
+        });
+
+        // part / part of 属于同一个库：私有 helper 照常按调用点实参追根。
+        const String partFile = 'fushi/test/a_part.dart';
+        expect(
+          _roots(<String, String>{
+            _t: "import 'dart:io'; part 'a_part.dart'; void main(){ _go('lib'); }",
+            partFile:
+                "part of 'a_test.dart'; void _go(String r){ Directory(r).listSync(); }",
+          }),
+          <String>['fushi/lib@$_t'],
+        );
+      });
+
+      test('show / hide / as 前缀与未导入的兄弟文件不串公开函数与顶层变量', () {
+        // _t 只 import helpers/h.dart show keep；helpers/other.dart 未导入 h，
+        // 两者调用 bare scan('.') 或写入同名顶层变量，都不该串进 h.dart。
+        final Map<String, String> files = <String, String>{
+          _t: '''
+import 'helpers/h.dart' show keep;
+import 'helpers/other.dart';
+void main() { keep(); runOther(); }
+''',
+          _h: '''
+import 'dart:io';
+void keep() {}
+void scan(String p) { Directory(p).listSync(); }
+String root = Platform.environment['X']!;
+void scanRoot() { Directory(root).listSync(); }
+''',
+          other: '''
+import 'helpers/h.dart' as hp;
+String root = '.';
+void scan(String p) {}
+void runOther() {
+  scan('.');
+  root = 'lib';
+  hp.keep();
+}
+''',
+        };
+        final List<DirectoryScan> scans = repoDirectoryScans(
+          _t,
+          read: (String p) => files[p],
+          isDir: _dirs.contains,
+        );
+        final List<DirectoryScan> hScans = scans
+            .where((DirectoryScan s) => s.file == _h)
+            .toList();
+        expect(hScans, hasLength(2));
+        expect(hScans.map((DirectoryScan s) => s.root).toSet(), <String?>{
+          null,
+        });
+
+        // 带 as 前缀的调用（函数、构造、静态常量）照常追到 h.dart。
+        expect(
+          _roots(<String, String>{
+            _t: "import 'helpers/h.dart' as hp; void main(){ hp.scan('lib'); hp.Box('../native/x').go(); }",
+            _h: '''
+import 'dart:io';
+void scan(String p){ Directory(p).listSync(); }
+class Box {
+  Box(this.dir);
+  final String dir;
+  void go() => Directory(dir).listSync();
+}
+''',
+          }),
+          <String>['fushi/lib@$_t', 'native/x@$_t'],
+        );
+
+        // import ... hide scan：不把 _t 里的同名调用算成调 h.scan。
+        final List<DirectoryScan> hidden = repoDirectoryScans(
+          _t,
+          read: (String p) => <String, String>{
+            _t: "import 'helpers/h.dart' hide scan; void scan(String p) {} void main(){ scan('.'); }",
+            _h: "import 'dart:io'; void scan(String p){ Directory(p).listSync(); }",
+          }[p],
+          isDir: _dirs.contains,
+        );
+        expect(
+          hidden
+              .where((DirectoryScan s) => s.file == _h)
+              .map((DirectoryScan s) => s.root)
+              .toSet(),
+          <String?>{null},
+        );
+      });
+
+      test('对象方法调用不串进顶层函数，类外裸调用不串进实例方法', () {
+        final Map<String, String> files = <String, String>{
+          _t: '''
+import 'helpers/h.dart';
+class Other { void scan(String p) {} }
+void go(String p) {}
+void main() {
+  Other().scan('.');
+  go('.');
+}
+''',
+          _h: '''
+import 'dart:io';
+void scan(String p) { Directory(p).listSync(); }
+class Worker {
+  void go(String p) { Directory(p).listSync(); }
+}
+''',
+        };
+        final List<DirectoryScan> scans = repoDirectoryScans(
+          _t,
+          read: (String p) => files[p],
+          isDir: _dirs.contains,
+        );
+        final List<DirectoryScan> hScans = scans
+            .where((DirectoryScan s) => s.file == _h)
+            .toList();
+        expect(hScans, hasLength(2));
+        expect(hScans.map((DirectoryScan s) => s.root).toSet(), <String?>{
+          null,
+        });
+      });
+
+      test('内层遮蔽的局部变量写不污染外层变量，同名局部变量遮蔽 import 前缀', () {
+        expect(
+          _roots(<String, String>{
+            _t: '''
+import 'dart:io';
+void main() {
+  var r = 'lib';
+  {
+    var r = '.';
+    r = '../native/x';
+    print(r);
+  }
+  Directory(r).listSync();
+}
+''',
+          }),
+          <String>['fushi/lib@$_t'],
+        );
+
+        expect(
+          _roots(<String, String>{
+            _t: '''
+import 'dart:io';
+import 'helpers/h.dart' as h;
+void main() {
+  final Directory h = Directory('lib');
+  Directory(h.path).listSync();
+}
+''',
+            _h: "const String path = '.';",
+          }),
+          <String>['fushi/lib@$_t'],
+        );
+      });
+
+      test('接收者方法调用不把别处同名函数拼成假递归环', () {
+        final Map<String, String> files = <String, String>{
+          _t: '''
+import 'helpers/h.dart' as h;
+void log(String msg) { h.gcStore(); }
+void main() { log('x'); }
+''',
+          _h: '''
+import 'dart:io';
+class Env {
+  Env(this.log);
+  final void Function(String) log;
+}
+void gcStore() {
+  final Env env = Env((String _) {});
+  Directory('lib').listSync();
+  env.log('done');
+}
+''',
+        };
+        final List<DirectoryScan> scans = repoDirectoryScans(
+          _t,
+          read: (String p) => files[p],
+          isDir: _dirs.contains,
+        );
+        expect(scans, hasLength(1));
+        expect(scans.single.root, 'fushi/lib');
+        expect(scans.single.recursive, isFalse);
+      });
+    });
   });
 
   // 下面两条全仓检查共用一份：读过的源码、语法树、经 `package:` 引到的产品代码只算一次。
   final _RepoScan repo = _RepoScan(RepoFs(locateRepoRoot(Directory.current)));
+
+  group('按声明作用域追根（真仓回归）', () {
+    test(
+      'patched_pub.dart 与其它文件里的局部 walk / 私有 _listDirs / _listFiles 共处闭包时不误报 fushi/*',
+      () {
+        const String syntheticTest = 'fushi/test/tools/_scope_repro_test.dart';
+        const String sibling = 'fushi/test/tools/_scope_repro_sibling.dart';
+        final Map<String, String> overlay = <String, String>{
+          syntheticTest: '''
+import '../../tool/patched_pub.dart' show deleteTree;
+import '_scope_repro_sibling.dart';
+void main() {
+  deleteTree;
+  siblingRun();
+}
+''',
+          sibling: '''
+import 'dart:io';
+List<Directory> _listDirs(String p) => <Directory>[];
+List<File> _listFiles(String p) => <File>[];
+class _Other { List<String> relativeFiles(Directory d) => <String>[]; }
+void siblingRun() {
+  void walk(Directory dir, String prefix) {}
+  walk(Directory('.'), '');
+  walk(Directory.current, '');
+  _listDirs('.');
+  _listFiles('.');
+  _Other().relativeFiles(Directory('.'));
+}
+''',
+        };
+        String? read(String p) => overlay[p] ?? repo.read(p);
+        final List<DirectoryScan> scans = repoDirectoryScans(
+          syntheticTest,
+          read: read,
+          isDir: repo.isDir,
+        );
+        final List<DirectoryScan> patchedScans = scans
+            .where((DirectoryScan s) => s.file == 'fushi/tool/patched_pub.dart')
+            .toList();
+        expect(patchedScans, isNotEmpty);
+        final List<DirectoryScan> misattributed = patchedScans
+            .where(
+              (DirectoryScan s) =>
+                  s.root == 'fushi' || (s.root?.startsWith('fushi/') ?? false),
+            )
+            .toList();
+        expect(
+          misattributed,
+          isEmpty,
+          reason:
+              'patched_pub.dart 不该把其它文件里的局部 walk / 私有 _listDirs / _listFiles / '
+              '对象方法实参串成 fushi/*：$misattributed',
+        );
+        final ScanScopeReport report = checkScanScopes(
+          tests: <String>[syntheticTest],
+          read: read,
+          isDir: repo.isDir,
+          filesUnder: gitFilesUnder(repo.root),
+          unscoped: <String, UnscopedListing>{
+            'fushi/tool/patched_pub.dart':
+                kUnscopedListings['fushi/tool/patched_pub.dart']!,
+          },
+          broad: const <String, BroadScope>{},
+        );
+        expect(report.problems, isEmpty);
+      },
+    );
+
+    test('patched_pub.dart 与 tool/bug.dart 共处闭包时不串根且各自保持账本处数', () {
+      const String syntheticTest =
+          'fushi/test/tools/_bug_patched_repro_test.dart';
+      final Map<String, String> overlay = <String, String>{
+        syntheticTest: '''
+import '../../../tool/bug.dart' as bug;
+import '../../tool/patched_pub.dart' show deleteTree;
+void main() {
+  bug.walkFallback;
+  deleteTree;
+}
+''',
+      };
+      String? read(String p) => overlay[p] ?? repo.read(p);
+      final List<DirectoryScan> scans = repoDirectoryScans(
+        syntheticTest,
+        read: read,
+        isDir: repo.isDir,
+      );
+      final List<DirectoryScan> patchedMisattributed = scans
+          .where(
+            (DirectoryScan s) =>
+                s.file == 'fushi/tool/patched_pub.dart' &&
+                (s.root == 'fushi' || (s.root?.startsWith('fushi/') ?? false)),
+          )
+          .toList();
+      expect(patchedMisattributed, isEmpty);
+      final ScanScopeReport report = checkScanScopes(
+        tests: <String>[syntheticTest],
+        read: read,
+        isDir: repo.isDir,
+        filesUnder: gitFilesUnder(repo.root),
+        unscoped: <String, UnscopedListing>{
+          for (final String f in <String>{
+            for (final DirectoryScan s in scans)
+              if (s.root == null) s.file,
+          })
+            if (kUnscopedListings.containsKey(f)) f: kUnscopedListings[f]!,
+        },
+        broad: const <String, BroadScope>{},
+      );
+      expect(report.problems, isEmpty);
+    });
+
+    test('disk_room_test.dart 中 patched_pub.dart gcStore 的非递归列目录不误判成递归', () {
+      final List<DirectoryScan> scans = repoDirectoryScans(
+        'fushi/test/tools/disk_room_test.dart',
+        read: repo.read,
+        isDir: repo.isDir,
+      );
+      final List<DirectoryScan> gcLinks = scans
+          .where(
+            (DirectoryScan s) =>
+                s.file == 'fushi/tool/patched_pub.dart' &&
+                !s.filesOnly &&
+                s.root == null &&
+                s.line > 930 &&
+                s.line < 1070,
+          )
+          .toList();
+      expect(gcLinks, hasLength(1));
+      expect(
+        gcLinks.single.recursive,
+        isFalse,
+        reason: 'patched_pub.dart gcStore 里的 links.listSync 不是递归遍历',
+      );
+    });
+
+    test('tests_for_changes_guard_test.dart 里两个局部 walk 不互相串根', () {
+      final List<DirectoryScan> scans = repoDirectoryScans(
+        'fushi/test/tools/tests_for_changes_guard_test.dart',
+        read: repo.read,
+        isDir: repo.isDir,
+      );
+      final List<DirectoryScan> own = scans
+          .where(
+            (DirectoryScan s) =>
+                s.file == 'fushi/test/tools/tests_for_changes_guard_test.dart',
+          )
+          .toList();
+      final int firstWalkLine = own
+          .map((DirectoryScan s) => s.line)
+          .reduce((int a, int b) => a < b ? a : b);
+      final Set<String?> firstWalkRoots = <String?>{
+        for (final DirectoryScan s in own)
+          if (s.line == firstWalkLine) s.root,
+      };
+      expect(
+        firstWalkRoots,
+        <String?>{'fushi/test'},
+        reason:
+            'naiveTestFiles 里的 walk 只列 Directory(\'test\')，不该串进下方 walk(fs.root)',
+      );
+    });
+  });
 
   test('列仓库目录的测试都声明了扫描面（选测器按声明选中它们）', () {
     // 测试经 `package:` 引到的产品代码：列目录函数的形参摘要（测试传仓库路径进去也算扫描）。
