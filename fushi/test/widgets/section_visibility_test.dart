@@ -183,4 +183,61 @@ void main() {
     await tester.pump();
     expect(node.hasFocus, isTrue);
   });
+
+  testWidgets('SectionPopScope(locksModuleRoot: false) 只登记返回拦截、不锁模块横滑', (
+    WidgetTester tester,
+  ) async {
+    final ModuleRootTracker rootTracker = ModuleRootTracker();
+    final RouteBackInterceptRegistry backRegistry =
+        RouteBackInterceptRegistry();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: RouteBackInterceptScope(
+            registry: backRegistry,
+            child: ModuleRootScope(
+              tracker: rootTracker,
+              child: SectionPopScope(
+                intercepting: true,
+                locksModuleRoot: false,
+                onIntercept: () {},
+                child: const SizedBox.shrink(),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(backRegistry.hasActiveInterceptor, isTrue);
+    expect(rootTracker.atRoot, isTrue);
+  });
+
+  testWidgets('RouteBackInterceptReporter 挂载登记、状态翻转更新、卸载自动撤回', (
+    WidgetTester tester,
+  ) async {
+    final RouteBackInterceptRegistry registry = RouteBackInterceptRegistry();
+    Widget build({required bool mountedChild, required bool intercepting}) =>
+        MaterialApp(
+          home: Scaffold(
+            body: RouteBackInterceptScope(
+              registry: registry,
+              child: mountedChild
+                  ? RouteBackInterceptReporter(
+                      intercepting: intercepting,
+                      child: const SizedBox.shrink(),
+                    )
+                  : const SizedBox.shrink(),
+            ),
+          ),
+        );
+
+    await tester.pumpWidget(build(mountedChild: true, intercepting: false));
+    expect(registry.hasActiveInterceptor, isFalse);
+
+    await tester.pumpWidget(build(mountedChild: true, intercepting: true));
+    expect(registry.hasActiveInterceptor, isTrue);
+
+    await tester.pumpWidget(build(mountedChild: false, intercepting: true));
+    expect(registry.hasActiveInterceptor, isFalse);
+  });
 }

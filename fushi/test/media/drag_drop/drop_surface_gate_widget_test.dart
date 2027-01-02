@@ -30,9 +30,10 @@ bool _gameSectionsHaveDropGates(String source) {
   return build.contains(
     'IndexedStack(index:_section.index,children:<Widget>['
     'for(finalGameSectionsectioninGameSection.values)'
-    'DropSurfaceScope(isActive:()=>_section==section,'
+    'SectionVisibilityScope(visible:_section==section,'
+    'child:DropSurfaceScope(isActive:()=>_section==section,'
     'child:SectionPrimaryScrollScope('
-    'child:_chromeInsetFor(section,child:sections[section]!),),),],)',
+    'child:_chromeInsetFor(section,child:sections[section]!),),),),],)',
   );
 }
 

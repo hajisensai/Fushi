@@ -7,6 +7,8 @@ import 'package:fushi/src/utils/components/glass/fushi_apple_scroll_chrome.dart'
 import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart'
     show FushiShellActionsSlot, FushiShellTitleScope;
 import 'package:fushi/src/utils/components/library_section_tab.dart';
+import 'package:fushi/src/utils/components/section_visibility.dart'
+    show SectionVisibilityScope;
 import 'package:material_ui/material_ui.dart';
 
 /// 非 Windows 桌面 games 模块的两个视图。
@@ -141,17 +143,23 @@ class _GameStreamClientPageState extends State<GameStreamClientPage> {
         KeyedSubtree(
           key: GameStreamClientPage.streamKey,
           // 串流库页自己按工具区可见下沿让位（[FushiFloatingChromeVisiblePadding]）。
-          child: widget.streamBuilder(context, slotNavigation),
+          child: SectionVisibilityScope(
+            visible: shown == GameStreamClientSection.stream,
+            child: widget.streamBuilder(context, slotNavigation),
+          ),
         ),
         KeyedSubtree(
           key: GameStreamClientPage.texthookerKey,
-          child: widget.offersTexthooker && _texthookerVisited
-              // 台词工作台是定高版面，没有整页滚动视图可吃让位：按工具区此刻的
-              // 可见下沿让位，收起后不留空白（与 Windows 捕获工作台同口径）。
-              ? FushiFloatingChromeVisiblePadding(
-                  child: texthooker(context, slotNavigation),
-                )
-              : const SizedBox.shrink(),
+          child: SectionVisibilityScope(
+            visible: shown == GameStreamClientSection.texthooker,
+            child: widget.offersTexthooker && _texthookerVisited
+                // 台词工作台是定高版面，没有整页滚动视图可吃让位：按工具区此刻的
+                // 可见下沿让位，收起后不留空白（与 Windows 捕获工作台同口径）。
+                ? FushiFloatingChromeVisiblePadding(
+                    child: texthooker(context, slotNavigation),
+                  )
+                : const SizedBox.shrink(),
+          ),
         ),
       ],
     );
