@@ -501,6 +501,42 @@ Future<String?> heavyWorkingTree(
   }
 }
 
+/// Repository paths that differ between git tree objects [before] and [after]
+/// in [checkout], sorted; empty when git cannot tell.
+Future<List<String>> heavyChangedFiles(
+  String checkout,
+  String before,
+  String after,
+) async {
+  try {
+    final ProcessResult r = await Process.run('git', <String>[
+      '-C',
+      checkout,
+      'diff-tree',
+      '--no-commit-id',
+      '--name-only',
+      '-r',
+      '-z',
+      before,
+      after,
+    ], stdoutEncoding: utf8);
+    if (r.exitCode != 0) return const <String>[];
+    return <String>[
+      for (final String p in '${r.stdout}'.split('\x00'))
+        if (p.isNotEmpty) p,
+    ]..sort();
+  } on Object {
+    return const <String>[];
+  }
+}
+
+/// Concise summary of changed repository paths for log lines.
+String formatHeavyChangedFiles(List<String> files, {int limit = 5}) {
+  if (files.isEmpty) return '';
+  if (files.length <= limit) return files.join(', ');
+  return '${files.take(limit).join(', ')}, ... (+${files.length - limit} more)';
+}
+
 /// What became of the tree a run started on, checked once it ended
 /// (heavy.dart _Heavy.settle). The cache key is taken when the run starts;
 /// a tree edited or removed while the run went on would otherwise have its

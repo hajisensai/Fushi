@@ -598,5 +598,43 @@ void main() {
         reason: 'both ignored',
       );
     });
+
+    test('heavyChangedFiles lists the files differing between two trees and '
+        'formatHeavyChangedFiles caps long lists', () async {
+      final Directory tmp = Directory.systemTemp.createTempSync(
+        'heavy_changed_files_',
+      );
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final Directory repo = Directory('${tmp.path}/repo')..createSync();
+      final Directory scratch = Directory('${tmp.path}/scratch');
+      await _git(repo, <String>['init', '-q']);
+      File('${repo.path}/a.txt').writeAsStringSync('1');
+      File('${repo.path}/b.txt').writeAsStringSync('1');
+      final String before = (await heavyWorkingTree(
+        repo.path,
+        scratch: scratch,
+      ))!;
+      expect(await heavyChangedFiles(repo.path, before, before), isEmpty);
+
+      File('${repo.path}/a.txt').writeAsStringSync('2');
+      File('${repo.path}/c.txt').writeAsStringSync('3');
+      final String after = (await heavyWorkingTree(
+        repo.path,
+        scratch: scratch,
+      ))!;
+      expect(await heavyChangedFiles(repo.path, before, after), <String>[
+        'a.txt',
+        'c.txt',
+      ]);
+      expect(formatHeavyChangedFiles(const <String>[]), '');
+      expect(
+        formatHeavyChangedFiles(const <String>['a.txt', 'b.txt']),
+        'a.txt, b.txt',
+      );
+      expect(
+        formatHeavyChangedFiles(const <String>['1', '2', '3', '4', '5', '6']),
+        '1, 2, 3, 4, 5, ... (+1 more)',
+      );
+    });
   });
 }

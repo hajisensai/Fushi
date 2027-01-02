@@ -66,18 +66,60 @@ class SuiteUnkeyed implements Exception {
   String toString() => '$kind: $what';
 }
 
+/// [path] with forward slashes, `.` / `..` folded, and no trailing slash
+/// (except `/` or `<drive>:/`; empty stays empty).
+String _normalRoot(String path) {
+  if (path.isEmpty) return '';
+  final String slash = path.replaceAll(r'\', '/');
+  final bool unc = slash.startsWith('//');
+  final bool absolute = !unc && slash.startsWith('/');
+  final List<String> out = <String>[];
+  for (final String seg in slash.split('/')) {
+    if (seg.isEmpty || seg == '.') continue;
+    if (seg == '..' && out.isNotEmpty && out.last != '..') {
+      if (out.length == 1 && RegExp(r'^[A-Za-z]:$').hasMatch(out.first)) {
+        continue;
+      }
+      out.removeLast();
+    } else {
+      out.add(seg);
+    }
+  }
+  if (unc) return '//${out.join('/')}';
+  if (absolute) return '/${out.join('/')}';
+  if (out.length == 1 && RegExp(r'^[A-Za-z]:$').hasMatch(out.first)) {
+    return '${out.first}/';
+  }
+  return out.join('/');
+}
+
+/// [path] relative to [root], `/`-separated; null when outside [root].
+/// Compares case-insensitively on Windows drive paths while keeping [path]'s
+/// own casing for the relative suffix.
+String? _relInCheckout(String path, String root) {
+  final String p = _normalRoot(path);
+  final String r = _normalRoot(root);
+  if (r.isEmpty) return null;
+  final bool windows = Platform.isWindows || RegExp(r'^[A-Za-z]:').hasMatch(r);
+  final String pp = windows ? p.toLowerCase() : p;
+  final String rr = windows ? r.toLowerCase() : r;
+  final String prefix = rr.endsWith('/') ? rr : '$rr/';
+  if (!pp.startsWith(prefix)) return null;
+  return p.substring(prefix.length);
+}
+
 /// The files and directories of one git tree object.
 class CheckoutContent {
   CheckoutContent({
-    required this.root,
+    required String root,
     required this.tree,
     required this.files,
     required this.dirs,
     this.indexNames = true,
     this.indexed = true,
-  });
+  }) : root = _normalRoot(root);
 
-  /// The checkout, forward slashes.
+  /// The checkout, forward slashes, no trailing slash (except `/` or `<drive>:/`).
   final String root;
   final String tree;
 
@@ -120,9 +162,10 @@ class CheckoutContent {
   late final String allNames = _sha((files.keys.toList()..sort()).join('\n'));
 
   static Future<CheckoutContent?> readCheckout(String root, String tree) async {
+    final String checkout = _normalRoot(Directory(root).absolute.path);
     final ProcessResult r = await Process.run('git', <String>[
       '-C',
-      root,
+      checkout,
       'ls-tree',
       '-r',
       '-t',
@@ -134,13 +177,13 @@ class CheckoutContent {
     final ProcessResult i = await Process.run(
       'git',
       <String>['ls-files', '-s', '-z'],
-      workingDirectory: root,
+      workingDirectory: checkout,
       stdoutEncoding: utf8,
     );
     if (i.exitCode != 0) return null;
     return CheckoutContent.parse(
       '${r.stdout}',
-      root: root,
+      root: checkout,
       tree: tree,
       index: '${i.stdout}',
     );
@@ -538,8 +581,16 @@ class SuiteInputs {
     _dependencies,
   );
 
+  /// Workspace packages inside the checkout: package name -> lib directory
+  /// relative to the checkout.
+  Map<String, String> get workspacePackages =>
+      Map<String, String>.unmodifiable(_packages);
+
   static Future<SuiteInputs?> of(CheckoutContent c, {File? edgeCache}) async {
-    final TestPackageTable? table = testPackageTable('${c.root}/fushi');
+    final String rootBase = c.root.endsWith('/')
+        ? c.root.substring(0, c.root.length - 1)
+        : c.root;
+    final TestPackageTable? table = testPackageTable('$rootBase/fushi');
     if (table == null) return null;
     final Map<String, String> libs = table.libs;
     final Map<String, List<String>?> edges = _readEdges(edgeCache);
@@ -556,11 +607,13 @@ class SuiteInputs {
       }
       if (edgeCache != null) _writeEdges(edgeCache, edges, c);
     }
-    final String prefix = '${c.root}/';
     final Map<String, String> inside = <String, String>{
       for (final MapEntry<String, String> l in libs.entries)
-        if (l.value.startsWith(prefix) && !l.value.contains('/.dart_tool/'))
-          l.key: l.value.substring(prefix.length),
+        if (_relInCheckout(l.value, c.root) case final String rel
+            when rel.isNotEmpty &&
+                !rel.startsWith('.dart_tool/') &&
+                !rel.contains('/.dart_tool/'))
+          l.key: rel,
     };
     final List<String> pubspecs = <String>{
       for (final String lib in inside.values)
@@ -889,32 +942,329 @@ class SuiteInputs {
 
   // ---------------------------------------------------------------- common
 
+  List<String> get _commonQuestions => <String>[
+    'b:fushi/.fvmrc',
+    't:ci/patches',
+    'b:fushi/tool/patched_pub.dart',
+    'b:pubspec.lock',
+    'b:pubspec.yaml',
+    'b:dart_test.yaml',
+    // Compiled and listed by the app's hook.
+    't:fushi/shaders',
+    'b:$kSuiteReadsScript',
+    'b:fushi/tool/test_flow/suite_reads.c',
+    for (final String f in content.files.keys)
+      if (_pubspec.hasMatch(f)) 'b:$f',
+    ..._bundleParts,
+  ];
+
+  List<String> get _hookRoots => <String>[
+    for (final String root in _assets.keys)
+      for (final String hook in const <String>['build', 'link'])
+        if (content.files.containsKey('$root/hook/$hook.dart'))
+          '$root/hook/$hook.dart',
+  ];
+
   /// What every suite of a run depends on that no single one shows: the SDK
   /// and its patches, the resolved packages, what the hooks and the asset
   /// bundle are made from (a failure there fails every suite), the package's
   /// own test configuration, and the recorder whose word the observations are.
   /// Throws [SuiteUnkeyed] when that cannot be told.
   late final String common = _sha(
-    '${digest(<String>[
-      'b:fushi/.fvmrc',
-      't:ci/patches',
-      'b:fushi/tool/patched_pub.dart',
-      'b:pubspec.lock',
-      'b:pubspec.yaml',
-      'b:dart_test.yaml',
-      // Compiled and listed by the app's hook.
-      't:fushi/shaders',
-      'b:$kSuiteReadsScript',
-      'b:fushi/tool/test_flow/suite_reads.c',
-      for (final String f in content.files.keys)
-        if (_pubspec.hasMatch(f)) 'b:$f',
-      ..._bundleParts,
-    ])}\n${compiled(<String>[
-      for (final String root in _assets.keys)
-        for (final String hook in const <String>['build', 'link'])
-          if (content.files.containsKey('$root/hook/$hook.dart')) '$root/hook/$hook.dart',
-    ])}',
+    '${digest(_commonQuestions)}\n${compiled(_hookRoots)}',
   );
+
+  // --------------------------------------------------------------- changes
+
+  /// Repository paths (or concise input labels when no file path applies) that
+  /// differ between this tree and [other] for [package]/[suite], covering its
+  /// compiled closure, run-wide [common] inputs, and (when given) [observation].
+  List<String> changedBetween(
+    SuiteInputs other, {
+    required String package,
+    required String suite,
+    SuiteObservation? observation,
+  }) {
+    final Set<String> changed = <String>{};
+    final List<String> rootsBefore = rootsOf(package, suite);
+    final List<String> rootsAfter = other.rootsOf(package, suite);
+    if (compiled(rootsBefore) != other.compiled(rootsAfter)) {
+      _diffCompiled(other, rootsBefore, rootsAfter, into: changed);
+    }
+    if (common != other.common) {
+      _diffQuestions(other, <String>{
+        ..._commonQuestions,
+        ...other._commonQuestions,
+      }, into: changed);
+      if (compiled(_hookRoots) != other.compiled(other._hookRoots)) {
+        _diffCompiled(other, _hookRoots, other._hookRoots, into: changed);
+      }
+    }
+    if (observation != null && !other.holds(observation)) {
+      _diffQuestions(
+        other,
+        observation.questions,
+        into: changed,
+        fromObservation: true,
+      );
+    }
+    if (changed.isEmpty) {
+      if (!_sameMap(_packages, other._packages)) {
+        changed.add('.dart_tool/package_config.json');
+      } else if (!_sameGraph(_dependencies, other._dependencies)) {
+        changed.add('.dart_tool/package_graph.json');
+      } else if (content.tree != other.content.tree) {
+        final List<String> diffs = _diffFiles(other);
+        if (diffs.isNotEmpty) {
+          changed.addAll(diffs);
+        } else {
+          changed.add('tree ${content.tree} -> ${other.content.tree}');
+        }
+      }
+    }
+    return changed.toList()..sort();
+  }
+
+  void _diffCompiled(
+    SuiteInputs other,
+    Iterable<String> beforeRoots,
+    Iterable<String> afterRoots, {
+    required Set<String> into,
+  }) {
+    final Set<String> files = <String>{
+      for (final String r in beforeRoots) ...closure(r),
+      for (final String r in afterRoots) ...other.closure(r),
+    };
+    for (final String path in files) {
+      final String? beforeEntry = content.files[path];
+      final String? afterEntry = other.content.files[path];
+      if (beforeEntry != afterEntry) {
+        into.add(path);
+        continue;
+      }
+      if (beforeEntry == null) {
+        bool derived = false;
+        for (final ({RegExp path, DerivedFrom from}) d in kDerivedFiles) {
+          if (!d.path.hasMatch(path)) continue;
+          derived = true;
+          final Set<String> qs = <String>{
+            ...d.from(this, path),
+            ...d.from(other, path),
+          };
+          final int beforeCount = into.length;
+          _diffQuestions(other, qs, into: into);
+          if (into.length == beforeCount &&
+              !_sameStrings(_urisOf(path), other._urisOf(path))) {
+            into.add(path);
+          }
+          break;
+        }
+        if (!derived && answer('m:$path') != other.answer('m:$path')) {
+          into.add(path);
+        }
+      }
+    }
+  }
+
+  void _diffQuestions(
+    SuiteInputs other,
+    Iterable<String> questions, {
+    required Set<String> into,
+    bool fromObservation = false,
+  }) {
+    for (final String q in questions) {
+      String? beforeAns;
+      String? afterAns;
+      try {
+        beforeAns = answer(q);
+      } on SuiteUnkeyed {
+        beforeAns = null;
+      }
+      try {
+        afterAns = other.answer(q);
+      } on SuiteUnkeyed {
+        afterAns = null;
+      }
+      if (fromObservation && beforeAns == 'there' && 'ma'.contains(q[0])) {
+        // observe() committed to '-' for paths the run saw as missing.
+        beforeAns = '-';
+      }
+      if (beforeAns == afterAns) continue;
+      _recordChangedQuestion(other, q, into: into);
+    }
+  }
+
+  void _recordChangedQuestion(
+    SuiteInputs other,
+    String q, {
+    required Set<String> into,
+  }) {
+    if (q == 'g' || q == 'x') {
+      final List<String> diffs = _diffFiles(other);
+      if (diffs.isNotEmpty) {
+        into.addAll(diffs);
+      } else {
+        into.add('git index');
+      }
+      return;
+    }
+    final String path = q.substring(2);
+    switch (q[0]) {
+      case 'b' || 'f' || 'e' || 'm':
+        into.add(path);
+      case 't':
+        final List<String> diffs = _diffDir(other, path);
+        if (diffs.isNotEmpty) {
+          into.addAll(diffs);
+        } else {
+          into.add(path);
+        }
+      case 'l':
+        final Set<String> beforeNames = content.namesIn(path).toSet();
+        final Set<String> afterNames = other.content.namesIn(path).toSet();
+        final Set<String> diffNames = <String>{
+          ...beforeNames.difference(afterNames),
+          ...afterNames.difference(beforeNames),
+        };
+        if (diffNames.isNotEmpty) {
+          for (final String name in diffNames) {
+            into.add(path == '.' ? name : '$path/$name');
+          }
+        } else {
+          into.add(path);
+        }
+      case 'a':
+        final RegExpMatch? m = _bundle.firstMatch(path);
+        if (m == null) {
+          into.add(path);
+          return;
+        }
+        final String pkg = m.group(1)!;
+        final String name = m.group(2) ?? '';
+        PlannedBundle? b1;
+        PlannedBundle? b2;
+        try {
+          b1 = bundleOf(pkg);
+        } on SuiteUnkeyed {
+          b1 = null;
+        }
+        try {
+          b2 = other.bundleOf(pkg);
+        } on SuiteUnkeyed {
+          b2 = null;
+        }
+        final String? src1 = b1?.files[name];
+        final String? src2 = b2?.files[name];
+        if (src1 != null || src2 != null) {
+          if (src1 != null) into.add(src1);
+          if (src2 != null) into.add(src2);
+          return;
+        }
+        final Set<String> n1 = b1?.names[name] ?? const <String>{};
+        final Set<String> n2 = b2?.names[name] ?? const <String>{};
+        final Set<String> diffNames = <String>{
+          ...n1.difference(n2),
+          ...n2.difference(n1),
+        };
+        if (diffNames.isNotEmpty) {
+          for (final String child in diffNames) {
+            final String full = name.isEmpty ? child : '$name/$child';
+            into.add(b2?.files[full] ?? b1?.files[full] ?? '$pkg/$full');
+          }
+          return;
+        }
+        into.add(path);
+      case 'i':
+        try {
+          final PlannedBundle b1 = bundleOf(path);
+          final PlannedBundle b2 = other.bundleOf(path);
+          final Set<String> keys = <String>{...b1.files.keys, ...b2.files.keys};
+          final int beforeCount = into.length;
+          for (final String k in keys) {
+            if (b1.files[k] != b2.files[k]) {
+              if (b1.files[k] != null) into.add(b1.files[k]!);
+              if (b2.files[k] != null) into.add(b2.files[k]!);
+            }
+          }
+          if (into.length == beforeCount) into.add('$path/pubspec.yaml');
+        } on SuiteUnkeyed {
+          into.add('$path/pubspec.yaml');
+        }
+      case 'c':
+        try {
+          final Map<String, PlacedAsset> p1 = <String, PlacedAsset>{
+            for (final PlacedAsset p in placedAssets(path)) p.state: p,
+          };
+          final Map<String, PlacedAsset> p2 = <String, PlacedAsset>{
+            for (final PlacedAsset p in other.placedAssets(path)) p.state: p,
+          };
+          final int beforeCount = into.length;
+          for (final String s in <String>{
+            ...p1.keys.toSet().difference(p2.keys.toSet()),
+            ...p2.keys.toSet().difference(p1.keys.toSet()),
+          }) {
+            final PlacedAsset p = p2[s] ?? p1[s]!;
+            into.add(p.source ?? '$path/${p.declared.uri.path}');
+          }
+          if (into.length == beforeCount) into.add('$path/pubspec.yaml');
+        } on SuiteUnkeyed {
+          into.add('$path/pubspec.yaml');
+        }
+      default:
+        into.add(path);
+    }
+  }
+
+  List<String> _diffDir(SuiteInputs other, String dir) {
+    final String prefix = dir == '.' ? '' : '$dir/';
+    final Set<String> paths = <String>{
+      for (final String p in content.files.keys)
+        if (prefix.isEmpty || p.startsWith(prefix)) p,
+      for (final String p in other.content.files.keys)
+        if (prefix.isEmpty || p.startsWith(prefix)) p,
+    };
+    return <String>[
+      for (final String p in paths)
+        if (content.files[p] != other.content.files[p]) p,
+    ]..sort();
+  }
+
+  List<String> _diffFiles(SuiteInputs other) => _diffDir(other, '.');
+
+  static bool _sameStrings(List<String>? a, List<String>? b) {
+    if (identical(a, b)) return true;
+    if (a == null || b == null || a.length != b.length) return false;
+    for (int i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+
+  static bool _sameMap(Map<String, String> a, Map<String, String> b) {
+    if (a.length != b.length) return false;
+    for (final MapEntry<String, String> e in a.entries) {
+      if (b[e.key] != e.value) return false;
+    }
+    return true;
+  }
+
+  static bool _sameGraph(
+    Map<String, ({List<String> all, List<String> dev})>? a,
+    Map<String, ({List<String> all, List<String> dev})>? b,
+  ) {
+    if (identical(a, b)) return true;
+    if (a == null || b == null || a.length != b.length) return false;
+    for (final MapEntry<String, ({List<String> all, List<String> dev})> e
+        in a.entries) {
+      final ({List<String> all, List<String> dev})? other = b[e.key];
+      if (other == null ||
+          !_sameStrings(e.value.all, other.all) ||
+          !_sameStrings(e.value.dev, other.dev)) {
+        return false;
+      }
+    }
+    return true;
+  }
 
   // ---------------------------------------------------------------- bundle
 
