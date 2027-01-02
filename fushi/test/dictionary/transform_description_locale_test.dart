@@ -30,6 +30,31 @@ void main() {
     expect(localizeDeinflectionTags(<DeinflectionTag>[polite]).single, polite);
   });
 
+  test('Hindi locale loads hi.json directly and for hi-IN', () async {
+    const DeinflectionTag polite = (
+      name: 'causative',
+      description:
+          'Polite conjugation of verbs and adjectives.\n'
+          'Usage: Attach ます to the continuative form (連用形) of verbs.',
+    );
+    await applyTransformDescriptionLocale('hi');
+    expect(TransformDescriptionCatalog.localeTag, 'hi');
+    expect(localizeDeinflectionTags(<DeinflectionTag>[polite]).single, (
+      name: 'प्रेरणार्थक',
+      description:
+          'क्रियाओं और विशेषणों का विनम्र रूपांतरण।\n'
+          'प्रयोग: क्रियाओं के सातत्य रूप (連用形) के साथ ます जोड़ें।',
+    ));
+
+    TransformDescriptionCatalog.clear();
+    await applyTransformDescriptionLocale('hi-IN');
+    expect(TransformDescriptionCatalog.localeTag, 'hi');
+    expect(
+      localizeDeinflectionTags(<DeinflectionTag>[polite]).single.name,
+      'प्रेरणार्थक',
+    );
+  });
+
   test('带地区的标签先找完整标签，再回落到语言级', () {
     expect(transformDescriptionLocaleCandidates('zh-CN'), <String>[
       'zh-CN',

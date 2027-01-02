@@ -23,7 +23,7 @@
 
   var SETTING_KEY = 'extensionLanguage';
   var APP_LOCALE_KEY = 'appLocale';
-  var SUPPORTED = ['en', 'ar', 'de', 'es', 'fr', 'id', 'it', 'ja', 'ko', 'nl', 'pt-BR', 'ru',
+  var SUPPORTED = ['en', 'ar', 'de', 'es', 'fr', 'hi', 'id', 'it', 'ja', 'ko', 'nl', 'pt-BR', 'ru',
     'th', 'tr', 'vi', 'zh-CN', 'zh-HK'];
   var RTL = { ar: true };
 
