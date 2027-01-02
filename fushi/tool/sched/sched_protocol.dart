@@ -807,7 +807,11 @@ const int kSchedProtocol = 1;
 ///
 /// 122: building the desktop mihon sidecar is heavy work of its own
 /// (test_flow/heavy_commands.dart). Message fields unchanged.
-const int kSchedGeneration = 122;
+///
+/// 123: duplicate asset bundle entries resolve first-wins unless transformer
+/// chains differ, matching flutter_tools (test_flow/suite_assets.dart). Message
+/// fields unchanged.
+const int kSchedGeneration = 123;
 
 /// What the shared scheduler tells a checkout of an older [generation] that
 /// hands it jobs from a private scheduler: before 117 the tools there take
