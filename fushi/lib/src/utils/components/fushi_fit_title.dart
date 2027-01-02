@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart'
-    show fushiTypeHasStackedMarks;
+    show fushiTypeDisablesTracking, fushiTypeHasStackedMarks;
 
 // =============================================================================
 // 装满盒子的标题大字（W 原型 `fit()`）：整段标题按盒子二分取能放下的最大字号，
@@ -43,7 +43,7 @@ TextStyle fushiFitTitleStyle(
     fontSize: fontSize,
     fontWeight: FontWeight.w900,
     height: fushiFitTitleLineHeight(base),
-    letterSpacing: -0.04 * fontSize,
+    letterSpacing: fushiTypeDisablesTracking(base) ? 0 : -0.04 * fontSize,
     color: color,
     decoration: TextDecoration.none,
   ),

@@ -424,15 +424,14 @@ class FushiTypeSpec {
   TextStyle applyEmphasizedTo(TextStyle base) => _apply(base, emphasizedWeight);
 
   TextStyle _apply(TextStyle base, FontWeight w) {
-    final bool cjk = fushiTypeIsCjk(base);
-    final bool tall = cjk || fushiTypeNeedsTallLineHeight(base);
+    final bool tall = fushiTypeNeedsTallLineHeight(base);
     return base.copyWith(
       fontSize: size,
       fontWeight: fushiPlatformFontWeight(w),
       height: tall && height < kFushiCjkMinLineHeight && size <= 22
           ? kFushiCjkMinLineHeight
           : height,
-      letterSpacing: cjk ? 0 : (letterSpacing ?? 0),
+      letterSpacing: fushiTypeDisablesTracking(base) ? 0 : (letterSpacing ?? 0),
     );
   }
 }
@@ -458,6 +457,10 @@ bool fushiTypeIsCjk(TextStyle base) {
       return false;
   }
 }
+
+/// [base] 是否需要关闭字距（CJK 与天城文 `hi`：正/负字距都会断开 shirorekha）。
+bool fushiTypeDisablesTracking(TextStyle base) =>
+    fushiTypeIsCjk(base) || base.locale?.languageCode == 'hi';
 
 /// [base] 是否需要抬高行高下限（[kFushiCjkMinLineHeight]）：含 CJK
 /// （[fushiTypeIsCjk]）以及带多层音标 / 高上下伸部的语种

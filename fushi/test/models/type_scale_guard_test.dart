@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
+import 'package:fushi/src/utils/components/fushi_fit_title.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 
@@ -109,6 +110,58 @@ void main() {
     expect(tt.displayLarge?.height, closeTo(64 / 57, 1e-9));
     expect(tt.headlineSmall?.height, closeTo(32 / 24, 1e-9));
     expect(tt.bodyMedium?.locale, const Locale('zh', 'CN'));
+  });
+
+  test('Hindi：关闭 tracking 保护 shirorekha，小字号保持 1.4 行高下限', () {
+    const TextStyle hindi = TextStyle(
+      fontFamily: 'GuardFont',
+      locale: Locale('hi'),
+    );
+    expect(fushiTypeIsCjk(hindi), isFalse);
+    expect(fushiTypeHasStackedMarks(hindi), isTrue);
+    expect(fushiTypeDisablesTracking(hindi), isTrue);
+    expect(fushiTypeDisablesTracking(latin), isFalse);
+
+    final TextTheme m3 = FushiTypeScale.buildTextTheme(hindi);
+    for (final TextStyle? role in <TextStyle?>[
+      m3.displayLarge,
+      m3.headlineSmall,
+      m3.titleLarge,
+      m3.bodyLarge,
+      m3.bodyMedium,
+      m3.bodySmall,
+      m3.labelMedium,
+    ]) {
+      expect(role?.letterSpacing, 0);
+      if (role!.fontSize! <= 22) {
+        expect(role.height, greaterThanOrEqualTo(kFushiCjkMinLineHeight));
+      }
+    }
+
+    final TextTheme apple = appleTextTheme(m3);
+    expect(apple.bodyLarge?.letterSpacing, 0);
+    expect(apple.labelMedium?.letterSpacing, 0);
+
+    expect(
+      fushiFitTitleStyle(
+        hindi,
+        fontSize: 20,
+        color: Colors.black,
+      ).letterSpacing,
+      0,
+    );
+    expect(
+      fushiFitTitleStyle(cjk, fontSize: 20, color: Colors.black).letterSpacing,
+      0,
+    );
+    expect(
+      fushiFitTitleStyle(
+        latin,
+        fontSize: 20,
+        color: Colors.black,
+      ).letterSpacing,
+      closeTo(-0.8, 1e-9),
+    );
   });
 
   test('Windows / Linux：w500 取整到 w600（系统 UI 字体无 Medium 字面）', () {

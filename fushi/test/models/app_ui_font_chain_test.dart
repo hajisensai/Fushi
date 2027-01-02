@@ -113,6 +113,54 @@ void main() {
       expect(result, contains('Yu Gothic UI'));
       expect(result, contains('Microsoft YaHei UI'));
     });
+
+    test('hi 界面 + 无自定义字体 → 仅返回本平台天城文字体，不追加 CJK 兜底', () {
+      expect(
+        chain(locale: 'hi', platform: TargetPlatform.windows),
+        const <String>['Nirmala UI', 'Kokila', 'Aparajita'],
+      );
+      expect(
+        chain(locale: 'hi', platform: TargetPlatform.macOS),
+        const <String>[
+          'Kohinoor Devanagari',
+          'Devanagari Sangam MN',
+          'Devanagari MT',
+        ],
+      );
+      expect(chain(locale: 'hi', platform: TargetPlatform.iOS), const <String>[
+        'Kohinoor Devanagari',
+        'Devanagari Sangam MN',
+        'Devanagari MT',
+      ]);
+      expect(
+        chain(locale: 'hi', platform: TargetPlatform.android),
+        const <String>['Noto Sans Devanagari', 'Noto Serif Devanagari'],
+      );
+      expect(
+        chain(locale: 'hi', platform: TargetPlatform.linux),
+        const <String>['Noto Sans Devanagari', 'Noto Serif Devanagari'],
+      );
+      expect(
+        () => chain(locale: 'hi', platform: TargetPlatform.android).add('X'),
+        throwsUnsupportedError,
+      );
+    });
+
+    test('hi 界面 + 有自定义字体 → 自定义打头，接天城文再接 CJK 兜底', () {
+      final List<String> result = chain(
+        custom: <String>['Inter'],
+        locale: 'hi',
+        platform: TargetPlatform.windows,
+      );
+      expect(result.take(4), <String>[
+        'Inter',
+        'Nirmala UI',
+        'Kokila',
+        'Aparajita',
+      ]);
+      expect(result, contains('Yu Gothic UI'));
+      expect(result, contains('Microsoft YaHei UI'));
+    });
   });
 
   group('用户自定义列表整条进链（旧实现只取第一条，其余全丢）', () {
