@@ -1446,6 +1446,9 @@ void main() {
         'tools\'',
       );
       for (final String hook in <String>[
+        'command_hook.mjs',
+        'static_path.mjs',
+        'hook_settings.mjs',
         'require_heavy_lease.mjs',
         'heavy_exec.mjs',
         'heavy_commands.json',

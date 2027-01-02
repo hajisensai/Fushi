@@ -30,21 +30,22 @@
 // is red here too: failing tests that develop has as well are left to whoever follows develop ([newInPull]; 2027-01-02,
 // BUG-7095). What a log does not say in the form of failing tests always counts.
 //
-// Node built-ins only: --install copies this file and shell_segments.mjs to ~/.claude/hooks/.
+// --install registers this file as it is in the main checkout (hook_settings.mjs), and so does the task of 2.: a change
+// is in force once that checkout has it.
 
 import { execFile, execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
+import { mainCheckout } from './heavy_guest.mjs';
+import { allHooks, hookCommand, hookScript, oldCopy, replaceSettings, runsCopy, runsOneOf } from './hook_settings.mjs';
 import { baseName, segmentSpans, wordSpans } from './shell_segments.mjs';
 
 const HOOK_FILE = 'ci_red_watch.mjs';
-/** Raise it with every change of this file: an older checkout's setup never replaces a newer installed copy. */
-const VERSION = 10;
 const REPO = 'hajisensai/Fushi';
 /** Whose PRs the sweep follows: the merge allowlist of .github/workflows/pr-merge-gate.yml. */
 export const OWNERS = ['hajisensai', 'w1ght'];
@@ -844,29 +845,38 @@ async function sweep(checkout, dryRun) {
 
 // ---- install ----
 
+const claudeDirOf = (/** @type {string} */ home) => path.join(home, '.claude');
+/** Written by --install: without the registration next to it, the user has switched the hook off. */
+const installedOnce = (/** @type {string} */ home) => path.join(claudeDirOf(home), 'state', 'ci_red_watch', 'installed');
+
+/** The registrations of this hook in [settings]. */
+const registered = (/** @type {any} */ settings) =>
+  allHooks(settings).filter((at) => at.event === 'PostToolUse' && runsOneOf(at.hook, [HOOK_FILE])).map((at) => at.hook);
+
 /**
- * [settings] with the hook registered; the same object when it already is.
- * @param {any} settings @param {string} script
+ * [settings] with the hook registered from [dir]; the same object when it already is.
+ * @param {any} settings @param {string} dir
  */
-export function withHook(settings, script) {
-  const entries = settings.hooks?.PostToolUse ?? [];
-  if (entries.some((entry) => (entry?.hooks ?? []).some((h) => String(h?.command ?? '').includes(HOOK_FILE)))) return settings;
-  const command = `node "${script.replace(/\\/g, '/')}"`;
-  return {
-    ...settings,
-    hooks: {
-      ...settings.hooks,
-      PostToolUse: [...entries, { matcher: 'Bash|PowerShell', hooks: [{ type: 'command', command, asyncRewake: true, timeout: HOOK_TIMEOUT_S }] }],
-    },
-  };
+export function withHook(settings, dir) {
+  const command = hookCommand(dir, HOOK_FILE);
+  const old = registered(settings);
+  if (old.length > 0 && old.every((h) => h.command === command)) return settings;
+  const next = structuredClone(settings);
+  if (old.length > 0) {
+    for (const h of registered(next)) h.command = command;
+    return next;
+  }
+  next.hooks ??= {};
+  (next.hooks.PostToolUse ??= []).push(
+    { matcher: 'Bash|PowerShell', hooks: [{ type: 'command', command, asyncRewake: true, timeout: HOOK_TIMEOUT_S }] });
+  return next;
 }
 
-/** @param {string} claudeDir */
-const installedIn = (claudeDir) => path.join(claudeDir, 'hooks', HOOK_FILE);
-
-/** The version an installed copy carries, 0 without one. */
-export function versionOf(file) {
-  return existsSync(file) ? Number(/^const VERSION = (\d+);$/m.exec(readFileSync(file, 'utf8'))?.[1] ?? 0) : 0;
+/** @param {string} home */
+function readSettings(home) {
+  const file = path.join(claudeDirOf(home), 'settings.json');
+  const old = existsSync(file) ? readFileSync(file, 'utf8') : null;
+  return { file, old, settings: old === null ? {} : JSON.parse(old.replace(/^\uFEFF/, '')) };
 }
 
 /**
@@ -900,47 +910,40 @@ export function actionsQueue(checkout, dryRun, log = (line) => appendFileSync(pa
 
 /**
  * Whether the setup of a checkout should install the hook here: a machine with Claude Code whose GitHub login may
- * push to the repository, that does not have this version yet. Contributors, CI and cloud sessions are left alone.
+ * push to the repository, that does not have it, or has it as a copy (as installed until 2027-01) or from a checkout
+ * that is gone. Contributors, CI and cloud sessions are left alone.
  * @param {string} home @param {Api} api
  */
 export async function wanted(home, api) {
-  const claudeDir = path.join(home, '.claude');
+  const claudeDir = claudeDirOf(home);
   if (process.env.CI || process.env.CLAUDE_CODE_REMOTE === 'true' || !existsSync(claudeDir)) return false;
-  const settings = path.join(claudeDir, 'settings.json');
-  const registered = existsSync(settings) && readFileSync(settings, 'utf8').includes(HOOK_FILE);
-  const version = versionOf(installedIn(claudeDir));
-  // A copy without its registration was switched off by its user.
-  if (version > 0 && !registered) return false;
-  if (version >= VERSION) return false;
+  const own = registered(readSettings(home).settings);
+  if (own.length === 0) {
+    if (existsSync(installedOnce(home)) || oldCopy(claudeDir, HOOK_FILE) !== null) return false;
+  } else if (own.every((h) => !runsCopy(claudeDir, h) && existsSync(hookScript(h.command) ?? ''))) return false;
   return (await api('')).permissions?.push === true;
 }
 
-function install(home) {
-  const here = path.dirname(fileURLToPath(import.meta.url));
-  const claudeDir = path.join(home, '.claude');
-  const target = installedIn(claudeDir);
-  const installed = path.dirname(target);
-  mkdirSync(installed, { recursive: true });
-  if (here !== installed) {
-    for (const name of [HOOK_FILE, 'shell_segments.mjs']) copyFileSync(path.join(here, name), path.join(installed, name));
-    console.log(`copied to ${installed}`);
-  }
-  const file = path.join(claudeDir, 'settings.json');
-  const raw = existsSync(file) ? readFileSync(file, 'utf8') : '{}';
-  const settings = JSON.parse(raw.replace(/^\uFEFF/, ''));
-  const next = withHook(settings, target);
-  if (next !== settings) {
-    writeFileSync(`${file}.bak-ci-red-watch`, raw);
-    writeFileSync(file, `${JSON.stringify(next, null, 2)}\n`);
-  }
-  console.log(next === settings ? 'hook already registered' : `hook registered (backup: ${file}.bak-ci-red-watch)`);
+/** @param {string} home @param {string} dir The tool/claude_hooks of the checkout that stays. */
+export function install(home, dir) {
+  if (!existsSync(path.join(dir, HOOK_FILE))) throw new Error(`no ${HOOK_FILE} in ${dir}: bring that checkout up to date first`);
+  const { file, old, settings } = readSettings(home);
+  const next = withHook(settings, dir);
+  if (next !== settings) replaceSettings({ file, old, next }, `${file}.bak-ci-red-watch`);
+  mkdirSync(path.dirname(installedOnce(home)), { recursive: true });
+  writeFileSync(installedOnce(home), '');
+  console.log(next === settings ? 'hook already registered' : `hook registered from ${dir} (backup: ${file}.bak-ci-red-watch)`);
 }
 
 if (process.argv[1]?.endsWith(HOOK_FILE)) {
   const args = process.argv.slice(2);
   const valueOf = (flag) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined);
   if (args.includes('--install')) {
-    if (!args.includes('--if-maintainer') || await wanted(os.homedir(), gh).catch(() => false)) install(os.homedir());
+    if (!args.includes('--if-maintainer') || await wanted(os.homedir(), gh).catch(() => false)) {
+      // Setup runs in worktrees, which are deleted some day.
+      const root = mainCheckout(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..'));
+      install(os.homedir(), path.join(root, 'tool', 'claude_hooks'));
+    }
   } else if (args.includes('--wait')) {
     await waitForChecks(args.filter((arg) => /^#?\d+$/.test(arg)).map((arg) => Number(arg.replace('#', ''))));
   } else if (args.includes('--sweep')) {

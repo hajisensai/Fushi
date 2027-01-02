@@ -9,14 +9,14 @@
 // output to read. The main conversation hears from the agent when it has really finished (or has only other agents to
 // wait for, which this does not hold). Maintenance: ~/.claude/docs/global-rules-notes.md「子代理做完才回报」.
 //
-// Installed together with subagent_wait_slice.mjs, which refuses the polling this replaces:
-//   node tool/claude_hooks/subagent_wait_slice.mjs --install
+// Installed together with command_hook.mjs --subagent-wait, which refuses the polling this replaces:
+//   node tool/claude_hooks/install_heavy_hooks.mjs --install
 
 import { closeSync, existsSync, fstatSync, lstatSync, openSync, readFileSync, readSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { pathToFileURL } from 'node:url';
 
 /**
  * One wait: until the command ends, at most an hour. Then the agent looks once whether the command hangs, and is held
@@ -31,6 +31,9 @@ export const HOLD_MS = 60 * 60 * 1000;
  * waits is no progress. --install raises it above [HOLD_MS].
  */
 export const STALL_ENV = 'CLAUDE_ASYNC_AGENT_STALL_TIMEOUT_MS';
+
+/** In Claude Code's directory: the settings from before --install changed the limits. */
+export const LIMITS_BACKUP = 'settings.json.bak-subagent-wait-slice';
 
 /** The flag --install registers together with a hook timeout above [HOLD_MS]. */
 export const FULL_HOLD_FLAG = '--full-hold';
@@ -324,7 +327,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   try {
     const payload = JSON.parse(raw);
     const transcript = existsSync(payload.agent_transcript_path ?? '') ? readFileSync(payload.agent_transcript_path, 'utf8') : '';
-    const backup = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'settings.json.bak-subagent-wait-slice');
+    const backup = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), LIMITS_BACKUP);
     reason = await hold(payload, { holdMs: holdLimit(process.argv, process.env, transcript, backup) });
   } catch (error) {
     process.stderr.write(`subagent_hold_stop: ${error?.message}\n`); // never keep an agent from stopping over our own fault

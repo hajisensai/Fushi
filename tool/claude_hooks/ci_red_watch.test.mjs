@@ -6,7 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { actionsQueue, checksOf, describe, failuresIn, IDLE_LIMIT_MS, isOurs, isTrusted, lookAtNotes, newInPull, newOnDevelop, noteForWaiter, noteToWait, onRed, OWNERS, redNow, resolveTarget, schedHealth, sweepPlan, targetsOf, turnEnded, wanted, withHook } from './ci_red_watch.mjs';
+import { actionsQueue, checksOf, describe, failuresIn, IDLE_LIMIT_MS, install, isOurs, isTrusted, lookAtNotes, newInPull, newOnDevelop, noteForWaiter, noteToWait, onRed, OWNERS, redNow, resolveTarget, schedHealth, sweepPlan, targetsOf, turnEnded, wanted, withHook } from './ci_red_watch.mjs';
 
 const CWD = path.resolve('/work');
 const pull = 'https://github.com/hajisensai/Fushi/pull/42';
@@ -198,7 +198,7 @@ test('a turn has ended when the last word is a finished answer', (t) => {
   assert.equal(turnEnded(path.join(dir, 'none')), false);
 });
 
-test('setup installs it for who may push, once per version, and respects switching it off', async (t) => {
+test('setup installs it for who may push, from the checkout that stays, and respects switching it off', async (t) => {
   const home = mkdtempSync(path.join(os.tmpdir(), 'ci-red-'));
   // Where this test runs is neither CI nor a cloud session to it, whichever it is.
   const was = ['CI', 'CLAUDE_CODE_REMOTE'].map((name) => [name, process.env[name]]);
@@ -217,14 +217,30 @@ test('setup installs it for who may push, once per version, and respects switchi
   assert.equal(await wanted(home, may(false)), false, 'a contributor');
   const copy = path.join(home, '.claude/hooks/ci_red_watch.mjs');
   const settings = path.join(home, '.claude/settings.json');
-  writeFileSync(copy, 'const VERSION = 1;\n');
+  const runs = (script) => writeFileSync(settings, `\uFEFF${JSON.stringify({ a: '中', hooks: { PostToolUse: [
+    { matcher: 'Bash', hooks: [{ type: 'command', command: `node "${script.replaceAll('\\', '/')}"`, timeout: 9 }] }] } })}`);
+  writeFileSync(copy, '');
   assert.equal(await wanted(home, may(true)), false, 'switched off');
-  writeFileSync(settings, 'node ci_red_watch.mjs');
-  assert.equal(await wanted(home, may(true)), true, 'outdated');
-  writeFileSync(copy, 'const VERSION = 999;\n');
-  assert.equal(await wanted(home, may(true)), false, 'newer than this checkout');
+  runs(copy);
+  assert.equal(await wanted(home, may(true)), true, 'a copy, which falls behind');
+  const dir = path.join(home, 'checkout/tool/claude_hooks');
+  assert.throws(() => install(home, dir), /up to date/, 'nothing to point to');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(path.join(dir, 'ci_red_watch.mjs'), '');
+  t.mock.method(console, 'log', () => {});
+  install(home, dir);
+  const now = JSON.parse(readFileSync(settings, 'utf8'));
+  assert.equal(now.a, '中');
+  assert.deepEqual(now.hooks.PostToolUse, [{ matcher: 'Bash', hooks: [
+    { type: 'command', command: `node "${dir.replaceAll('\\', '/')}/ci_red_watch.mjs"`, timeout: 9 }] }], 'led to the checkout in place');
+  assert.equal(await wanted(home, may(true)), false, 'installed');
+  rmSync(dir, { recursive: true });
+  assert.equal(await wanted(home, may(true)), true, 'its checkout is gone');
+  rmSync(copy);
+  writeFileSync(settings, '{}');
+  assert.equal(await wanted(home, may(true)), false, 'switched off again: the mark of the installation stays');
   process.env.CI = '1';
-  writeFileSync(copy, 'const VERSION = 1;\n');
+  runs(copy);
   assert.equal(await wanted(home, may(true)), false, 'CI');
   delete process.env.CI;
   process.env.CLAUDE_CODE_REMOTE = 'true';
@@ -375,11 +391,13 @@ test('cloud: the hook answers at once and leaves the polling to the session', (t
 
 test('installing keeps other hooks and is idempotent', () => {
   const before = { a: 1, hooks: { PostToolUse: [{ matcher: 'X', hooks: [] }], Stop: [] } };
-  const after = withHook(before, 'C:\\h\\ci_red_watch.mjs');
+  const after = withHook(before, 'C:\\h\\tool\\claude_hooks');
   assert.equal(after.hooks.PostToolUse.length, 2);
   assert.deepEqual(after.hooks.Stop, []);
   assert.equal(after.hooks.PostToolUse[1].hooks[0].asyncRewake, true);
-  assert.equal(withHook(after, 'elsewhere/ci_red_watch.mjs'), after);
+  assert.equal(after.hooks.PostToolUse[1].hooks[0].command.replaceAll('\\', '/'), 'node "C:/h/tool/claude_hooks/ci_red_watch.mjs"');
+  assert.equal(withHook(after, 'C:\\h\\tool\\claude_hooks'), after);
+  assert.equal(withHook(after, '/elsewhere/tool/claude_hooks').hooks.PostToolUse.length, 2, 'moved, not added');
 });
 
 test('OWNERS is the merge allowlist', () => {

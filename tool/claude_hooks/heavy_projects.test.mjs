@@ -10,7 +10,7 @@ import { installedEntry, prepareEntries, sourceKey } from './heavy_kernel.mjs';
 import { dartOf, installation, projectCommand, reviewProjects } from './heavy_projects.mjs';
 import { answer, rerouted } from './require_heavy_lease.mjs';
 
-const hook = fileURLToPath(new URL('./require_heavy_lease.mjs', import.meta.url));
+const hook = (codex) => fileURLToPath(new URL(codex ? './require_heavy_lease.mjs' : './command_hook.mjs', import.meta.url));
 const runner = fileURLToPath(new URL('./heavy_exec.mjs', import.meta.url));
 const payload = (command, cwd = process.cwd()) => ({
   tool_name: 'Bash', hook_event_name: 'PreToolUse', cwd, tool_input: { command },
@@ -128,7 +128,7 @@ test('real PreToolUse and project CLI share choices across agents with no upload
     assert.equal(r.status, status, String(r.error || r.stderr));
     return r.stdout;
   };
-  const ask = (codex, command = 'node --test') => JSON.parse(call([hook, ...(codex ? ['--codex'] : [])],
+  const ask = (codex, command = 'node --test') => JSON.parse(call([hook(codex), ...(codex ? ['--codex'] : [])],
     JSON.stringify(payload(command, cwd))));
   const cli = (...args) => call([runner, '--projects', ...args]);
   assert.equal(ask(true, 'go test ./...').systemMessage, undefined);
@@ -167,7 +167,7 @@ test('real PreToolUse and project CLI share choices across agents with no upload
   assert.deepEqual(readdirSync(state), ['project-choices']);
   box('another-mail');
   const invoke = (codex) => new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [hook, ...(codex ? ['--codex'] : [])], {
+    const child = spawn(process.execPath, [hook(codex), ...(codex ? ['--codex'] : [])], {
       cwd, env, timeout: 20000, windowsHide: true,
     });
     const chunks = [];

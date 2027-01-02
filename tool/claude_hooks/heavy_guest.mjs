@@ -3,7 +3,7 @@
 // fushi/tool/test_flow/heavy_guest.dart: which checkout a command is about, by --manifest-path or the script's path
 // before the directory it is typed in.
 
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 
 import { LIST } from './shell_inner.mjs';
@@ -17,6 +17,15 @@ export function rootOf(from) {
     if (existsSync(path.join(dir, '.git'))) return dir;
     if (path.dirname(dir) === dir) return null;
   }
+}
+
+/** The checkout that stays: of a linked worktree the main one it belongs to, else [root] itself. */
+export function mainCheckout(root) {
+  const link = path.join(root, '.git');
+  if (!statSync(link, { throwIfNoEntry: false })?.isFile()) return root;
+  const at = /^gitdir:\s*(.+?)\s*$/m.exec(readFileSync(link, 'utf8'))?.[1];
+  const main = at && /^(.+)[\\/]\.git[\\/]worktrees[\\/][^\\/]+$/.exec(path.resolve(root, at))?.[1];
+  return main || root;
 }
 
 /** The registered repository [from] is in, or null for any other. */
