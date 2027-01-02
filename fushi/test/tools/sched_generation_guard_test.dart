@@ -164,8 +164,21 @@ void main() {
       "import '../test_flow/sched_since_this.dart';\n\n"
           'const int kSchedNewGeneration = kSchedSinceThis;\n',
     );
+    // And in the protocol, whose import has to outlive the number: taken out
+    // on develop, the next branch to say kSchedSinceThis there merges without
+    // a conflict and does not compile.
+    final String before = read(protocol);
+    write(
+      protocol,
+      '$before\nconst int kSchedFreshGeneration = kSchedSinceThis;\n',
+    );
     expect(generation(<String>['--settle']), 0);
     final int next = recorded().generation;
+    expect(read(protocol), contains('kSchedFreshGeneration = $next;'));
+    expect(
+      read(protocol),
+      contains("import '../test_flow/sched_since_this.dart';"),
+    );
     expect(next, greaterThan(kSchedGeneration));
     expectNumber(next);
     expect(

@@ -27,6 +27,7 @@ import 'dart:io';
 import '../test_flow/dist_plan.dart'
     show DistHostExecutable, DistPlatform, kDistHostExecutables;
 import '../test_flow/heavy_budget.dart' show HeavyCompile, HeavyKind;
+import '../test_flow/sched_since_this.dart';
 import 'sched_model.dart';
 import 'sched_work.dart';
 
@@ -809,9 +810,10 @@ const int kSchedProtocol = 1;
 const int kSchedGeneration = 125;
 
 /// In place of a generation, for a peer that is this very code: it knows
-/// everything this one does, also what has no number yet (that is
-/// kSchedSinceThis, which is not named here: develop replaces it).
-const int kSchedSameCode = 1 << 30;
+/// everything this one does, also what has no number yet. It keeps the import
+/// of sched_since_this.dart here when develop puts the numbers in: a branch
+/// that says kSchedSinceThis in this file merges with that as it is.
+const int kSchedSameCode = kSchedNoNumberYet;
 
 /// What the shared scheduler tells a checkout of an older [generation] that
 /// hands it jobs from a private scheduler: before 117 the tools there take

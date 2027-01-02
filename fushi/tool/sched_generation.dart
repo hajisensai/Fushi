@@ -20,6 +20,7 @@ import 'sched/sched_source.dart';
 const String _generationFile = 'sched/sched_protocol.dart';
 
 const String _sinceThis = 'kSchedSinceThis';
+const String _noNumberYet = 'kSchedNoNumberYet';
 const String _sinceThisFile = 'sched_since_this.dart';
 
 void main(List<String> args) {
@@ -74,15 +75,22 @@ void main(List<String> args) {
 }
 
 /// [text] with [next] for every [_sinceThis] in its code, and without the
-/// import that was there for it.
+/// import that was there for it alone ([_noNumberYet] needs it as well).
 String _settled(String text, int next) {
   final RegExp name = RegExp('\\b$_sinceThis\\b');
   if (!name.hasMatch(text)) return text;
+  final bool needed = text
+      .split('\n')
+      .any(
+        (String l) =>
+            !l.trimLeft().startsWith('//') && l.contains(_noNumberYet),
+      );
   return <String>[
     for (final String l in text.split('\n'))
       if (l.trimLeft().startsWith('//'))
         l
-      else if (!(l.startsWith('import ') && l.contains(_sinceThisFile)))
+      else if (needed ||
+          !(l.startsWith('import ') && l.contains(_sinceThisFile)))
         l.replaceAll(name, '$next'),
   ].join('\n');
 }
