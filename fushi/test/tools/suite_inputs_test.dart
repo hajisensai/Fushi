@@ -730,6 +730,105 @@ flutter:
         unorderedEquals(<String>['b:docs/note.md', 'm:fushi/made/out']),
       );
     });
+
+    test(
+      'CheckoutContent normalizes root paths (backslashes, trailing slash, '
+      'dot segments) so openCheckout sees the same workspace packages',
+      () async {
+        CheckoutContent contentOf(String root) => CheckoutContent(
+          root: root,
+          tree: 't',
+          files: const <String, String>{},
+          dirs: const <String, String>{'.': 't'},
+        );
+        expect(contentOf(r'C:\work\Fushi').root, 'C:/work/Fushi');
+        expect(contentOf(r'C:\work\Fushi\').root, 'C:/work/Fushi');
+        expect(contentOf(r'C:\work\a\..\Fushi').root, 'C:/work/Fushi');
+        expect(contentOf(r'C:\').root, 'C:/');
+        expect(contentOf(r'\\server\share\repo\').root, '//server/share/repo');
+        expect(contentOf('/tmp/a/../repo/').root, '/tmp/repo');
+        expect(contentOf('/').root, '/');
+        expect(contentOf('').root, '');
+
+        final String tree = c.tree();
+        final SuiteInputs clean = (await SuiteInputs.openCheckout(
+          c.path,
+          tree,
+        ))!;
+        expect(
+          clean.workspacePackages.keys,
+          containsAll(<String>['fushi', 'eng']),
+        );
+        for (final String spelling in <String>['${c.path}/', '${c.path}/.']) {
+          final SuiteInputs other = (await SuiteInputs.openCheckout(
+            spelling,
+            tree,
+          ))!;
+          expect(
+            other.workspacePackages,
+            clean.workspacePackages,
+            reason: spelling,
+          );
+          expect(other.common, clean.common, reason: spelling);
+          expect(
+            other.compiled(other.rootsOf('fushi', 'test/a_test.dart')),
+            clean.compiled(clean.rootsOf('fushi', 'test/a_test.dart')),
+            reason: spelling,
+          );
+        }
+      },
+    );
+
+    test('changedBetween reports the specific files that differed', () async {
+      // Untracked missing path that appeared while running.
+      final SuiteInputs beforeMissing = await c.inputs();
+      final SuiteObservation missingObs = beforeMissing.observe(
+        suiteLooks(
+          looks: <SuiteLook, List<String>>{
+            SuiteLook.missing: <String>['fushi/made/later.txt'],
+          },
+        ),
+      );
+      c.write('fushi/made/later.txt', '1');
+      final SuiteInputs afterMissing = await c.inputs();
+      expect(
+        beforeMissing.changedBetween(
+          afterMissing,
+          package: 'fushi',
+          suite: 'test/a_test.dart',
+          observation: missingObs,
+        ),
+        <String>['fushi/made/later.txt'],
+      );
+      c.delete('fushi/made/later.txt');
+
+      // Bundled asset edited while running.
+      c.write(
+        'fushi/pubspec.yaml',
+        'name: fushi\nflutter:\n  assets: [assets/]\n',
+      );
+      final SuiteInputs beforeAsset = await c.inputs();
+      final SuiteObservation assetObs = beforeAsset.observe(
+        suiteLooks(
+          looks: <SuiteLook, List<String>>{
+            SuiteLook.read: <String>[
+              'fushi/build/unit_test_assets/assets/one.txt',
+            ],
+          },
+        ),
+      );
+      c.write('fushi/assets/one.txt', 'changed');
+      final SuiteInputs afterAsset = await c.inputs();
+      expect(
+        beforeAsset.changedBetween(
+          afterAsset,
+          package: 'fushi',
+          suite: 'test/a_test.dart',
+          observation: assetObs,
+        ),
+        <String>['fushi/assets/one.txt'],
+      );
+    });
   });
 
   // The suites of this directory run without the app's defaults

@@ -23,7 +23,8 @@ import 'package:crypto/crypto.dart';
 import 'dist_plan.dart' show DistUnit, distTestFilterActive;
 import 'dist_results.dart' show DistBatchResult;
 import 'flutter_test_failure_filter.dart' show FlutterSuiteCount;
-import 'heavy_result_cache.dart' show heavyResultKeyEnvironment;
+import 'heavy_result_cache.dart'
+    show formatHeavyChangedFiles, heavyResultKeyEnvironment;
 import 'suite_inputs.dart';
 import 'suite_reads.dart';
 import 'suite_timings.dart' show matchKnownSuite;
@@ -227,7 +228,14 @@ bool suiteResultsApply(List<String> flutterArgs) =>
 /// What one test run asks of the remembered suites, and gives them.
 /// What a [SuiteMemory] answered, for one in another process.
 class SuiteRecall {
-  const SuiteRecall({required this.greens, required this.keys});
+  const SuiteRecall({
+    required this.greens,
+    required this.keys,
+    this.unkeyed = const <String, String>{},
+    this.common,
+    this.packages,
+    this.tree,
+  });
 
   /// By suite path.
   final Map<String, SuiteGreen> greens;
@@ -235,12 +243,28 @@ class SuiteRecall {
   /// The key of every suite that has one.
   final Map<String, String> keys;
 
+  /// Why a suite had no key when recalled, by suite path.
+  final Map<String, String> unkeyed;
+
+  /// [SuiteInputs.common] when recalled, or null when it could not be keyed.
+  final String? common;
+
+  /// [SuiteInputs.workspacePackages] when recalled; null when not recorded.
+  final Map<String, String>? packages;
+
+  /// The git tree object when recalled.
+  final String? tree;
+
   Map<String, Object?> toJson() => <String, Object?>{
     'greens': <String, Object?>{
       for (final MapEntry<String, SuiteGreen> g in greens.entries)
         g.key: g.value.toJson(),
     },
     'keys': keys,
+    if (unkeyed.isNotEmpty) 'unkeyed': unkeyed,
+    if (common != null) 'common': common,
+    if (packages != null) 'packages': packages,
+    if (tree != null) 'tree': tree,
   };
 
   static SuiteRecall fromJson(Map<String, Object?> j) => SuiteRecall(
@@ -250,6 +274,12 @@ class SuiteRecall {
         g.key: ?SuiteGreen.fromJson(g.value),
     },
     keys: (j['keys']! as Map<String, Object?>).cast<String, String>(),
+    unkeyed:
+        ((j['unkeyed'] as Map<String, Object?>?) ?? const <String, Object?>{})
+            .cast<String, String>(),
+    common: j['common'] as String?,
+    packages: (j['packages'] as Map<String, Object?>?)?.cast<String, String>(),
+    tree: j['tree'] as String?,
   );
 }
 
@@ -262,7 +292,11 @@ class SuiteMemory {
     this.environment = const <String, String>{},
     this.log,
   }) : tree = inputs.content.tree,
-       _keys = null;
+       _keys = null,
+       _recallUnkeyed = const <String, String>{},
+       _recallCommon = null,
+       _recallPackages = null,
+       _recallTree = null;
 
   /// Of [units], asked by another process that ended (heavy_aside.dart): the
   /// inputs are opened again once there is something to remember.
@@ -277,6 +311,10 @@ class SuiteMemory {
     this.log,
   }) : inputs = null,
        _keys = recall.keys,
+       _recallUnkeyed = recall.unkeyed,
+       _recallCommon = recall.common,
+       _recallPackages = recall.packages,
+       _recallTree = recall.tree,
        _found = recall.greens {
     _take(units);
   }
@@ -286,6 +324,10 @@ class SuiteMemory {
 
   /// What the suites were filed under when they were asked for.
   final Map<String, String>? _keys;
+  final Map<String, String> _recallUnkeyed;
+  final String? _recallCommon;
+  final Map<String, String>? _recallPackages;
+  final String? _recallTree;
 
   /// The tree the run started on.
   final String tree;
@@ -345,14 +387,30 @@ class SuiteMemory {
   SuiteRecall recall(List<DistUnit> units, {DateTime? now}) {
     final Map<String, SuiteGreen> greens = lookUp(units, now: now);
     final Map<String, String> keys = <String, String>{};
+    final Map<String, String> unkeyed = <String, String>{};
+    final SuiteInputs of = inputs!;
     for (final DistUnit u in _units.values) {
       try {
-        keys[u.path] = keyOf(u, inputs!);
-      } on SuiteUnkeyed {
+        keys[u.path] = keyOf(u, of);
+      } on SuiteUnkeyed catch (uErr) {
         // It runs, and is not remembered.
+        unkeyed[u.path] = '$uErr';
       }
     }
-    return SuiteRecall(greens: greens, keys: keys);
+    String? common;
+    try {
+      common = of.common;
+    } on SuiteUnkeyed {
+      // Already captured per suite above.
+    }
+    return SuiteRecall(
+      greens: greens,
+      keys: keys,
+      unkeyed: unkeyed,
+      common: common,
+      packages: of.workspacePackages,
+      tree: of.content.tree,
+    );
   }
 
   void _take(List<DistUnit> units) {
@@ -474,11 +532,25 @@ class SuiteMemory {
         final String key = keyOf(unit, inputs);
         // What pub get and the like wrote since is no part of the tree.
         if (_keys case final Map<String, String> keys when keys[e.key] != key) {
-          throw const SuiteUnkeyed('changed while it ran', '');
+          throw SuiteUnkeyed(
+            'changed while it ran',
+            _recallMismatch(unit, inputs),
+          );
         }
         final SuiteObservation o = inputs.observe(p.reads);
         if (after != null && (keyOf(unit, after) != key || !after.holds(o))) {
-          throw const SuiteUnkeyed('changed while it ran', '');
+          final String what = formatHeavyChangedFiles(
+            inputs.changedBetween(
+              after,
+              package: package,
+              suite: unit.path,
+              observation: o,
+            ),
+          );
+          throw SuiteUnkeyed(
+            'changed while it ran',
+            what.isEmpty ? 'inputs changed' : what,
+          );
         }
         store.put(
           key,
@@ -494,7 +566,9 @@ class SuiteMemory {
         );
         kept++;
       } on SuiteUnkeyed catch (u) {
-        (not[u.kind] ??= <String>[]).add('${unit.path}: ${u.what}');
+        (not[u.kind] ??= <String>[]).add(
+          u.what.isEmpty ? unit.path : '${unit.path}: ${u.what}',
+        );
       } on Object catch (x) {
         (not['error'] ??= <String>[]).add('${unit.path}: $x');
       }
@@ -514,5 +588,37 @@ class SuiteMemory {
         '(${n.value.take(3).join('; ')}${n.value.length > 3 ? '; ...' : ''})',
       );
     }
+  }
+
+  String _recallMismatch(DistUnit unit, SuiteInputs inputs) {
+    if (_keys?[unit.path] == null) {
+      final String? why = _recallUnkeyed[unit.path];
+      return why == null ? 'not keyed at start' : 'not keyed at start ($why)';
+    }
+    final List<String> reasons = <String>[];
+    final Map<String, String>? recalledPackages = _recallPackages;
+    if (recalledPackages != null &&
+        !_sameMap(recalledPackages, inputs.workspacePackages)) {
+      reasons.add('.dart_tool/package_config.json');
+    }
+    if (_recallTree != null && _recallTree != inputs.content.tree) {
+      reasons.add('tree $_recallTree -> ${inputs.content.tree}');
+    }
+    if (reasons.isEmpty) {
+      if (_recallCommon != null && _recallCommon != inputs.common) {
+        reasons.add('common inputs');
+      } else {
+        reasons.add('$package/${unit.path}');
+      }
+    }
+    return reasons.join(', ');
+  }
+
+  static bool _sameMap(Map<String, String> a, Map<String, String> b) {
+    if (a.length != b.length) return false;
+    for (final MapEntry<String, String> e in a.entries) {
+      if (b[e.key] != e.value) return false;
+    }
+    return true;
   }
 }
