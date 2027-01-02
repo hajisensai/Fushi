@@ -33,6 +33,7 @@ class FushiFocusTarget extends StatefulWidget {
     this.enabled = true,
     this.autofocus = false,
     this.autoHome = true,
+    this.focusShape,
   });
 
   final FushiFocusId id;
@@ -47,6 +48,10 @@ class FushiFocusTarget extends StatefulWidget {
   /// directional navigation still reaches it.
   final bool autoHome;
 
+  /// Forwarded to [FushiFocusTargetEntry.focusShape]: lets the app-wide focus
+  /// ring share the exact highlight outline instead of guessing from descendants.
+  final OutlinedBorder? focusShape;
+
   @override
   State<FushiFocusTarget> createState() => _FushiFocusTargetState();
 }
@@ -58,12 +63,14 @@ class FushiFocusRegistration extends StatefulWidget {
     required this.child,
     super.key,
     this.enabled = true,
+    this.focusShape,
   });
 
   final FushiFocusId id;
   final FocusNode focusNode;
   final Widget child;
   final bool enabled;
+  final OutlinedBorder? focusShape;
 
   @override
   State<FushiFocusRegistration> createState() => _FushiFocusRegistrationState();
@@ -122,6 +129,7 @@ class _FushiFocusRegistrationState extends State<FushiFocusRegistration> {
         context: targetContext,
         enabled: widget.enabled,
         owner: _owner,
+        focusShape: widget.focusShape,
       ),
       repairBeforeNextFrame: repairBeforeNextFrame,
     );
@@ -234,6 +242,7 @@ class _FushiFocusTargetState extends State<FushiFocusTarget> {
         enabled: widget.enabled,
         owner: _owner,
         autoHome: widget.autoHome,
+        focusShape: widget.focusShape,
       ),
       repairBeforeNextFrame: repairBeforeNextFrame,
     );

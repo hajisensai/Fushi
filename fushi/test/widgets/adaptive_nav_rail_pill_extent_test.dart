@@ -3,6 +3,8 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_navigation.dart';
+import 'package:fushi/src/utils/adaptive/nav_shape.dart';
+import 'package:fushi/src/utils/adaptive/shell_style.dart';
 
 // 2026-10-05 用户反馈（录屏：Windows 左侧侧栏）：选中项的强调色药丸只包住
 // 图标 + 文字，鼠标悬停 / 按下时 InkWell 的灰色状态层却是整行宽，选中项上叠出
@@ -18,12 +20,20 @@ void main() {
     AdaptiveNavItem(icon: Icons.tune_outlined, label: '设置'),
   ];
 
-  Future<void> pumpRail(WidgetTester tester) async {
+  Future<void> pumpRail(
+    WidgetTester tester, {
+    ShellRailStyle railStyle = ShellRailStyle.standard,
+  }) async {
     tester.view.physicalSize = const Size(1200, 800);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
       MaterialApp(
+        theme: ThemeData(
+          extensions: <ThemeExtension<dynamic>>[
+            FushiShellTheme(railStyle: railStyle),
+          ],
+        ),
         home: FushiFocusRoot(
           child: Scaffold(
             body: Row(
@@ -64,30 +74,26 @@ void main() {
       )
       .first;
 
-  /// 状态层在 InkWell 自身坐标系里的框（未经祖先变换）。
-  Rect stateLayerLocalRect(WidgetTester tester, Finder anchor) {
-    final Finder ink = inkAround(anchor);
-    final InkWell inkWell = tester.widget<InkWell>(ink);
-    final RenderBox ref = tester.renderObject<RenderBox>(ink);
-    final RectCallback? callback = inkWell.getRectCallback(ref);
-    return callback == null ? Offset.zero & ref.size : callback();
-  }
-
   /// 状态层的屏幕框：经完整的祖先变换换算，与 [WidgetTester.getRect] 同一坐标系。
   /// 不能只平移 localToGlobal(Offset.zero)：Material 浮动底栏整体按
   /// [kFushiFloatingCapsuleScale] 缩放（FushiCapsuleScale），局部尺寸 ≠ 屏幕尺寸。
   Rect stateLayerRect(WidgetTester tester, Finder anchor) {
-    final RenderBox ref = tester.renderObject<RenderBox>(inkAround(anchor));
-    return MatrixUtils.transformRect(
-      ref.getTransformTo(null),
-      stateLayerLocalRect(tester, anchor),
-    );
+    final Finder ink = inkAround(anchor);
+    final InkWell inkWell = tester.widget<InkWell>(ink);
+    final RenderBox ref = tester.renderObject<RenderBox>(ink);
+    final RectCallback? callback = inkWell.getRectCallback(ref);
+    final Rect local = callback == null ? Offset.zero & ref.size : callback();
+    return MatrixUtils.transformRect(ref.getTransformTo(null), local);
   }
 
-  // 重设计侧栏（镂空脊 / 色脊，PR #3397，非墨水屏默认）：展开 rail 的选中
-  // 高亮是图标背后的专属形状（[NavMorphShape]，40 方槽；镂空脊整行不填色、
-  // 由缺口表达选中），悬停 / 按压状态层画在同一个形状槽上（内切圆），不是
-  // 整行——与选中高亮同尺寸、同位置。
+  Finder rowOf(String label) => find
+      .ancestor(of: find.text(label), matching: find.byType(AnimatedContainer))
+      .first;
+
+  // 镂空脊 / 色脊：展开 rail 的选中高亮是图标背后的专属形状（[NavMorphShape]，
+  // 40 方槽；镂空脊整行不填色、由缺口表达选中），悬停 / 按压状态层画在同一个
+  // 形状槽的多边形上，不是整行。M3E 标准侧栏（默认）是 secondaryContainer 整行
+  // 胶囊实底，状态层同样覆盖整行胶囊。
   Finder glyphOf(AdaptiveNavItem item) => find
       .ancestor(
         of: find.byIcon(item.selectedIcon ?? item.icon),
@@ -97,24 +103,49 @@ void main() {
       )
       .first;
 
-  testWidgets('选中形状与悬停 / 按压状态层同尺寸同圆角', (WidgetTester tester) async {
+  testWidgets('标准展开侧栏：状态层与整行选中胶囊同尺寸同外形', (WidgetTester tester) async {
     await pumpRail(tester);
     expect(tester.takeException(), isNull);
 
     for (final AdaptiveNavItem item in items) {
-      final Rect glyph = tester.getRect(glyphOf(item));
+      final Rect row = tester.getRect(rowOf(item.label));
       final Rect layer = stateLayerRect(tester, find.text(item.label));
-      expect(layer, glyph, reason: '${item.label}：状态层与选中形状槽不重合');
+      expect(layer, row, reason: '${item.label}：状态层与整行胶囊不重合');
       final InkWell inkWell = tester.widget<InkWell>(inkOf(item.label));
       expect(
-        inkWell.borderRadius,
-        BorderRadius.circular(glyph.height / 2),
-        reason: '${item.label}：状态层应是形状槽的内切圆',
+        inkWell.customBorder,
+        isA<StadiumBorder>(),
+        reason: '${item.label}：状态层应是整行胶囊',
       );
     }
   });
 
-  testWidgets('悬停未选中项：灰色状态层与选中形状同尺寸', (WidgetTester tester) async {
+  for (final ShellRailStyle style in <ShellRailStyle>[
+    ShellRailStyle.notch,
+    ShellRailStyle.spine,
+  ]) {
+    testWidgets('${style.name} 展开侧栏：选中形状与悬停 / 按压状态层同尺寸同多边形', (
+      WidgetTester tester,
+    ) async {
+      await pumpRail(tester, railStyle: style);
+      expect(tester.takeException(), isNull);
+
+      for (int i = 0; i < items.length; i++) {
+        final AdaptiveNavItem item = items[i];
+        final Rect glyph = tester.getRect(glyphOf(item));
+        final Rect layer = stateLayerRect(tester, find.text(item.label));
+        expect(layer, glyph, reason: '${item.label}：状态层与选中形状槽不重合');
+        final InkWell inkWell = tester.widget<InkWell>(inkOf(item.label));
+        expect(
+          inkWell.customBorder,
+          MaterialShapeBorder(shape: navShapeOf(items, i)),
+          reason: '${item.label}：状态层应与选中多边形同形',
+        );
+      }
+    });
+  }
+
+  testWidgets('悬停未选中项：灰色状态层与整行选中胶囊同尺寸', (WidgetTester tester) async {
     await pumpRail(tester);
     final TestGesture mouse = await tester.createGesture(
       kind: PointerDeviceKind.mouse,
@@ -126,7 +157,7 @@ void main() {
 
     expect(
       stateLayerRect(tester, find.text('书架')).size,
-      tester.getSize(glyphOf(items[2])),
+      tester.getSize(rowOf(items[2].label)),
       reason: '悬停反馈区域必须与选中高亮一样大',
     );
   });
@@ -160,7 +191,8 @@ void main() {
     required Rect Function(WidgetTester tester, Finder anchor) indicatorOf,
   }) async {
     final Rect selected = indicatorOf(tester, anchorOf(items[2]));
-    for (final AdaptiveNavItem item in items) {
+    for (int i = 0; i < items.length; i++) {
+      final AdaptiveNavItem item = items[i];
       final Finder anchor = anchorOf(item);
       final Rect layer = stateLayerRect(tester, anchor);
       // 两边都是经缩放变换换算出的屏幕坐标，浮点末位可能不同，按 1e-6 比。
@@ -179,13 +211,11 @@ void main() {
         rectMoreOrLessEquals(indicatorOf(tester, anchor), epsilon: 1e-6),
         reason: '${item.label}：状态层没有落在自己的指示器上',
       );
-      // borderRadius 是 InkWell 局部坐标里的值：与局部状态层框的半高比（上面已
-      // 断言屏幕框与指示器重合，同一变换下局部高也与指示器相同）。
       final InkWell inkWell = tester.widget<InkWell>(inkAround(anchor));
       expect(
-        inkWell.borderRadius,
-        BorderRadius.circular(stateLayerLocalRect(tester, anchor).height / 2),
-        reason: '${item.label}：状态层圆角与指示器不一致',
+        inkWell.customBorder,
+        MaterialShapeBorder(shape: navShapeOf(items, i)),
+        reason: '${item.label}：状态层外形与选中多边形不一致',
       );
     }
   }

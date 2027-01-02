@@ -3,7 +3,8 @@ import 'dart:ui' show lerpDouble;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:fushi/src/focus/fushi_focus_controller.dart' show FushiFocusId;
+import 'package:fushi/src/focus/fushi_focus_controller.dart'
+    show FushiFocusId, FushiFocusRoot;
 import 'package:fushi/src/focus/fushi_focus_target.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_navigation.dart'
     show AdaptiveNavItem;
@@ -381,7 +382,50 @@ class _NavDialBarState extends State<NavDialBar> with TickerProviderStateMixin {
         MaterialLocalizations.of(context).showMenuTooltip;
     final double dotTurns = slot >= 0 && _count > 0 ? slot / _count : 0;
 
-    final Widget knob = Semantics(
+    final FushiFocusId? focusId = _spec.dialFocusId;
+    final bool hasGlobalFocusRing =
+        FushiFocusRoot.maybeControllerOf(context) != null;
+
+    Widget buildFace(BuildContext context, double rotation, Widget? _) {
+      final double nudge = (_hovered || _pressed) ? 30 / 360 : 0;
+      final double follow = _isOpen ? -rotation * _stepDeg / 360 : 0;
+      final Widget face = SizedBox.square(
+        dimension: 44,
+        child: AnimatedRotation(
+          turns: nudge + follow,
+          duration: (_knobDragging || _dialPanning || _snap.isAnimating)
+              ? Duration.zero
+              : fushiMotionDuration(context, Durations.long2),
+          curve: FushiSpringCurve.spatial,
+          child: _KnobFace(
+            palette: palette,
+            dotTurns: dotTurns,
+            focused: _focused && !hasGlobalFocusRing,
+            showDot: slot >= 0 && hiddenCurrent == null,
+            counterTurns: -(nudge + follow),
+            centerShape: hiddenCurrent == null || !palette.polygons
+                ? null
+                : navShapeOf(_spec.items, _spec.currentIndex),
+            center: hiddenCurrent == null
+                ? null
+                : FushiIcon(
+                    hiddenCurrent.selectedIcon ?? hiddenCurrent.icon,
+                    size: 16,
+                    color: palette.onAccent,
+                  ),
+          ),
+        ),
+      );
+      if (focusId == null) return face;
+      return FushiFocusRegistration(
+        id: focusId,
+        focusNode: _knobFocus,
+        focusShape: const CircleBorder(),
+        child: face,
+      );
+    }
+
+    return Semantics(
       button: true,
       label: tooltip,
       child: FushiTooltip(
@@ -409,49 +453,12 @@ class _NavDialBarState extends State<NavDialBar> with TickerProviderStateMixin {
             child: Center(
               child: ValueListenableBuilder<double>(
                 valueListenable: _rotation,
-                builder: (BuildContext context, double rotation, Widget? _) {
-                  final double nudge = (_hovered || _pressed) ? 30 / 360 : 0;
-                  final double follow = _isOpen
-                      ? -rotation * _stepDeg / 360
-                      : 0;
-                  return AnimatedRotation(
-                    turns: nudge + follow,
-                    duration:
-                        (_knobDragging || _dialPanning || _snap.isAnimating)
-                        ? Duration.zero
-                        : fushiMotionDuration(context, Durations.long2),
-                    curve: FushiSpringCurve.spatial,
-                    child: _KnobFace(
-                      palette: palette,
-                      dotTurns: dotTurns,
-                      focused: _focused,
-                      showDot: slot >= 0 && hiddenCurrent == null,
-                      counterTurns: -(nudge + follow),
-                      centerShape: hiddenCurrent == null || !palette.polygons
-                          ? null
-                          : navShapeOf(_spec.items, _spec.currentIndex),
-                      center: hiddenCurrent == null
-                          ? null
-                          : FushiIcon(
-                              hiddenCurrent.selectedIcon ?? hiddenCurrent.icon,
-                              size: 16,
-                              color: palette.onAccent,
-                            ),
-                    ),
-                  );
-                },
+                builder: buildFace,
               ),
             ),
           ),
         ),
       ),
-    );
-    final FushiFocusId? focusId = _spec.dialFocusId;
-    if (focusId == null) return knob;
-    return FushiFocusRegistration(
-      id: focusId,
-      focusNode: _knobFocus,
-      child: knob,
     );
   }
 

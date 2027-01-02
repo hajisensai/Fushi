@@ -2192,6 +2192,7 @@ class _NavMiniCapsule extends StatelessWidget {
             canRequestFocus: false,
             child: FushiFocusTarget(
               id: const FushiFocusId('nav-mini-bar'),
+              focusShape: const StadiumBorder(),
               child: SizedBox(
                 height: height,
                 child: Padding(
@@ -2294,6 +2295,9 @@ class _NavBarFab extends StatelessWidget {
               canRequestFocus: false,
               child: FushiFocusTarget(
                 id: focusId,
+                focusShape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(_kRadius),
+                ),
                 child: SizedBox.square(
                   dimension: height,
                   child: Center(
@@ -3413,6 +3417,7 @@ class _NavRailMenuButton extends StatelessWidget {
           child: FushiFocusTarget(
             id: focusId,
             autoHome: false,
+            focusShape: const StadiumBorder(),
             child: SizedBox(
               width: _kMaterialPillWidth,
               height: _kMaterialMenuPillHeight,
@@ -3550,6 +3555,7 @@ class _AppleNavSearchButton extends StatelessWidget {
       },
       child: FushiFocusTarget(
         id: id,
+        focusShape: const CircleBorder(),
         child: GlassButton(
           icon: FushiTooltip(
             message: item.label,
@@ -3798,6 +3804,9 @@ class _NavFocusCellState extends State<_NavFocusCell> {
             heightFactor: 1,
             child: FushiFocusTarget(
               id: id,
+              focusShape: RoundedSuperellipseBorder(
+                borderRadius: BorderRadius.circular(_kGlassSidebarRowRadius),
+              ),
               child: ExcludeFocus(
                 child: FushiPlainButton(
                   onPressed: onSelect,
@@ -3815,12 +3824,38 @@ class _NavFocusCellState extends State<_NavFocusCell> {
     }
     // MD3 展开 rail 的行靠起始边（药丸包住图标 + 文字），其余居中。
     final bool materialRailRow = !glassDesign && !horizontal && extended;
-    // 重设计侧栏（镂空脊 / 色脊）：选中由镂空 / 色脊自己表达，状态层照设计稿
-    // 只是图标槽上的一枚圆（前景色 14%），选中项不画，也不画涟漪——整行的灰色
-    // 药丸会叠在镂空上露出一截圆头，切换时涟漪还会跟着刚到的镂空一起露出来。
+    // 镂空脊 / 色脊：选中由缺口 / 色脊 + 图标槽多边形表达，状态层只画在图标槽
+    // （避免整行灰底叠在镂空上露出圆头）；M3E 标准侧栏与墨水屏都是整行胶囊实底。
     final _RailLook? railLook = horizontal || glassDesign
         ? null
         : _RailLookScope.maybeOf(context);
+    final bool glyphIndicator =
+        materialRailRow && railLook != null && !railLook.standard;
+    final RoundedPolygon? resolvedShape =
+        widget.railShape ??
+        (collapsedMaterialRail || horizontal
+            ? kNavRailFallbackShapes.first
+            : null);
+    final OutlinedBorder? inkBorder = glassDesign
+        ? null
+        : (materialRailRow && !glyphIndicator
+              ? const StadiumBorder()
+              : (resolvedShape == null
+                    ? null
+                    : MaterialShapeBorder(shape: resolvedShape)));
+    final OutlinedBorder focusShape = glassDesign || materialRailRow
+        ? const StadiumBorder()
+        : (collapsedMaterialRail || labelsHidden
+              ? MaterialShapeBorder(shape: resolvedShape!)
+              : RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(
+                    _materialBarShapeSize(
+                          showLabel: true,
+                          pillWidth: metrics.pillWidth,
+                        ) /
+                        2,
+                  ),
+                ));
     // ActivateIntent must sit ABOVE the focus node: the gamepad/keyboard path
     // dispatches it at the primary-focus context and walks UP the Actions chain.
     final Widget cell = Actions(
@@ -3834,33 +3869,32 @@ class _NavFocusCellState extends State<_NavFocusCell> {
       },
       child: _NavIndicatorInkWell(
         // MD3 底栏 / 收起 rail：悬停 / 按压 / 焦点状态层（含涟漪）只画在指示器
-        // 药丸上、与选中高亮同尺寸同圆角（M3 NavigationBar 的 indicator ink；
-        // 2026-10-05 用户反馈「点击灰色那个直接跟高亮范围一致」）。展开 rail 的
-        // 行本身就是药丸、玻璃不画涟漪，药丸槽不挂载时状态层退回整格。
+        // 形状上、与选中高亮同尺寸同外形（2026-10-05 用户反馈「点击灰色那个直接
+        // 跟高亮范围一致」）。M3E 标准展开 rail 与墨水屏展开 rail 是整行胶囊实底，
+        // 状态层同样覆盖整行；镂空脊 / 色脊只画在图标槽的专属多边形上。
         indicatorKey: glassDesign
             ? null
             : (materialRailRow
-                  ? (railLook != null ? _glyphKey : null)
+                  ? (glyphIndicator ? _glyphKey : null)
                   : _indicatorKey),
         onTap: onSelect,
         canRequestFocus: false,
-        // MD3 Expressive：状态层与药丸同为全圆角（展开 rail 的行 28，收起
-        // rail / 底栏的指示器 16）。
+        customBorder: inkBorder,
         borderRadius: glassDesign
             ? BorderRadius.circular(kGlassNavBarCapsuleHeight / 2)
-            : BorderRadius.circular(
-                materialRailRow
-                    ? (railLook != null
-                          ? _kNavRailRowShapeSize / 2
-                          : _materialRailRowHeight(dense: widget.railDense) / 2)
-                    : (collapsedMaterialRail
-                          ? _kNavRailShapeSize / 2
-                          : _materialBarShapeSize(
-                                  showLabel: !labelsHidden,
-                                  pillWidth: metrics.pillWidth,
-                                ) /
-                                2),
-              ),
+            : (inkBorder == null
+                  ? BorderRadius.circular(
+                      materialRailRow
+                          ? _materialRailRowHeight(dense: widget.railDense) / 2
+                          : (collapsedMaterialRail
+                                ? _kNavRailShapeSize / 2
+                                : _materialBarShapeSize(
+                                        showLabel: !labelsHidden,
+                                        pillWidth: metrics.pillWidth,
+                                      ) /
+                                      2),
+                    )
+                  : null),
         // 玻璃设计系统不画 MD 涟漪（按压反馈是选中气泡本身）；InkWell 本身保留，
         // 焦点目标的父链不随设计系统变。
         splashFactory: glassDesign || railLook != null
@@ -3900,7 +3934,11 @@ class _NavFocusCellState extends State<_NavFocusCell> {
                 : Alignment.center,
             widthFactor: materialRailRow ? null : 1,
             heightFactor: 1,
-            child: FushiFocusTarget(id: id, child: tile),
+            child: FushiFocusTarget(
+              id: id,
+              focusShape: focusShape,
+              child: tile,
+            ),
           ),
         ),
       ),
@@ -3940,6 +3978,7 @@ class _NavIndicatorInkWell extends InkWell {
     required this.indicatorKey,
     super.onTap,
     super.canRequestFocus,
+    super.customBorder,
     super.borderRadius,
     super.splashFactory,
     super.overlayColor,
