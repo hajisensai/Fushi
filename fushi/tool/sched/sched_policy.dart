@@ -3426,7 +3426,7 @@ class _Round {
   /// Whether somebody who is none of this scheduler's has the worktree [job]
   /// needs on [node]: nobody knows for how long, and nothing that ends here
   /// lets it in. Room kept free for it meanwhile would be as good as the slot
-  /// it no longer waits in (BUG-7129).
+  /// it no longer waits in (BUG-7135).
   static bool _lockedOut(SchedJob job, SchedNode node) {
     final SchedWorktree? w = job.worktreeExclusive;
     return node.local && w != null && node.worktreesTakenFor(job).contains(w);

@@ -1010,7 +1010,7 @@ void main() {
       });
 
       test('gives its slot back instead, and runs once it has one again '
-          '(BUG-7129)', () async {
+          '(BUG-7135)', () async {
         if (!locks()) return;
         final List<bool> given = <bool>[];
         void back(FakeHandle h) => h.onGiveBack = (String task, bool no) {

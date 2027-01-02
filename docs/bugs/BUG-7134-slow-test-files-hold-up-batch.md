@@ -1,4 +1,4 @@
-## BUG-7128 · slow-test-files-hold-up-batch
+## BUG-7134 · slow-test-files-hold-up-batch
 - **报告**：2027-01-02（用户：「看一下反馈里面的提速，一块根本性做完」；反馈 nem8amnBw_：慢测试文件拖住整批）
 - **真实性**：✅ 真问题。develop 最新耗时表里 28 个文件各超过 90 秒，最长的 `reader_kavita_adopt_jump_test.dart` 442 秒；分片再多，最慢的一片也不会比它短。成因分两类：
   - **同一件事反复做**：`BundleRules._variantsOf`（`fushi/tool/test_flow/suite_assets.dart`）对每个资产把整目录的名字重新匹配一遍；`schedWaits`（`fushi/tool/sched/sched_policy.dart`）对排队的每个作业各重算一遍整轮局面，守护进程与仿真都这样调；`_JobState.pendingMs` 每次比较先后都重新求和；`AppTestSelector.select` 对每个改动把全部测试源码扫一遍；路径正则从每个字母各试一次；`op_catalog_ratchet_guard_test.dart` 几百个模式各扫一遍几千个文件；扫描面判据重复求调用图；光晕用例按 3 倍像素比铺 1200 帧。

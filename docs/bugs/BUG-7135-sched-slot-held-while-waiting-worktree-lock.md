@@ -1,4 +1,4 @@
-## BUG-7129 · 拿到本机槽才去等工作树锁，三分钟的测试占槽一小时
+## BUG-7135 · 拿到本机槽才去等工作树锁，三分钟的测试占槽一小时
 - **报告**：2027-01-01（反馈 kRtG2GyQrg：同一工作树有人持锁，后来的测试批次占着本机槽空等）
 - **真实性**：✅ 真 bug。调度器只认自己登记的独占任务，不看 `<工作树>/.codex-test/heavy/worktree.lock`：
   - `fushi/tool/sched/sched_entry.dart` `holdHere` 与 `fushi/tool/sched/sched_dist_job.dart` `_runLocal`、单任务 `runLocal` 都是先拿到槽和内存，再不限时地等锁（`fushi/tool/test_flow/heavy_job.dart` `takeHeavyWorktreeLock`）。持锁的是别的状态目录的调度器或不经调度器的程序时，槽就这么空占着。

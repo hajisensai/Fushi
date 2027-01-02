@@ -496,7 +496,7 @@ abstract class SchedJobHandle {
 
   /// Gives local [task] back not begun, because its checkout's worktree lock is
   /// held by somebody: the scheduler has its units wait for that without a slot
-  /// (BUG-7129), and hands them out again. [noCopies]: and every later batch
+  /// (BUG-7135), and hands them out again. [noCopies]: and every later batch
   /// of the job, which has no checkouts of its own after all
   /// ([SchedJobRequest.localCopies]). False: this scheduler knows nothing of it
   /// ([kSchedGiveBackGeneration]), and the task is still the client's.

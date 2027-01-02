@@ -556,7 +556,7 @@ final Set<String> _heldWorktrees = <String>{};
 
 /// How long a run that was given a slot waits for its worktree's lock with it:
 /// as long as the lock may be passed from one to the next. Past that it gives
-/// the slot back and waits without one (BUG-7129).
+/// the slot back and waits without one (BUG-7135).
 const Duration kHeavyWorktreeLockBrief = Duration(seconds: 2);
 
 /// Whether [root]'s worktree lock is held now, by anybody here. The scheduler

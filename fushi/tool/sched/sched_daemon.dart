@@ -4244,7 +4244,7 @@ class SchedDaemon {
   /// this scheduler for it: the native library build of a checkout
   /// (host_native_libs.dart), a tool that does not ask (heavy_job.dart). Like
   /// one that another scheduler's run has: nothing that needs it gets a slot,
-  /// to wait there for the lock (BUG-7129, a 3 minute test that had one for
+  /// to wait there for the lock (BUG-7135, a 3 minute test that had one for
   /// an hour).
   Set<SchedWorktree> _locked = const <SchedWorktree>{};
 

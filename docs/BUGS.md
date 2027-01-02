@@ -46,10 +46,13 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 6094 条。点号进各自文件。
+> 共 6103 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-7136](bugs/BUG-7136-sched-admission-ignores-processors.md) | ✅ | ✅ | 准入只看槽位和内存，不看处理器，多进程脚本同时放行拖慢全机 |
+| [BUG-7135](bugs/BUG-7135-sched-slot-held-while-waiting-worktree-lock.md) | ✅ | ✅ | 拿到本机槽才去等工作树锁，三分钟的测试占槽一小时 |
+| [BUG-7134](bugs/BUG-7134-slow-test-files-hold-up-batch.md) | ✅ | ✅ | slow-test-files-hold-up-batch |
 | [BUG-7133](bugs/BUG-7133-gal-dom-voice-write-index-lag.md) | ✅ | ✅ | TyranoScript DOM 语音写盘后，语音索引要等系统通知才看得到它 |
 | [BUG-7132](bugs/BUG-7132-windows-wheel-starved-during-glide.md) | ✅ | ✅ | Windows 滚轮滑行期间输入被引擎唤醒饿死，拨了没反应、随后猛跳一段 |
 | [BUG-7131](bugs/BUG-7131-sync-exit-warning-inner-pop-scope.md) | ✅ | ✅ | 同步进行中从内层页面返回误弹退出警告 |
@@ -57,6 +60,12 @@
 | [BUG-7129](bugs/BUG-7129-today-stat-grid.md) | ✅ | ✅ | 首页「今日」小统计按固定宽度分列，长时长被截断 |
 | [BUG-7128](bugs/BUG-7128-music-swipe-order.md) | ✅ | ✅ | 库页横滑未跟随自定义页签顺序 |
 | [BUG-7127](bugs/BUG-7127-fullscreen-mine-notice-bottom-left.md) | ✅ | ✅ | 视频全屏制卡时「制卡中」跑到左下角，还比结果卡大一号 |
+| [BUG-7126](bugs/BUG-7126-gate-lanes-held-by-rerun-tails.md) | ✅ | ✅ | gate-lanes-held-by-rerun-tails |
+| [BUG-7125](bugs/BUG-7125-setup-silent-wait-on-sdk-launcher-lock.md) | ✅ | ✅ | setup-silent-wait-on-sdk-launcher-lock |
+| [BUG-7124](bugs/BUG-7124-warm-batch-kills-next-snapshot-push.md) | ✅ | ✅ | warm-batch-kills-next-snapshot-push |
+| [BUG-7123](bugs/BUG-7123-dist-batch-overhead-never-measured-on-linux.md) | ✅ | ✅ | dist-batch-overhead-never-measured-on-linux |
+| [BUG-7122](bugs/BUG-7122-dart-test-green-never-remembered.md) | ✅ | ✅ | `dart test` 的包整批跑绿也从不进逐份缓存 |
+| [BUG-7121](bugs/BUG-7121-command-rewrite-hooks-refuse-each-other.md) | ✅ | ✅ | 改写命令的几个钩子互相拒绝，会话要把重活重发一遍 |
 | [BUG-7119](bugs/BUG-7119-stationary-hover-lookup-pointer-vs-anchor.md) | ✅ | ✅ | 鼠标停在字上再按查词键没有反应；滚动 / 翻页 / 关弹窗后原地再按也没有 |
 | [BUG-7118](bugs/BUG-7118-popup-hover-wheel-shortcut-lost-modifiers.md) | ✅ | ✅ | Windows 网页区滚轮丢修饰键：弹窗内 Alt+滚轮只滚动、WebView 先认领后复习页 Ctrl+滚轮失效 |
 | [BUG-7117](bugs/BUG-7117-cloud-box-concurrent-object-writes.md) | ✅ | ✅ | 同一信箱仓库并发取件在 Windows 上偶发写对象失败 |

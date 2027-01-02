@@ -217,7 +217,7 @@ class SchedEntry {
   ///
   /// The slot is not held while the lock is waited for: the scheduler gives
   /// none while it is taken, and who finds it taken all the same gives the slot
-  /// back and asks again, in its old place (BUG-7129).
+  /// back and asks again, in its old place (BUG-7135).
   Future<SchedHeld> holdHere(
     SchedLeaseRequest request, {
     void Function(SchedQueued update)? onQueue,

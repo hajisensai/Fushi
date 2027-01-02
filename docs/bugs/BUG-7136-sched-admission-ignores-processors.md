@@ -1,4 +1,4 @@
-## BUG-7130 · 准入只看槽位和内存，不看处理器，多进程脚本同时放行拖慢全机
+## BUG-7136 · 准入只看槽位和内存，不看处理器，多进程脚本同时放行拖慢全机
 - **报告**：2027-01-01（反馈 qKNzIwCwrb：vitest、`node --test` 与测试批次同时放行，成片超时；反馈 soyVDNmfrU：本机被 cargo 占满时仍往本机派测试）
 - **真实性**：✅ 真 bug。
   - `fushi/tool/sched/sched_policy.dart` `schedBudgetFits` 只比内存；槽和轻槽都不说明一份活会占几个核。`node --test` 与 vitest 各按核数起进程，几份同时在轻槽里就是核数的几倍。7 天记录回放（16 核）：同一时刻最多要 45 核。
