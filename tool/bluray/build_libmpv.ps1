@@ -70,6 +70,10 @@ Run 'git' @('-C', $source, 'apply', (Join-Path $repoRoot 'tool\bluray\platforms\
 # byte offset inside it, so after any seek (including --start of a track) every
 # sample came up to 587 frames early while its timestamp did not.
 Run 'git' @('-C', $source, 'apply', (Join-Path $repoRoot 'third_party\media_kit_libs_windows_video\patches\cdda-seek-sector-offset.patch'))
+# #6299 (hUfXQMwprH): distinguish HDMV button activations ignored during
+# button_effect_running / !ig_drawn (bd_user_input == 0 or bd_mouse_select < 0
+# while IG visible) from real activation (> 0) and blank-space unconsumed (< 0).
+Run 'git' @('-C', $source, 'apply', (Join-Path $repoRoot 'third_party\media_kit_libs_windows_video\patches\bluray-menu-activation-ignored.patch'))
 New-Item -ItemType Directory -Path $angle | Out-Null
 Push-Location $angle
 try { Run 'cmake' @('-E', 'tar', 'xzf', (Join-Path $repoRoot 'third_party\media_kit_libs_windows_video\vendored\ANGLE.7z')) }
