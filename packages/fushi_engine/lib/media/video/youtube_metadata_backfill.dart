@@ -4,14 +4,15 @@
 /// 网络恢复后也不再补取」的问题（#6306）：
 /// - 打开或刷新视频库时由宿主异步触发 [YoutubeMetadataBackfill.trigger]，不阻塞 UI；
 /// - 仅扫描标题仍是占位（[isYoutubePlaceholderTitle]）或缺少可用封面的 YouTube 在线条目；
-/// - 按 `bookUid` 去重，绝不对同一条目并发发起重复请求；
+/// - 每个库同一时刻只有一轮在跑，期间的触发合并成「跑完再来一轮」；轮到某条时重读当前行，
+///   所以不会并发放大请求，也不会为别处刚补好的条目再打一次网络；
 /// - 失败记录按指数退避冷却并持久化在设备本地偏好（[kYoutubeMetadataBackfillBackoffPrefKey]），
-///   避免离线或已下架视频每次打开/刷新反复打网络；
+///   避免离线或已下架视频每次打开/切回反复打网络；用户主动刷新（[YoutubeMetadataBackfill.trigger]
+///   的 `retryFailed`）清掉冷却重试，与 `retryFailedLibraryEnrichment` 同一口径；
 /// - 绝不覆盖用户手动修改过的标题（仅缺封面时只补封面、不碰标题；标题写入前在事务内重读
 ///   确认仍未改名）；
-/// - 封面写入遵循全仓统一闸门（[VideoScrapeOperationGate] → [VideoCoverMutationGate] →
-///   [CoverMetaStore.allowsAutoFrameWrite] → [downloadVideoCoverToPath] →
-///   [commitAutoFrameCoverWrite]），不覆盖用户手选 / 刮削封面，也不做同步文件 IO。
+/// - 封面经 [downloadAndCommitAutoVideoCover]：封面门外下载、门内重读准入再发布，不占门
+///   联网，也不覆盖用户手选 / 刮削封面。
 /// - 持久化后由 SQLite 变更日志自动推动 [VideoLibraryProjection] 增量刷新视频库展示。
 library;
 
@@ -22,13 +23,13 @@ import 'dart:io';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/media/video/library/auto_frame_cover_write.dart'
-    show commitAutoFrameCoverWrite;
+    show allowsAutoCoverWrite;
+import 'package:fushi_engine/media/video/library/remote_auto_cover.dart';
 import 'package:fushi_engine/media/video/library/video_library_projection.dart';
-import 'package:fushi_engine/media/video/metadata/video_scrape_operation_gate.dart';
 import 'package:fushi_engine/media/video/scraper/cover_meta_store.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/media/video/video_cover_extractor.dart'
-    show downloadVideoCoverToPath, videoCoverFileName;
+    show downloadVideoCoverToPath;
 import 'package:fushi_engine/media/video/video_storage.dart';
 import 'package:fushi_engine/media/video/youtube_source_resolver.dart'
     show
@@ -40,7 +41,6 @@ import 'package:fushi_engine/media/video/youtube_source_resolver.dart'
         youtubeThumbnailFallbackUrl,
         youtubeVideoIdOrNull;
 import 'package:meta/meta.dart';
-import 'package:path/path.dart' as p;
 
 /// 失败退避记录的设备本地偏好键（在 app `app_pref_keys.dart` 登记为
 /// `PrefPolicy.local` + `PrefKind.state`，不进备份 / 同步 / Profile）。
@@ -61,13 +61,6 @@ typedef YoutubeMetadataFetcher = Future<YoutubeMetadata> Function(String url);
 
 /// 仅缺封面时探测最佳缩略图地址的函数签名（生产 [resolveBestYoutubeThumbnailUrl]）。
 typedef YoutubeThumbnailUrlResolver = Future<String> Function(String videoId);
-
-/// 下载封面到目标路径的函数签名（生产 [downloadVideoCoverToPath]）。
-typedef YoutubeCoverDownloader =
-    Future<String?> Function({
-      required String coverUrl,
-      required String outputPath,
-    });
 
 /// 封面目录解析签名（生产 [VideoStorage.coversDir]）。
 typedef YoutubeCoversDirectoryProvider = Future<Directory> Function();
@@ -140,7 +133,6 @@ final class YoutubeMetadataBackfillReport {
     required this.coversUpdated,
     required this.failed,
     required this.skippedCooldown,
-    required this.skippedInFlight,
   });
 
   static const YoutubeMetadataBackfillReport empty =
@@ -150,7 +142,6 @@ final class YoutubeMetadataBackfillReport {
         coversUpdated: 0,
         failed: 0,
         skippedCooldown: 0,
-        skippedInFlight: 0,
       );
 
   /// 实际发起补取请求的条目数。
@@ -168,18 +159,7 @@ final class YoutubeMetadataBackfillReport {
   /// 因仍在冷却间隔内而跳过的条目数。
   final int skippedCooldown;
 
-  /// 因已有同条目请求在途而跳过的条目数。
-  final int skippedInFlight;
-
   int get updated => titlesUpdated + coversUpdated;
-}
-
-enum _CoverBackfillResult {
-  written,
-  alreadyPresent,
-  protectedOrigin,
-  blockedByMaintenance,
-  failed,
 }
 
 enum _EntryOutcome {
@@ -204,13 +184,54 @@ final class _EntryRunResult {
   final bool coverUpdated;
 }
 
+/// 一组条目：若干 bookUid，或整个视频库。
+final class _BookSelection {
+  final Set<String> _uids = <String>{};
+  bool isAll = false;
+
+  /// 并入 [uids]；null = 整个视频库。
+  void add(Iterable<String>? uids) {
+    if (uids == null) {
+      isAll = true;
+    } else {
+      _uids.addAll(uids);
+    }
+  }
+
+  bool contains(String uid) => isAll || _uids.contains(uid);
+}
+
+/// 排队中的一轮：期间的触发取并集。
+final class _PassRequest {
+  final _BookSelection _books = _BookSelection();
+
+  /// 要清掉失败冷却的条目。
+  final _BookSelection retryFailed = _BookSelection();
+
+  /// 这一轮跑完（或失败）时完成。
+  final Completer<YoutubeMetadataBackfillReport> done =
+      Completer<YoutubeMetadataBackfillReport>();
+
+  bool get coversLibrary => _books.isAll;
+
+  bool covers(String uid) => _books.contains(uid);
+
+  void add({
+    required Iterable<String>? onlyBookUids,
+    required bool retryFailed,
+  }) {
+    _books.add(onlyBookUids);
+    if (retryFailed) this.retryFailed.add(onlyBookUids);
+  }
+}
+
 /// YouTube 在线视频元数据补取服务（每个数据库连接一份，见 [of]）。
 final class YoutubeMetadataBackfill {
   YoutubeMetadataBackfill(
     this._db, {
     YoutubeMetadataFetcher? fetchMetadata,
     YoutubeThumbnailUrlResolver? resolveThumbnailUrl,
-    YoutubeCoverDownloader? downloadCover,
+    VideoCoverDownloader? downloadCover,
     YoutubeCoversDirectoryProvider? coversDirectory,
     DateTime Function()? clock,
     Duration initialBackoff = kYoutubeMetadataBackfillInitialBackoff,
@@ -219,7 +240,7 @@ final class YoutubeMetadataBackfill {
        _fetchMetadata = fetchMetadata ?? _defaultFetchMetadata,
        _resolveThumbnailUrl =
            resolveThumbnailUrl ?? _defaultResolveThumbnailUrl,
-       _downloadCover = downloadCover ?? _defaultDownloadCover,
+       _downloadCover = downloadCover ?? downloadVideoCoverToPath,
        _coversDirectory = coversDirectory ?? VideoStorage.coversDir,
        _clock = clock ?? DateTime.now,
        _initialBackoff = initialBackoff,
@@ -255,23 +276,21 @@ final class YoutubeMetadataBackfill {
   static Future<String> _defaultResolveThumbnailUrl(String videoId) =>
       resolveBestYoutubeThumbnailUrl(videoId);
 
-  static Future<String?> _defaultDownloadCover({
-    required String coverUrl,
-    required String outputPath,
-  }) => downloadVideoCoverToPath(coverUrl: coverUrl, outputPath: outputPath);
-
   final FushiDatabase _db;
   final VideoBookRepository _repo;
   final YoutubeMetadataFetcher _fetchMetadata;
   final YoutubeThumbnailUrlResolver _resolveThumbnailUrl;
-  final YoutubeCoverDownloader _downloadCover;
+  final VideoCoverDownloader _downloadCover;
   final YoutubeCoversDirectoryProvider _coversDirectory;
   final DateTime Function() _clock;
   final Duration _initialBackoff;
   final Duration _maxBackoff;
 
-  /// 当前正在补取的 `bookUid` 集合（防同条目重复并发请求）。
-  final Set<String> _inFlight = <String>{};
+  /// 正在跑的那一轮结束后要跑的下一轮；期间的全部触发都并进这一个。
+  _PassRequest? _queued;
+
+  /// [_drain] 是否在跑。一个库同一时刻只有一轮补取。
+  bool _draining = false;
 
   /// 已加载到内存的失败退避账本。
   final Map<String, YoutubeMetadataBackfillFailure> _failures =
@@ -296,16 +315,23 @@ final class YoutubeMetadataBackfill {
   /// 异步触发一轮补取（不阻塞 UI，异常只记日志不向外抛）。
   ///
   /// [onlyBookUids] 非空时只看这几条（例如单条入库后的补齐）；null = 扫描整个视频库。
-  void trigger({Iterable<String>? onlyBookUids}) {
+  /// [retryFailed] 给用户主动刷新用：清掉这些条目的失败冷却立即重试。自动触发（打开、
+  /// 切回、换分区）不传，继续受冷却间隔限制。
+  void trigger({Iterable<String>? onlyBookUids, bool retryFailed = false}) {
     if (_stopped || _db.writeGate.isReadonly) return;
     _activeTriggers++;
     _idleCompleter ??= Completer<void>();
-    unawaited(_runTriggered(onlyBookUids: onlyBookUids));
+    unawaited(
+      _runTriggered(onlyBookUids: onlyBookUids, retryFailed: retryFailed),
+    );
   }
 
-  Future<void> _runTriggered({Iterable<String>? onlyBookUids}) async {
+  Future<void> _runTriggered({
+    required Iterable<String>? onlyBookUids,
+    required bool retryFailed,
+  }) async {
     try {
-      await runOnce(onlyBookUids: onlyBookUids);
+      await runOnce(onlyBookUids: onlyBookUids, retryFailed: retryFailed);
     } on DatabaseWorkCancelledException {
       // 库关闭或切换：静默停止，下次打开再补。
     } on Object catch (error, stack) {
@@ -324,25 +350,61 @@ final class YoutubeMetadataBackfill {
     }
   }
 
-  /// 执行一轮补取并等待完成，返回本轮统计。
+  /// 请求一轮补取并等待它完成，返回那一轮的统计。已有一轮在跑时并进它之后的下一轮，
+  /// 同期的多次请求共用那一轮的结果。
   ///
   /// 登记为库的后台工作：关库 / 换库时取消并抛 [DatabaseWorkCancelledException]。
   Future<YoutubeMetadataBackfillReport> runOnce({
     Iterable<String>? onlyBookUids,
-  }) async {
+    bool retryFailed = false,
+  }) {
     if (_stopped || _db.writeGate.isReadonly) {
-      return YoutubeMetadataBackfillReport.empty;
+      return Future<YoutubeMetadataBackfillReport>.value(
+        YoutubeMetadataBackfillReport.empty,
+      );
     }
-    return _db.runBackgroundWork<YoutubeMetadataBackfillReport>(
-      'video.youtubeMetadataBackfill',
-      (DatabaseWorkToken token) => _runPass(token, onlyBookUids: onlyBookUids),
-    );
+    final _PassRequest request = _queued ??= _PassRequest();
+    request.add(onlyBookUids: onlyBookUids, retryFailed: retryFailed);
+    if (!_draining) unawaited(_drain());
+    return request.done.future;
+  }
+
+  /// 逐轮跑到没有排队的请求为止。每轮的成败都交给那一轮的等待者。
+  Future<void> _drain() async {
+    _draining = true;
+    try {
+      for (
+        _PassRequest? request = _takeQueued();
+        request != null;
+        request = _takeQueued()
+      ) {
+        final _PassRequest current = request;
+        try {
+          current.done.complete(
+            await _db.runBackgroundWork<YoutubeMetadataBackfillReport>(
+              'video.youtubeMetadataBackfill',
+              (DatabaseWorkToken token) => _runPass(token, current),
+            ),
+          );
+        } on Object catch (error, stack) {
+          current.done.completeError(error, stack);
+        }
+      }
+    } finally {
+      _draining = false;
+    }
+  }
+
+  _PassRequest? _takeQueued() {
+    final _PassRequest? request = _queued;
+    _queued = null;
+    return request;
   }
 
   Future<YoutubeMetadataBackfillReport> _runPass(
-    DatabaseWorkToken token, {
-    Iterable<String>? onlyBookUids,
-  }) async {
+    DatabaseWorkToken token,
+    _PassRequest request,
+  ) async {
     await _ensureFailuresLoaded();
     token.throwIfCancelled();
     if (_stopped) return YoutubeMetadataBackfillReport.empty;
@@ -350,57 +412,50 @@ final class YoutubeMetadataBackfill {
     final List<VideoBookRow> rows = await VideoLibraryProjection.of(_db).rows();
     token.throwIfCancelled();
 
-    final Set<String>? filter = onlyBookUids?.toSet();
-    if (filter == null) {
-      _pruneOrphanFailures(rows);
-    }
+    if (request.coversLibrary) _pruneOrphanFailures(rows);
+    _forgetFailures(request.retryFailed);
 
     int attempted = 0;
     int titlesUpdated = 0;
     int coversUpdated = 0;
     int failed = 0;
     int skippedCooldown = 0;
-    int skippedInFlight = 0;
 
     bool cancelled = false;
     try {
-      for (final VideoBookRow row in rows) {
+      for (final VideoBookRow listed in rows) {
         if (_stopped) break;
         token.throwIfCancelled();
-        if (filter != null && !filter.contains(row.bookUid)) continue;
-
-        final String url = rootRegistry.localPathOrEmpty(row.videoPath).trim();
-        if (!isYoutubeUrl(url)) continue;
-        final String? videoId = youtubeVideoIdOrNull(url);
-        if (videoId == null || videoId.isEmpty) continue;
-
-        // 同步占位：并发发起的两轮补取绝不会同时请求同一条目。
-        if (!_inFlight.add(row.bookUid)) {
-          skippedInFlight++;
+        if (!request.covers(listed.bookUid) || !isYoutubeUrl(_urlOf(listed))) {
           continue;
         }
-        try {
-          final _EntryRunResult result = await _backfillEntry(
-            row: row,
-            url: url,
-            videoId: videoId,
-            token: token,
-          );
-          if (result.attempted) attempted++;
-          if (result.titleUpdated) titlesUpdated++;
-          if (result.coverUpdated) coversUpdated++;
-          switch (result.outcome) {
-            case _EntryOutcome.skippedCooldown:
-              skippedCooldown++;
-            case _EntryOutcome.failed:
-              failed++;
-            case _EntryOutcome.notNeeded:
-            case _EntryOutcome.succeeded:
-            case _EntryOutcome.blockedByMaintenance:
-              break;
-          }
-        } finally {
-          _inFlight.remove(row.bookUid);
+
+        // 前面的条目可能花了很久：按轮到它时的行判断，不按开轮时的快照。
+        final VideoBookRow? row = await _repo.getByBookUid(listed.bookUid);
+        token.throwIfCancelled();
+        if (row == null) continue;
+        final String url = _urlOf(row);
+        final String? videoId = youtubeVideoIdOrNull(url);
+        if (!isYoutubeUrl(url) || videoId == null || videoId.isEmpty) continue;
+
+        final _EntryRunResult result = await _backfillEntry(
+          row: row,
+          url: url,
+          videoId: videoId,
+          token: token,
+        );
+        if (result.attempted) attempted++;
+        if (result.titleUpdated) titlesUpdated++;
+        if (result.coverUpdated) coversUpdated++;
+        switch (result.outcome) {
+          case _EntryOutcome.skippedCooldown:
+            skippedCooldown++;
+          case _EntryOutcome.failed:
+            failed++;
+          case _EntryOutcome.notNeeded:
+          case _EntryOutcome.succeeded:
+          case _EntryOutcome.blockedByMaintenance:
+            break;
         }
       }
     } on DatabaseWorkCancelledException {
@@ -416,9 +471,11 @@ final class YoutubeMetadataBackfill {
       coversUpdated: coversUpdated,
       failed: failed,
       skippedCooldown: skippedCooldown,
-      skippedInFlight: skippedInFlight,
     );
   }
+
+  static String _urlOf(VideoBookRow row) =>
+      rootRegistry.localPathOrEmpty(row.videoPath).trim();
 
   Future<_EntryRunResult> _backfillEntry({
     required VideoBookRow row,
@@ -432,7 +489,7 @@ final class YoutubeMetadataBackfill {
       url,
       bookUid: bookUid,
     );
-    final bool coverMissing = !await _hasUsableCover(row.coverPath);
+    final bool coverMissing = !await hasUsableVideoCover(row.coverPath);
     token.throwIfCancelled();
 
     if (!needsTitle && !coverMissing) {
@@ -445,7 +502,10 @@ final class YoutubeMetadataBackfill {
 
     bool needsCover = coverMissing;
     if (needsCover) {
-      final bool allowed = await _allowsAutoCoverWrite(coversDir, bookUid);
+      final bool allowed = await allowsAutoCoverWrite(
+        CoverMetaStore(coversDir),
+        bookUid,
+      );
       token.throwIfCancelled();
       if (!allowed) needsCover = false;
     }
@@ -519,22 +579,26 @@ final class YoutubeMetadataBackfill {
       if (coverUrl == null || coverUrl.isEmpty) {
         coverSatisfied = false;
       } else {
-        final _CoverBackfillResult coverResult = await _persistCoverIfMissing(
-          bookUid: bookUid,
-          expectedUrl: url,
-          coverUrl: coverUrl,
-          coversDir: coversDir,
-        );
+        final String? fallback = youtubeThumbnailFallbackUrl(coverUrl);
+        final RemoteAutoCoverResult coverResult =
+            await downloadAndCommitAutoVideoCover(
+              _db,
+              bookUid: bookUid,
+              coverUrls: <String>[coverUrl, ?fallback],
+              coversDir: coversDir,
+              stillWanted: (VideoBookRow current) => _urlOf(current) == url,
+              download: _downloadCover,
+            );
         switch (coverResult) {
-          case _CoverBackfillResult.written:
+          case RemoteAutoCoverResult.written:
             coverUpdated = true;
             coverSatisfied = true;
-          case _CoverBackfillResult.alreadyPresent:
-          case _CoverBackfillResult.protectedOrigin:
+          case RemoteAutoCoverResult.notNeeded:
+          case RemoteAutoCoverResult.protectedOrigin:
             coverSatisfied = true;
-          case _CoverBackfillResult.blockedByMaintenance:
+          case RemoteAutoCoverResult.maintenanceActive:
             blockedByMaintenance = true;
-          case _CoverBackfillResult.failed:
+          case RemoteAutoCoverResult.failed:
             coverSatisfied = false;
         }
       }
@@ -595,91 +659,6 @@ final class YoutubeMetadataBackfill {
     return true;
   });
 
-  /// 与导入、封面增强共用同一锁序（[VideoScrapeOperationGate] →
-  /// [VideoCoverMutationGate] → [CoverMetaStore] 准入 → [downloadVideoCoverToPath]
-  /// 落盘 → [VideoBookRepository.updateCover] → [commitAutoFrameCoverWrite]）。
-  Future<_CoverBackfillResult> _persistCoverIfMissing({
-    required String bookUid,
-    required String expectedUrl,
-    required String coverUrl,
-    required Directory coversDir,
-  }) async {
-    final VideoScrapeOperationLease? lease =
-        VideoScrapeOperationGate.tryEnterOperation();
-    if (lease == null) return _CoverBackfillResult.blockedByMaintenance;
-    try {
-      return await VideoCoverMutationGate.runExclusive<_CoverBackfillResult>(
-        () async {
-          final VideoBookRow? current = await _repo.getByBookUid(bookUid);
-          if (current == null) return _CoverBackfillResult.alreadyPresent;
-          final String currentUrl = rootRegistry
-              .localPathOrEmpty(current.videoPath)
-              .trim();
-          if (currentUrl != expectedUrl) {
-            return _CoverBackfillResult.alreadyPresent;
-          }
-          if (await _hasUsableCover(current.coverPath)) {
-            return _CoverBackfillResult.alreadyPresent;
-          }
-          final CoverMetaStore store = CoverMetaStore(coversDir);
-          if (!await _allowsAutoCoverWriteWithStore(store, bookUid)) {
-            return _CoverBackfillResult.protectedOrigin;
-          }
-          final String outputPath = p.join(
-            coversDir.path,
-            videoCoverFileName(bookUid),
-          );
-          String? written = await _downloadCover(
-            coverUrl: coverUrl,
-            outputPath: outputPath,
-          );
-          if (written == null) {
-            final String? fallback = youtubeThumbnailFallbackUrl(coverUrl);
-            if (fallback != null) {
-              written = await _downloadCover(
-                coverUrl: fallback,
-                outputPath: outputPath,
-              );
-            }
-          }
-          if (written == null) return _CoverBackfillResult.failed;
-          await _repo.updateCover(bookUid, rootRegistry.toStored(written));
-          await commitAutoFrameCoverWrite(store, bookUid);
-          return _CoverBackfillResult.written;
-        },
-      );
-    } finally {
-      lease.release();
-    }
-  }
-
-  static Future<bool> _allowsAutoCoverWrite(
-    Directory coversDir,
-    String bookUid,
-  ) => _allowsAutoCoverWriteWithStore(CoverMetaStore(coversDir), bookUid);
-
-  static Future<bool> _allowsAutoCoverWriteWithStore(
-    CoverMetaStore store,
-    String bookUid,
-  ) async {
-    try {
-      return await store.allowsAutoFrameWrite(bookUid);
-    } on Object catch (error) {
-      engineLog.logDiagnostic(
-        'YoutubeMetadataBackfill.coverAdmission',
-        '$bookUid: $error',
-      );
-      return false;
-    }
-  }
-
-  static Future<bool> _hasUsableCover(StoredPath? cover) async {
-    if (cover == null) return false;
-    final String? path = rootRegistry.tryResolve(cover);
-    if (path == null || path.isEmpty) return false;
-    return File(path).exists();
-  }
-
   void _recordFailure(String bookUid) {
     final int nowMs = _clock().millisecondsSinceEpoch;
     final int attempts = (_failures[bookUid]?.attempts ?? 0) + 1;
@@ -701,6 +680,13 @@ final class YoutubeMetadataBackfill {
     if (_failures.remove(bookUid) != null) {
       _failuresDirty = true;
     }
+  }
+
+  /// 清掉用户主动刷新点到的失败记录；这一轮跑完随账本一起落库。
+  void _forgetFailures(_BookSelection selection) {
+    final int before = _failures.length;
+    _failures.removeWhere((String uid, _) => selection.contains(uid));
+    if (_failures.length != before) _failuresDirty = true;
   }
 
   void _pruneOrphanFailures(List<VideoBookRow> rows) {

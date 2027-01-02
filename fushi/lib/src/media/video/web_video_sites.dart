@@ -6,24 +6,15 @@
 // 地址落成一本普通流媒体书（[ensureWebVideoEpisodeBook]）——继续观看、进度、制卡、观看
 // 统计都按集记，不会全堆在一本「Netflix」上。
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/foundation.dart';
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_engine/media/video/library/auto_frame_cover_write.dart'
-    show commitAutoFrameCoverWrite, prepareAutoFrameCoverWrite;
-import 'package:fushi_engine/media/video/metadata/video_scrape_operation_gate.dart'
-    show
-        VideoCoverMutationGate,
-        VideoScrapeOperationGate,
-        VideoScrapeOperationLease;
-import 'package:fushi_engine/media/video/scraper/cover_meta_store.dart'
-    show CoverMetaStore;
+import 'package:fushi_engine/media/video/library/remote_auto_cover.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/media/video/video_library_intake.dart';
 import 'package:fushi_engine/media/video/video_cover_extractor.dart'
-    show downloadVideoCoverToPath, videoCoverFileName;
+    show downloadVideoCoverToPath;
 import 'package:fushi_engine/media/video/youtube_source_resolver.dart'
     show
         isYoutubePlaceholderTitle,
@@ -31,7 +22,6 @@ import 'package:fushi_engine/media/video/youtube_source_resolver.dart'
         youtubeThumbnailUrl,
         youtubeVideoIdOrNull;
 import 'package:fushi/src/storage/app_paths.dart' show AppPaths;
-import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/video/url_stream_video.dart';
 import 'package:fushi/src/media/video/web_video_bridge.dart';
@@ -172,6 +162,7 @@ Future<VideoBookRow> refreshWebVideoEpisodeBook(
   VideoBookRow row, {
   required String videoTitle,
   required String pageImage,
+  VideoCoverDownloader coverDownloader = downloadVideoCoverToPath,
 }) async {
   final String rowUrl = rootRegistry.localPathOrEmpty(row.videoPath);
   final String trimmedTitle = videoTitle.trim();
@@ -198,51 +189,17 @@ Future<VideoBookRow> refreshWebVideoEpisodeBook(
     rowUrl,
     pageImage: pageImage,
   );
-  final String? existingCover = rootRegistry.tryResolveNullable(row.coverPath);
-  final bool hasCover =
-      existingCover != null &&
-      existingCover.isNotEmpty &&
-      await File(existingCover).exists();
-  if (!hasCover && coverUrl != null) {
-    final VideoScrapeOperationLease? lease =
-        VideoScrapeOperationGate.tryEnterOperation();
-    if (lease != null) {
-      try {
-        final bool wroteCover = await VideoCoverMutationGate.runExclusive<bool>(
-          () async {
-            final VideoBookRow? current = await repo.getByBookUid(row.bookUid);
-            if (current == null) return false;
-            final String? curCover = rootRegistry.tryResolveNullable(
-              current.coverPath,
-            );
-            if (curCover != null &&
-                curCover.isNotEmpty &&
-                await File(curCover).exists()) {
-              return false;
-            }
-            final CoverMetaStore? store = await prepareAutoFrameCoverWrite(
-              row.bookUid,
-            );
-            if (store == null) return false;
-            final String outputPath = p.join(
-              (await AppPaths.videoCoversDirectory()).path,
-              videoCoverFileName(row.bookUid),
-            );
-            final String? cover = await downloadVideoCoverToPath(
-              coverUrl: coverUrl,
-              outputPath: outputPath,
-            );
-            if (cover == null) return false;
-            await repo.updateCover(row.bookUid, rootRegistry.toStored(cover));
-            await commitAutoFrameCoverWrite(store, row.bookUid);
-            return true;
-          },
-        );
-        if (wroteCover) changed = true;
-      } finally {
-        lease.release();
-      }
-    }
+  if (coverUrl != null && !await hasUsableVideoCover(row.coverPath)) {
+    final RemoteAutoCoverResult cover = await downloadAndCommitAutoVideoCover(
+      repo.database,
+      bookUid: row.bookUid,
+      coverUrls: <String>[coverUrl],
+      coversDir: await AppPaths.videoCoversDirectory(),
+      stillWanted: (VideoBookRow current) =>
+          rootRegistry.localPathOrEmpty(current.videoPath) == rowUrl,
+      download: coverDownloader,
+    );
+    if (cover == RemoteAutoCoverResult.written) changed = true;
   }
   if (!changed) return row;
   return await repo.getByBookUid(row.bookUid) ?? row;

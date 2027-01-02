@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/library/remote_auto_cover.dart';
 import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/media/video/metadata/video_scrape_operation_gate.dart';
 import 'package:fushi_engine/media/video/scraper/cover_meta_store.dart';
@@ -176,7 +177,7 @@ void main() {
       ]);
     }
 
-    YoutubeCoverDownloader fakeDownloader({
+    VideoCoverDownloader fakeDownloader({
       required bool Function(String coverUrl) succeeds,
       List<String>? calls,
     }) => ({required String coverUrl, required String outputPath}) async {
@@ -468,46 +469,223 @@ void main() {
       expect(row.coverPath, isNotNull);
     });
 
-    test('并发打开/刷新不重复请求同一条目', () async {
-      const String uid = 'video/stream/yt:dQw4w9WgXcQ';
-      const String url = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ';
-      await seedVideo(bookUid: uid, title: 'dQw4w9WgXcQ', path: url);
+    /// 第 [i] 条占位条目的 11 位视频 id。
+    String idAt(int i) => 'vid${i.toString().padLeft(8, '0')}';
+    String uidAt(int i) => 'video/stream/yt:${idAt(i)}';
+    String urlAt(int i) => 'https://www.youtube.com/watch?v=${idAt(i)}';
+    Future<void> seedPlaceholder(int i) =>
+        seedVideo(bookUid: uidAt(i), title: idAt(i), path: urlAt(i));
 
-      int fetchCalls = 0;
-      final Completer<void> started = Completer<void>();
-      final Completer<YoutubeMetadata> release = Completer<YoutubeMetadata>();
-
+    test('多条目重叠触发：同一时刻只有一个请求，每条只请求一次', () async {
+      const int count = 12;
+      for (int i = 0; i < count; i++) {
+        await seedPlaceholder(i);
+      }
+      final List<String> calls = <String>[];
+      int active = 0;
+      int peak = 0;
       final YoutubeMetadataBackfill backfill = YoutubeMetadataBackfill(
         db,
         coversDirectory: () async => coversDir,
         clock: () => now,
-        fetchMetadata: (String _) {
-          fetchCalls++;
+        fetchMetadata: (String url) async {
+          calls.add(url);
+          active++;
+          if (active > peak) peak = active;
+          await Future<void>.delayed(
+            Duration(milliseconds: url == urlAt(1) ? 60 : 8),
+          );
+          active--;
+          return YoutubeMetadata(
+            title: 'Title of $url',
+            thumbnailUrl: 'https://i.ytimg.com/vi/x/mqdefault.jpg',
+          );
+        },
+        downloadCover: fakeDownloader(succeeds: (_) => true),
+      );
+
+      for (int i = 0; i < 6; i++) {
+        backfill.trigger();
+        await Future<void>.delayed(const Duration(milliseconds: 15));
+      }
+      await backfill.idle;
+
+      expect(peak, 1);
+      expect(
+        calls,
+        unorderedEquals(<String>[for (int i = 0; i < count; i++) urlAt(i)]),
+      );
+    });
+
+    test('一轮在跑时的触发合并成紧接着的一轮，期间新加的条目由它补上', () async {
+      await seedPlaceholder(0);
+      final Completer<void> started = Completer<void>();
+      final Completer<void> release = Completer<void>();
+      final List<String> calls = <String>[];
+      final YoutubeMetadataBackfill backfill = YoutubeMetadataBackfill(
+        db,
+        coversDirectory: () async => coversDir,
+        clock: () => now,
+        fetchMetadata: (String url) async {
+          calls.add(url);
           if (!started.isCompleted) started.complete();
-          return release.future;
+          await release.future;
+          return YoutubeMetadata(
+            title: 'Title of $url',
+            thumbnailUrl: 'https://i.ytimg.com/vi/x/mqdefault.jpg',
+          );
         },
         downloadCover: fakeDownloader(succeeds: (_) => true),
       );
 
       final Future<YoutubeMetadataBackfillReport> first = backfill.runOnce();
       await started.future;
+      await seedPlaceholder(1);
+      final Future<YoutubeMetadataBackfillReport> second = backfill.runOnce();
+      final Future<YoutubeMetadataBackfillReport> third = backfill.runOnce();
+      release.complete();
 
-      // 第一轮仍在途时并发发起第二轮。
-      final YoutubeMetadataBackfillReport second = await backfill.runOnce();
-      expect(second.attempted, 0);
-      expect(second.skippedInFlight, 1);
-      expect(fetchCalls, 1);
+      expect((await first).attempted, 1);
+      final YoutubeMetadataBackfillReport merged = await second;
+      expect(merged.attempted, 1);
+      expect(identical(merged, await third), isTrue, reason: '两次请求并成一轮');
+      expect(calls, <String>[urlAt(0), urlAt(1)]);
+    });
 
-      release.complete(
-        const YoutubeMetadata(
-          title: 'Deduped Title',
-          thumbnailUrl: 'https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg',
-        ),
+    test('轮到某条时按当前行判断：排队期间别处已补好的条目不再请求', () async {
+      await seedPlaceholder(0);
+      await seedPlaceholder(1);
+      final List<String> calls = <String>[];
+      final YoutubeMetadataBackfill backfill = YoutubeMetadataBackfill(
+        db,
+        coversDirectory: () async => coversDir,
+        clock: () => now,
+        fetchMetadata: (String url) async {
+          calls.add(url);
+          // 补第一条期间，另一条被别的入口（播放页、刮削）补好了。
+          final String other = url == urlAt(0) ? uidAt(1) : uidAt(0);
+          final File cover = File(p.join(coversDir.path, 'other.jpg'));
+          await cover.writeAsBytes(_fakeJpegBytes());
+          await repo.updateTitle(other, 'Filled Elsewhere');
+          await repo.updateCover(other, rootRegistry.toStored(cover.path));
+          return const YoutubeMetadata(
+            title: 'Fetched',
+            thumbnailUrl: 'https://i.ytimg.com/vi/x/mqdefault.jpg',
+          );
+        },
+        downloadCover: fakeDownloader(succeeds: (_) => true),
       );
-      final YoutubeMetadataBackfillReport firstReport = await first;
-      expect(firstReport.titlesUpdated, 1);
-      expect(firstReport.coversUpdated, 1);
-      expect(fetchCalls, 1);
+
+      final YoutubeMetadataBackfillReport report = await backfill.runOnce();
+      expect(calls, hasLength(1));
+      expect(report.attempted, 1);
+    });
+
+    test('主动刷新清掉失败冷却立即重试，并进在跑那轮之后也一样；自动触发仍受冷却限制', () async {
+      await seedPlaceholder(0);
+      bool online = false;
+      int calls = 0;
+      Completer<void>? hold;
+      final YoutubeMetadataBackfill backfill = YoutubeMetadataBackfill(
+        db,
+        coversDirectory: () async => coversDir,
+        clock: () => now,
+        fetchMetadata: (String url) async {
+          calls++;
+          final bool reachable = online;
+          await hold?.future;
+          if (!reachable) throw const SocketException('offline');
+          return const YoutubeMetadata(
+            title: 'Recovered',
+            thumbnailUrl: 'https://i.ytimg.com/vi/x/mqdefault.jpg',
+          );
+        },
+        downloadCover: fakeDownloader(succeeds: (_) => online),
+      );
+
+      // 连续失败把冷却推到很长。
+      for (int i = 0; i < 6; i++) {
+        await backfill.runOnce();
+        now = now.add(const Duration(hours: 24));
+      }
+      now = now.subtract(const Duration(hours: 24));
+      expect(backfill.debugFailures[uidAt(0)]!.attempts, 6);
+      expect(calls, 6);
+
+      backfill.trigger();
+      await backfill.idle;
+      expect(calls, 6, reason: '自动触发保留失败间隔');
+
+      // 主动刷新真的发出请求；它在途时网络恢复、用户又刷新一次。
+      hold = Completer<void>();
+      backfill.trigger(retryFailed: true);
+      while (calls < 7) {
+        await Future<void>.delayed(const Duration(milliseconds: 2));
+      }
+      backfill.trigger();
+      backfill.trigger(retryFailed: true);
+      online = true;
+      hold.complete();
+      await backfill.idle;
+
+      expect(calls, 8);
+      expect((await repo.getByBookUid(uidAt(0)))!.title, 'Recovered');
+      expect(backfill.debugFailures, isEmpty);
+      expect(await db.getPref(kYoutubeMetadataBackfillBackoffPrefKey), isNull);
+    });
+
+    test('封面在封面门外下载，下载期间用户手选的封面不被覆盖', () async {
+      await seedPlaceholder(0);
+      final Completer<void> downloading = Completer<void>();
+      final Completer<void> release = Completer<void>();
+      final YoutubeMetadataBackfill backfill = YoutubeMetadataBackfill(
+        db,
+        coversDirectory: () async => coversDir,
+        clock: () => now,
+        fetchMetadata: (String _) async => const YoutubeMetadata(
+          title: 'Title',
+          thumbnailUrl: 'https://i.ytimg.com/vi/x/mqdefault.jpg',
+        ),
+        downloadCover:
+            ({required String coverUrl, required String outputPath}) async {
+              downloading.complete();
+              await release.future;
+              await File(outputPath).writeAsBytes(_fakeJpegBytes());
+              return outputPath;
+            },
+      );
+
+      final Future<YoutubeMetadataBackfillReport> running = backfill.runOnce();
+      await downloading.future;
+      expect(VideoCoverMutationGate.debugIsIdle, isTrue);
+
+      // 门没被占：手选封面立刻就能写。
+      final File manual = File(p.join(coversDir.path, 'manual.jpg'));
+      await VideoCoverMutationGate.runExclusive(() async {
+        await manual.writeAsBytes(_fakeJpegBytes());
+        await repo.updateCover(uidAt(0), rootRegistry.toStored(manual.path));
+        await CoverMetaStore(
+          coversDir,
+        ).set(uidAt(0), const CoverMeta(origin: CoverOrigin.manual));
+      });
+      release.complete();
+
+      final YoutubeMetadataBackfillReport report = await running;
+      expect(report.coversUpdated, 0);
+      expect(report.failed, 0);
+      expect(
+        rootRegistry.localPathOrEmpty(
+          (await repo.getByBookUid(uidAt(0)))!.coverPath,
+        ),
+        manual.path,
+      );
+      expect(
+        coversDir.listSync().whereType<File>().where(
+          (File f) => p.basename(f.path).contains('.tmp.'),
+        ),
+        isEmpty,
+        reason: '没发布的暂存封面要删掉',
+      );
     });
 
     test('部分成功（标题成功、封面下载失败）：立即保留标题并进入冷却，过冷却后只补封面', () async {

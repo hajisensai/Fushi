@@ -1883,8 +1883,11 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
         kind: EnrichmentJobKind.cover,
       ),
     );
-    // 刷新视频库时异步补取仍为占位标题或缺少封面的 YouTube 条目（失败受冷却间隔限制）。
-    YoutubeMetadataBackfill.of(appModelNoUpdate.database).trigger();
+    // YouTube 条目的标题与封面同一口径：主动刷新清掉失败冷却立即重试（#6306）；自动触发
+    // （打开、切回、换分区）才受冷却间隔限制。
+    YoutubeMetadataBackfill.of(
+      appModelNoUpdate.database,
+    ).trigger(retryFailed: true);
     final _RemoteVideoState? state = await remote;
     if (!mounted) return;
     if (state != null && state.anyFailed) {

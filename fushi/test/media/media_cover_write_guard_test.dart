@@ -220,9 +220,8 @@ kCoverPathDerivers = <String, (CoverDeriverRole, String)>{
   ),
   'lib/src/media/video/web_video_sites.dart': (
     CoverDeriverRole.derivesPathOnly,
-    '网页站点集的书（Netflix / YouTube 每集一本）补封面：派生 videoCoverFileName '
-        '目的地后交给 downloadVideoCoverToPath（video_cover_extractor）落盘，'
-        '本文件自己不写。',
+    '网页站点集的书（Netflix / YouTube 每集一本）补封面：只派生封面目录交给引擎 '
+        'downloadAndCommitAutoVideoCover（remote_auto_cover）下载并发布，本文件自己不写。',
   ),
   'lib/src/sync/online_library_items.dart': (
     CoverDeriverRole.derivesPathOnly,
@@ -260,11 +259,11 @@ kCoverPathDerivers = <String, (CoverDeriverRole, String)>{
         'videoCoverFileName 目的地后交给 downloadVideoCoverToPath（'
         'video_cover_extractor）收口落盘，本文件自己不写字节。',
   ),
-  '../packages/fushi_engine/lib/media/video/youtube_metadata_backfill.dart': (
-    CoverDeriverRole.derivesPathOnly,
-    'YouTube 在线视频元数据异步补取（#6306）：派生 VideoStorage.coversDir 与 '
-        'videoCoverFileName 目的地后交给 downloadVideoCoverToPath（'
-        'video_cover_extractor）收口落盘，本文件自己不写字节。',
+  '../packages/fushi_engine/lib/media/video/library/remote_auto_cover.dart': (
+    CoverDeriverRole.writesViaService,
+    '远端图片地址补自动封面（YouTube 元数据补取 #6306、网页视频站的集）：派生 '
+        'videoCoverFileName 目的地，先在封面门外由 downloadVideoCoverToPath 下成暂存文件，'
+        '再在门内经引擎 publishStagedCoverFile 发布，本文件不裸写。',
   ),
   'lib/src/sync/sync_orchestrator/stream_videos.part.dart': (
     CoverDeriverRole.derivesPathOnly,

@@ -25,6 +25,9 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi_engine/media/video/m3u8_playlist.dart';
 import 'package:fushi_engine/media/video/video_local_files.dart'
     show adoptPickedVideoCopy;
+import 'package:fushi_engine/media/cover_file_writer.dart'
+    show CoverImageInvalidException, publishStagedCoverFile;
+import 'package:fushi_engine/media/video/library/remote_auto_cover.dart';
 import 'package:fushi_engine/media/video/metadata/video_scrape_operation_gate.dart';
 import 'package:fushi_engine/media/video/scraper/cover_meta_store.dart';
 import 'package:fushi/src/media/video/url_stream_video.dart';
@@ -181,11 +184,7 @@ class StreamVideoUrlImporter {
   StreamVideoUrlImporter(
     this.repo, {
     Future<YoutubeMetadata> Function(String url)? youtubeMetadataResolver,
-    Future<String?> Function({
-      required String coverUrl,
-      required String outputPath,
-    })?
-    coverDownloader,
+    VideoCoverDownloader coverDownloader = downloadVideoCoverToPath,
     Directory? coversDirectory,
   }) : _youtubeMetadataResolver = youtubeMetadataResolver,
        _coverDownloader = coverDownloader,
@@ -193,11 +192,7 @@ class StreamVideoUrlImporter {
 
   final VideoBookRepository repo;
   final Future<YoutubeMetadata> Function(String url)? _youtubeMetadataResolver;
-  final Future<String?> Function({
-    required String coverUrl,
-    required String outputPath,
-  })?
-  _coverDownloader;
+  final VideoCoverDownloader _coverDownloader;
   final Directory? _coversDirectory;
 
   /// 导入 [url]（须是 [isPlayableStreamUrl]），返回条目的 bookUid 与标题（同一视频已在库
@@ -218,6 +213,9 @@ class StreamVideoUrlImporter {
     late String title;
     late bool created;
     StreamVideoSpecUpdate? specUpdate;
+    // 联网取标题和缩略图在封面门外：门是进程级的，慢请求不能挡住同期的手选封面与刮削。
+    final ({String? title, File? stagedCover}) youtube =
+        await _fetchYoutubeImport(url);
     await _runVideoImportCoverMutation((bool allowAutoCover) async {
       final String subtitleUrlRaw = (subtitleUrl ?? '').trim();
       final String? subtitle = isPlayableStreamUrl(subtitleUrlRaw)
@@ -256,12 +254,13 @@ class StreamVideoUrlImporter {
                   );
                   switch (streamImportCoverStrategy(url)) {
                     case StreamImportCoverStrategy.youtubeThumbnail:
-                      coverPath = await _resolveYoutubeImportCover(
-                        url,
-                        uid,
-                        (String resolved) => title = resolved,
-                        downloadCover: coverMetaStore != null,
-                      );
+                      title = youtube.title ?? title;
+                      if (coverMetaStore != null) {
+                        coverPath = await _publishYoutubeCover(
+                          youtube.stagedCover,
+                          uid,
+                        );
+                      }
                     case StreamImportCoverStrategy.noAutomaticCover:
                       // BUG-1975：已知网页视频站的 URL 是 HTML 播放页，不是 ffmpeg 可解复用
                       // 的媒体输入。网页播放器仍照常导入/打开，封面用占位图。
@@ -318,7 +317,7 @@ class StreamVideoUrlImporter {
         bookUid: bookUid,
         coverPath: coverPath,
       );
-    });
+    }).whenComplete(() => discardStagedVideoCover(youtube.stagedCover));
     // v49：用户明示导入流媒体成功 → 记一条 added 活动事件（title=解析出的流标题）。复用
     // 已有条目不是新入库，不记。
     if (created) {
@@ -485,64 +484,74 @@ class StreamVideoUrlImporter {
         return true;
       });
 
-  /// TODO-1304：YouTube 导入封面 + 真实标题（best-effort，绝不阻断导入）。
-  ///
-  /// watch URL 派生的标题恒是字面 "watch"（`?v=` 才是标识）、且流媒体无本地文件可 ffmpeg
-  /// 抽帧 → 用 [resolveYoutubeMetadata] 轻量抓一次真实标题（经 [onTitle] 回传）+ 缩略图
-  /// URL，再 [downloadVideoCoverToPath] 落封面。缩略图下载失败（[downloadVideoCoverToPath]
-  /// 返回 null）旧代码**完全静默**——无从区分「网络失败」与「没实现/URL 拼错」；这里**重试
-  /// 一次并记日志**留证。metadata 抓取抛异常（超时/网络）→ 记日志、退回 URL 派生标题 +
-  /// 无封面（导入仍成功）。
-  Future<String?> _resolveYoutubeImportCover(
+  /// 新导入的 YouTube 视频：取真实标题，并把缩略图下载成暂存文件（尽力而为，绝不阻断
+  /// 导入）。标题取不到回 null，调用方退回 [_streamTitleForUrl]；封面取不到之后由视频库
+  /// 的元数据补取接着补。不是 YouTube、或同一视频已在库（入库只会复用那一行）时不联网。
+  Future<({String? title, File? stagedCover})> _fetchYoutubeImport(
     String url,
-    String bookUid,
-    void Function(String title) onTitle, {
-    required bool downloadCover,
-  }) async {
+  ) async {
+    const ({String? title, File? stagedCover}) none = (
+      title: null,
+      stagedCover: null,
+    );
+    if (streamImportCoverStrategy(url) !=
+        StreamImportCoverStrategy.youtubeThumbnail) {
+      return none;
+    }
+    final String bookUid = streamVideoBookUid(url);
+    if (await repo.getByBookUid(bookUid) != null) return none;
+    String? title;
     try {
       final YoutubeMetadata meta = _youtubeMetadataResolver != null
           ? await _youtubeMetadataResolver(url)
           : await resolveYoutubeMetadata(url);
-      if (meta.title.trim().isNotEmpty) onTitle(meta.title.trim());
-      // maintenance 或受保护 provenance 下仍保留真实标题解析，但绝不派生/写入
-      // 自动封面路径。正常下载路径由调用方的 operation -> mutation 临界区覆盖。
-      if (!downloadCover) return null;
-      final Directory coverDir =
-          _coversDirectory ?? await AppPaths.videoCoversDirectory();
-      final String outputPath = p.join(
-        coverDir.path,
-        videoCoverFileName(bookUid),
+      final String resolved = meta.title.trim();
+      if (resolved.isNotEmpty) title = resolved;
+      // 留有受保护来源记录的 uid（删过又加回来）不下载；刮削资料清理占着门时下载器自己
+      // 返回 null。
+      final CoverMetaStore? admitted = await _admitAutoFrameCoverWrite(
+        allowAutoCover: true,
+        bookUid: bookUid,
       );
-      String? cover = _coverDownloader != null
-          ? await _coverDownloader(
-              coverUrl: meta.thumbnailUrl,
-              outputPath: outputPath,
-            )
-          : await downloadVideoCoverToPath(
-              coverUrl: meta.thumbnailUrl,
-              outputPath: outputPath,
-            );
-      if (cover == null) {
-        // 一次重试：高清候选失败时顺带退到恒存在的 mqdefault；区分瞬时失败与持续失败。
-        final String retryUrl =
-            youtubeThumbnailFallbackUrl(meta.thumbnailUrl) ?? meta.thumbnailUrl;
-        debugPrint('[fushi][youtube] 缩略图下载失败，重试一次：$retryUrl');
-        cover = _coverDownloader != null
-            ? await _coverDownloader(coverUrl: retryUrl, outputPath: outputPath)
-            : await downloadVideoCoverToPath(
-                coverUrl: retryUrl,
-                outputPath: outputPath,
-              );
-        if (cover == null) {
-          debugPrint('[fushi][youtube] 缩略图重试仍失败（网络/URL 问题），书架用占位：$retryUrl');
-        }
+      if (admitted == null) return (title: title, stagedCover: null);
+      // 一次重试：高清候选失败时顺带退到恒存在的 mqdefault。
+      final String retryUrl =
+          youtubeThumbnailFallbackUrl(meta.thumbnailUrl) ?? meta.thumbnailUrl;
+      final File? staged = await stageRemoteVideoCover(
+        coverUrls: <String>[meta.thumbnailUrl, retryUrl],
+        outputPath: await _youtubeCoverPath(bookUid),
+        download: _coverDownloader,
+      );
+      if (staged == null) {
+        debugPrint('[fushi][youtube] 缩略图下载失败，书架用占位：$retryUrl');
       }
-      return cover;
-    } catch (e) {
+      return (title: title, stagedCover: staged);
+    } on Object catch (e) {
       debugPrint('[fushi][youtube] import metadata resolve failed: $e');
-      return null;
+      return (title: title, stagedCover: null);
     }
   }
+
+  /// 在封面门内把 [staged] 发布成 [bookUid] 的封面，返回封面路径。没有图、图不完整或
+  /// 写不进返回 null（导入照常成功，书架显示占位）。
+  Future<String?> _publishYoutubeCover(File? staged, String bookUid) async {
+    if (staged == null) return null;
+    final String outputPath = await _youtubeCoverPath(bookUid);
+    try {
+      await publishStagedCoverFile(staged: staged, destPath: outputPath);
+      return outputPath;
+    } on CoverImageInvalidException catch (e) {
+      debugPrint('[fushi][youtube] 缩略图不是完整图片：$e');
+    } on FileSystemException catch (e) {
+      debugPrint('[fushi][youtube] 封面发布失败：$e');
+    }
+    return null;
+  }
+
+  Future<String> _youtubeCoverPath(String bookUid) async => p.join(
+    (_coversDirectory ?? await AppPaths.videoCoversDirectory()).path,
+    videoCoverFileName(bookUid),
+  );
 
   /// 从字幕 URL 末段取文件名（保留扩展名给字幕格式路由）；取不到回退 `subtitle`。
   String _subtitleFileNameForUrl(String url) {

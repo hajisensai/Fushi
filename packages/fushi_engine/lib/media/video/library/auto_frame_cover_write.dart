@@ -21,13 +21,26 @@ import 'package:fushi_engine/media/video/video_storage.dart';
 Future<CoverMetaStore?> prepareAutoFrameCoverWrite(String bookUid) async {
   try {
     final CoverMetaStore store = CoverMetaStore(await VideoStorage.coversDir());
-    return await store.allowsAutoFrameWrite(bookUid) ? store : null;
+    return await allowsAutoCoverWrite(store, bookUid) ? store : null;
+  } on Object catch (error) {
+    engineLog.logDiagnostic(
+      'AutoFrameCoverWrite.admission',
+      'covers directory unavailable: $error',
+    );
+    return null;
+  }
+}
+
+/// [bookUid] 的来源记录是否允许写自动封面；记录读不了按不允许算。
+Future<bool> allowsAutoCoverWrite(CoverMetaStore store, String bookUid) async {
+  try {
+    return await store.allowsAutoFrameWrite(bookUid);
   } on Object catch (error) {
     engineLog.logDiagnostic(
       'AutoFrameCoverWrite.admission',
       'admission failed: $error',
     );
-    return null;
+    return false;
   }
 }
 

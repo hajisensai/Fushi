@@ -38,7 +38,11 @@ import 'package:fushi_engine/media/media_extensions.dart'
     show isAudioOnlyMediaPath, kPlaylistManifestExtensions;
 import 'package:fushi_engine/media/video/scraper/sidecar_scanner.dart';
 import 'package:fushi_engine/media/metadata/image_download.dart'
-    show looksLikeImageBytes;
+    show
+        CoverDownloadDeadline,
+        fetchCoverImageResponse,
+        kCoverImageDownloadTimeout,
+        looksLikeImageBytes;
 import 'package:fushi_engine/media/video/bluray/bluray_source.dart';
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:fushi_engine/media/video/media_path_probe.dart'
@@ -299,12 +303,16 @@ String videoCoverFileName(String bookUid) {
 /// 换封面、导入弹窗重取缩略图）；旧实现的裸 `writeAsBytes` 继承了首写豁免却跑在覆盖
 /// 路径上，同路径重下后 UI 命中旧解码缓存 = 显示旧图，正是 BUG-1118 的形状。
 ///
+/// [timeout] 是整次下载（连接 + 响应体）的总预算，到点中止底层传输并按失败返回：
+/// 响应头到了、正文却停住的链路没有别的东西会叫停它。
+///
 /// [httpClient] 仅供测试注入（默认自建、用完关闭）；把「下载 IO」与「目录解析」分离，让
 /// 本函数无需 path_provider 即可单测（调用方负责解析 [outputPath]）。
 Future<String?> downloadVideoCoverToPath({
   required String coverUrl,
   required String outputPath,
   http.Client? httpClient,
+  Duration timeout = kCoverImageDownloadTimeout,
 }) {
   final VideoScrapeOperationLease? lease =
       VideoScrapeOperationGate.tryEnterOperation();
@@ -313,6 +321,7 @@ Future<String?> downloadVideoCoverToPath({
     coverUrl: coverUrl,
     outputPath: outputPath,
     httpClient: httpClient,
+    timeout: timeout,
   ).whenComplete(lease.release);
 }
 
@@ -320,12 +329,18 @@ Future<String?> _downloadVideoCoverToPathUnlocked({
   required String coverUrl,
   required String outputPath,
   required http.Client? httpClient,
+  required Duration timeout,
 }) async {
   final Uri? uri = Uri.tryParse(coverUrl);
   if (uri == null || !uri.hasScheme) return null;
   final http.Client client = httpClient ?? createAppHttpIoClient();
+  final CoverDownloadDeadline deadline = CoverDownloadDeadline(timeout);
   try {
-    final http.Response res = await client.get(uri);
+    final http.Response res = await fetchCoverImageResponse(
+      client,
+      uri,
+      deadline: deadline,
+    );
     if (res.statusCode < 200 || res.statusCode >= 300) return null;
     if (res.bodyBytes.isEmpty) return null;
     // 非图片（错误页 HTML / 占位文本）不落盘：零字节封面与「一张 404 页面」在书架
@@ -339,6 +354,7 @@ Future<String?> _downloadVideoCoverToPathUnlocked({
   } catch (_) {
     return null;
   } finally {
+    deadline.dispose();
     if (httpClient == null) client.close();
   }
 }

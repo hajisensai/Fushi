@@ -44,6 +44,7 @@ import 'package:path/path.dart' as p;
 
 import '../../helpers/dart_decl_ast.dart';
 import '../../helpers/fake_image_bytes.dart';
+import '../../helpers/source_guard.dart';
 
 void main() {
   final TestWidgetsFlutterBinding binding =
@@ -359,6 +360,66 @@ void main() {
     );
   });
 
+  test('导入与网页集补封面都在封面门外下载，门内只发布', () async {
+    const String importUrl = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ';
+    const String webUrl = 'https://www.youtube.com/watch?v=QN-imnDC0PM';
+    final List<bool> gateIdle = <bool>[];
+    Future<String?> download({
+      required String coverUrl,
+      required String outputPath,
+    }) async {
+      gateIdle.add(VideoCoverMutationGate.debugIsIdle);
+      await File(outputPath).writeAsBytes(fakeJpegBytes());
+      return outputPath;
+    }
+
+    final StreamVideoUrlImport imported = await StreamVideoUrlImporter(
+      repo,
+      coversDirectory: coversDir,
+      youtubeMetadataResolver: (String _) async {
+        gateIdle.add(VideoCoverMutationGate.debugIsIdle);
+        return const YoutubeMetadata(
+          title: 'Imported',
+          thumbnailUrl: 'https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg',
+        );
+      },
+      coverDownloader: download,
+    ).importUrl(importUrl);
+    expect(imported.title, 'Imported');
+
+    final VideoBookRow web = (await ensureWebVideoEpisodeBook(
+      repo,
+      episodeUrl: webUrl,
+      title: 'YouTube · QN-imnDC0PM',
+    ))!;
+    await refreshWebVideoEpisodeBook(
+      repo,
+      web,
+      videoTitle: 'Web Title',
+      pageImage: '',
+      coverDownloader: download,
+    );
+
+    expect(gateIdle, <bool>[true, true, true]);
+    for (final String uid in <String>[imported.bookUid, web.bookUid]) {
+      final VideoBookRow row = (await repo.getByBookUid(uid))!;
+      expect(
+        File(rootRegistry.localPathOrEmpty(row.coverPath)).existsSync(),
+        isTrue,
+      );
+      expect(
+        (await CoverMetaStore(coversDir).get(uid))?.origin,
+        CoverOrigin.autoFrame,
+      );
+    }
+    expect(
+      coversDir.listSync().where(
+        (FileSystemEntity f) => f.path.contains('.tmp.'),
+      ),
+      isEmpty,
+    );
+  });
+
   test('冷却偏好登记为设备本地状态，且视频库打开 / 刷新 / 关库接线完整', () {
     expect(kYoutubeMetadataBackfillBackoffPref.policy, PrefPolicy.local);
     expect(kYoutubeMetadataBackfillBackoffPref.kind, PrefKind.state);
@@ -373,7 +434,6 @@ void main() {
     for (final String method in <String>[
       '_startBackgroundWork',
       'onTabActivated',
-      '_pullToRefresh',
     ]) {
       expect(
         videoPage.bodyCode(method),
@@ -383,6 +443,15 @@ void main() {
         reason: 'HomeVideoPage.$method 应触发 YouTube 元数据补取',
       );
     }
+
+    // 主动刷新清掉失败冷却，与同一处的 retryFailedLibraryEnrichment 同一口径。
+    expect(
+      compactCode(videoPage.bodyCode('_pullToRefresh')),
+      contains(
+        'YoutubeMetadataBackfill.of(appModelNoUpdate.database,)'
+        '.trigger(retryFailed:true);',
+      ),
+    );
 
     final DartSource shell = DartSource.file(
       'lib/src/pages/implementations/video_library_shell.dart',
