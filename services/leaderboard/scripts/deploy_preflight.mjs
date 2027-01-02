@@ -14,14 +14,12 @@
 // 环境：wrangler 的凭据、GITHUB_REPOSITORY、GITHUB_TOKEN（只读 compare API）、ALLOW_REGRESS（可选）。
 // 退出码：0 = 放行；1 = 拒绝。
 
-import { spawnSync } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { DATABASE, parseWranglerJsonValue, wrangler } from './wrangler.mjs';
 
-const DATABASE = 'fushi-leaderboard';
 const CONFIG = fileURLToPath(new URL('../wrangler.toml', import.meta.url));
 const MIGRATIONS = new URL('../migrations/', import.meta.url);
-const WRANGLER = fileURLToPath(new URL('../node_modules/wrangler/bin/wrangler.js', import.meta.url));
 
 /**
  * 线上已应用、但要部署的目录里没有的迁移。
@@ -66,17 +64,13 @@ export function regressions({ applied, files, message, compareStatus }) {
 }
 
 /**
- * 跑本目录锁定的 wrangler，取 stdout 里的 JSON（前面可能有提示行）。
+ * 跑本目录锁定的 wrangler，取 stdout 里的 JSON（前面可能有提示行）；非零退出时带上 stdout 与 stderr 原文。
  * @param {string[]} args
+ * @param {{serviceDir?: string, spawn?: Function}} [opts]
  * @returns {any}
  */
-function wranglerJson(args) {
-  const res = spawnSync(process.execPath, [WRANGLER, ...args], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
-  if (res.error) throw res.error;
-  if (res.status !== 0) throw new Error(`wrangler ${args.slice(0, 2).join(' ')} 失败：${res.stderr.slice(-500)}`);
-  const at = res.stdout.search(/^[[{]/m);
-  if (at < 0) throw new Error(`wrangler ${args.slice(0, 2).join(' ')} 没有返回 JSON`);
-  return JSON.parse(res.stdout.slice(at));
+export function wranglerJson(args, opts = {}) {
+  return parseWranglerJsonValue(wrangler(args, opts), args);
 }
 
 /**
