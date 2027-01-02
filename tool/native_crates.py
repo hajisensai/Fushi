@@ -161,6 +161,277 @@ class RegistryError(Exception):
 STAMP_SUFFIX = ".source"
 _EPOCH_TICKS = 621355968000000000
 
+# Win32 constants for share-delete reads and NTFS POSIX-semantics rename/delete on Windows.
+# Plain CPython open() uses MSVCRT _wsopen_s(..., _SH_DENYNO) = FILE_SHARE_READ | FILE_SHARE_WRITE
+# (without FILE_SHARE_DELETE), which blocks concurrent Move-NativeFileIntoPlace / FileRenameInfoEx
+# on the same `.source` stamp with ERROR_SHARING_VIOLATION (32) and fails with 32 in the reverse order.
+# Plain os.replace() uses MoveFileExW(MOVEFILE_REPLACE_EXISTING) (classic semantics), which fails with
+# ERROR_ACCESS_DENIED (5) whenever any reader holds the target even with FILE_SHARE_DELETE.
+_WIN32_GENERIC_READ = 0x80000000
+_WIN32_DELETE = 0x00010000
+_WIN32_SYNCHRONIZE = 0x00100000
+_WIN32_FILE_READ_ATTRIBUTES = 0x00000080
+_WIN32_FILE_SHARE_ALL = 0x1 | 0x2 | 0x4
+_WIN32_OPEN_EXISTING = 3
+_WIN32_FILE_ATTRIBUTE_READONLY = 0x1
+_WIN32_FILE_ATTRIBUTE_NORMAL = 0x80
+_WIN32_FILE_FLAG_SEQUENTIAL_SCAN = 0x08000000
+_WIN32_FILE_FLAG_OPEN_REPARSE_POINT = 0x00200000
+_WIN32_FILE_DISPOSITION_INFO_EX = 21
+_WIN32_FILE_RENAME_INFO_EX = 22
+_WIN32_FILE_RENAME_POSIX = 0x1 | 0x2
+_WIN32_FILE_DISPOSITION_POSIX = 0x1 | 0x2
+_WIN32_ERR_INVALID_FUNCTION = 1
+_WIN32_ERR_FILE_NOT_FOUND = 2
+_WIN32_ERR_PATH_NOT_FOUND = 3
+_WIN32_ERR_ACCESS_DENIED = 5
+_WIN32_ERR_NOT_SUPPORTED = 50
+_WIN32_ERR_INVALID_PARAMETER = 87
+_WIN32_POSIX_FALLBACK_ERRORS = (
+    _WIN32_ERR_INVALID_FUNCTION,
+    _WIN32_ERR_NOT_SUPPORTED,
+    _WIN32_ERR_INVALID_PARAMETER,
+)
+_WIN32_K32 = None
+
+
+def _win32_kernel32():
+    """Lazily bind kernel32.dll functions for share-delete I/O and POSIX-semantics rename/delete."""
+    global _WIN32_K32
+    if _WIN32_K32 is not None:
+        return _WIN32_K32
+    import ctypes
+    from ctypes import wintypes
+
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateFileW.argtypes = [
+        wintypes.LPCWSTR,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.LPVOID,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.HANDLE,
+    ]
+    k32.CreateFileW.restype = wintypes.HANDLE
+    k32.ReadFile.argtypes = [
+        wintypes.HANDLE,
+        wintypes.LPVOID,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD),
+        wintypes.LPVOID,
+    ]
+    k32.ReadFile.restype = wintypes.BOOL
+    k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    k32.CloseHandle.restype = wintypes.BOOL
+    k32.SetFileInformationByHandle.argtypes = [
+        wintypes.HANDLE,
+        ctypes.c_int,
+        wintypes.LPVOID,
+        wintypes.DWORD,
+    ]
+    k32.SetFileInformationByHandle.restype = wintypes.BOOL
+    k32.GetFileAttributesW.argtypes = [wintypes.LPCWSTR]
+    k32.GetFileAttributesW.restype = wintypes.DWORD
+    k32.CreateHardLinkW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.LPVOID]
+    k32.CreateHardLinkW.restype = wintypes.BOOL
+    k32.DeleteFileW.argtypes = [wintypes.LPCWSTR]
+    k32.DeleteFileW.restype = wintypes.BOOL
+    _WIN32_K32 = (k32, ctypes.c_void_p(-1).value)
+    return _WIN32_K32
+
+
+def _win32_last_error() -> int:
+    import ctypes
+
+    return ctypes.get_last_error()
+
+
+def _win32_error(code: int) -> OSError:
+    import ctypes
+
+    if hasattr(ctypes, "WinError"):
+        return ctypes.WinError(code)
+    return OSError(code, f"Win32 error {code}")
+
+
+def _read_text_sharing_delete(path: str, encoding: str = "utf-8-sig") -> str:
+    """Read a text file, sharing FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE on Windows."""
+    if os.name != "nt":
+        with open(path, encoding=encoding) as f:
+            return f.read()
+    import ctypes
+
+    k32, invalid = _win32_kernel32()
+    handle = k32.CreateFileW(
+        os.fsdecode(path),
+        _WIN32_GENERIC_READ,
+        _WIN32_FILE_SHARE_ALL,
+        None,
+        _WIN32_OPEN_EXISTING,
+        _WIN32_FILE_ATTRIBUTE_NORMAL | _WIN32_FILE_FLAG_SEQUENTIAL_SCAN,
+        None,
+    )
+    if handle is None or handle == invalid:
+        raise _win32_error(_win32_last_error())
+    try:
+        chunks = []
+        buf = ctypes.create_string_buffer(4096)
+        read = ctypes.c_uint32(0)
+        while True:
+            if not k32.ReadFile(handle, buf, len(buf), ctypes.byref(read), None):
+                raise _win32_error(_win32_last_error())
+            if read.value == 0:
+                break
+            chunks.append(buf.raw[: read.value])
+        return b"".join(chunks).decode(encoding)
+    finally:
+        k32.CloseHandle(handle)
+
+
+def _win32_set_posix_rename(k32, handle, dst_abs: str) -> int:
+    import ctypes
+
+    ptr_size = ctypes.sizeof(ctypes.c_void_p)
+    name_bytes = dst_abs.encode("utf-16-le")
+    # FILE_RENAME_INFO: DWORD Flags; HANDLE RootDirectory; DWORD FileNameLength; WCHAR FileName[].
+    buf = bytearray(ptr_size * 2 + 4 + len(name_bytes) + 2)
+    buf[0:4] = _WIN32_FILE_RENAME_POSIX.to_bytes(4, "little")
+    buf[ptr_size * 2 : ptr_size * 2 + 4] = len(name_bytes).to_bytes(4, "little")
+    buf[ptr_size * 2 + 4 : ptr_size * 2 + 4 + len(name_bytes)] = name_bytes
+    raw = (ctypes.c_char * len(buf)).from_buffer(buf)
+    return 0 if k32.SetFileInformationByHandle(handle, _WIN32_FILE_RENAME_INFO_EX, raw, len(buf)) else _win32_last_error()
+
+
+def _win32_set_posix_delete(k32, handle) -> int:
+    import ctypes
+
+    flags = ctypes.c_uint32(_WIN32_FILE_DISPOSITION_POSIX)
+    return (
+        0
+        if k32.SetFileInformationByHandle(handle, _WIN32_FILE_DISPOSITION_INFO_EX, ctypes.byref(flags), 4)
+        else _win32_last_error()
+    )
+
+
+def _win32_replace_target_opened_by_id(k32, invalid, source_handle, src_abs: str, dst_abs: str) -> int:
+    # BUG-6407: when an AV kernel driver holds the target via FILE_OPEN_BY_FILE_ID, NTFS refuses
+    # to replace its last link with ERROR_ACCESS_DENIED (5). Adding a temporary hard link gives
+    # the old file a second link so the same atomic rename succeeds, then the link is POSIX-unlinked.
+    old = k32.CreateFileW(
+        dst_abs,
+        _WIN32_DELETE | _WIN32_FILE_READ_ATTRIBUTES,
+        _WIN32_FILE_SHARE_ALL,
+        None,
+        _WIN32_OPEN_EXISTING,
+        _WIN32_FILE_FLAG_OPEN_REPARSE_POINT,
+        None,
+    )
+    if old is None or old == invalid:
+        return _WIN32_ERR_ACCESS_DENIED
+    try:
+        attrs = k32.GetFileAttributesW(dst_abs)
+        if attrs == 0xFFFFFFFF or (attrs & _WIN32_FILE_ATTRIBUTE_READONLY) != 0:
+            return _WIN32_ERR_ACCESS_DENIED
+        aside = src_abs + ".old.tmp"
+        if not k32.CreateHardLinkW(aside, dst_abs, None):
+            return _WIN32_ERR_ACCESS_DENIED
+        aside_handle = k32.CreateFileW(
+            aside,
+            _WIN32_DELETE | _WIN32_SYNCHRONIZE,
+            _WIN32_FILE_SHARE_ALL,
+            None,
+            _WIN32_OPEN_EXISTING,
+            _WIN32_FILE_FLAG_OPEN_REPARSE_POINT,
+            None,
+        )
+        try:
+            replaced = _win32_set_posix_rename(k32, source_handle, dst_abs)
+            if aside_handle is not None and aside_handle != invalid:
+                del_code = _win32_set_posix_delete(k32, aside_handle)
+                if del_code in _WIN32_POSIX_FALLBACK_ERRORS:
+                    k32.CloseHandle(aside_handle)
+                    aside_handle = None
+                    k32.DeleteFileW(aside)
+            else:
+                k32.DeleteFileW(aside)
+            return replaced
+        finally:
+            if aside_handle is not None and aside_handle != invalid:
+                k32.CloseHandle(aside_handle)
+    finally:
+        k32.CloseHandle(old)
+
+
+def _replace_file_atomic(src: str, dst: str) -> None:
+    """Atomically replace `dst` with `src`, using NTFS POSIX-semantics rename on Windows."""
+    if os.name != "nt":
+        os.replace(src, dst)
+        return
+    k32, invalid = _win32_kernel32()
+    src_abs = os.path.abspath(os.fsdecode(src))
+    dst_abs = os.path.abspath(os.fsdecode(dst))
+    handle = k32.CreateFileW(
+        src_abs,
+        _WIN32_DELETE | _WIN32_SYNCHRONIZE,
+        _WIN32_FILE_SHARE_ALL,
+        None,
+        _WIN32_OPEN_EXISTING,
+        _WIN32_FILE_FLAG_OPEN_REPARSE_POINT,
+        None,
+    )
+    if handle is None or handle == invalid:
+        raise _win32_error(_win32_last_error())
+    try:
+        code = _win32_set_posix_rename(k32, handle, dst_abs)
+        if code == _WIN32_ERR_ACCESS_DENIED:
+            code = _win32_replace_target_opened_by_id(k32, invalid, handle, src_abs, dst_abs)
+    finally:
+        k32.CloseHandle(handle)
+    if code in _WIN32_POSIX_FALLBACK_ERRORS:
+        os.replace(src_abs, dst_abs)
+        return
+    if code != 0:
+        raise _win32_error(code)
+
+
+def _remove_file_if_exists(path: str) -> None:
+    """Remove `path` if present, using NTFS POSIX-semantics delete on Windows."""
+    if os.name != "nt":
+        try:
+            os.remove(path)
+        except FileNotFoundError:
+            pass
+        return
+    k32, invalid = _win32_kernel32()
+    full = os.path.abspath(os.fsdecode(path))
+    handle = k32.CreateFileW(
+        full,
+        _WIN32_DELETE | _WIN32_SYNCHRONIZE,
+        _WIN32_FILE_SHARE_ALL,
+        None,
+        _WIN32_OPEN_EXISTING,
+        _WIN32_FILE_FLAG_OPEN_REPARSE_POINT,
+        None,
+    )
+    if handle is None or handle == invalid:
+        err = _win32_last_error()
+        if err in (_WIN32_ERR_FILE_NOT_FOUND, _WIN32_ERR_PATH_NOT_FOUND):
+            return
+        raise _win32_error(err)
+    try:
+        code = _win32_set_posix_delete(k32, handle)
+    finally:
+        k32.CloseHandle(handle)
+    if code in _WIN32_POSIX_FALLBACK_ERRORS:
+        try:
+            os.remove(full)
+        except FileNotFoundError:
+            pass
+        return
+    if code != 0:
+        raise _win32_error(code)
+
 
 def stamp_path(lib: str) -> str:
     norm = lib.replace("\\", "/")
@@ -184,8 +455,7 @@ def stamp_holds(lib: str, tree: str) -> bool:
         return False
     try:
         st = os.stat(lib)
-        with open(stamp_path(lib), encoding="utf-8-sig") as f:
-            stamp = json.load(f)
+        stamp = json.loads(_read_text_sharing_delete(stamp_path(lib), encoding="utf-8-sig"))
         return (
             stamp.get("tree") == tree
             and int(stamp.get("length", -1)) == st.st_size
@@ -198,10 +468,7 @@ def stamp_holds(lib: str, tree: str) -> bool:
 def stamp_write(lib: str, tree: Optional[str]) -> None:
     path = stamp_path(lib)
     if not tree:
-        try:
-            os.remove(path)
-        except FileNotFoundError:
-            pass
+        _remove_file_if_exists(path)
         return
     text = stamp_json(lib, tree)
     directory = os.path.dirname(path) or "."
@@ -212,10 +479,13 @@ def stamp_write(lib: str, tree: Optional[str]) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
             f.write(text)
-        os.replace(tmp, path)
+        _replace_file_atomic(tmp, path)
     finally:
         if os.path.exists(tmp):
-            os.remove(tmp)
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
 
 
 def _run_locked(args: Sequence[str]) -> int:

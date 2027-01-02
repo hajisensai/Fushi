@@ -1,6 +1,15 @@
 ## BUG-6898 · Windows 并发备原生库时戳记改名偶发共享冲突（错误 32）
 - **报告**：2026-12-30（托管 Windows 机器，#5887 与 #5900 的 CI 各一次）
-- **真实性**：✅ 真失败，占用者未查明。`tool/native_crates_test.py` 的 `test_concurrent_sibling_copies_run_with_file` 里，`tool/native_atomic.ps1` 的 `PosixRename` 对戳记 `<产物>.source` 返回 32（ERROR_SHARING_VIOLATION），一次 1 个进程、一次 3 个；2 MB 的产物本身从没失败。
-- **[ ] ① 未修复** — 32 说明源或目标正被某个不共享删除的句柄打开。这个用例里我们的代码只读兄弟 worktree 的戳记，不读目标戳记，所以占用者多半是用例之外的进程（未证实）。下一步：失败时用 `FileProcessIdsUsingFileInformation` 把源和目标各自的占用进程写进报错（`packages/fushi_engine/lib/platform/windows_posix_rename.dart` 已有同样的诊断），拿到一次现场再定修法。不要直接加重试。
-- **[ ] ② 未加自动化测试** — 现有用例会偶发变红，就是它的复现。
-- **备注**：另有一处同类隐患：`native_crates.py` 的 `stamp_holds` 用普通 `open()` 读戳记，不共享删除，真实并发（一边 `-Check` 一边备库）时也会挡住改名。这项检查在 Windows 工作流里，不影响必过检查 `gate`。
+- **真实性**：✅ 真 bug，两层根因叠加触发：
+  1. **直接触发点**：`tool/native_libs.ps1` `Copy-NativeFromSibling` 排除自身只做了简单字符串比较（`($wt -replace '\\', '/').TrimEnd('/') -ieq $selfN`）。托管 Windows Runner 上 `%TEMP%` 带 8.3 短路径 `C:\Users\RUNNER~1\...`，而 `git worktree list --porcelain` 返回展开后的长路径 `C:/Users/runneradmin/...`，比较为假——于是自身 worktree 未被排除且排在候选第一位（主 worktree），6 个并发 worker 在 `SEED_RACE_PS1` 中反复把自身当兄弟 worktree，对目标 `.source` 调 `stamp-check` 并自拷。
+  2. **根本机制缺口**：`tool/native_crates.py` `stamp_holds` 用 CPython 普通 `open()` 读 `.source`（Windows MSVCRT 默认 `FILE_SHARE_READ | FILE_SHARE_WRITE`，不含 `FILE_SHARE_DELETE`），并发 `PosixRename`（`FileRenameInfoEx` + `FILE_RENAME_FLAG_POSIX_SEMANTICS`）要求目标的所有打开句柄共享 `FILE_SHARE_DELETE`，撞上即报 Win32 错误 32（`ERROR_SHARING_VIOLATION`）；同类缺口还有 `tool/native_crates.py` `stamp_write` 走经典 `os.replace`（`MoveFileExW`）、`tool/native_libs.ps1` / `tool/native_atomic.ps1` 拷库用 `Copy-Item`（不保证源句柄带 `FILE_SHARE_DELETE`）、`tool/native_libs.sh` 排除自身未兜底 `-ef`，以及 `tool/native_atomic.ps1` 未包含 BUG-6407 按文件 ID 占用的临时硬链接处理与失败时的 `FileProcessIdsUsingFileInformation` 占用进程诊断。
+- **[x] ① 已修复** —
+  - `tool/native_atomic.ps1`：新增 `Test-SameNativePath`（Windows 上用 `GetFileInformationByHandle` 比卷号 + 文件索引，穿透 8.3 短路径 / junction / 符号链接 / `subst`）、`Copy-NativeFile`（以 `FileShare.ReadWrite | FileShare.Delete` 打开源文件拷贝）、`Remove-NativeFile`（POSIX 语义删除）；`Move-NativeFileIntoPlace` 补齐 `FILE_FLAG_OPEN_REPARSE_POINT`、BUG-6407 的 `ERROR_ACCESS_DENIED` 临时硬链接替换，以及失败时的步骤名与 `NtQueryInformationFile(FileProcessIdsUsingFileInformation)` 源/目标占用进程诊断（`finally` 清理不掩盖原始异常）。
+  - `tool/native_libs.ps1`：`Copy-NativeFromSibling` 改用 `Test-SameNativePath` 排除自身；`Copy-NativeFileIntoPlace` / `Save-NativeToCache` 改用 `Copy-NativeFile`；`Write-NativeStamp` 删戳记改用 `Remove-NativeFile`。
+  - `tool/native_libs.sh`：`copy_from_sibling` 补 `[ "$wt" -ef "$ROOT_DIR" ]` 兜底路径别名。
+  - `tool/native_crates.py`：`stamp_holds` 在 Windows 上经 `CreateFileW(GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)` 读 `.source`；`stamp_write` 在 Windows 上经 `SetFileInformationByHandle(FileRenameInfoEx, REPLACE_IF_EXISTS | POSIX_SEMANTICS)`（含 BUG-6407 硬链接处理、非 NTFS 退回 `os.replace`）原子落位并用 `FileDispositionInfoEx` 删除。
+- **[x] ② 已加自动化测试** — `tool/native_crates_test.py`：
+  - `NativeLibsSeedingTest`：`SEED_RACE_PS1` 增加目录 junction 路径别名回归、校验每次拷贝来源必为兄弟而非自身，并在 6 路并发写的同时挂 2 路并发读者持续对目标跑 `Test-NativeStamp` + `Copy-NativeFile`；新增 `test_windows_file_ops_share_delete_and_canonicalize_self`（跨平台契约守卫）与 `test_atomic_rename_diagnostics_and_share_delete_contract`（Windows 真机验证 `FILE_SHARE_DELETE`、`ERROR_SHARING_VIOLATION` 诊断带步骤与 PID、只读拒绝、`OpenFileById` 硬链接替换、junction 路径相等与 POSIX 删除）。
+  - `HostStaleTest`：新增 `test_stamp_reads_and_writes_use_win32_share_delete_and_posix_rename`（跨平台 mock 校验 Win32 共享标志 / 结构体 / 回退逻辑）与 `test_stamp_write_and_check_concurrent_workers`（多线程并发写戳记与校验）。
+  - `NativeLibsShTest`：新增 `test_sibling_copy_skips_self_through_symlink`。
+- **备注**：macOS 已跑 `python3 -m unittest tool/native_crates_test.py` 全绿；Windows 真机 / PR CI 需运行 `fushi/test/build/native_libs_ps1_windows_test.dart` 并对 `test_concurrent_sibling_copies_run_with_file` 做 50 连跑复核。

@@ -125,7 +125,7 @@ copy_from_sibling() {
     case "$line" in
       "worktree "*)
         wt="$(cd "${line#worktree }" 2>/dev/null && pwd -P)" || continue
-        [ "$wt" = "$ROOT_DIR" ] && continue
+        if [ "$wt" = "$ROOT_DIR" ] || [ "$wt" -ef "$ROOT_DIR" ]; then continue; fi
         [ -f "$wt/$rel" ] && candidates+=("$wt/$rel")
         ;;
     esac
