@@ -207,12 +207,14 @@ window.fushiReader = Object.assign({
       if (insets.left > 0 && rect.left < insets.left) {
         window.scrollBy({left: rect.left - insets.left, top: 0, behavior: 'instant'});
       }
+      this._snapContinuousScroll();
       return;
     }
     var limit = window.innerHeight - insets.bottom;
     if (insets.bottom > 0 && rect.bottom > limit) {
       window.scrollBy({left: 0, top: rect.bottom - limit, behavior: 'instant'});
     }
+    this._snapContinuousScroll();
   },
 
 }, R.unpagedSemantics(), R.wholeDocumentSemantics(),
@@ -252,7 +254,92 @@ window.fushiReader = Object.assign({
       this._scrollEndClearOfInsets(last);
     } else {
       this._writeContinuousScroll(this.isVertical() ? -1e9 : 1e9);
+      this._snapContinuousScroll();
     }
+  },
+  // 连续模式滚动停在非物理像素位置时，合成层纹理采样触发双线性插值导致文字发虚
+  // （dpr=1 时即整数 CSS px；dpr=1.25/1.5/2/2.75 时物理像素网格为 1/dpr CSS px，
+  // 与 Chromium use-zoom-for-dsf 及 WebKit backing store 物理像素步进一致）。
+  // 容差 0.05 物理像素吸收 Blink float32 读回误差（如 dpr=1.5 下 151/1.5 读回
+  // 100.666664），保证已对齐坐标是不动点、不反复重写。
+  _scrollPixelRatio: function() {
+    var dpr = window.devicePixelRatio;
+    return (typeof dpr === 'number' && Number.isFinite(dpr) && dpr > 0) ? dpr : 1;
+  },
+  _isScrollPixelAligned: function(pos) {
+    if (typeof pos !== 'number' || !Number.isFinite(pos)) return true;
+    var dpr = this._scrollPixelRatio();
+    var phys = pos * dpr;
+    return Math.abs(phys - Math.round(phys)) < 0.05;
+  },
+  _snapScrollPosition: function(pos) {
+    if (typeof pos !== 'number' || !Number.isFinite(pos)) return pos;
+    var dpr = this._scrollPixelRatio();
+    var phys = pos * dpr;
+    var nearest = Math.round(phys);
+    if (Math.abs(phys - nearest) < 0.05) return pos === 0 ? 0 : pos;
+    return nearest === 0 ? 0 : nearest / dpr;
+  },
+  _clearScrollPixelSnapTimer: function() {
+    if (this._scrollSnapTimer) {
+      if (typeof window.clearTimeout === 'function') window.clearTimeout(this._scrollSnapTimer);
+      else if (typeof clearTimeout === 'function') clearTimeout(this._scrollSnapTimer);
+      this._scrollSnapTimer = 0;
+    }
+  },
+  _canAutoSnapScroll: function() {
+    return this._reanchorPending !== true
+      && !window.__fushiTextSelectDragActive
+      && !this._continuousTouchActive
+      && !this._continuousFlingActive
+      && !this._continuousScrollbarDrag;
+  },
+  // 将当前实际滚动位对齐到物理像素网格。若四舍五入撞到小数滚动边界被浏览器 clamp
+  // 回原位，改朝内容内侧（0 方向）收 1 个物理像素，保证停在物理像素上且绝不震荡。
+  _snapContinuousScroll: function() {
+    this._clearScrollPixelSnapTimer();
+    var pos = this._readContinuousScroll();
+    if (this._isScrollPixelAligned(pos)) {
+      this._lastUnalignedSnapPos = null;
+      return pos;
+    }
+    var target = this._snapScrollPosition(pos);
+    this._writeContinuousScroll(target);
+    var after = this._readContinuousScroll();
+    if (!this._isScrollPixelAligned(after)) {
+      var dpr = this._scrollPixelRatio();
+      var inward = Math.trunc(pos * dpr);
+      var fallback = inward === 0 ? 0 : inward / dpr;
+      if (fallback !== target) {
+        this._writeContinuousScroll(fallback);
+        after = this._readContinuousScroll();
+      }
+    }
+    this._lastUnalignedSnapPos = this._isScrollPixelAligned(after) ? null : after;
+    // 同步推进视口快照，避免亚像素微调被随后到达的 scroll 事件误判成用户滚动
+    // （不误清刚点出的查词选区，也不重复累进墨水屏翻屏距离）。
+    this.__selectionViewportScroll = after;
+    return after;
+  },
+  _scheduleScrollPixelSnap: function() {
+    this._clearScrollPixelSnapTimer();
+    var pos = this._readContinuousScroll();
+    if (this._isScrollPixelAligned(pos)) {
+      this._lastUnalignedSnapPos = null;
+      return;
+    }
+    if (typeof this._lastUnalignedSnapPos === 'number' && pos === this._lastUnalignedSnapPos) return;
+    if (!this._canAutoSnapScroll()) return;
+    var st = typeof window.setTimeout === 'function'
+      ? window.setTimeout
+      : (typeof setTimeout === 'function' ? setTimeout : null);
+    if (!st) return;
+    var self = this;
+    this._scrollSnapTimer = st(function() {
+      self._scrollSnapTimer = 0;
+      if (!self._canAutoSnapScroll()) return;
+      self._snapContinuousScroll();
+    }, 120);
   },
   // TODO-1229 (BUG-594 第 6 次复诉·续)：连续模式重锚保位读/写。连续无分页的
   // getScrollContext/getPagePosition（那是分页专属），滚动位就是内容轴 raw scroll：横排
@@ -287,6 +374,7 @@ window.fushiReader = Object.assign({
       this._clearSelectionOnViewportChange();
       this._noteEinkScroll(previous, position);
     }
+    this._scheduleScrollPixelSnap();
   },
   // 墨水屏「每 N 页全刷」：连续模式没有「翻页」这个动作，按内容轴累计滚过的距离，
   // 每满一屏回传一次 onEinkScrollPage（Dart 计一页）。一次事件最多算一页：恢复 / 跳转
@@ -305,13 +393,18 @@ window.fushiReader = Object.assign({
     window.fushiBridge.emit('onEinkScrollPage');
   },
   _writeContinuousScroll: function(pos) {
+    var snapped = this._snapScrollPosition(pos);
     if (this.isVertical()) {
-      window.scrollTo(pos, 0);
+      if (typeof window.scrollTo === 'function') {
+        window.scrollTo(snapped, 0);
+      } else {
+        (document.scrollingElement || document.documentElement).scrollLeft = snapped;
+      }
     } else {
       var root = document.scrollingElement || document.documentElement;
-      root.scrollTop = pos;
-      document.documentElement.scrollTop = pos;
-      document.body.scrollTop = pos;
+      root.scrollTop = snapped;
+      document.documentElement.scrollTop = snapped;
+      document.body.scrollTop = snapped;
     }
   },
   // TODO-825：连续模式有声书逐句高亮跟随滚动用 behavior:'smooth' 平滑动画（用户要求恢复
@@ -344,6 +437,16 @@ window.fushiReader = Object.assign({
       return Math.abs(delta) > viewport ? 'auto' : behavior;
     };
     var insets = this._chromeInsets();
+    var dpr = (typeof window.devicePixelRatio === 'number' &&
+      Number.isFinite(window.devicePixelRatio) && window.devicePixelRatio > 0)
+      ? window.devicePixelRatio : 1;
+    var snapDelta = function(cur, delta) {
+      var base = (typeof cur === 'number' && Number.isFinite(cur)) ? cur : 0;
+      var phys = (base + delta) * dpr;
+      var nearest = Math.round(phys);
+      if (Math.abs(phys - nearest) < 0.05) return delta;
+      return (nearest === 0 ? 0 : nearest / dpr) - base;
+    };
     if (wm.startsWith('vertical')) {
       var vw = window.innerWidth;
       var visibleW = Math.max(1, vw - insets.left - insets.right);
@@ -352,7 +455,8 @@ window.fushiReader = Object.assign({
       var rightSafe = vw - insets.right - safeX;
       if (rect.left >= leftSafe && rect.right <= rightSafe) return false;
       var dx = (wm === 'vertical-rl') ? rect.right - rightSafe : rect.left - leftSafe;
-      window.scrollBy({left: dx, behavior: followBehavior(dx, vw)});
+      var stepX = snapDelta(window.scrollX, dx);
+      window.scrollBy({left: stepX, behavior: followBehavior(dx, vw)});
     } else {
       var vh = window.innerHeight;
       var visibleH = Math.max(1, vh - insets.top - insets.bottom);
@@ -361,7 +465,8 @@ window.fushiReader = Object.assign({
       var bottomSafe = vh - insets.bottom - safeY;
       if (rect.top >= topSafe && rect.bottom <= bottomSafe) return false;
       var dy = rect.top - topSafe;
-      window.scrollBy({top: dy, behavior: followBehavior(dy, vh)});
+      var stepY = snapDelta(window.scrollY, dy);
+      window.scrollBy({top: stepY, behavior: followBehavior(dy, vh)});
     }
     return true;
   },
@@ -445,10 +550,13 @@ window.fushiReader = Object.assign({
       .getPropertyValue('--fushi-reader-eink-mode').trim() === '1';
     var viewport = vertical ? vw : vh;
     var behavior = (eink || Math.abs(delta) > viewport) ? 'auto' : 'smooth';
+    var cur = this._readContinuousScroll();
+    var signed = !vertical ? delta : (rl ? -delta : delta);
+    var step = this._snapScrollPosition(cur + signed) - cur;
     if (!vertical) {
-      window.scrollBy({top: delta, behavior: behavior});
+      window.scrollBy({top: step, behavior: behavior});
     } else {
-      window.scrollBy({left: rl ? -delta : delta, behavior: behavior});
+      window.scrollBy({left: step, behavior: behavior});
     }
     return true;
   },
@@ -639,12 +747,24 @@ window.fushiReader = Object.assign({
     this.scrollToProgressContinuous(progress);
     this._settleAndNotify();
   },
+  scrollToProgressContinuous: function(progress) {
+    var targetNode = this.findNodeAtProgress(progress);
+    if (targetNode && targetNode.parentElement) {
+      targetNode.parentElement.scrollIntoView({
+        block: progress >= 0.999999 ? 'end' : 'start',
+        inline: 'nearest',
+        behavior: 'instant'
+      });
+      this._snapContinuousScroll();
+    }
+  },
   // fragment 落点的纯几何对齐（jumpToFragment 与迟到图片重锚共用），见分页版同名方法。
   alignToFragmentTarget: function(fragment) {
     var rawFragment = (fragment || '').trim();
     var target = rawFragment && (document.getElementById(rawFragment) || document.getElementsByName(rawFragment)[0]);
     if (!target) return false;
     target.scrollIntoView();
+    this._snapContinuousScroll();
     return true;
   },
   jumpToFragment: async function(fragment) {
@@ -680,10 +800,10 @@ window.fushiReader = Object.assign({
     var forwardSign = vertical && cs.writingMode === 'vertical-rl' ? -1 : 1;
     var step = amount * (direction === "forward" ? forwardSign : -forwardSign);
     var tried = this.tryScrollAlongAxis(step);
-    var after = tried.after;
+    var moved = tried.moved;
+    var after = moved ? this._snapContinuousScroll() : tried.after;
     // scroll 事件稍后送达时不再重复清理（其间用户可能已经重新选词）。
     this.__selectionViewportScroll = after;
-    var moved = tried.moved;
     if (moved) this._clearSelectionOnViewportChange(true);
     // 墨水屏「每 N 页全刷」：点击区 / 音量键 / 键盘 / 手柄 / 翻页按钮的一步翻页就是
     // 一页。上面已把快照推进到 after，稍后到达的 scroll 事件不会再进 _noteEinkScroll，
@@ -812,7 +932,7 @@ window.fushiReader = Object.assign({
       var targetX = window.innerWidth - pr;
       // Align the glyph's right edge with the content band. Aligning its left
       // edge puts the whole glyph outside the viewport after expanding a caret.
-      var startScrollV = root.scrollLeft + (rect.right - targetX);
+      var startScrollV = this._snapScrollPosition(root.scrollLeft + (rect.right - targetX));
       // 竖排可见区在内容宽度轴（chrome-* inset 仍是顶/底 padding 与本轴正交），无「句尾被
       // 底栏切」语义 → 句首贴右沿即可（与旧版一致）。
       root.scrollLeft = startScrollV;
@@ -843,14 +963,14 @@ window.fushiReader = Object.assign({
           var overflow = sentenceBottomInViewport - bandBottom;
           if (overflow < 0) overflow = 0;
           var target = startAligned + overflow;
-          root.scrollTop = target < 0 ? 0 : target;
+          root.scrollTop = this._snapScrollPosition(target < 0 ? 0 : target);
           return;
         }
-        root.scrollTop = startAligned < 0 ? 0 : startAligned;
+        root.scrollTop = this._snapScrollPosition(startAligned < 0 ? 0 : startAligned);
         return;
       }
     }
-    root.scrollTop += rect.top - pt;
+    root.scrollTop = this._snapScrollPosition(root.scrollTop + (rect.top - pt));
   },
   // BUG-162: 退出再进的精确恢复（连续）。charOffset<0（旧存档）回退章首；调用方在
   // initialCharOffset<0 时改走 restoreProgress（分数）。BUG-461：endCharOffset（可选）=
@@ -1186,6 +1306,8 @@ window.fushiReader = Object.assign({
   }
   function _stopFling() {
     if (flingRaf) { cancelAnimationFrame(flingRaf); flingRaf = 0; }
+    var r = _reader();
+    if (r) r._continuousFlingActive = false;
   }
   function _notePin(fingerMain, ax) {
     if (pinFwdAt === null && ax.pos >= ax.max - 2) pinFwdAt = fingerMain;
@@ -1201,6 +1323,10 @@ window.fushiReader = Object.assign({
     downSPos = ax.pos;
     downSMax = ax.max;
     var r0 = _reader();
+    if (r0) {
+      r0._continuousTouchActive = true;
+      r0._clearScrollPixelSnapTimer();
+    }
     downEpoch = r0 ? r0.chapterTurnEpoch() : 0;
     pinFwdAt = null; pinBackAt = null;
     _notePin(_fingerMain(x, y, vertical), ax);
@@ -1250,6 +1376,8 @@ window.fushiReader = Object.assign({
     if (_cfg().continuousTurnPinMidGesture === true) _notePin(fm, _axis(vertical));
   }
   function _fling(v, vertical) {
+    var rStart = _reader();
+    if (rStart) rStart._continuousFlingActive = true;
     var last = 0;
     function step(ts) {
       if (!last) { last = ts; flingRaf = requestAnimationFrame(step); return; }
@@ -1260,6 +1388,11 @@ window.fushiReader = Object.assign({
       v = v * Math.pow(FLING_DECAY_PER_MS, dt);
       if (Math.abs(_axis(vertical).pos - before) < 0.5 || Math.abs(v) < FLING_MIN_VELOCITY) {
         flingRaf = 0;
+        var rEnd = _reader();
+        if (rEnd) {
+          rEnd._continuousFlingActive = false;
+          rEnd._snapContinuousScroll();
+        }
         return;
       }
       flingRaf = requestAnimationFrame(step);
@@ -1271,14 +1404,25 @@ window.fushiReader = Object.assign({
     hasDown = false;
     var vertical = _vertical();
     var fm = _fingerMain(x, y, vertical);
+    var rSnap = _reader();
+    if (rSnap) rSnap._continuousTouchActive = false;
+    var startedFling = false;
     if (assist) {
       assist = false;
       if (samples.length > 1) {
         var a = samples[0], b = samples[samples.length - 1];
         var v = b.t > a.t ? (b.m - a.m) / (b.t - a.t) : 0;
         v = Math.max(-FLING_MAX_VELOCITY, Math.min(FLING_MAX_VELOCITY, v));
-        if (Math.abs(v) >= FLING_MIN_VELOCITY) _fling(v, vertical);
+        if (Math.abs(v) >= FLING_MIN_VELOCITY) {
+          startedFling = true;
+          _fling(v, vertical);
+        }
       }
+      if (!startedFling && rSnap && rSnap._canAutoSnapScroll()) {
+        rSnap._snapContinuousScroll();
+      }
+    } else if (rSnap) {
+      rSnap._scheduleScrollPixelSnap();
     }
     // TODO-1317: a mobile long-press drag-select owns this touch; never cross
     // chapters from a selection gesture.
@@ -1317,7 +1461,12 @@ window.fushiReader = Object.assign({
     window.fushiBridge.emit('onBoundarySwipe', dir);
   }
   document.addEventListener('touchstart', function(e) {
-    if (e.touches.length !== 1) { hasDown = false; assist = false; return; }
+    if (e.touches.length !== 1) {
+      hasDown = false; assist = false;
+      var rm = _reader();
+      if (rm) { rm._continuousTouchActive = true; rm._clearScrollPixelSnapTimer(); }
+      return;
+    }
     _bStart(e.touches[0].clientX, e.touches[0].clientY);
   }, {passive: true});
   document.addEventListener('touchmove', function(e) {
@@ -1326,10 +1475,21 @@ window.fushiReader = Object.assign({
   }, {passive: true});
   document.addEventListener('touchend', function(e) {
     if (!e.changedTouches.length) return;
+    if (!hasDown) {
+      if (!e.touches || e.touches.length === 0) {
+        var ru = _reader();
+        if (ru) { ru._continuousTouchActive = false; ru._scheduleScrollPixelSnap(); }
+      }
+      return;
+    }
     _bEnd(e.changedTouches[0].clientX, e.changedTouches[0].clientY, 'touch');
   }, {passive: true});
-  document.addEventListener('touchcancel', function() {
+  document.addEventListener('touchcancel', function(e) {
     hasDown = false; assist = false;
+    if (!e || !e.touches || e.touches.length === 0) {
+      var rc = _reader();
+      if (rc) { rc._continuousTouchActive = false; rc._scheduleScrollPixelSnap(); }
+    }
   }, {passive: true});
   // 砍掉 PC 鼠标/触控笔(pointer)的边界手势跨章：连续模式鼠标左键已回归原生选字/划词
   // （见 _fushiReaderMouseDragStartAllowed 连续模式返 false），PC 桌面跨章只走滚轮；
@@ -1341,10 +1501,42 @@ window.fushiReader = Object.assign({
   window.fushiReader.__selectionViewportScroll = window.fushiReader._readContinuousScroll();
   if (window.__fushiContinuousViewportScrollInstalled) return;
   window.__fushiContinuousViewportScrollInstalled = true;
+  var opts = {capture: true, passive: true};
   document.addEventListener('scroll', function() {
     var r = window.fushiReader;
     if (r) r.noteViewportScroll();
-  }, {capture: true, passive: true});
+  }, opts);
+  // 支持 scrollend 的引擎（Chromium 114+ / WebView2 / Android WebView / 新 WebKit）在
+  // 原生滚动、触摸惯性、smooth 动画结束的瞬间零延迟对齐物理像素；不支持的旧引擎由
+  // _onContinuousViewportScroll 里的静默尾沿定时器兜底。
+  document.addEventListener('scrollend', function(e) {
+    var t = e && e.target;
+    if (t && t !== document && t !== document.documentElement && t !== document.body && t !== window) return;
+    var r = window.fushiReader;
+    if (r && r.viewportScrollsNatively() && r._canAutoSnapScroll()) {
+      r._snapContinuousScroll();
+    }
+  }, opts);
+  // 拖动桌面滚动条期间不抢占滚动，松手后再对齐物理像素。
+  document.addEventListener('pointerdown', function(e) {
+    if (e.target !== document.documentElement) return;
+    var r = window.fushiReader;
+    if (r && r.viewportScrollsNatively()) {
+      r._continuousScrollbarDrag = true;
+      r._clearScrollPixelSnapTimer();
+    }
+  }, opts);
+  function endScrollbarDrag() {
+    var r = window.fushiReader;
+    if (r && r.viewportScrollsNatively() && r._continuousScrollbarDrag) {
+      r._continuousScrollbarDrag = false;
+      r._scheduleScrollPixelSnap();
+    }
+  }
+  if (typeof window.addEventListener === 'function') {
+    window.addEventListener('pointerup', endScrollbarDrag, opts);
+    window.addEventListener('pointercancel', endScrollbarDrag, opts);
+  }
 })();
 // BUG-2748：连续模式用户滚动的输入入口统一在这里认领，调 noteUserScroll（语义见 _sharedJs）。
 // 连续模式的视口由原生滚动驱动，没有分页那种单一 paginate 入口：滚轮（webview 层的 wheel

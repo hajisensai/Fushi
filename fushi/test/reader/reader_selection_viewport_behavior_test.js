@@ -146,7 +146,11 @@ function fixture({continuous = true, css = true, writingMode = 'horizontal-tb', 
     for (const name of ['viewportScrollsNatively', 'noteViewportScroll',
       'noteNativeScrollIntent', '_invalidateGeometryReanchor',
       // 视口滚动时用它判断换排版的阅读锚还作不作数。
-      '_geometryHoldValid']) reader[name] = fn('continuous', name);
+      '_geometryHoldValid',
+      // 连续滚动停稳后对齐到物理像素网格（Issue #6351）。
+      '_scrollPixelRatio', '_isScrollPixelAligned', '_snapScrollPosition',
+      '_clearScrollPixelSnapTimer', '_canAutoSnapScroll', '_snapContinuousScroll',
+      '_scheduleScrollPixelSnap', '_writeContinuousScroll']) reader[name] = fn('continuous', name);
   } else {
     useNonScrollingMode();
   }

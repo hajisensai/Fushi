@@ -172,8 +172,19 @@ window.__fushiReaderParts.seamlessChapters = function(C) {
   function scrollMain(delta) {
     // delta 是归一化主轴坐标的增量（正 = 往阅读前进方向）。竖排 rl 前进 = 往左滚。
     if (Math.abs(delta) < 0.5) return;
-    if (vertical()) window.scrollBy({left: -delta, top: 0, behavior: 'auto'});
-    else window.scrollBy({left: 0, top: delta, behavior: 'auto'});
+    var isV = vertical();
+    var root = document.scrollingElement || document.documentElement;
+    var cur = isV ? window.scrollX : root.scrollTop;
+    var signed = isV ? -delta : delta;
+    var dpr = window.devicePixelRatio;
+    if (!(typeof dpr === 'number' && Number.isFinite(dpr) && dpr > 0)) dpr = 1;
+    var phys = (cur + signed) * dpr;
+    var nearest = Math.round(phys);
+    var step = Math.abs(phys - nearest) < 0.05
+      ? signed
+      : (nearest === 0 ? 0 : nearest / dpr) - cur;
+    if (isV) window.scrollBy({left: step, top: 0, behavior: 'auto'});
+    else window.scrollBy({left: 0, top: step, behavior: 'auto'});
   }
   // ── 视口锚点补偿 ──
   function deepElementAt(x, y) {

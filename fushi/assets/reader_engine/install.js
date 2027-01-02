@@ -842,6 +842,26 @@ install: function(C) {
     if (vertical) window.scrollTo(pos, window.scrollY);
     else window.scrollTo(window.scrollX, pos);
   }
+  function _smoothWheelPixelRatio() {
+    var dpr = window.devicePixelRatio;
+    return (typeof dpr === 'number' && Number.isFinite(dpr) && dpr > 0) ? dpr : 1;
+  }
+  function _smoothWheelSettle(vertical, target) {
+    var dpr = _smoothWheelPixelRatio();
+    var phys = target * dpr;
+    var nearest = Math.round(phys);
+    var snapped = Math.abs(phys - nearest) < 0.05
+      ? (target === 0 ? 0 : target)
+      : (nearest === 0 ? 0 : nearest / dpr);
+    _smoothWheelWrite(vertical, snapped);
+    var after = _smoothWheelRead(vertical);
+    var afterPhys = after * dpr;
+    if (Math.abs(afterPhys - Math.round(afterPhys)) >= 0.05) {
+      var inward = Math.trunc(after * dpr);
+      var fallback = inward === 0 ? 0 : inward / dpr;
+      if (fallback !== snapped) _smoothWheelWrite(vertical, fallback);
+    }
+  }
   function _smoothWheelStop() {
     if (_smoothWheelRaf) cancelAnimationFrame(_smoothWheelRaf);
     _smoothWheelRaf = 0;
@@ -857,7 +877,7 @@ install: function(C) {
     }
     var remaining = _smoothWheelTarget - _smoothWheelPos;
     if (Math.abs(remaining) <= 0.5) {
-      _smoothWheelWrite(vertical, _smoothWheelTarget);
+      _smoothWheelSettle(vertical, _smoothWheelTarget);
       _smoothWheelTarget = null;
       return;
     }
