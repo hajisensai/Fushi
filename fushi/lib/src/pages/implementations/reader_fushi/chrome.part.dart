@@ -3055,6 +3055,9 @@ extension _ReaderChrome on _ReaderFushiPageState {
       onOpenAudiobookStudio: _canOpenAudiobookStudio
           ? () => unawaited(_openTtsStudio())
           : null,
+      onStartTts: _canStartTtsReading && _ttsReadAlong == null
+          ? () => unawaited(_startTtsReading(resume: false))
+          : null,
       onStopTts: _ttsReadAlong != null
           ? () => unawaited(_stopTtsReading())
           : null,
