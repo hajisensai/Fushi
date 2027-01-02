@@ -1,6 +1,6 @@
 {
   "engineVersion": "95122026668d749d712dbdb069255e7385e5029f",
-  "patchVersion": "hdr-output-1",
-  "url": "https://github.com/hajisensai/Fushi/releases/download/flutter-engine-3.50.3-hdr-output-1/flutter-engine-windows-3.50.3-hdr-output-1.zip",
-  "sha256": "111f2f07cc3657f3c461c4b12745cfdbb0583735c78b63eacf2909c5540cb77a"
+  "patchVersion": "hdr-output-2",
+  "url": "https://github.com/hajisensai/Fushi/releases/download/flutter-engine-3.50.3-hdr-output-2/flutter-engine-windows-3.50.3-hdr-output-2.zip",
+  "sha256": "2c828dc992c8a09b9d76bdde01d14a79df2120ce2f0e02cbac6174846d7be09b"
 }
